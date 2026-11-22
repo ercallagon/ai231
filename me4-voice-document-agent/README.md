@@ -1,6 +1,6 @@
 # ME4: Voice Document Agent
 
-Swift ME4 is building toward voice-based document Q&A. The current slice is a local CLI for small folders of TXT, Markdown, PDF, and PPTX files.
+Swift ME4 is building toward voice-based document Q&A. The current CLI answers questions using verified excerpts from local TXT, Markdown, PDF, and PPTX files.
 
 ## Local document Q&A
 
@@ -19,4 +19,24 @@ Configure `ME4_OPENROUTER_API_KEY` in the environment or put it in Git-ignored `
 
 JSON output includes the answer or an abstention, evidence IDs, absolute original paths, locators, timing, and provider usage when a request is made. Answers consist of verified excerpts. Unknown IDs, altered quotes, and changed originals cause abstention. Reingest after editing a source. Exact quotation checks do not prove a quote is relevant, so inspect the cited location when accuracy matters.
 
-PDF and PPTX ingestion uses native text and PPTX table cells. This slice does not do OCR, interpret diagrams, reconstruct PDF table structure, or run CSV calculations.
+Default PDF and PPTX ingestion uses native text and PPTX table cells.
+
+## Resumable native-first ingest
+
+On Linux or WSL with Python 3.11 or later, use a separate SQLite database on a local filesystem. Install `fastembed==0.9.1` in the same environment. Supply the qualified BGE-small ONNX directory containing `model_optimized.onnx` and its tokenizer and config files, plus the directory containing Tesseract's `eng.traineddata`.
+
+```bash
+.venv/bin/python -m me4_voice --db data/progressive.sqlite ingest /path/to/documents \
+  --progressive --tessdata /path/to/tessdata --bge-model /path/to/bge-small
+```
+
+Open a second terminal with the same environment while that command runs.
+
+```bash
+.venv/bin/python -m me4_voice --db data/progressive.sqlite status
+.venv/bin/python -m me4_voice --db data/progressive.sqlite ask "How long does the Juniper pump wait before restart?"
+```
+
+Native FTS5 is searchable after its first commit. `status` shows pending OCR files, passage and vector counts, and extraction failures. Run the same ingest command again after interruption. It hashes originals again and reuses committed work. The current file or embedding batch can run again if interrupted before commit. Edited and removed sources invalidate their old evidence and vectors.
+
+After enrichment, pass `--bge-model /path/to/bge-small` to `ask` to use exact BGE search. With enrichment pending, queries use FTS5 and report partial coverage. Selective OCR adds searchable text from large embedded images. Diagram interpretation, PDF table reconstruction and CSV calculations remain outside this CLI.

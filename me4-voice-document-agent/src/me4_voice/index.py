@@ -12,6 +12,33 @@ SUFFIXES = {".txt", ".md", ".pdf", ".pptx"}
 STOP_WORDS = set("a an and are as at be by can did do does for from how i in is it "
                  "of on or should that the to was were what when where which who with".split())
 MAX_EXCERPT = 3_000
+EVIDENCE_SCHEMA = (
+    "CREATE VIRTUAL TABLE IF NOT EXISTS evidence USING "
+    "fts5(id UNINDEXED, path UNINDEXED, locator UNINDEXED, digest UNINDEXED, text)"
+)
+
+
+def index_root(root):
+    root = root.resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError("Ingest expects a folder.")
+    return root
+
+
+def input_files(root):
+    for path in sorted(root.rglob("*")):
+        if (path.suffix.lower() in SUFFIXES and not path.is_symlink() and path.is_file()
+                and not any(part.startswith(".") for part in path.relative_to(root).parts)):
+            yield path
+
+
+def evidence_id(root, path, digest, locator):
+    label = f"{path.relative_to(root)}\0{digest}\0{locator}"
+    return "E-" + sha256(label.encode()).hexdigest()[:16]
+
+
+def table_exists(db, name):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
 
 
 def text_chunks(text, markdown):
@@ -80,22 +107,16 @@ def extract(path, data):
 def ingest(db, root):
     from pptx.exc import PackageNotFoundError
 
-    root = root.resolve(strict=True)
-    if not root.is_dir():
-        raise ValueError("Ingest expects a folder.")
-    db.execute(
-        "CREATE VIRTUAL TABLE IF NOT EXISTS evidence USING "
-        "fts5(id UNINDEXED, path UNINDEXED, locator UNINDEXED, digest UNINDEXED, text)"
-    )
+    root = index_root(root)
+    db.execute(EVIDENCE_SCHEMA)
     indexed = passages = 0
     skipped = []
     with db:
+        if table_exists(db, "progressive_config"):
+            raise ValueError("Use ingest --progressive to update this database.")
         db.execute("DELETE FROM evidence")
-        for path in sorted(root.rglob("*")):
+        for path in input_files(root):
             relative = path.relative_to(root)
-            if (path.suffix.lower() not in SUFFIXES or path.is_symlink() or not path.is_file()
-                    or any(part.startswith(".") for part in relative.parts)):
-                continue
             try:
                 data = path.read_bytes()
                 digest = sha256(data).hexdigest()
@@ -107,15 +128,17 @@ def ingest(db, root):
                 skipped.append({"path": str(relative), "reason": "no extractable text"})
                 continue
             for locator, body in chunks:
-                label = f"{relative}\0{digest}\0{locator}"
-                evidence_id = "E-" + sha256(label.encode()).hexdigest()[:16]
                 db.execute("INSERT INTO evidence VALUES (?, ?, ?, ?, ?)",
-                           (evidence_id, str(path), locator, digest, body))
+                           (evidence_id(root, path, digest, locator), str(path), locator, digest, body))
                 passages += 1
             indexed += 1
         if not passages:
             raise ValueError("No supported documents with extractable text; the index was not replaced.")
     return {"files_indexed": indexed, "passages": passages, "skipped": skipped}
+
+
+def excerpt(row):
+    return dict(row) | {"text": " ".join(row["text"].split())[:MAX_EXCERPT]}
 
 
 def retrieve(db, question):
@@ -131,7 +154,7 @@ def retrieve(db, question):
             "SELECT * FROM evidence WHERE evidence MATCH ? ORDER BY bm25(evidence), rowid LIMIT 6",
             (query,),
         )
-        return [dict(row) | {"text": " ".join(row["text"].split())[:MAX_EXCERPT]} for row in rows]
+        return [excerpt(row) for row in rows]
     except sqlite3.OperationalError as error:
         if "no such table: evidence" in str(error):
             raise ValueError("No document index. Run ingest first.") from None

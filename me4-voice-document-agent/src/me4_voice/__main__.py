@@ -10,6 +10,7 @@ from time import perf_counter
 
 from .index import ingest, retrieve, source_current
 from .openrouter import complete
+from . import progressive
 
 
 def abstain(reason):
@@ -66,9 +67,21 @@ def verify(data, evidence):
             "sources": sources}
 
 
-def ask(db, question):
+def ask(db, question, bge_model=None):
     started = perf_counter()
-    evidence = retrieve(db, question)
+    index = None
+    if progressive.enabled(db):
+        db.row_factory = sqlite3.Row
+        with db:
+            db.execute("BEGIN")
+            index = progressive.status(db)
+            dense = bge_model is not None and index["state"] == "ready"
+            evidence = progressive.retrieve_dense(db, question, bge_model) if dense else retrieve(db, question)
+        index["retrieval"] = "bge" if dense else "fts5"
+    elif bge_model is not None:
+        raise ValueError("BGE questions require a progressive index.")
+    else:
+        evidence = retrieve(db, question)
     retrieval_ms = (perf_counter() - started) * 1_000
     model_ms = None
     metadata = {}
@@ -80,6 +93,11 @@ def ask(db, question):
         data, model_ms = complete(question, evidence)
         result = verify(data, evidence)
         metadata = {field: data.get(field) for field in ("id", "model", "provider", "usage")}
+    if index is not None:
+        result["index"] = index
+        if (index["state"] in {"enriching", "incomplete"}
+                and result.get("reason") in {"no_retrieval_matches", "insufficient_evidence"}):
+            result["answer"] = "I could not verify an answer from the available evidence. Index coverage is incomplete."
     result.update(metadata, timings={
         "retrieval_ms": round(retrieval_ms, 3),
         "model_ms": round(model_ms, 3) if model_ms is not None else None,
@@ -92,22 +110,42 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", required=True, type=Path, help="local .sqlite or .sqlite3 index")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("ingest").add_argument("folder", type=Path)
-    commands.add_parser("ask").add_argument("question")
+    ingest_options = commands.add_parser("ingest")
+    ingest_options.add_argument("folder", type=Path)
+    ingest_options.add_argument("--progressive", action="store_true", help="publish FTS5, then resume local OCR and BGE")
+    ingest_options.add_argument("--tessdata", type=Path, help="directory containing eng.traineddata")
+    ingest_options.add_argument("--bge-model", type=Path, help="qualified local BGE-small ONNX directory")
+    ask_options = commands.add_parser("ask")
+    ask_options.add_argument("question")
+    ask_options.add_argument("--bge-model", type=Path, help="use BGE when the progressive index is ready")
+    commands.add_parser("status", help="show progressive index coverage")
     args = parser.parse_args()
     if args.db.suffix not in {".sqlite", ".sqlite3"}:
         parser.error("--db must end in .sqlite or .sqlite3")
     try:
         if args.command == "ingest":
             start = perf_counter()
-            with closing(sqlite3.connect(args.db)) as db:
-                result = ingest(db, args.folder)
+            if args.progressive:
+                if args.tessdata is None or args.bge_model is None:
+                    ingest_options.error("--progressive requires --tessdata and --bge-model")
+                result = progressive.ingest(args.db, args.folder, args.tessdata, args.bge_model)
+            else:
+                if args.tessdata is not None or args.bge_model is not None:
+                    ingest_options.error("--tessdata and --bge-model require --progressive")
+                with closing(sqlite3.connect(args.db)) as db:
+                    result = ingest(db, args.folder)
             result["ingest_ms"] = round((perf_counter() - start) * 1_000, 3)
         else:
             if not args.db.is_file():
                 raise ValueError("No document index. Run ingest first.")
             with closing(sqlite3.connect(args.db.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-                result = ask(db, args.question)
+                if args.command == "status":
+                    db.row_factory = sqlite3.Row
+                    with db:
+                        db.execute("BEGIN")
+                        result = progressive.status(db)
+                else:
+                    result = ask(db, args.question, args.bge_model)
     except (OSError, sqlite3.Error, ValueError, RuntimeError) as error:
         parser.exit(1, f"me4_voice: {error}\n")
     print(json.dumps(result, ensure_ascii=False, indent=2))

@@ -1,0 +1,266 @@
+"""Local native, OCR, and embedding checkpoints in the evidence database."""
+
+from contextlib import closing, contextmanager
+from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
+import sqlite3
+from zipfile import BadZipFile
+
+from .index import EVIDENCE_SCHEMA, evidence_id, excerpt, extract, index_root, input_files, table_exists
+
+
+MODEL = "BAAI/bge-small-en-v1.5"
+MODEL_FILES = ("config.json", "model_optimized.onnx", "special_tokens_map.json",
+               "tokenizer.json", "tokenizer_config.json")
+VERSION = "1"
+VISION_SUFFIXES = {".pdf", ".pptx"}
+IMAGE_COVERAGE = 0.15
+OCR_DPI = 180
+BATCH_SIZE = 16
+DIMENSIONS = 384
+
+
+def enabled(db):
+    return table_exists(db, "progressive_config")
+
+
+@contextmanager
+def writer(path):
+    try:
+        import fcntl
+    except ImportError:
+        raise ValueError("Progressive ingest requires a Unix-style file lock.") from None
+    with path.open("a+b") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("Progressive ingest is already running for this database.") from None
+        with closing(sqlite3.connect(path)) as db:
+            db.row_factory = sqlite3.Row
+            yield db
+
+
+def asset_digest(folder, names):
+    from hashlib import file_digest
+
+    digest = sha256()
+    for name in names:
+        with (folder / name).open("rb") as asset:
+            digest.update(file_digest(asset, "sha256").digest())
+    return digest.hexdigest()
+
+
+def forget_source(db, path):
+    db.execute("DELETE FROM progressive_vectors WHERE id IN (SELECT id FROM evidence WHERE path=?)", (path,))
+    db.execute("DELETE FROM evidence WHERE path=?", (path,))
+    db.execute("DELETE FROM progressive_sources WHERE path=?", (path,))
+
+
+def publish_native(db, root, settings):
+    from pptx.exc import PackageNotFoundError
+
+    errors = (OSError, ValueError, RuntimeError, BadZipFile, PackageNotFoundError)
+    reused = indexed = 0
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if enabled(db):
+            if dict(db.execute("SELECT key, value FROM progressive_config")) != settings:
+                raise ValueError("Progressive settings changed. Use a new database for different sources or assets.")
+        else:
+            if table_exists(db, "evidence"):
+                raise ValueError("Progressive ingest needs a separate database from the default index.")
+            db.execute(EVIDENCE_SCHEMA)
+            db.execute("CREATE TABLE progressive_config (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            db.execute("CREATE TABLE progressive_sources (path TEXT PRIMARY KEY, digest TEXT, "
+                       "ocr_done INTEGER NOT NULL, native_error TEXT, ocr_error TEXT)")
+            db.execute("CREATE TABLE progressive_vectors (id TEXT PRIMARY KEY, vector BLOB NOT NULL)")
+            db.executemany("INSERT INTO progressive_config VALUES (?, ?)", settings.items())
+        previous = {row["path"]: row for row in db.execute("SELECT * FROM progressive_sources")}
+        for path in input_files(root):
+            name = str(path)
+            old = previous.pop(name, None)
+            digest = failure = None
+            chunks = []
+            try:
+                data = path.read_bytes()
+                digest = sha256(data).hexdigest()
+                if old is not None and digest == old["digest"] and old["native_error"] is None:
+                    reused += 1
+                    continue
+                chunks = list(extract(path, data))
+            except errors as error:
+                failure = type(error).__name__
+            forget_source(db, name)
+            needs_ocr = path.suffix.lower() in VISION_SUFFIXES and failure is None
+            db.execute("INSERT INTO progressive_sources VALUES (?, ?, ?, ?, NULL)",
+                       (name, digest, int(not needs_ocr), failure))
+            db.executemany("INSERT INTO evidence VALUES (?, ?, ?, ?, ?)", (
+                (evidence_id(root, path, digest, locator), name, locator, digest, body)
+                for locator, body in chunks
+            ))
+            indexed += failure is None
+        for name in previous:
+            forget_source(db, name)
+    return reused, indexed
+
+
+def visual_pages(path, data):
+    import pymupdf
+    from pptx import Presentation
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
+
+    if path.suffix.lower() == ".pdf":
+        with pymupdf.open(stream=data, filetype="pdf") as document:
+            for number, page in enumerate(document, 1):
+                coverage = max((abs(pymupdf.Rect(item["bbox"]) & page.rect) / abs(page.rect)
+                                for item in page.get_image_info()), default=0)
+                if coverage >= IMAGE_COVERAGE:
+                    yield f"page {number}", page.get_pixmap(dpi=OCR_DPI)
+    else:
+        deck = Presentation(BytesIO(data))
+        area = deck.slide_width * deck.slide_height
+        for number, slide in enumerate(deck.slides, 1):
+            images = [picture for picture in slide.shapes
+                      if picture.shape_type == MSO_SHAPE_TYPE.PICTURE
+                      and picture.width * picture.height / area >= IMAGE_COVERAGE]
+            if images:
+                largest = max(images, key=lambda shape: shape.width * shape.height)
+                yield f"slide {number}", pymupdf.Pixmap(largest.image.blob)
+
+
+def enrich_ocr(db, root, tessdata):
+    import pymupdf
+    from pptx.exc import PackageNotFoundError
+
+    errors = (OSError, ValueError, RuntimeError, BadZipFile, PackageNotFoundError)
+    pending = db.execute("SELECT path, digest FROM progressive_sources WHERE ocr_done=0 ORDER BY path").fetchall()
+    completed = pages = 0
+    for name, digest in pending:
+        path = Path(name)
+        blocks = []
+        try:
+            data = path.read_bytes()
+            if sha256(data).hexdigest() != digest:
+                raise ValueError("source_changed")
+            for locator, image in visual_pages(path, data):
+                with pymupdf.open("pdf", image.pdfocr_tobytes(
+                    language="eng", tessdata=str(tessdata),
+                )) as text_pdf:
+                    blocks.append((locator, text_pdf[0].get_text(sort=True).strip()))
+        except errors as error:
+            failure = "source_changed" if error.args == ("source_changed",) else type(error).__name__
+            with db:
+                db.execute("UPDATE progressive_sources SET ocr_error=? WHERE path=?", (failure, name))
+            continue
+        with db:
+            native = {row["id"]: row["text"] for row in db.execute(
+                "SELECT id, text FROM evidence WHERE path=?", (name,),
+            )}
+            for locator, text in blocks:
+                if not text:
+                    continue
+                identity = evidence_id(root, path, digest, locator)
+                if identity in native:
+                    db.execute("UPDATE evidence SET text=? WHERE id=?", (native[identity] + "\n" + text, identity))
+                else:
+                    db.execute("INSERT INTO evidence VALUES (?, ?, ?, ?, ?)", (identity, name, locator, digest, text))
+            db.execute("UPDATE progressive_sources SET ocr_done=1, ocr_error=NULL WHERE path=?", (name,))
+        completed += 1
+        pages += len(blocks)
+    return completed, pages
+
+
+def load_model(path):
+    try:
+        from fastembed import TextEmbedding
+    except ImportError:
+        raise ValueError("Install FastEmbed in the progressive ingest environment.") from None
+    return TextEmbedding(
+        model_name=MODEL, threads=2, providers=["CPUExecutionProvider"],
+        specific_model_path=str(path), local_files_only=True,
+    )
+
+
+def enrich_bge(db, model_path):
+    pending = db.execute(
+        "SELECT e.id, e.text FROM evidence e JOIN progressive_sources s ON e.path=s.path "
+        "LEFT JOIN progressive_vectors v ON e.id=v.id WHERE s.ocr_done=1 AND v.id IS NULL ORDER BY e.rowid"
+    ).fetchall()
+    if not pending:
+        return 0
+    model = load_model(model_path)
+    import numpy as np
+
+    for offset in range(0, len(pending), BATCH_SIZE):
+        batch = pending[offset:offset + BATCH_SIZE]
+        vectors = np.asarray(list(model.passage_embed(
+            [" ".join(row["text"].split()) for row in batch], batch_size=BATCH_SIZE,
+        )), dtype="<f4")
+        if vectors.shape != (len(batch), DIMENSIONS) or not np.isfinite(vectors).all():
+            raise ValueError("BGE returned invalid passage vectors.")
+        with db:
+            db.executemany("INSERT INTO progressive_vectors VALUES (?, ?)", (
+                (row["id"], vector.tobytes()) for row, vector in zip(batch, vectors, strict=True)
+            ))
+    return len(pending)
+
+
+def status(db):
+    if not enabled(db):
+        raise ValueError("No progressive index. Run ingest --progressive first.")
+    files, pending = db.execute(
+        "SELECT count(*), count(*) FILTER (WHERE ocr_done=0) FROM progressive_sources",
+    ).fetchone()
+    passages = db.execute("SELECT count(*) FROM evidence").fetchone()[0]
+    vectors = db.execute("SELECT count(*) FROM progressive_vectors").fetchone()[0]
+    failures = [dict(row) for row in db.execute(
+        "SELECT path, native_error, ocr_error FROM progressive_sources "
+        "WHERE native_error IS NOT NULL OR ocr_error IS NOT NULL ORDER BY path",
+    )]
+    if failures:
+        state = "incomplete"
+    elif pending or vectors < passages:
+        state = "enriching"
+    else:
+        state = "ready" if passages else "empty"
+    return {"state": state, "files": files, "ocr_pending": pending, "passages": passages,
+            "vectors": vectors, "failures": failures}
+
+
+def ingest(db_path, root, tessdata, model_path):
+    root = index_root(root)
+    tessdata, model_path = tessdata.resolve(strict=True), model_path.resolve(strict=True)
+    settings = {"root": str(root), "version": VERSION, "ocr": asset_digest(tessdata, ("eng.traineddata",)),
+                "model": asset_digest(model_path, MODEL_FILES)}
+    with writer(db_path) as db:
+        if not enabled(db) and table_exists(db, "evidence"):
+            raise ValueError("Progressive ingest needs a separate database from the default index.")
+        if db.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
+            raise ValueError("Progressive ingest requires SQLite WAL on a local filesystem.")
+        reused, indexed = publish_native(db, root, settings)
+        prior = status(db)
+        ocr_done, ocr_pages = enrich_ocr(db, root, tessdata)
+        embedded = enrich_bge(db, model_path)
+        return status(db) | {"native_reused": reused, "native_processed": indexed,
+                             "ocr_files_processed": ocr_done, "ocr_pages_processed": ocr_pages,
+                             "vectors_reused": prior["vectors"], "vectors_processed": embedded}
+
+
+def retrieve_dense(db, question, model_path):
+    model_path = model_path.resolve(strict=True)
+    expected = db.execute("SELECT value FROM progressive_config WHERE key='model'").fetchone()[0]
+    if asset_digest(model_path, MODEL_FILES) != expected:
+        raise ValueError("BGE model files differ from the model used by this index.")
+    model = load_model(model_path)
+    import numpy as np
+
+    rows = db.execute(
+        "SELECT e.*, v.vector FROM evidence e JOIN progressive_vectors v ON e.id=v.id ORDER BY e.rowid",
+    ).fetchall()
+    vectors = np.stack([np.frombuffer(row["vector"], dtype="<f4") for row in rows])
+    query = next(model.query_embed(question))
+    if query.shape != (DIMENSIONS,) or not np.isfinite(query).all():
+        raise ValueError("BGE returned an invalid query vector.")
+    hits = np.argsort(-(vectors @ query), kind="stable")[:6]
+    return [excerpt({key: rows[i][key] for key in rows[i].keys() if key != "vector"}) for i in hits]
