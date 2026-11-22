@@ -1,0 +1,32 @@
+# Scratch work and local data
+/scratch/
+/data/
+/generated/
+/artifacts/
+/var/
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.duckdb
+*.duckdb.wal
+
+# Python environments, caches, and build output
+/.venv/
+/build/
+/dist/
+__pycache__/
+*.py[cod]
+.cache/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Local secrets and configuration overrides
+.env
+.env.*
+!.env.example
+secrets/
+*.pem
+*.key
+/configs/*.local.*
