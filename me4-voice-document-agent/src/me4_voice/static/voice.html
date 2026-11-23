@@ -26,11 +26,24 @@
   td { padding:3px 0; border-bottom:1px solid var(--line); } td:last-child { text-align:right; }
   .note { color:var(--muted); font-size:12px; margin-top:8px; }
   #err { color:var(--warn); }
+  select, input, #research-form button { font:inherit; color:var(--fg); background:var(--card); border:1px solid var(--line); border-radius:6px; padding:8px; }
+  #research-form { display:grid; gap:8px; }
+  #research-form input { width:100%; }
+  #research-form button { justify-self:start; cursor:pointer; }
+  #research-sources a { color:var(--accent); overflow-wrap:anywhere; }
+  #research-sources blockquote { margin:4px 0 0; }
+  #research-answer { white-space:pre-line; }
 </style>
 </head>
 <body>
 <main>
   <h1>ME4 voice document Q&amp;A</h1>
+  <label for="mode">Mode</label>
+  <select id="mode" autocomplete="off">
+    <option value="document" selected>Document QA</option>
+    <option value="research">Web Research</option>
+  </select>
+  <div id="document-panel">
   <p class="sub">Hold the button (or Space) while you ask about the indexed documents, then release.</p>
   <button id="talk" disabled>Connecting…</button>
   <p id="err" role="alert"></p>
@@ -39,6 +52,25 @@
   <section><h2>Timings</h2><table id="timings"></table>
     <p class="note">Server timings are measured on the laptop. "Playback scheduled" is when this browser queued the first audio sample; it is not a measurement of sound leaving the speaker.</p>
   </section>
+  </div>
+  <div id="research-panel" hidden>
+    <section>
+      <h2>Web Research</h2>
+      <form id="research-form">
+        <label for="research-question">Public web question</label>
+        <input id="research-question" maxlength="400" required>
+        <label for="research-domain">Limit to a domain (optional)</label>
+        <input id="research-domain" placeholder="python.org" maxlength="253" spellcheck="false">
+        <button id="research-submit" type="submit">Search the web</button>
+      </form>
+    </section>
+    <section><h2>Web answer</h2>
+      <div id="research-status" class="status" role="status">—</div>
+      <div id="research-answer"></div>
+      <div id="research-sources"></div>
+      <div id="research-timing" class="note"></div>
+    </section>
+  </div>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -132,8 +164,63 @@ function stop() {
 
 talk.addEventListener("pointerdown", (e) => { e.preventDefault(); start(); });
 window.addEventListener("pointerup", stop); window.addEventListener("pointercancel", stop);
-window.addEventListener("keydown", (e) => { if (e.code === "Space" && !e.repeat) { e.preventDefault(); start(); } });
-window.addEventListener("keyup", (e) => { if (e.code === "Space") { e.preventDefault(); stop(); } });
+window.addEventListener("keydown", (e) => {
+  if (e.code === "Space" && !e.repeat && !$('document-panel').hidden && e.target !== $("mode")) {
+    e.preventDefault(); start();
+  }
+});
+window.addEventListener("keyup", (e) => { if (e.code === "Space" && holding) { e.preventDefault(); stop(); } });
+
+$("mode").addEventListener("change", () => {
+  const research = $("mode").value === "research";
+  $("document-panel").hidden = research;
+  $("research-panel").hidden = !research;
+});
+
+$("research-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = $("research-submit");
+  if (button.disabled) return;
+  const status = $("research-status"), answer = $("research-answer"), sources = $("research-sources");
+  button.disabled = true;
+  status.className = "status";
+  status.textContent = "Searching the web…";
+  answer.textContent = "";
+  sources.replaceChildren();
+  $("research-timing").textContent = "";
+  const started = performance.now();
+  try {
+    const response = await fetch("/api/research", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: $("research-question").value, domain: $("research-domain").value.trim() })
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Web research failed.");
+    status.className = "status " + result.status;
+    status.textContent = result.status === "answered" ? "Verified web answer" : "No verified web answer";
+    answer.textContent = result.answer;
+    for (const source of result.sources) {
+      const url = new URL(source.url);
+      if (url.protocol !== "https:" && url.protocol !== "http:") continue;
+      const card = document.createElement("div"), link = document.createElement("a");
+      const quote = document.createElement("blockquote");
+      card.className = "cite";
+      link.setAttribute("href", source.url);
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = source.url;
+      quote.textContent = source.quote;
+      card.append(link, quote);
+      sources.append(card);
+    }
+    $("research-timing").textContent = `${Math.round(performance.now() - started)} ms in browser`;
+  } catch (error) {
+    status.className = "status error";
+    status.textContent = error.message || "Web research failed.";
+  } finally {
+    button.disabled = false;
+  }
+});
 connect();
 </script>
 </body>

@@ -23,6 +23,7 @@ from aiohttp import web
 
 from . import deepgram as dg
 from .__main__ import ask
+from .research import research
 
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -166,10 +167,34 @@ class VoiceApp:
                             "usage": {"stt": record["stt_usage"], "tts": tts_usage}})
 
 
+async def research_query(request):
+    if request.content_type != "application/json":
+        return web.json_response({"error": "Send a JSON research question."}, status=415)
+    try:
+        body = await request.json()
+    except (ValueError, UnicodeError):
+        return web.json_response({"error": "Invalid JSON request."}, status=400)
+    question = body.get("question") if isinstance(body, dict) else None
+    domain = body.get("domain", "") if isinstance(body, dict) else ""
+    if not isinstance(question, str) or not 1 <= len(question.strip()) <= 400:
+        return web.json_response({"error": "Enter a question of 1–400 characters."}, status=400)
+    if not isinstance(domain, str) or len(domain) > 253 or (
+        domain and not re.fullmatch(r"(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}", domain)
+    ):
+        return web.json_response({"error": "Enter a domain such as python.org."}, status=400)
+    try:
+        result = await asyncio.to_thread(research, question, (domain,) if domain else ())
+    except (OSError, RuntimeError, ValueError):
+        return web.json_response({"error": "Web research is unavailable. Check the provider configuration or try again."},
+                                 status=502)
+    return web.json_response(result)
+
+
 def build_app(db_path, bge_model=None, log_path=None, keyterms=()):
     voice = VoiceApp(db_path, bge_model, log_path, keyterms)
     app = web.Application()
-    app.add_routes([web.get("/", voice.index), web.get("/ws", voice.socket)])
+    app.add_routes([web.get("/", voice.index), web.get("/ws", voice.socket),
+                    web.post("/api/research", research_query)])
     return app
 
 
