@@ -7,7 +7,7 @@ from pathlib import Path
 import sqlite3
 from zipfile import BadZipFile
 
-from .index import EVIDENCE_SCHEMA, evidence_id, excerpt, extract, index_root, input_files, table_exists
+from .index import EVIDENCE_SCHEMA, evidence_id, excerpt, extract, index_root, input_files, retrieve, table_exists
 
 
 MODEL = "BAAI/bge-small-en-v1.5"
@@ -263,4 +263,21 @@ def retrieve_dense(db, question, model_path):
     if query.shape != (DIMENSIONS,) or not np.isfinite(query).all():
         raise ValueError("BGE returned an invalid query vector.")
     hits = np.argsort(-(vectors @ query), kind="stable")[:6]
-    return [excerpt({key: rows[i][key] for key in rows[i].keys() if key != "vector"}) for i in hits]
+    semantic = [excerpt({key: rows[i][key] for key in rows[i].keys() if key != "vector"}) for i in hits]
+
+    candidates = {}
+    scores = {}
+    best_rank = {}
+    for ranking in (retrieve(db, question), semantic):
+        seen = set()
+        for rank, row in enumerate(ranking, 1):
+            identity = row["id"]
+            if identity in seen:
+                continue
+            seen.add(identity)
+            candidates[identity] = row
+            scores[identity] = scores.get(identity, 0) + 1 / (60 + rank)
+            best_rank[identity] = min(rank, best_rank.get(identity, rank))
+    # Break score ties by best rank, then by first appearance (FTS5 first).
+    ranked = sorted(scores, key=lambda identity: (-scores[identity], best_rank[identity]))
+    return [candidates[identity] for identity in ranked[:6]]

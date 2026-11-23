@@ -1,9 +1,13 @@
 from contextlib import closing
+import json
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
+from me4_voice import progressive
+from me4_voice.__main__ import ask
 from me4_voice.index import ingest, retrieve
 from me4_voice.progressive import publish_native, status
 
@@ -47,3 +51,89 @@ class ProgressiveCheckpointTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "--progressive"):
                 ingest(db, root)
             self.assertEqual(retrieve(db, "probe"), before)
+
+
+class ProgressiveRetrievalTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.db = self.enterContext(closing(sqlite3.connect(":memory:")))
+        self.db.row_factory = sqlite3.Row
+        self.model_path = self.root / "model"
+        self.model_path.mkdir()
+        for name in progressive.MODEL_FILES:
+            (self.model_path / name).write_bytes(b"test model asset")
+        self.settings = {"model": progressive.asset_digest(self.model_path, progressive.MODEL_FILES)}
+
+    def index(self, documents, semantic_order=()):
+        for name, body in documents.items():
+            (self.root / name).write_text(body)
+        publish_native(self.db, self.root, self.settings)
+        rows = {Path(row["path"]).name: dict(row) for row in self.db.execute("SELECT * FROM evidence")}
+        if semantic_order:
+            try:
+                import numpy as np
+            except ImportError:
+                self.skipTest("BGE retrieval requires NumPy")
+            query = np.zeros(progressive.DIMENSIONS, dtype="<f4")
+            query[0] = 1
+            with self.db:
+                for rank, name in enumerate(semantic_order):
+                    vector = query * (len(semantic_order) - rank)
+                    self.db.execute("INSERT INTO progressive_vectors VALUES (?, ?)",
+                                    (rows[name]["id"], vector.tobytes()))
+            model = self.enterContext(patch.object(progressive, "load_model")).return_value
+            model.query_embed.side_effect = lambda question: iter([query])
+        return rows
+
+    def test_rrf_strengthens_overlap_and_deduplicates_before_limiting(self):
+        lexical = "lexical.txt"
+        shared = "shared.txt"
+        dense = [f"dense-{number}.txt" for number in range(5)]
+        order = [dense[0], shared, *dense[1:], lexical]
+        rows = self.index({name: name for name in order}, order)
+        with patch.object(progressive, "retrieve", return_value=[rows[lexical], rows[shared], rows[lexical]]):
+            hits = progressive.retrieve_dense(self.db, "test", self.model_path)
+        self.assertEqual([hit["id"] for hit in hits],
+                         [rows[name]["id"] for name in [shared, lexical, *dense[:4]]])
+        self.assertEqual(hits[0], rows[shared])
+
+    def test_fts_recovers_second_document_outside_bge_top_six(self):
+        delegation = "delegation.txt"
+        assignment = "assignment.txt"
+        distractors = {f"extra-{n}.txt": "An unrelated dock procedure." for n in range(5)}
+        order = [delegation, *distractors, assignment]
+        rows = self.index({delegation: "The Orion inspection uses authorization DA-91.",
+                           assignment: "Iona Bell is the Orion inspection approver.", **distractors}, order)
+        hits = progressive.retrieve_dense(self.db, "Who may approve the Orion inspection?", self.model_path)
+        self.assertEqual(hits[0], rows[delegation])
+        self.assertIn(rows[assignment], hits)
+        self.assertEqual(len({hit["id"] for hit in hits}), 6)
+
+    def test_incomplete_index_uses_fts_and_preserves_no_match_abstention(self):
+        rows = self.index({"runbook.txt": "The Orion service window."})
+        with patch.object(progressive, "retrieve_dense") as dense, patch("me4_voice.__main__.complete") as complete:
+            result = ask(self.db, "Quasar", self.model_path)
+            complete.assert_not_called()
+            complete.return_value = ({}, 1)
+            matching = ask(self.db, "Orion", self.model_path)
+            complete.assert_called_once_with("Orion", [rows["runbook.txt"]])
+        dense.assert_not_called()
+        self.assertEqual(result["index"]["retrieval"], "fts5")
+        self.assertEqual(matching["index"]["retrieval"], "fts5")
+        self.assertEqual(result["index"]["state"], "enriching")
+        self.assertEqual(result["status"], "abstained")
+        self.assertEqual(result["reason"], "no_retrieval_matches")
+        self.assertEqual(result["sources"], [])
+        self.assertIn("Index coverage is incomplete", result["answer"])
+
+    def test_ready_index_preserves_insufficient_evidence_abstention(self):
+        self.index({"runbook.txt": "The Orion service window."}, ["runbook.txt"])
+        response = {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps({
+            "abstain": True, "quotes": [],
+        })}}]}
+        with patch("me4_voice.__main__.complete", return_value=(response, 1)):
+            result = ask(self.db, "What is the Orion serial number?", self.model_path)
+        self.assertEqual(result["index"]["state"], "ready")
+        self.assertEqual(result["status"], "abstained")
+        self.assertEqual(result["reason"], "insufficient_evidence")
+        self.assertEqual(result["sources"], [])
