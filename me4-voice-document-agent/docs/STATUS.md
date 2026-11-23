@@ -24,6 +24,18 @@ ME4 has a working local document Q&A CLI, including an opt-in resumable ingest m
   - **Focused tests:** seven focused tests cover completion, SIGKILL of a real worker process during each step, resume between steps, provider failure, and the endpoints.
   - **Not yet verified:** a process supervisor such as systemd, multiple concurrent jobs, and other task types. Evidence is in ignored `scratch/background-jobs/`.
 
+- **Pi voice client package (software only; no Pi reached):** `python -m me4_voice.pi_client` connects from the Pi to the laptop's unchanged `/ws` protocol, needing only aiohttp. `deploy/pi/` holds a systemd template, an example config, install steps and a bundle script. Nothing is installed on a Pi.
+  - **Connection:** the backend is a hostname or URL, resolved afresh on every connection with no DNS cache. Retries back off from 0.5 s to a 30 s cap in service mode, or stop after a set number of attempts for one-off runs. A turn interrupted mid-way is not replayed.
+  - **Authentication:** an optional shared token is required on every page, socket and API request once configured. Without it the server refuses a non-loopback `--host`. Cross-origin socket handshakes are refused. Shutdown now closes connected sockets; it had waited about 30 s for a connected client.
+  - **Local run:** the client ran from the built bundle against the live backend on `0.0.0.0` with a hostname and recorded speech.
+    - Missing and wrong tokens exited 3 with HTTP 401, and the unauthenticated API returned 401.
+    - Started before the backend, the service retried until it came up.
+    - The answerable turn returned an exact transcript and a `03-runbook.md` line 9 citation with the quote verified on the original. Client and server both counted 418,560 reply bytes, and stop to first audio was 3.32 s.
+    - A backend restart took 0.12 s to shut down. The client reconnected and the missing fact abstained, with 163,200 bytes on both sides.
+    - Without a token, the localhost page served and the LAN bind was refused. The browser one-time login set an HttpOnly SameSite=Strict cookie. The token appeared in no log.
+  - **Tests and checks:** 14 focused tests cover the client and the token guard, including a backend that moves to a new address. The unit passed `systemd-analyze verify`.
+  - **Still needed:** a Pi on the laptop's LAN, Windows LAN access to WSL (mirrored networking or a port proxy, both admin changes), token provisioning, and Pi audio capture, trigger and playback. No acoustic testing was done. Evidence is in ignored `scratch/pi-sim/` and `scratch/pi-package/`.
+
 ## Verified in isolated trials
 
 - **Live web research CLI:** `PYTHONPATH=src python3 -m me4_voice.research --domain python.org "When was Python 3.14.0 released?"` runs Tavily Search and the existing OpenRouter selector. Two domain-scoped questions returned verified original-source quotes in 5.03 and 5.04 s. A missing-fact case abstained in 6.93 s. Four focused tests passed. Raw search and model evidence is in ignored `scratch/tavily-live/`.
@@ -39,6 +51,6 @@ ME4 has a working local document Q&A CLI, including an opt-in resumable ingest m
 ## Next work and blockers
 
 - **Next:** run one physical laptop test of the voice page in Windows Chrome or Edge, covering an answerable question and an abstention. Record the browser timings and confirm audible playback by ear. Then measure acoustic speech-end to first sound with a second recording device. Automated browser and localhost checks already pass.
-- Qualify headless Pi microphone and speaker, boot supervision, network recovery, and direct dashboard access. Confirm the demo laptop, private LAN, and whether selected dataset excerpts may leave the device.
+- Install the Pi client package once the Pi is on the laptop's LAN and Windows LAN access is configured. Then qualify the headless Pi microphone, speaker, turn trigger and direct dashboard access. Confirm the demo laptop, private LAN, and whether selected dataset excerpts may leave the device.
 - Confirm the demo ingest window and required coverage. Qualification still needs representative demo inputs and host measurements, corpus-wide textless discovery, and arbitrary deck rendering.
 - Put the job worker under a supervisor and decide whether voice should submit background tasks. GitHub execution stays optional.

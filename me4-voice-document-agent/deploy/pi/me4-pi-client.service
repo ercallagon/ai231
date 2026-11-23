@@ -1,0 +1,52 @@
+# ME4 headless Pi voice client. Template only: installation is a later, manual step (see README.md).
+# Install as /etc/systemd/system/me4-pi-client.service after creating the me4voice user and /opt/me4-voice.
+[Unit]
+Description=ME4 Pi voice client (connects to the laptop voice server)
+Documentation=file:///opt/me4-voice/deploy/pi/README.md
+Wants=network-online.target
+After=network-online.target
+# A crash loop stops after 10 starts in 5 minutes instead of retrying forever.
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=exec
+User=me4voice
+Group=me4voice
+WorkingDirectory=/opt/me4-voice
+# ME4_VOICE_SERVER (hostname or URL, no fixed IP needed). The token is not kept here.
+EnvironmentFile=/etc/me4-voice/pi-client.env
+# The token is handed over as a systemd credential, readable only by this service.
+LoadCredential=voice-token:/etc/me4-voice/voice-token
+Environment=PYTHONPATH=/opt/me4-voice/src PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+# Questions are read from /var/lib/me4-voice/inbox; results go to done/, failed/ and replies/.
+StateDirectory=me4-voice
+StateDirectoryMode=0750
+ExecStart=/opt/me4-voice/.venv/bin/python -m me4_voice.pi_client --watch /var/lib/me4-voice
+# The client reconnects by itself with capped backoff; systemd restarts it only if it exits.
+Restart=on-failure
+RestartSec=5
+# Exit 3 = the laptop rejected the token. Restarting cannot fix that, so stay stopped.
+RestartPreventExitStatus=3
+# Diagnostics: one JSON line per event goes to the journal (journalctl -u me4-pi-client).
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=me4-pi-client
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryMax=256M
+# Later audio work (not qualified) will need device access, e.g. SupplementaryGroups=audio and
+# PrivateDevices=no, or a PipeWire user session instead of this system service.
+
+[Install]
+WantedBy=multi-user.target

@@ -12,11 +12,15 @@ WebSocket /ws protocol (one utterance at a time):
 import argparse
 import asyncio
 from contextlib import closing
+import hmac
+import ipaddress
+import os
 import json
 from pathlib import Path
 import re
 import sqlite3
 from time import perf_counter, time
+from urllib.parse import urlsplit
 
 import aiohttp
 from aiohttp import web
@@ -29,6 +33,71 @@ from .research import research
 
 STATIC = Path(__file__).resolve().parent / "static"
 MAX_UTTERANCE_S = 30
+TOKEN_NAME = "ME4_VOICE_TOKEN"
+COOKIE = "me4_voice_token"
+MIN_TOKEN_CHARS = 32
+
+
+def voice_token():
+    """Shared client token from the environment or private configs/voice.local.env, or None."""
+    if token := os.getenv(TOKEN_NAME, "").strip():
+        return check_token(token)
+    project = Path(__file__).resolve().parents[2]
+    path = project / "configs" / "voice.local.env"
+    if not path.is_file():
+        return None
+    if not path.resolve().is_relative_to(project) or path.stat().st_mode & 0o077:
+        raise ValueError("ME4 credential file must be private and inside ME4.")
+    for line in path.read_text().splitlines():
+        name, _, value = line.strip().removeprefix("export ").partition("=")
+        if name.strip() == TOKEN_NAME and (token := value.strip().strip("\"'")):
+            return check_token(token)
+    return None
+
+
+def check_token(token):
+    if len(token) < MIN_TOKEN_CHARS:
+        raise ValueError(f"{TOKEN_NAME} must be at least {MIN_TOKEN_CHARS} characters.")
+    return token
+
+
+def is_loopback(host):
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def same_origin(request):
+    origin = request.headers.get("Origin")
+    if origin is None:  # non-browser clients such as the Pi client send none
+        return True
+    try:
+        return urlsplit(origin).netloc.lower() == request.host.lower()
+    except ValueError:
+        return False
+
+
+def guard(token):
+    """Refuse cross-site WebSocket use and, with a token, every unauthenticated request (loopback included)."""
+    @web.middleware
+    async def middleware(request, handler):
+        if request.path == "/ws" and not same_origin(request):
+            return web.json_response({"error": "Cross-origin WebSocket refused."}, status=403)
+        if token is None:
+            return await handler(request)
+        offered = request.headers.get("Authorization", "").removeprefix("Bearer ").strip() or request.cookies.get(COOKIE, "")
+        if hmac.compare_digest(offered.encode(), token.encode()):
+            return await handler(request)
+        login = request.query.get("token", "")
+        if request.path == "/" and request.method == "GET" and login and hmac.compare_digest(login.encode(), token.encode()):
+            response = web.Response(status=303, headers={"Location": "/"})  # drop the token from the address bar
+            response.set_cookie(COOKIE, token, httponly=True, samesite="Strict", max_age=30 * 86400, path="/")
+            return response
+        return web.json_response({"error": "Unauthorized. Browsers: open /?token=<voice token> once."}, status=401)
+    return middleware
 
 
 def spoken_locator(locator):
@@ -71,6 +140,12 @@ class VoiceApp:
         self.db_path, self.bge_model, self.keyterms = db_path, bge_model, keyterms
         self.log_path = Path(log_path) if log_path else None
         self.key = dg.api_key()
+        self.sockets = set()
+
+    async def close_sockets(self, app):
+        # A permanently connected Pi would otherwise hold graceful shutdown open until its timeout.
+        for ws in list(self.sockets):
+            await ws.close(code=aiohttp.WSCloseCode.GOING_AWAY, message=b"server shutdown")
 
     def log(self, record):
         if self.log_path:
@@ -83,6 +158,7 @@ class VoiceApp:
     async def socket(self, request):
         ws = web.WebSocketResponse(max_msg_size=2**22, heartbeat=20)
         await ws.prepare(request)
+        self.sockets.add(ws)
         async def interim(text):
             if not ws.closed:
                 await ws.send_json({"type": "interim", "text": text})
@@ -116,6 +192,7 @@ class VoiceApp:
                             await self.turn(ws, session, transcriber)
                             transcriber, pending = None, asyncio.create_task(opened())
             finally:
+                self.sockets.discard(ws)
                 if pending:
                     pending.cancel()
                     try:
@@ -239,10 +316,11 @@ class JobRoutes:
             {"error": "Only interrupted or failed jobs can be retried."}, status=409)
 
 
-def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None):
+def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None, token=None):
     voice = VoiceApp(db_path, bge_model, log_path, keyterms)
     job_routes = JobRoutes(jobs_db)
-    app = web.Application()
+    app = web.Application(middlewares=[guard(token)])
+    app.on_shutdown.append(voice.close_sockets)
     app.add_routes([web.get("/", voice.index), web.get("/ws", voice.socket),
                     web.post("/api/research", research_query),
                     web.post("/api/jobs", job_routes.submit), web.get("/api/jobs", job_routes.recent),
@@ -264,9 +342,16 @@ def main():
     args = parser.parse_args()
     if not args.db.is_file():
         parser.error("No document index. Run ingest first.")
+    try:
+        token = voice_token()
+    except ValueError as error:
+        parser.error(str(error))
+    if token is None and not is_loopback(args.host):
+        parser.error(f"Binding {args.host} exposes the server beyond this machine. Configure {TOKEN_NAME} first.")
+    print(f"Client token: {'required on every request' if token else 'off (loopback only)'}", flush=True)
     keyterms = list(dict.fromkeys(args.keyterm + ([] if args.no_index_keyterms else index_keyterms(args.db))))
     print(f"Nova-3 keyterms ({len(keyterms)}): {', '.join(keyterms)}", flush=True)
-    web.run_app(build_app(args.db, args.bge_model, args.log, keyterms, args.jobs_db), host=args.host, port=args.port)
+    web.run_app(build_app(args.db, args.bge_model, args.log, keyterms, args.jobs_db, token), host=args.host, port=args.port)
 
 
 if __name__ == "__main__":

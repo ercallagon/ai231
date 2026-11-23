@@ -55,6 +55,7 @@ Open http://localhost:8765 in Chrome or Edge on the laptop, including from Windo
 - **Providers:** speech goes to Deepgram (Nova-3 recognition, Aura-2 voice). The transcript and up to six retrieved excerpts go to OpenRouter, exactly as `ask` does.
 - **Display:** the page shows the transcript, the verified quote, the original file and location, and timings.
 - **Keyterms:** Nova-3 is prompted with terms taken from indexed headings and names. Use `--no-index-keyterms` to disable this.
+- **Access:** by default the server binds only `127.0.0.1`. To serve the Pi client over the LAN, put `ME4_VOICE_TOKEN=<at least 32 characters>` in `configs/voice.local.env` (mode `0600`). The token is then required on every request, and a browser signs in once at `http://localhost:8765/?token=<token>`. See [deploy/pi/README.md](deploy/pi/README.md) for the Pi package and its remaining network and hardware prerequisites.
 
 ## Background web research jobs
 
