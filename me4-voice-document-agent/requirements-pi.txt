@@ -1,0 +1,6 @@
+# Tested on the Raspberry Pi 5 ARM64.
+-r requirements.txt
+-r requirements-voice.txt
+fastembed==0.9.1
+onnxruntime==1.32.0
+numpy==2.5.5

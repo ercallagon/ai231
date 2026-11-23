@@ -1,17 +1,62 @@
 # Pi-hosted Swift dashboard
 
-The existing Swift dashboard is served at `https://rpi5.local:8765/`. Use `https://192.168.100.103:8765/` if the demo Pi still has that address and the browser cannot resolve mDNS. Both names must appear in the TLS certificate. Reserve the fallback IP on the demo network or issue a new certificate when it changes.
+The demo uses a Raspberry Pi 5 with ARM64 Raspberry Pi OS or Debian, Python with SQLite FTS5, OpenSSL, and ALSA utilities (`arecord` and `aplay`). Run the dashboard and job worker as the same unprivileged Pi account. Verify that this account can access the USB microphone and speaker, including before desktop login.
 
-Import only the public Pi CA certificate, `ca.pem`, into the laptop's trusted root store. Check its SHA-256 fingerprint over the trusted setup connection first. Keep the CA signing key and the server key private. The dashboard posts the access token to the Pi over HTTPS and uses a host-bound secure session cookie. Browser microphone permission is disabled. Start voice opens the Pi's microphone. Wait until the dashboard shows Listening, speak near the Pi, and select Stop voice. The Pi plays the reply through its USB speaker. The dashboard displays the transcript and citations.
+## Install dependencies and local assets
 
-## Install on the Pi
+From the ME4 project directory on the Pi:
 
-1. Use the existing ME4 Python environment, a ready progressive SQLite index, and the exact ALSA identifiers from `arecord -l` and `aplay -l`. The user service account must be able to open both devices before any desktop login. Keep the original documents at the indexed paths.
-2. Run `bash deploy/pi/setup-lan-tls.sh configs/lan-tls.local.d rpi5.local 192.168.100.103` using the Pi's actual hostname and IP. The command creates a new private directory. The leaf expires after 90 days. For renewal generate into a fresh directory, then update the service configuration.
-3. Set `ME4_VOICE_TOKEN` to an independently generated random token of at least 32 characters in the deployed ME4 project's owner-only `configs/voice.local.env`. Keep the Deepgram and OpenRouter keys in the established owner-only provider files. Provide the token only to authorized dashboard users through a private channel. Enter it in the sign-in form.
-4. Copy the adapted `pi-lan.env.example` to `~/.config/me4-voice/pi-lan.env` and the service to `~/.config/systemd/user/me4-pi-lan.service`. Make sure the configured log and database directories exist. Enable lingering for the service account with `loginctl enable-linger USER`, then run `systemctl --user daemon-reload` and `systemctl --user enable --now me4-pi-lan.service`.
-5. Use the Pi's private LAN. Check deployment with `systemctl --user status me4-pi-lan.service` and `journalctl --user -b -u me4-pi-lan.service`. On a power cycle, check that the dashboard becomes reachable without login. Then do a single audible Start/Stop turn and compare its answer against the original source.
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-pi.txt
+.venv/bin/python -c 'import sqlite3; sqlite3.connect(":memory:").execute("CREATE VIRTUAL TABLE probe USING fts5(text)")'
+mkdir -p data/bge-small data/tessdata
+revision=aa8f8b060edb00e03bfdd08813a2949946c8ba55
+for file in config.json model_optimized.onnx special_tokens_map.json tokenizer.json tokenizer_config.json; do
+  curl --fail --location --output "data/bge-small/$file" \
+    "https://huggingface.co/Qdrant/bge-small-en-v1.5-onnx-Q/resolve/$revision/$file"
+done
+curl --fail --location --output data/tessdata/eng.traineddata \
+  https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata
+sha256sum -c docs/PI-ASSETS.sha256
+```
 
-ZIP intake is available in **Documents** and from the Pi command line. The LAN service needs `ME4_UPLOADS_DIR` and `ME4_TESSDATA` to enable the browser workflow. [ZIP intake](../../docs/ZIP-INTAKE.md)
+If the Pi has no document index yet, create a small local starter index so the dashboard can start before the professor supplies the ZIP:
 
-Web Research uses the existing Tavily and OpenRouter configuration. For background research, install and enable `me4-pi-lan-jobs.service`. It uses the existing worker and the same `ME4_JOBS_DB`. The worker needs access to the same private OpenRouter and Tavily configuration as the dashboard.
+```bash
+mkdir -p data/starter
+printf 'Swift is ready for a document archive.\n' > data/starter/README.txt
+PYTHONPATH=src .venv/bin/python -m me4_voice --db data/demo.sqlite ingest data/starter \
+  --progressive --tessdata data/tessdata --bge-model data/bge-small
+```
+
+Keep original files at the paths recorded in the index.
+
+## Private configuration and startup
+
+1. Run `bash deploy/pi/setup-lan-tls.sh configs/lan-tls.local.d swift-pi.local 192.0.2.10`. Replace the example hostname and address with the Pi's actual values. Reserve the fallback address where possible. The script issues a 90-day server certificate. For renewal, issue into a new private directory and update the two TLS paths in the environment file.
+2. Put the following assignments in the project's ignored `configs/` directory. Set each file to mode `0600`. Enter actual values privately and keep them out of version control.
+
+   | File | Variable |
+   | --- | --- |
+   | `deepgram.local.env` | `ME4_DEEPGRAM_API_KEY` |
+   | `openrouter.local.env` | `ME4_OPENROUTER_API_KEY` |
+   | `tavily.local.env` | `ME4_TAVILY_API_KEY` for web research |
+   | `voice.local.env` | `ME4_VOICE_TOKEN`, an independently generated random token of at least 32 characters |
+
+3. Copy `pi-lan.env.example` to `~/.config/me4-voice/pi-lan.env`. Adapt the path prefix and use the actual input/output devices listed by `arecord -l` and `aplay -l`. The upload directory must be owner-only. Create the parent directories for the log and job database.
+4. Install the two service templates for the user account. An administrator may need to enable lingering to start the services at boot before an interactive login.
+
+   ```bash
+   mkdir -p ~/.config/systemd/user
+   install -m 0644 deploy/pi/me4-pi-lan.service deploy/pi/me4-pi-lan-jobs.service ~/.config/systemd/user/
+   loginctl enable-linger "$USER"
+   systemctl --user daemon-reload
+   systemctl --user enable --now me4-pi-lan.service me4-pi-lan-jobs.service
+   ```
+
+5. On the laptop, import only the public `ca.pem` into the trusted certificate store after checking its SHA-256 fingerprint against the setup output. Open `https://<pi-hostname>.local:8765/` or the certificate-matched IP and enter the dashboard token. Use a private LAN. Keep both the server key and CA signing key private.
+
+In the dashboard, **Start voice** opens Pi audio. Wait for **Listening**, speak near the Pi, then select **Stop voice**. The reply plays on the Pi and the browser displays the transcript and original citations. [Browser ZIP workflow](../../docs/ZIP-INTAKE.md)
+
+Check boot and service health with `systemctl --user status me4-pi-lan.service me4-pi-lan-jobs.service` and `journalctl --user -b -u me4-pi-lan.service`. The live dashboard's System view reports document readiness, service status, and voice timing.
