@@ -40,3 +40,18 @@ Open a second terminal with the same environment while that command runs.
 Native FTS5 is searchable after its first commit. `status` shows pending OCR files, passage and vector counts, and extraction failures. Run the same ingest command again after interruption. It hashes originals again and reuses committed work. The current file or embedding batch can run again if interrupted before commit. Edited and removed sources invalidate their old evidence and vectors.
 
 After enrichment, pass `--bge-model /path/to/bge-small` to `ask` to use exact BGE search. With enrichment pending, queries use FTS5 and report partial coverage. Selective OCR adds searchable text from large embedded images. Diagram interpretation, PDF table reconstruction and CSV calculations remain outside this CLI.
+
+## Laptop voice page
+
+Install the voice dependency in the same environment and put a Deepgram key in Git-ignored `configs/deepgram.local.env` as `ME4_DEEPGRAM_API_KEY=…` with mode `0600`. Then start the page against an existing index:
+
+```bash
+.venv/bin/python -m pip install -r requirements-voice.txt
+.venv/bin/python -m me4_voice.voice_server --db data/documents.sqlite --log data/voice-turns.jsonl
+```
+
+Open http://localhost:8765 in Chrome or Edge on the laptop, including from Windows when the server runs in WSL. Hold the button or Space, ask, and release.
+
+- **Providers:** speech goes to Deepgram (Nova-3 recognition, Aura-2 voice). The transcript and up to six retrieved excerpts go to OpenRouter, exactly as `ask` does.
+- **Display:** the page shows the transcript, the verified quote, the original file and location, and timings.
+- **Keyterms:** Nova-3 is prompted with terms taken from indexed headings and names. Use `--no-index-keyterms` to disable this.

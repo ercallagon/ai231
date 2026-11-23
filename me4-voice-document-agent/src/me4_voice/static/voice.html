@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ME4 Voice Documents</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --bg:#f7f7f5; --fg:#1c1c1a; --muted:#6b6b66; --card:#fff; --line:#e2e1dc; --accent:#2f5d50; --warn:#9a4b16; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161615; --fg:#ecebe6; --muted:#9a9993; --card:#201f1d; --line:#34332f; --accent:#7fb8a4; --warn:#e0a070; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:24px 16px 48px; }
+  h1 { font-size:20px; margin:0 0 4px; } .sub { color:var(--muted); margin:0 0 20px; }
+  #talk { width:100%; padding:22px; font-size:18px; border-radius:12px; border:2px solid var(--accent);
+          background:var(--card); color:var(--fg); cursor:pointer; user-select:none; touch-action:none; }
+  #talk.on { background:var(--accent); color:var(--bg); }
+  #talk:disabled { opacity:.5; cursor:wait; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-top:14px; }
+  h2 { font-size:12px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:0 0 6px; }
+  #transcript.interim { color:var(--muted); font-style:italic; }
+  .status { font-weight:600; } .abstained, .no_speech, .error { color:var(--warn); }
+  .cite { border-left:3px solid var(--accent); padding:6px 10px; margin-top:8px; }
+  .cite .loc { font-weight:600; } .cite .path { color:var(--muted); font-size:12px; word-break:break-all; }
+  table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; }
+  td { padding:3px 0; border-bottom:1px solid var(--line); } td:last-child { text-align:right; }
+  .note { color:var(--muted); font-size:12px; margin-top:8px; }
+  #err { color:var(--warn); }
+</style>
+</head>
+<body>
+<main>
+  <h1>ME4 voice document Q&amp;A</h1>
+  <p class="sub">Hold the button (or Space) while you ask about the indexed documents, then release.</p>
+  <button id="talk" disabled>Connecting…</button>
+  <p id="err" role="alert"></p>
+  <section><h2>You asked</h2><div id="transcript">—</div></section>
+  <section><h2>Answer</h2><div id="answer">—</div><div id="sources"></div></section>
+  <section><h2>Timings</h2><table id="timings"></table>
+    <p class="note">Server timings are measured on the laptop. "Playback scheduled" is when this browser queued the first audio sample; it is not a measurement of sound leaving the speaker.</p>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const talk = $("talk");
+let ws, micCtx, micNode, micStream, playCtx, playAt = 0, holding = false, releasedAt = 0, firstAudioAt = 0, browser = {};
+
+const workletSrc = `class Cap extends AudioWorkletProcessor {
+  process(inputs) { const ch = inputs[0][0]; if (ch) { const o = new Int16Array(ch.length);
+    for (let i = 0; i < ch.length; i++) { const s = Math.max(-1, Math.min(1, ch[i])); o[i] = s < 0 ? s * 32768 : s * 32767; }
+    this.port.postMessage(o.buffer, [o.buffer]); } return true; } }
+registerProcessor("cap", Cap);`;
+
+function connect() {
+  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => { talk.disabled = false; talk.textContent = "Hold to talk"; };
+  ws.onclose = () => { talk.disabled = true; talk.textContent = "Reconnecting…"; setTimeout(connect, 1500); };
+  ws.onmessage = (e) => (typeof e.data === "string" ? onJson(JSON.parse(e.data)) : onAudio(e.data));
+}
+
+function onJson(m) {
+  if (m.type === "interim") { $("transcript").textContent = m.text; $("transcript").className = "interim"; }
+  else if (m.type === "transcript") { $("transcript").textContent = m.text || "(no speech recognised)"; $("transcript").className = "";
+    browser["release → transcript (browser)"] = performance.now() - releasedAt; }
+  else if (m.type === "answer") { renderAnswer(m.result); }
+  else if (m.type === "done") { renderTimings(m.timings); talk.disabled = false; talk.textContent = "Hold to talk";
+    if (m.errors && m.errors.length) $("err").textContent = "Provider errors: " + JSON.stringify(m.errors); }
+  else if (m.type === "error") { $("err").textContent = `${m.stage}: ${m.error}`; talk.disabled = false; talk.textContent = "Hold to talk"; }
+}
+
+function renderAnswer(r) {
+  const a = $("answer"); a.innerHTML = "";
+  const s = document.createElement("div"); s.className = "status " + r.status;
+  s.textContent = r.status === "answered" ? "Verified answer" : r.status === "abstained" ? "No verified answer" : r.status;
+  const t = document.createElement("div"); t.textContent = r.answer; a.append(s, t);
+  const box = $("sources"); box.innerHTML = "";
+  for (const src of r.sources || []) {
+    const d = document.createElement("div"); d.className = "cite";
+    const name = src.path.split("/").pop();
+    d.innerHTML = `<div class="loc"></div><div class="q"></div><div class="path"></div>`;
+    d.querySelector(".loc").textContent = `${name} · ${src.locator}`;
+    d.querySelector(".q").textContent = `“${src.quote}”`;
+    d.querySelector(".path").textContent = src.path;
+    box.append(d);
+  }
+}
+
+function renderTimings(t) {
+  const rows = { "STT finalize (server)": t.stt_finalize_ms, "Document QA (server)": t.qa_ms,
+    "TTS first byte (server)": t.tts_first_byte_ms, "Stop → first audio sent (server)": t.first_audio_sent_ms,
+    "Stop → last audio sent (server)": t.total_ms, ...browser };
+  $("timings").innerHTML = Object.entries(rows).filter(([, v]) => v != null)
+    .map(([k, v]) => `<tr><td>${k}</td><td>${Math.round(v)} ms</td></tr>`).join("");
+}
+
+function onAudio(buf) {
+  if (!playCtx) playCtx = new AudioContext({ sampleRate: 24000 });
+  const pcm = new Int16Array(buf), f = new Float32Array(pcm.length);
+  for (let i = 0; i < pcm.length; i++) f[i] = pcm[i] / 32768;
+  const b = playCtx.createBuffer(1, f.length, 24000); b.copyToChannel(f, 0);
+  const n = playCtx.createBufferSource(); n.buffer = b; n.connect(playCtx.destination);
+  const at = Math.max(playCtx.currentTime + 0.02, playAt); n.start(at); playAt = at + b.duration;
+  if (!firstAudioAt) { firstAudioAt = performance.now() + (at - playCtx.currentTime) * 1000;
+    browser["release → playback scheduled (browser)"] = firstAudioAt - releasedAt; }
+}
+
+async function start() {
+  if (holding || talk.disabled) return; holding = true; $("err").textContent = "";
+  try {
+    if (!micCtx) {
+      micStream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+      micCtx = new AudioContext({ sampleRate: 16000 });
+      await micCtx.audioWorklet.addModule(URL.createObjectURL(new Blob([workletSrc], { type: "application/javascript" })));
+      micNode = new AudioWorkletNode(micCtx, "cap");
+      micCtx.createMediaStreamSource(micStream).connect(micNode);
+      micNode.port.onmessage = (e) => { if (holding && ws.readyState === 1) ws.send(e.data); };
+    }
+    await micCtx.resume(); if (playCtx) await playCtx.resume();
+    browser = {}; firstAudioAt = 0; playAt = 0;
+    ws.send(JSON.stringify({ type: "start" }));
+    talk.classList.add("on"); talk.textContent = "Listening… release to ask";
+    $("transcript").textContent = "…"; $("answer").textContent = "—"; $("sources").innerHTML = "";
+  } catch (e) { holding = false; $("err").textContent = "Microphone unavailable: " + e.message; }
+}
+
+function stop() {
+  if (!holding) return; holding = false; releasedAt = performance.now();
+  talk.classList.remove("on"); talk.disabled = true; talk.textContent = "Answering…";
+  setTimeout(() => ws.send(JSON.stringify({ type: "stop" })), 120); // let the last mic frames flush
+}
+
+talk.addEventListener("pointerdown", (e) => { e.preventDefault(); start(); });
+window.addEventListener("pointerup", stop); window.addEventListener("pointercancel", stop);
+window.addEventListener("keydown", (e) => { if (e.code === "Space" && !e.repeat) { e.preventDefault(); start(); } });
+window.addEventListener("keyup", (e) => { if (e.code === "Space") { e.preventDefault(); stop(); } });
+connect();
+</script>
+</body>
+</html>

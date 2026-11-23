@@ -1,0 +1,194 @@
+"""Laptop browser voice slice: push-to-talk -> Nova-3 -> ME4 ask -> Aura-2.
+
+Run:  PYTHONPATH=src python -m me4_voice.voice_server --db data/documents.sqlite
+Then open http://localhost:8765 on the laptop.
+
+WebSocket /ws protocol (one utterance at a time):
+  client -> {"type":"start"}, binary PCM16 mono 16 kHz frames, {"type":"stop"}
+  server -> {"type":"ready"}, {"type":"interim","text"}, {"type":"transcript",...},
+            {"type":"answer",...}, binary PCM16 mono 24 kHz chunks, {"type":"done","timings",...}
+"""
+
+import argparse
+import asyncio
+from contextlib import closing
+import json
+from pathlib import Path
+import re
+import sqlite3
+from time import perf_counter, time
+
+import aiohttp
+from aiohttp import web
+
+from . import deepgram as dg
+from .__main__ import ask
+
+
+STATIC = Path(__file__).resolve().parent / "static"
+MAX_UTTERANCE_S = 30
+
+
+def spoken_locator(locator):
+    """'Commissioning / Restart (lines 9–9)' -> 'Commissioning, Restart, line 9' for speech only."""
+    locator = re.sub(r"lines (\d+)–\1\b", r"line \1", locator)
+    locator = re.sub(r"lines (\d+)–(\d+)", r"lines \1 to \2", locator)
+    return re.sub(r"\s*\((line[^)]*)\)", r", \1", locator).replace(" / ", ", ")
+
+
+def spoken(result):
+    if result.get("status") != "answered":
+        return result.get("answer") or "I could not verify an answer from the indexed evidence."
+    source = result["sources"][0]
+    return f"{result['answer']} That is from {Path(source['path']).name}, {spoken_locator(source['locator'])}."
+
+
+def index_keyterms(db_path, limit=50):
+    """Domain vocabulary for Nova-3 keyterm prompting: indexed section headings and capitalised terms."""
+    common = {"The", "This", "That", "These", "A", "An", "If", "In", "On", "For", "And", "Of", "To", "Is", "Are",
+              "Use", "Keep", "Do", "Not", "With", "At", "By", "From", "Page", "Slide", "Lines", "Line", "Notes"}
+    counts = {}
+    with closing(sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        for locator, text in db.execute("SELECT locator, text FROM evidence"):
+            heading = re.sub(r"\s*\(lines?[^)]*\)", "", locator)
+            words = [w for part in heading.split(" / ") for w in re.findall(r"[A-Za-z][A-Za-z-]{2,}", part)]
+            words += re.findall(r"\b[A-Z][a-z]{2,}(?:-\d+)?\b", text)
+            for word in words:
+                if word not in common and not re.fullmatch(r"(page|slide|lines?|notes)", word, re.I):
+                    counts[word] = counts.get(word, 0) + 1
+    return [w for w, _ in sorted(counts.items(), key=lambda item: (-item[1], item[0]))][:limit]
+
+
+def ask_sync(db_path, question, bge_model):
+    with closing(sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        return ask(db, question, bge_model)
+
+
+class VoiceApp:
+    def __init__(self, db_path, bge_model=None, log_path=None, keyterms=()):
+        self.db_path, self.bge_model, self.keyterms = db_path, bge_model, keyterms
+        self.log_path = Path(log_path) if log_path else None
+        self.key = dg.api_key()
+
+    def log(self, record):
+        if self.log_path:
+            with self.log_path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+    async def index(self, request):
+        return web.FileResponse(STATIC / "voice.html")
+
+    async def socket(self, request):
+        ws = web.WebSocketResponse(max_msg_size=2**22, heartbeat=20)
+        await ws.prepare(request)
+        async def interim(text):
+            if not ws.closed:
+                await ws.send_json({"type": "interim", "text": text})
+
+        async def opened():
+            # Pre-open the next STT stream so speech streams live from the first frame.
+            t = dg.Transcriber(session, self.key, interim, self.keyterms)
+            await t.start()
+            return t
+
+        async with aiohttp.ClientSession() as session:
+            pending, transcriber = asyncio.create_task(opened()), None
+            try:
+                async for message in ws:
+                    if message.type == aiohttp.WSMsgType.BINARY and transcriber:
+                        if transcriber.audio_bytes < MAX_UTTERANCE_S * dg.STT_RATE * 2:
+                            await transcriber.send(message.data)
+                    elif message.type == aiohttp.WSMsgType.TEXT:
+                        kind = json.loads(message.data).get("type")
+                        if kind == "start" and transcriber is None:
+                            try:
+                                transcriber = await pending
+                                if not transcriber.usable:  # expired while idle: reopen
+                                    transcriber = await opened()
+                                await ws.send_json({"type": "ready", "prewarmed": True, **transcriber.timings})
+                            except (aiohttp.ClientError, asyncio.TimeoutError) as error:
+                                await ws.send_json({"type": "error", "stage": "stt_connect", "error": type(error).__name__})
+                                transcriber = None
+                            pending = asyncio.create_task(opened()) if transcriber is None else None
+                        elif kind == "stop" and transcriber:
+                            await self.turn(ws, session, transcriber)
+                            transcriber, pending = None, asyncio.create_task(opened())
+            finally:
+                if pending:
+                    pending.cancel()
+                    try:
+                        t = await pending
+                        await t.ws.close()
+                    except (asyncio.CancelledError, aiohttp.ClientError, asyncio.TimeoutError):
+                        pass
+        return ws
+
+    async def turn(self, ws, session, transcriber):
+        stop = perf_counter()
+        record = {"at": time(), "errors": []}
+        timings = {}
+        transcript = await transcriber.finish()
+        timings.update(transcriber.timings)
+        record.update(transcript=transcript, stt_usage=transcriber.usage())
+        record["errors"] += [{"stage": "stt", **e} for e in transcriber.errors]
+        await ws.send_json({"type": "transcript", "text": transcript, "stt_finalize_ms": timings["stt_finalize_ms"]})
+        if transcript:
+            qa_start = perf_counter()
+            try:
+                result = await asyncio.to_thread(ask_sync, self.db_path, transcript, self.bge_model)
+            except (OSError, sqlite3.Error, ValueError, RuntimeError) as error:
+                result = {"status": "error", "answer": "The document service is unavailable.", "sources": [],
+                          "reason": f"{type(error).__name__}: {error}"}
+                record["errors"].append({"stage": "qa", "error": result["reason"]})
+            timings["qa_ms"] = dg.ms(qa_start)
+        else:
+            result = {"status": "no_speech", "answer": "I did not catch a question.", "sources": []}
+        text = spoken(result)
+        answer = {k: result.get(k) for k in ("status", "answer", "reason", "sources", "timings", "model", "usage")}
+        await ws.send_json({"type": "answer", "result": answer, "spoken_text": text, "qa_ms": timings.get("qa_ms")})
+        tts_start = perf_counter()
+        tts_usage = None
+        try:
+            async for item in dg.synthesize(session, self.key, text):
+                if isinstance(item, dict):
+                    tts_usage = item
+                else:
+                    if "first_audio_sent_ms" not in timings:
+                        timings["tts_first_byte_ms"] = dg.ms(tts_start)
+                        timings["first_audio_sent_ms"] = dg.ms(stop)
+                    await ws.send_bytes(item)
+        except (aiohttp.ClientError, asyncio.TimeoutError, RuntimeError) as error:
+            record["errors"].append({"stage": "tts", "error": f"{type(error).__name__}: {error}"[:300]})
+        timings["total_ms"] = dg.ms(stop)
+        record.update(result=answer, spoken_text=text, tts_usage=tts_usage, timings=timings)
+        self.log(record)
+        await ws.send_json({"type": "done", "timings": timings, "errors": record["errors"],
+                            "usage": {"stt": record["stt_usage"], "tts": tts_usage}})
+
+
+def build_app(db_path, bge_model=None, log_path=None, keyterms=()):
+    voice = VoiceApp(db_path, bge_model, log_path, keyterms)
+    app = web.Application()
+    app.add_routes([web.get("/", voice.index), web.get("/ws", voice.socket)])
+    return app
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--db", required=True, type=Path)
+    parser.add_argument("--bge-model", type=Path)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--log", type=Path, help="append one JSON line per turn")
+    parser.add_argument("--keyterm", action="append", default=[], help="extra Nova-3 keyterm prompt (repeatable)")
+    parser.add_argument("--no-index-keyterms", action="store_true", help="do not prompt Nova-3 with indexed vocabulary")
+    args = parser.parse_args()
+    if not args.db.is_file():
+        parser.error("No document index. Run ingest first.")
+    keyterms = list(dict.fromkeys(args.keyterm + ([] if args.no_index_keyterms else index_keyterms(args.db))))
+    print(f"Nova-3 keyterms ({len(keyterms)}): {', '.join(keyterms)}", flush=True)
+    web.run_app(build_app(args.db, args.bge_model, args.log, keyterms), host=args.host, port=args.port)
+
+
+if __name__ == "__main__":
+    main()
