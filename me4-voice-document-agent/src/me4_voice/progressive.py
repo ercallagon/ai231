@@ -3,7 +3,9 @@
 from contextlib import closing, contextmanager
 from hashlib import sha256
 from io import BytesIO
+import json
 from pathlib import Path
+import re
 import sqlite3
 from zipfile import BadZipFile
 
@@ -52,6 +54,10 @@ def asset_digest(folder, names):
 
 
 def forget_source(db, path):
+    if table_exists(db, "progressive_visual_pages"):
+        db.execute("DELETE FROM progressive_visual_hints WHERE id IN "
+                   "(SELECT id FROM progressive_visual_pages WHERE path=?)", (path,))
+        db.execute("DELETE FROM progressive_visual_pages WHERE path=?", (path,))
     db.execute("DELETE FROM progressive_vectors WHERE id IN (SELECT id FROM evidence WHERE path=?)", (path,))
     db.execute("DELETE FROM evidence WHERE path=?", (path,))
     db.execute("DELETE FROM progressive_sources WHERE path=?", (path,))
@@ -206,7 +212,7 @@ def enrich_bge(db, model_path):
     return len(pending)
 
 
-def status(db):
+def status(db, *, visual_hints=True):
     if not enabled(db):
         raise ValueError("No progressive index. Run ingest --progressive first.")
     files, pending = db.execute(
@@ -223,7 +229,9 @@ def status(db):
     elif pending or vectors < passages:
         state = "enriching"
     else:
-        state = "ready" if passages else "empty"
+        searchable_hints = (not passages and visual_hints and table_exists(db, "progressive_visual_hints")
+                            and db.execute("SELECT 1 FROM progressive_visual_hints LIMIT 1").fetchone())
+        state = "ready" if passages or searchable_hints else "empty"
     return {"state": state, "files": files, "ocr_pending": pending, "passages": passages,
             "vectors": vectors, "failures": failures}
 
@@ -247,17 +255,105 @@ def ingest(db_path, root, tessdata, model_path):
                              "vectors_reused": prior["vectors"], "vectors_processed": embedded}
 
 
-def retrieve_dense(db, question, model_path):
+def indexed_model(db, model_path):
     model_path = model_path.resolve(strict=True)
     expected = db.execute("SELECT value FROM progressive_config WHERE key='model'").fetchone()[0]
     if asset_digest(model_path, MODEL_FILES) != expected:
         raise ValueError("BGE model files differ from the model used by this index.")
-    model = load_model(model_path)
+    return load_model(model_path)
+
+
+def visual_page_count(path, data):
+    if path.suffix.lower() == ".pdf":
+        import pymupdf
+
+        with pymupdf.open(stream=data, filetype="pdf") as pdf:
+            return len(pdf)
+    from pptx import Presentation
+
+    return len(Presentation(BytesIO(data)).slides)
+
+
+def import_visual_hints(db_path, records_path, model_path):
+    """Import local JSONL descriptions keyed by original file, digest and page/slide."""
+    import numpy as np
+
+    fields = ("id", "path", "locator", "digest", "description")
+    with writer(db_path.resolve(strict=True)) as db:
+        if not enabled(db):
+            raise ValueError("Visual hints require a progressive index.")
+        root = Path(db.execute("SELECT value FROM progressive_config WHERE key='root'").fetchone()[0])
+        validated = {}
+        pages = {}
+        descriptions = []
+        for number, line in enumerate(records_path.read_text(encoding="utf-8").splitlines(), 1):
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if not isinstance(row, dict) or not all(isinstance(row.get(field), str) and row[field].strip()
+                                                    for field in fields):
+                raise ValueError(f"Invalid visual hint at line {number}.")
+            identity, name, locator, digest, description = (row[field] for field in fields)
+            path = Path(name)
+            suffix = path.suffix.lower()
+            if suffix not in VISION_SUFFIXES or not path.is_relative_to(root) or path.resolve() != path:
+                raise ValueError(f"Invalid visual source path at line {number}.")
+            if path not in validated:
+                indexed = db.execute("SELECT digest FROM progressive_sources WHERE path=? AND native_error IS NULL",
+                                     (name,)).fetchone()
+                if indexed is None:
+                    raise ValueError(f"Visual source is not indexed at line {number}.")
+                data = path.read_bytes()
+                actual_digest = sha256(data).hexdigest()
+                if actual_digest != indexed[0]:
+                    raise ValueError(f"Visual source changed at line {number}.")
+                validated[path] = actual_digest, visual_page_count(path, data)
+            actual_digest, count = validated[path]
+            unit = "page" if suffix == ".pdf" else "slide"
+            match = re.fullmatch(rf"{unit} ([1-9][0-9]*)", locator)
+            if (not match or int(match[1]) > count or digest != actual_digest or identity in pages
+                    or identity != evidence_id(root, path, digest, locator)):
+                raise ValueError(f"Invalid or duplicate visual provenance at line {number}.")
+            pages[identity] = (identity, name, locator, digest)
+            descriptions.append(" ".join(description.split()))
+        if not pages:
+            raise ValueError("No visual hints to import.")
+
+        model = indexed_model(db, model_path)
+        vectors = np.asarray(list(model.passage_embed(descriptions, batch_size=BATCH_SIZE)), dtype="<f4")
+        if vectors.shape != (len(pages), DIMENSIONS) or not np.isfinite(vectors).all():
+            raise ValueError("BGE returned invalid visual hint vectors.")
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("CREATE TABLE IF NOT EXISTS progressive_visual_pages (id TEXT PRIMARY KEY, "
+                       "path TEXT NOT NULL, locator TEXT NOT NULL, digest TEXT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS progressive_visual_hints (id TEXT PRIMARY KEY "
+                       "REFERENCES progressive_visual_pages(id), description TEXT NOT NULL, vector BLOB NOT NULL)")
+            db.executemany("INSERT OR IGNORE INTO progressive_visual_pages VALUES (?, ?, ?, ?)", pages.values())
+            db.executemany("INSERT INTO progressive_visual_hints VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE "
+                           "SET description=excluded.description, vector=excluded.vector", (
+                (identity, description, vector.tobytes())
+                for identity, description, vector in zip(pages, descriptions, vectors, strict=True)
+            ))
+    return {"visual_hints_imported": len(pages)}
+
+
+def retrieve_dense(db, question, model_path, *, visual_hints=True):
+    model = indexed_model(db, model_path)
     import numpy as np
 
     rows = db.execute(
         "SELECT e.*, v.vector FROM evidence e JOIN progressive_vectors v ON e.id=v.id ORDER BY e.rowid",
     ).fetchall()
+    if visual_hints and table_exists(db, "progressive_visual_hints"):
+        # Only the hint vector participates in retrieval. The text comes from the original index.
+        original_text = {row["id"]: row["text"] for row in rows}
+        rows.extend(dict(row) | {"text": original_text.get(row["id"], "")} for row in db.execute(
+            "SELECT p.*, h.vector FROM progressive_visual_pages p JOIN progressive_visual_hints h USING (id) "
+            "JOIN progressive_sources s ON p.path=s.path AND p.digest=s.digest ORDER BY h.rowid",
+        ))
+    if not rows:
+        return retrieve(db, question)
     vectors = np.stack([np.frombuffer(row["vector"], dtype="<f4") for row in rows])
     query = next(model.query_embed(question))
     if query.shape != (DIMENSIONS,) or not np.isfinite(query).all():
@@ -270,11 +366,12 @@ def retrieve_dense(db, question, model_path):
     best_rank = {}
     for ranking in (retrieve(db, question), semantic):
         seen = set()
-        for rank, row in enumerate(ranking, 1):
+        for row in ranking:
             identity = row["id"]
             if identity in seen:
                 continue
             seen.add(identity)
+            rank = len(seen)
             candidates[identity] = row
             scores[identity] = scores.get(identity, 0) + 1 / (60 + rank)
             best_rank[identity] = min(rank, best_rank.get(identity, rank))

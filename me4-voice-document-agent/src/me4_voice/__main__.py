@@ -67,22 +67,24 @@ def verify(data, evidence):
             "sources": sources}
 
 
-def ask(db, question, bge_model=None):
+def ask(db, question, bge_model=None, *, visual_hints=True):
     started = perf_counter()
     index = None
     if progressive.enabled(db):
         db.row_factory = sqlite3.Row
         with db:
             db.execute("BEGIN")
-            index = progressive.status(db)
+            index = progressive.status(db, visual_hints=visual_hints)
             dense = bge_model is not None and index["state"] == "ready"
-            evidence = progressive.retrieve_dense(db, question, bge_model) if dense else retrieve(db, question)
+            evidence = (progressive.retrieve_dense(db, question, bge_model, visual_hints=visual_hints)
+                        if dense else retrieve(db, question))
         index["retrieval"] = "bge" if dense else "fts5"
     elif bge_model is not None:
         raise ValueError("BGE questions require a progressive index.")
     else:
         evidence = retrieve(db, question)
     retrieval_ms = (perf_counter() - started) * 1_000
+    evidence = [row for row in evidence if row["text"]]
     model_ms = None
     metadata = {}
     if not evidence:
@@ -118,6 +120,10 @@ def main():
     ask_options = commands.add_parser("ask")
     ask_options.add_argument("question")
     ask_options.add_argument("--bge-model", type=Path, help="use BGE when the progressive index is ready")
+    ask_options.add_argument("--no-visual-hints", action="store_true", help="ignore imported visual hints")
+    import_options = commands.add_parser("import-visual-hints", help="import local JSONL descriptions for retrieval")
+    import_options.add_argument("records", type=Path)
+    import_options.add_argument("--bge-model", required=True, type=Path)
     commands.add_parser("status", help="show progressive index coverage")
     args = parser.parse_args()
     if args.db.suffix not in {".sqlite", ".sqlite3"}:
@@ -135,6 +141,8 @@ def main():
                 with closing(sqlite3.connect(args.db)) as db:
                     result = ingest(db, args.folder)
             result["ingest_ms"] = round((perf_counter() - start) * 1_000, 3)
+        elif args.command == "import-visual-hints":
+            result = progressive.import_visual_hints(args.db, args.records, args.bge_model)
         else:
             if not args.db.is_file():
                 raise ValueError("No document index. Run ingest first.")
@@ -145,7 +153,7 @@ def main():
                         db.execute("BEGIN")
                         result = progressive.status(db)
                 else:
-                    result = ask(db, args.question, args.bge_model)
+                    result = ask(db, args.question, args.bge_model, visual_hints=not args.no_visual_hints)
     except (OSError, sqlite3.Error, ValueError, RuntimeError) as error:
         parser.exit(1, f"me4_voice: {error}\n")
     print(json.dumps(result, ensure_ascii=False, indent=2))
