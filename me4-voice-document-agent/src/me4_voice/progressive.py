@@ -111,10 +111,17 @@ def publish_native(db, root, settings):
     return reused, indexed
 
 
+def slide_picture(slide, area):
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
+
+    return max((shape for shape in slide.shapes if shape.shape_type == MSO_SHAPE_TYPE.PICTURE
+                and shape.width * shape.height / area >= IMAGE_COVERAGE),
+               key=lambda shape: shape.width * shape.height, default=None)
+
+
 def visual_pages(path, data):
     import pymupdf
     from pptx import Presentation
-    from pptx.enum.shapes import MSO_SHAPE_TYPE
 
     if path.suffix.lower() == ".pdf":
         with pymupdf.open(stream=data, filetype="pdf") as document:
@@ -127,12 +134,8 @@ def visual_pages(path, data):
         deck = Presentation(BytesIO(data))
         area = deck.slide_width * deck.slide_height
         for number, slide in enumerate(deck.slides, 1):
-            images = [picture for picture in slide.shapes
-                      if picture.shape_type == MSO_SHAPE_TYPE.PICTURE
-                      and picture.width * picture.height / area >= IMAGE_COVERAGE]
-            if images:
-                largest = max(images, key=lambda shape: shape.width * shape.height)
-                yield f"slide {number}", pymupdf.Pixmap(largest.image.blob)
+            if picture := slide_picture(slide, area):
+                yield f"slide {number}", pymupdf.Pixmap(picture.image.blob)
 
 
 def enrich_ocr(db, root, tessdata):

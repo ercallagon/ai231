@@ -9,8 +9,8 @@ import sqlite3
 from time import perf_counter
 
 from .index import ingest, retrieve, source_current
-from .openrouter import complete
-from . import progressive
+from .openrouter import complete, complete_visual
+from . import progressive, visual
 
 
 def abstain(reason):
@@ -67,9 +67,37 @@ def verify(data, evidence):
             "sources": sources}
 
 
-def ask(db, question, bge_model=None, *, visual_hints=True):
+def verify_visual(data, images):
+    try:
+        choice = data["choices"][0]
+        if choice["finish_reason"] != "stop":
+            return abstain("incomplete_model_response")
+        selection = json.loads(choice["message"]["content"])
+    except (KeyError, IndexError, TypeError, json.JSONDecodeError):
+        return abstain("invalid_model_response")
+    if (not isinstance(selection, dict) or set(selection) != {"abstain", "source_id", "answer", "count"}
+            or type(selection["abstain"]) is not bool or type(selection["count"]) is not int
+            or not all(isinstance(selection[key], str) for key in ("source_id", "answer"))):
+        return abstain("invalid_model_response")
+    source_id, answer, count = selection["source_id"], " ".join(selection["answer"].split()), selection["count"]
+    if selection["abstain"]:
+        return abstain("invalid_model_response" if source_id or answer or count != -1 else "insufficient_evidence")
+    if source_id not in images:
+        return abstain("unknown_visual_evidence_id")
+    if not 1 <= len(answer) <= 350 or count < -1:
+        return abstain("invalid_model_response")
+    row, _ = images[source_id]
+    if not source_current(row):
+        return abstain("source_changed_reingest")
+    return {"status": "answered", "answer": f"{count} {answer}" if count >= 0 else answer,
+            "count": count if count >= 0 else None,
+            "sources": [{key: row[key] for key in ("id", "path", "locator")} | {"evidence_kind": "pixels"}]}
+
+
+def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False):
     started = perf_counter()
     index = None
+    visual_rows = []
     if progressive.enabled(db):
         db.row_factory = sqlite3.Row
         with db:
@@ -78,6 +106,8 @@ def ask(db, question, bge_model=None, *, visual_hints=True):
             dense = bge_model is not None and index["state"] == "ready"
             evidence = (progressive.retrieve_dense(db, question, bge_model, visual_hints=visual_hints)
                         if dense else retrieve(db, question))
+            if dense and visual_hints and visual_answers:
+                visual_rows = visual.candidates(db, evidence)
         index["retrieval"] = "bge" if dense else "fts5"
     elif bge_model is not None:
         raise ValueError("BGE questions require a progressive index.")
@@ -87,7 +117,19 @@ def ask(db, question, bge_model=None, *, visual_hints=True):
     evidence = [row for row in evidence if row["text"]]
     model_ms = None
     metadata = {}
-    if not evidence:
+    if visual_rows:
+        try:
+            images = visual.prepare(visual_rows)
+        except visual.SourceChanged:
+            result = abstain("source_changed_reingest")
+        else:
+            if images:
+                data, model_ms = complete_visual(question, images)
+                result = verify_visual(data, images)
+                metadata = {field: data.get(field) for field in ("id", "model", "provider", "usage")}
+            else:
+                result = abstain("visual_context_unavailable")
+    elif not evidence:
         result = abstain("no_retrieval_matches")
     elif any(not source_current(row) for row in evidence):
         result = abstain("source_changed_reingest")
@@ -121,6 +163,8 @@ def main():
     ask_options.add_argument("question")
     ask_options.add_argument("--bge-model", type=Path, help="use BGE when the progressive index is ready")
     ask_options.add_argument("--no-visual-hints", action="store_true", help="ignore imported visual hints")
+    ask_options.add_argument("--visual-answers", action="store_true",
+                             help="allow sending retrieved original page or slide pixels to the model")
     import_options = commands.add_parser("import-visual-hints", help="import local JSONL descriptions for retrieval")
     import_options.add_argument("records", type=Path)
     import_options.add_argument("--bge-model", required=True, type=Path)
@@ -153,7 +197,8 @@ def main():
                         db.execute("BEGIN")
                         result = progressive.status(db)
                 else:
-                    result = ask(db, args.question, args.bge_model, visual_hints=not args.no_visual_hints)
+                    result = ask(db, args.question, args.bge_model, visual_hints=not args.no_visual_hints,
+                                 visual_answers=args.visual_answers)
     except (OSError, sqlite3.Error, ValueError, RuntimeError) as error:
         parser.exit(1, f"me4_voice: {error}\n")
     print(json.dumps(result, ensure_ascii=False, indent=2))
