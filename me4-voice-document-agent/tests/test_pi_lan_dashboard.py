@@ -1,0 +1,150 @@
+"""HTTPS dashboard login and Pi voice control without providers or audio hardware."""
+
+import asyncio
+from pathlib import Path
+import ssl
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import aiohttp
+from aiohttp.test_utils import TestClient, TestServer
+
+from me4_voice import voice_server
+
+
+TOKEN = "example-test-token-" * 3
+PCM = b"\x11\x00" * 100
+ANSWER = {"status": "answered", "answer": "Wait 73 seconds.",
+          "sources": [{"path": "/sources/Harbor handbook.pdf", "locator": "page 2", "quote": "Wait 73 seconds."}]}
+
+
+class FakeTranscriber:
+    def __init__(self, *args):
+        self.timings = {}
+        self.errors = []
+        self.received = bytearray()
+
+    async def start(self):
+        pass
+
+    async def send(self, data):
+        self.received.extend(data)
+
+    async def finish(self):
+        self.timings["stt_finalize_ms"] = 50
+        return "How long should the relay wait?"
+
+    def usage(self):
+        return {"bytes": len(self.received)}
+
+    async def close(self):
+        pass
+
+
+class PiLanDashboardTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        tmp = Path(self.enterContext(TemporaryDirectory()))
+        cert, key = tmp / "cert.pem", tmp / "key.pem"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+                        "-nodes", "-subj", "/CN=localhost", "-keyout", str(key), "-out", str(cert)],
+                       check=True, capture_output=True)
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(cert, key)
+        connector = aiohttp.TCPConnector(ssl=False)
+        self.audio = bytearray()
+        self.enterContext(patch.object(voice_server.dg, "api_key", return_value="test-only"))
+        self.enterContext(patch.object(voice_server.dg, "Transcriber", FakeTranscriber))
+        self.ask = self.enterContext(patch.object(voice_server, "ask_sync", return_value=ANSWER))
+        async def speak(*args):
+            yield PCM
+            yield {"audio_bytes": len(PCM)}
+        self.enterContext(patch.object(voice_server.dg, "synthesize", speak))
+        testcase = self
+
+        class Speaker:
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *exc):
+                pass
+            async def write(self, pcm):
+                testcase.audio.extend(pcm)
+            async def finish(self):
+                pass
+        async def capture(send, wait, microphone, listening):
+            self.assertEqual(microphone, "fake mic")
+            await send(PCM)
+            await listening()
+            await wait()
+            return voice_server.perf_counter(), len(PCM)
+
+        self.enterContext(patch.object(voice_server.pi_ptt, "Speaker", return_value=Speaker()))
+        self.enterContext(patch.object(voice_server.pi_ptt, "capture", capture))
+        app = voice_server.build_app("unused.sqlite", token=TOKEN, pi_devices=("fake mic", "fake speaker"))
+        server = TestServer(app, scheme="https")
+        self.client = TestClient(server, connector=connector)
+        self.addAsyncCleanup(self.client.close)
+        await server.start_server(ssl=tls)
+        self.origin = str(self.client.make_url("/")).rstrip("/")
+
+    async def login(self):
+        login = await self.client.post("/login", data={"token": TOKEN}, headers={"Origin": self.origin},
+                                       allow_redirects=False)
+        self.assertEqual(login.status, 303)
+        cookie = login.headers["Set-Cookie"]
+        for attr in ("__Host-me4_voice=", "Secure", "HttpOnly", "SameSite=Strict", "Path=/"):
+            self.assertIn(attr, cookie)
+
+    async def recv(self, ws):
+        return await ws.receive_json(timeout=2)
+
+    async def test_login_and_remote_voice_only_controls(self):
+        client = self.client
+        self.assertEqual((await client.get("/")).status, 401)
+        self.assertEqual((await client.get("/?token=" + TOKEN)).status, 401)
+        self.assertEqual((await client.get("/api/status")).status, 401)
+        self.assertEqual((await client.post("/login", data={"token": TOKEN},
+                                           headers={"Origin": "https://outside.test"})).status, 403)
+        await self.login()
+        page = await client.get("/")
+        self.assertEqual(page.status, 200)
+        self.assertIn("microphone=()", page.headers["Permissions-Policy"])
+        self.assertEqual((await client.get("/api/status")).status, 200)
+        self.assertEqual((await client.post("/api/ask", json={"question": "Ask"},
+                                           headers={"Origin": "https://outside.test"})).status, 403)
+        with self.assertRaises(aiohttp.WSServerHandshakeError) as refused:
+            await client.ws_connect("/ws", headers={"Origin": "https://outside.test"})
+        self.assertEqual(refused.exception.status, 403)
+        async with (client.ws_connect("/ws", headers={"Origin": self.origin}) as socket,
+                    client.ws_connect("/ws", headers={"Origin": self.origin}) as other):
+            await socket.send_json({"type": "start"})
+            self.assertEqual((await self.recv(socket))["type"], "pi_listening")
+            await other.send_json({"type": "start"})
+            self.assertEqual((await self.recv(other))["stage"], "pi_busy")
+            await socket.send_json({"type": "stop"})
+            received = [await self.recv(socket) for _ in range(5)]
+            self.assertEqual([msg["type"] for msg in received],
+                             ["pi_answering", "transcript", "answer", "done", "pi_idle"])
+            self.assertEqual(received[2]["result"]["sources"], ANSWER["sources"])
+            self.assertEqual(received[3]["errors"], [])
+            self.assertEqual(self.audio, PCM)
+            self.ask.assert_called_once()
+            await other.send_bytes(b"rejected browser audio")
+            self.assertEqual((await other.receive(timeout=2)).data, 1008)
+
+    async def test_disconnect_releases_microphone_without_answer_replay(self):
+        await self.login()
+        socket = await self.client.ws_connect("/ws", headers={"Origin": self.origin})
+        await socket.send_json({"type": "start"})
+        await self.recv(socket)
+        await socket.close()
+        async with self.client.ws_connect("/ws", headers={"Origin": self.origin}) as recovered:
+            for _ in range(20):
+                await recovered.send_json({"type": "start"})
+                if (await self.recv(recovered))["type"] == "pi_listening":
+                    break
+                await asyncio.sleep(.02)
+            else:
+                self.fail("Pi voice owner was not released after disconnect")
+        self.ask.assert_not_called()

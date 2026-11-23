@@ -11,7 +11,7 @@ WebSocket /ws protocol (one utterance at a time):
 
 import argparse
 import asyncio
-from contextlib import closing
+from contextlib import closing, suppress
 import hmac
 import ipaddress
 import os
@@ -19,6 +19,7 @@ import json
 from pathlib import Path
 import re
 import sqlite3
+import ssl
 from time import perf_counter, time
 from urllib.parse import urlsplit
 
@@ -26,16 +27,35 @@ import aiohttp
 from aiohttp import web
 
 from . import deepgram as dg
-from . import jobs
+from . import jobs, openrouter, pi_ptt, progressive
+from . import research as web_research
 from .__main__ import ask
 from .research import research
 
 
 STATIC = Path(__file__).resolve().parent / "static"
+PAGE = STATIC / "dashboard.html"
+# Same-origin only: no inline script/style, no third-party loads, no framing.
+SECURITY_HEADERS = {
+    "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+                               "connect-src 'self'; media-src 'self'; object-src 'none'; base-uri 'none'; "
+                               "form-action 'self'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "microphone=(self), camera=(), geolocation=()",
+}
 MAX_UTTERANCE_S = 30
+ANSWER_FIELDS = ("status", "answer", "reason", "sources", "timings", "model", "usage")
 TOKEN_NAME = "ME4_VOICE_TOKEN"
 COOKIE = "me4_voice_token"
+PI_COOKIE = "__Host-me4_voice"
 MIN_TOKEN_CHARS = 32
+LOGIN_PAGE = """<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Swift ME4 sign-in</title><main><h1>Swift ME4</h1>
+<form action="/login" method="post">
+<label>Dashboard access token <input name="token" type="password" required maxlength="256"></label>
+<button>Sign in</button></form></main></html>"""
 
 
 def voice_token():
@@ -80,10 +100,32 @@ def same_origin(request):
         return False
 
 
-def guard(token):
+def guard(token, pi_voice=False):
     """Refuse cross-site WebSocket use and, with a token, every unauthenticated request (loopback included)."""
     @web.middleware
     async def middleware(request, handler):
+        if pi_voice:
+            if not request.secure or token is None:
+                return web.json_response({"error": "Pi dashboard requires authenticated HTTPS."}, status=403)
+            if request.path == "/ws" or request.method == "POST":
+                origin = request.headers.get("Origin", "")
+                if origin.lower() != f"https://{request.host.lower()}":
+                    return web.json_response({"error": "Cross-origin Pi request refused."}, status=403)
+            if request.path == "/login" and request.method == "POST":
+                if request.content_length is None or request.content_length > 4096:
+                    raise web.HTTPBadRequest()
+                login = (await request.post()).get("token", "")
+                if isinstance(login, str) and hmac.compare_digest(login.encode(), token.encode()):
+                    response = web.Response(status=303, headers={"Location": "/"})
+                    response.set_cookie(PI_COOKIE, token, httponly=True, secure=True, samesite="Strict", path="/")
+                    return response
+                return web.Response(text=LOGIN_PAGE, content_type="text/html", status=401)
+            offered = request.cookies.get(PI_COOKIE, "")
+            if hmac.compare_digest(offered.encode(), token.encode()):
+                return await handler(request)
+            if request.path == "/" and request.method == "GET":
+                return web.Response(text=LOGIN_PAGE, content_type="text/html", status=401)
+            return web.json_response({"error": "Sign in to the Pi dashboard first."}, status=401)
         if request.path == "/ws" and not same_origin(request):
             return web.json_response({"error": "Cross-origin WebSocket refused."}, status=403)
         if token is None:
@@ -141,6 +183,7 @@ class VoiceApp:
         self.log_path = Path(log_path) if log_path else None
         self.key = dg.api_key()
         self.sockets = set()
+        self.pi_owner = None
 
     async def close_sockets(self, app):
         # A permanently connected Pi would otherwise hold graceful shutdown open until its timeout.
@@ -153,7 +196,19 @@ class VoiceApp:
                 f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
     async def index(self, request):
-        return web.FileResponse(STATIC / "voice.html")
+        return web.FileResponse(PAGE)
+
+    async def document_query(self, request):
+        """Typed Document QA: the same ask() path as a voice turn, without speech."""
+        parsed = await question_request(request)
+        if isinstance(parsed, web.Response):
+            return parsed
+        try:
+            result = await asyncio.to_thread(ask_sync, self.db_path, parsed[1], self.bge_model)
+        except (OSError, sqlite3.Error, ValueError, RuntimeError):
+            return web.json_response({"error": "Document answers are unavailable. Check the index and provider."},
+                                     status=502)
+        return web.json_response({k: result.get(k) for k in ANSWER_FIELDS})
 
     async def socket(self, request):
         ws = web.WebSocketResponse(max_msg_size=2**22, heartbeat=20)
@@ -202,8 +257,74 @@ class VoiceApp:
                         pass
         return ws
 
-    async def turn(self, ws, session, transcriber):
-        stop = perf_counter()
+    async def pi_socket(self, request, devices):
+        """Use browser text controls and keep all audio on the Pi."""
+        ws = web.WebSocketResponse(max_msg_size=1024, heartbeat=10)
+        await ws.prepare(request)
+        self.sockets.add(ws)
+        task = None
+        stop = asyncio.Event()
+        try:
+            async for message in ws:
+                try:
+                    command = message.json() if message.type == aiohttp.WSMsgType.TEXT else None
+                except ValueError:
+                    command = None
+                if command not in ({"type": "start"}, {"type": "stop"}):
+                    await ws.close(code=1008, message=b"Pi voice accepts start/stop controls only")
+                    break
+                if command["type"] == "stop":
+                    if self.pi_owner is ws:
+                        stop.set()
+                    continue
+                if self.pi_owner is not None:
+                    await ws.send_json({"type": "error", "stage": "pi_busy"})
+                    continue
+                stop.clear()
+                self.pi_owner = ws
+                task = asyncio.create_task(self.pi_turn(ws, stop, devices))
+        finally:
+            self.sockets.discard(ws)
+            if task is not None and not task.done():
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+            if self.pi_owner is ws:
+                self.pi_owner = None
+        return ws
+
+    async def pi_turn(self, ws, stop, devices):
+        async def show_interim(text):
+            if not ws.closed:
+                await ws.send_json({"type": "interim", "text": text})
+
+        try:
+            async with aiohttp.ClientSession() as session:
+                transcriber = dg.Transcriber(session, self.key, show_interim, self.keyterms)
+                async with asyncio.timeout(10):
+                    await transcriber.start()
+                try:
+                    async def listening():
+                        await ws.send_json({"type": "pi_listening"})
+
+                    stopped, _ = await pi_ptt.capture(transcriber.send, stop.wait, devices[0], listening)
+                    await ws.send_json({"type": "pi_answering"})
+                    async with pi_ptt.Speaker(devices[1]) as speaker:
+                        await self.turn(ws, session, transcriber, speaker=speaker, stop=stopped)
+                finally:
+                    await transcriber.close()
+        except (aiohttp.ClientError, OSError, TimeoutError, RuntimeError) as error:
+            self.log({"at": time(), "errors": [{"stage": "pi_audio", "error": type(error).__name__}]})
+            if not ws.closed:
+                await ws.send_json({"type": "error", "stage": "pi_audio"})
+        finally:
+            self.pi_owner = None
+            if not ws.closed:
+                await ws.send_json({"type": "pi_idle"})
+
+    async def turn(self, ws, session, transcriber, *, speaker=None, stop=None):
+        if stop is None:
+            stop = perf_counter()
         record = {"at": time(), "errors": []}
         timings = {}
         transcript = await transcriber.finish()
@@ -223,7 +344,7 @@ class VoiceApp:
         else:
             result = {"status": "no_speech", "answer": "I did not catch a question.", "sources": []}
         text = spoken(result)
-        answer = {k: result.get(k) for k in ("status", "answer", "reason", "sources", "timings", "model", "usage")}
+        answer = {k: result.get(k) for k in ANSWER_FIELDS}
         await ws.send_json({"type": "answer", "result": answer, "spoken_text": text, "qa_ms": timings.get("qa_ms")})
         tts_start = perf_counter()
         tts_usage = None
@@ -235,8 +356,14 @@ class VoiceApp:
                     if "first_audio_sent_ms" not in timings:
                         timings["tts_first_byte_ms"] = dg.ms(tts_start)
                         timings["first_audio_sent_ms"] = dg.ms(stop)
-                    await ws.send_bytes(item)
-        except (aiohttp.ClientError, asyncio.TimeoutError, RuntimeError) as error:
+                    if speaker is None:
+                        await ws.send_bytes(item)
+                    else:
+                        await speaker.write(item)
+            if speaker is not None:
+                await speaker.finish()
+                timings["playback_drain_ms"] = dg.ms(stop)
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, RuntimeError) as error:
             record["errors"].append({"stage": "tts", "error": f"{type(error).__name__}: {error}"[:300]})
         timings["total_ms"] = dg.ms(stop)
         record.update(result=answer, spoken_text=text, tts_usage=tts_usage, timings=timings)
@@ -245,18 +372,27 @@ class VoiceApp:
                             "usage": {"stt": record["stt_usage"], "tts": tts_usage}})
 
 
-async def research_request(request):
-    """Validated (question, domains), or an error response. Shared by the direct and job endpoints."""
+async def question_request(request):
+    """Validated (body, question), or an error response. Shared by every typed-question endpoint."""
     if request.content_type != "application/json":
-        return web.json_response({"error": "Send a JSON research question."}, status=415)
+        return web.json_response({"error": "Send a JSON question."}, status=415)
     try:
         body = await request.json()
     except (ValueError, UnicodeError):
         return web.json_response({"error": "Invalid JSON request."}, status=400)
     question = body.get("question") if isinstance(body, dict) else None
-    domain = body.get("domain", "") if isinstance(body, dict) else ""
     if not isinstance(question, str) or not 1 <= len(question.strip()) <= 400:
         return web.json_response({"error": "Enter a question of 1–400 characters."}, status=400)
+    return body, question
+
+
+async def research_request(request):
+    """Validated (question, domains), or an error response. Shared by the direct and job endpoints."""
+    parsed = await question_request(request)
+    if isinstance(parsed, web.Response):
+        return parsed
+    body, question = parsed
+    domain = body.get("domain", "")
     if not isinstance(domain, str) or len(domain) > 253 or (
         domain and not re.fullmatch(r"(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}", domain)
     ):
@@ -316,12 +452,65 @@ class JobRoutes:
             {"error": "Only interrupted or failed jobs can be retried."}, status=409)
 
 
-def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None, token=None):
+def configured(key_loader):
+    try:
+        key_loader()
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def index_summary(db_path):
+    try:
+        with closing(sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            passages, files = db.execute("SELECT count(*), count(DISTINCT path) FROM evidence").fetchone()
+            state = progressive.status(db)["state"] if progressive.enabled(db) else "ready"
+    except (sqlite3.Error, ValueError):
+        return {"available": False}
+    return {"available": True, "name": Path(db_path).name, "files": files, "passages": passages, "state": state}
+
+
+def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None, token=None, pi_devices=None):
     voice = VoiceApp(db_path, bge_model, log_path, keyterms)
     job_routes = JobRoutes(jobs_db)
-    app = web.Application(middlewares=[guard(token)])
+
+    async def status(request):
+        """Service indicators for the dashboard: configuration and liveness only, never key values."""
+        def collect():
+            worker = jobs.worker_status(jobs_db) if jobs_db else None
+            return {
+                "documents": {**index_summary(db_path), "retrieval": "bge" if bge_model else "fts5"},
+                "speech": {"configured": True, "provider": "Deepgram", "stt": dg.STT_MODEL, "tts": dg.TTS_MODEL,
+                           "keyterms": len(keyterms), "voice_clients": len(voice.sockets),
+                           "mode": "pi" if pi_devices else "browser"},
+                "answers": {"configured": configured(openrouter.api_key), "model": openrouter.MODEL},
+                "web": {"configured": configured(web_research.api_key), "provider": "Tavily"},
+                "jobs": {"enabled": bool(jobs_db), "worker": worker, "counts": jobs.counts(jobs_db) if jobs_db else {}},
+                "coding": {"enabled": False, "note": "Coding tasks are the next milestone."},
+                "access": {"token_required": token is not None},
+            }
+        return web.json_response(await asyncio.to_thread(collect))
+
+    async def security_headers(request, response):
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        if pi_devices:
+            response.headers["Permissions-Policy"] = "microphone=(), camera=(), geolocation=()"
+            # Chromium sends a null Origin on form POSTs from a no-referrer page.
+            response.headers["Referrer-Policy"] = "same-origin"
+        if pi_devices or request.path.startswith("/api/"):
+            response.headers.setdefault("Cache-Control", "no-store")
+
+    async def socket(request):
+        return await voice.pi_socket(request, pi_devices) if pi_devices else await voice.socket(request)
+
+    app = web.Application(middlewares=[guard(token, bool(pi_devices))])
     app.on_shutdown.append(voice.close_sockets)
-    app.add_routes([web.get("/", voice.index), web.get("/ws", voice.socket),
+    app.on_response_prepare.append(security_headers)
+    app.add_routes([web.get("/", voice.index), web.get("/ws", socket),
+                    web.static("/static", STATIC),
+                    web.get("/api/status", status), web.post("/api/ask", voice.document_query),
                     web.post("/api/research", research_query),
                     web.post("/api/jobs", job_routes.submit), web.get("/api/jobs", job_routes.recent),
                     web.get("/api/jobs/{job_id}", job_routes.one),
@@ -339,6 +528,10 @@ def main():
     parser.add_argument("--keyterm", action="append", default=[], help="extra Nova-3 keyterm prompt (repeatable)")
     parser.add_argument("--no-index-keyterms", action="store_true", help="do not prompt Nova-3 with indexed vocabulary")
     parser.add_argument("--jobs-db", type=Path, help="enable background web research jobs (run `me4_voice.jobs worker` on it)")
+    parser.add_argument("--pi-microphone", help="ALSA input for Pi-local voice")
+    parser.add_argument("--pi-speaker", help="ALSA output for Pi-local voice")
+    parser.add_argument("--tls-cert", type=Path)
+    parser.add_argument("--tls-key", type=Path)
     args = parser.parse_args()
     if not args.db.is_file():
         parser.error("No document index. Run ingest first.")
@@ -348,10 +541,26 @@ def main():
         parser.error(str(error))
     if token is None and not is_loopback(args.host):
         parser.error(f"Binding {args.host} exposes the server beyond this machine. Configure {TOKEN_NAME} first.")
+    pi_devices = (args.pi_microphone, args.pi_speaker) if args.pi_microphone or args.pi_speaker else None
+    if pi_devices and (not all(pi_devices) or not token or not args.tls_cert or not args.tls_key):
+        parser.error("Pi audio requires both ALSA devices, a private access token, and TLS.")
+    if bool(args.tls_cert) != bool(args.tls_key):
+        parser.error("--tls-cert and --tls-key are required together.")
+    tls = None
+    if args.tls_key:
+        try:
+            if args.tls_key.stat().st_mode & 0o077:
+                raise ValueError("The TLS key must be owner-only.")
+            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls.minimum_version = ssl.TLSVersion.TLSv1_2
+            tls.load_cert_chain(args.tls_cert, args.tls_key)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
     print(f"Client token: {'required on every request' if token else 'off (loopback only)'}", flush=True)
     keyterms = list(dict.fromkeys(args.keyterm + ([] if args.no_index_keyterms else index_keyterms(args.db))))
     print(f"Nova-3 keyterms ({len(keyterms)}): {', '.join(keyterms)}", flush=True)
-    web.run_app(build_app(args.db, args.bge_model, args.log, keyterms, args.jobs_db, token), host=args.host, port=args.port)
+    web.run_app(build_app(args.db, args.bge_model, args.log, keyterms, args.jobs_db, token, pi_devices),
+                host=args.host, port=args.port, ssl_context=tls)
 
 
 if __name__ == "__main__":

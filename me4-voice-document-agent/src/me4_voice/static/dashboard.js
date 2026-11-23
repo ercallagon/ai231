@@ -1,0 +1,668 @@
+"use strict";
+// Swift ME4 dashboard: one conversation (typed + voice), background tasks, and service status.
+// Talks only to its own server: /api/ask, /api/research, /api/jobs*, /api/status and the /ws voice socket.
+
+const $ = (id) => document.getElementById(id);
+const VIEWS = ["conversation", "documents", "tasks", "system"];
+const ACTIVE = new Set(["queued", "running"]);
+const ATTENTION = new Set(["interrupted", "failed"]);
+const JOB_LABELS = { queued: "Queued", running: "Running", completed: "Completed", failed: "Failed",
+  interrupted: "Interrupted: provider outcome unknown" };
+const KIND_LABELS = { web_research: "Web research", coding: "Coding task" };
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key === "class") node.className = value;
+    else if (key === "text") node.textContent = value;
+    else node.setAttribute(key, value === true ? "" : value);
+  }
+  for (const child of children.flat()) if (child !== null && child !== undefined && child !== false) node.append(child);
+  return node;
+}
+
+function store(fn) { try { return fn(window.localStorage); } catch { return null; } }
+function ms(value) { return value === null || value === undefined ? "—" : `${Math.round(value)} ms`; }
+function ago(seconds) {
+  if (seconds < 60) return `${Math.max(0, Math.round(seconds))} s ago`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)} min ago`;
+  return `${Math.round(seconds / 3600)} h ago`;
+}
+
+async function api(url, body) {
+  const options = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body) };
+  const response = await fetch(url, options);
+  let data = {};
+  try { data = await response.json(); } catch { /* empty body */ }
+  if (!response.ok) {
+    const error = new Error(data.error || `Request failed (HTTP ${response.status}).`);
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+/* ---------- Theme and navigation ---------- */
+const theme = $("theme");
+theme.value = store((s) => s.getItem("me4-theme")) || "system";
+document.documentElement.dataset.theme = theme.value;
+theme.addEventListener("change", () => {
+  document.documentElement.dataset.theme = theme.value;
+  store((s) => s.setItem("me4-theme", theme.value));
+});
+
+let currentView = "conversation";
+function route(focus) {
+  const wanted = location.hash.slice(1);
+  currentView = VIEWS.includes(wanted) ? wanted : "conversation";
+  for (const view of VIEWS) $(`view-${view}`).hidden = view !== currentView;
+  for (const link of document.querySelectorAll("nav a[data-view]")) {
+    if (link.dataset.view === currentView) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  if (currentView === "tasks") refreshJobs();
+  if (currentView === "documents" || currentView === "system") refreshStatus();
+  if (focus) {
+    window.scrollTo(0, 0);
+    $("main").focus({ preventScroll: true });
+  }
+}
+window.addEventListener("hashchange", () => route(true));
+
+/* ---------- Conversation log ---------- */
+const log = $("log");
+
+function showLog() {
+  $("welcome").hidden = true;
+  $("clear-log").hidden = false;
+}
+
+function scrollToLatest(node) { node.scrollIntoView({ block: "nearest" }); }
+
+function userTurn(text, via) {
+  showLog();
+  const body = el("p", { class: "text", text });
+  const li = el("li", { class: "turn user", "data-via": via },
+    el("div", { class: "bubble" }, el("span", { class: "via", text: via === "voice" ? "Voice" : "Typed" }), body));
+  log.append(li);
+  scrollToLatest(li);
+  return { li, set(textValue, interim) { body.textContent = textValue; body.classList.toggle("interim", Boolean(interim)); } };
+}
+
+function assistantTurn(source) {
+  showLog();
+  const status = el("span", { class: "status pending", text: "Working…" });
+  const answer = el("p", { class: "answer" });
+  const sources = el("div", { class: "sources" });
+  const meta = el("div", { class: "meta" });
+  const label = { documents: "Documents", web: "Web", background: "Background · Web" }[source];
+  const li = el("li", { class: "turn assistant", "data-source": source },
+    el("div", { class: "card" }, el("div", { class: "turn-head" }, el("span", { class: "pill", text: label }), status),
+      answer, sources, meta));
+  log.append(li);
+  scrollToLatest(li);
+  return {
+    li, status, answer, sources, meta,
+    pending(text) { status.className = "status pending"; status.textContent = text; },
+    error(text) { status.className = "status error"; status.textContent = "Unavailable"; answer.textContent = text; },
+    done() { scrollToLatest(li); },
+  };
+}
+
+function statusText(kind, status) {
+  if (status === "answered") return kind === "web" ? "Verified web answer" : "Verified answer";
+  if (status === "abstained") return kind === "web" ? "No verified web answer" : "No verified answer";
+  if (status === "no_speech") return "No speech recognised";
+  return status === "error" ? "Unavailable" : status;
+}
+
+function docCitation(source) {
+  const name = String(source.path || "").split("/").pop();
+  return el("div", { class: "cite" }, el("div", { class: "loc", text: `${name} · ${source.locator}` }),
+    el("blockquote", { text: source.quote }), el("div", { class: "path", text: source.path }));
+}
+
+function webCitation(source) {
+  let url;
+  try { url = new URL(source.url); } catch { return null; }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  return el("div", { class: "cite" }, el("a", { href: source.url, target: "_blank", rel: "noopener noreferrer", text: source.url }),
+    el("blockquote", { text: source.quote }));
+}
+
+function renderAnswer(turn, kind, result) {
+  turn.status.className = `status ${result.status}`;
+  turn.status.textContent = statusText(kind, result.status);
+  turn.answer.textContent = result.answer || "";
+  turn.sources.replaceChildren(...(result.sources || []).map(kind === "web" ? webCitation : docCitation).filter(Boolean));
+}
+
+$("clear-log").addEventListener("click", () => {
+  log.replaceChildren();
+  jobTurns.clear();
+  $("welcome").hidden = false;
+  $("clear-log").hidden = true;
+});
+
+/* ---------- Typed questions ---------- */
+const question = $("question"), domain = $("domain"), webButton = $("web-mode");
+let webResearch = false, composerBusy = false;
+
+webButton.addEventListener("click", () => {
+  webResearch = !webResearch;
+  webButton.setAttribute("aria-pressed", String(webResearch));
+  $("web-options").hidden = !webResearch;
+  question.placeholder = webResearch ? "Ask a public web question…" : "Ask about your documents…";
+  question.focus();
+});
+
+question.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  $("composer").requestSubmit();
+});
+
+function setBusy(busy) {
+  composerBusy = busy;
+  $("ask").disabled = busy;
+  webButton.disabled = busy;
+  $("ask-background").disabled = busy || !jobsEnabled;
+}
+
+function readQuestion() {
+  const text = question.value.trim();
+  if (!text) {
+    $("err").textContent = "Type a question first.";
+    question.focus();
+    return null;
+  }
+  $("err").textContent = "";
+  return text;
+}
+
+$("composer").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const text = readQuestion();
+  if (text === null || $("ask").disabled) return;
+  const web = webResearch;
+  userTurn(text, "typed");
+  const turn = assistantTurn(web ? "web" : "documents");
+  turn.pending(web ? "Searching the web…" : "Searching the documents…");
+  question.value = "";
+  setBusy(true);
+  const started = performance.now();
+  try {
+    if (web) {
+      const result = await api("/api/research", { question: text, domain: domain.value.trim() });
+      renderAnswer(turn, "web", result);
+      turn.meta.textContent = `Typed · ${ms(performance.now() - started)} in browser`;
+    } else {
+      const result = await api("/api/ask", { question: text });
+      renderAnswer(turn, "documents", result);
+      turn.meta.textContent = `Typed · answered in ${ms(result.timings && result.timings.answer_ms)} on the server`;
+    }
+  } catch (error) {
+    turn.error(error.message);
+  } finally {
+    setBusy(false);
+    turn.done();
+    question.focus();
+  }
+});
+
+/* ---------- Background jobs ---------- */
+const jobTurns = new Map(); // job id -> conversation turn that is following it
+let jobs = [], jobFilter = "all", jobsTimer = null, jobsEnabled = true;
+
+$("ask-background").addEventListener("click", async () => {
+  const text = readQuestion();
+  if (text === null || $("ask-background").disabled) return;
+  userTurn(text, "typed");
+  const turn = assistantTurn("background");
+  turn.pending("Submitting…");
+  question.value = "";
+  setBusy(true);
+  try {
+    const job = await api("/api/jobs", { question: text, domain: domain.value.trim() });
+    jobTurns.set(job.id, turn);
+    turn.li.dataset.jobRef = job.id;
+    followJob(turn, job);
+  } catch (error) {
+    turn.error(error.message);
+  } finally {
+    setBusy(false);
+    refreshJobs();
+  }
+});
+
+function followJob(turn, job) {
+  if (job.status === "completed" && job.result) {
+    renderAnswer(turn, "web", job.result);
+  } else {
+    turn.status.className = `status ${job.status}`;
+    turn.status.textContent = JOB_LABELS[job.status] || job.status;
+    turn.answer.textContent = ATTENTION.has(job.status) ? "Open Tasks to inspect or retry this job." : "";
+  }
+  turn.meta.replaceChildren(`Background job ${job.id} · `, el("a", { href: "#tasks", text: "View in Tasks" }));
+}
+
+function jobCard(job) {
+  const status = el("span", { class: `pill ${job.status === "completed" ? "ok" : ATTENTION.has(job.status) ? "bad" : "active"}`,
+    text: JOB_LABELS[job.status] || job.status });
+  const ids = [job.id, job.request.domains && job.request.domains.length ? `domain ${job.request.domains.join(", ")}` : "",
+    job.reason || "", job.runs > 1 ? `${job.runs} runs` : "", job.search_stored && job.status !== "completed" ? "search stored" : ""]
+    .filter(Boolean).join(" · ");
+  const card = el("article", { class: "job", "data-id": job.id, "data-status": job.status, "data-updated": String(job.updated_at) },
+    el("div", { class: "turn-head" }, el("span", { class: "small-label", text: (KIND_LABELS[job.kind] || job.kind).toUpperCase() }), status),
+    el("p", { class: "question", text: job.request.question || "" }),
+    el("div", { class: "ids", text: ids }));
+  if (job.result) {
+    const result = el("div", { class: "result" },
+      el("div", { class: `status ${job.result.status}`, text: statusText("web", job.result.status) }),
+      el("p", { class: "answer", text: job.result.answer || "" }),
+      el("div", { class: "sources" }, ...(job.result.sources || []).map(webCitation).filter(Boolean)));
+    if (Array.isArray(job.result.artifacts) && job.result.artifacts.length) result.append(artifactList(job.result.artifacts));
+    card.append(result);
+  }
+  const actions = el("div", { class: "actions" });
+  if (ATTENTION.has(job.status)) {
+    const retry = el("button", { class: "button", type: "button", text: "Retry" });
+    retry.addEventListener("click", async () => {
+      retry.disabled = true;
+      try { await api(`/api/jobs/${encodeURIComponent(job.id)}/retry`, {}); $("jobs-err").textContent = ""; }
+      catch (error) { $("jobs-err").textContent = error.message; }
+      refreshJobs();
+    });
+    actions.append(retry);
+  }
+  if (actions.childElementCount) card.append(actions);
+  const events = el("details", { class: "events" }, el("summary", { text: "Event log" }), el("ol"));
+  events.addEventListener("toggle", async () => {
+    if (!events.open) return;
+    try {
+      const full = await api(`/api/jobs/${encodeURIComponent(job.id)}`);
+      const start = full.created_at;
+      events.querySelector("ol").replaceChildren(...full.events.map((e) =>
+        el("li", { text: `${e.event.replaceAll("_", " ")} · +${(e.at - start).toFixed(1)} s` })));
+    } catch (error) { events.querySelector("ol").replaceChildren(el("li", { text: error.message })); }
+  });
+  card.append(events);
+  return card;
+}
+
+// Coding tasks (next milestone) will return artifacts; render them generically when present.
+function artifactList(artifacts) {
+  return el("div", { class: "artifacts" }, el("span", { class: "small-label", text: "ARTIFACTS" }),
+    el("ul", {}, ...artifacts.map((a) => el("li", {}, a.url && a.url.startsWith("/")
+      ? el("a", { href: a.url, target: "_blank", rel: "noopener noreferrer", text: a.name || a.url })
+      : el("span", { text: a.name || "artifact" })))));
+}
+
+function matchesFilter(job) {
+  if (jobFilter === "active") return ACTIVE.has(job.status);
+  if (jobFilter === "attention") return ATTENTION.has(job.status);
+  if (jobFilter === "done") return job.status === "completed";
+  return true;
+}
+
+function renderJobs() {
+  const container = $("jobs");
+  const visible = jobs.filter(matchesFilter);
+  const existing = new Map([...container.children].map((card) => [card.dataset.id, card]));
+  const cards = visible.map((job) => {
+    const card = existing.get(job.id);
+    return card && card.dataset.updated === String(job.updated_at) ? card : jobCard(job); // keep open event logs
+  });
+  container.replaceChildren(...cards);
+  $("jobs-empty").hidden = visible.length > 0 || !jobsEnabled;
+
+  const active = jobs.filter((job) => ACTIVE.has(job.status)).length;
+  $("nav-active").hidden = active === 0;
+  $("nav-active").textContent = String(active);
+  const recent = jobs.slice(0, 6);
+  $("activity-list").replaceChildren(...recent.map((job) => el("li", {},
+    el("span", { class: `dot ${job.status}`, "aria-hidden": "true" }),
+    el("span", { class: "q", text: job.request.question || job.id, title: job.request.question || "" }),
+    el("span", { class: "s", text: `${KIND_LABELS[job.kind] || job.kind} · ${JOB_LABELS[job.status] || job.status}` }))));
+  $("activity-empty").hidden = recent.length > 0;
+  for (const job of jobs) if (jobTurns.has(job.id)) followJob(jobTurns.get(job.id), job);
+}
+
+function disableJobs(message) {
+  jobsEnabled = false;
+  clearTimeout(jobsTimer);
+  $("ask-background").disabled = true;
+  $("ask-background").title = message;
+  $("jobs-err").textContent = message;
+  $("activity-empty").textContent = "Background tasks are not enabled on this server.";
+  $("activity-empty").hidden = false;
+}
+
+async function refreshJobs() {
+  clearTimeout(jobsTimer);
+  if (!jobsEnabled) return;
+  try {
+    jobs = (await api("/api/jobs")).jobs;
+    jobsEnabled = true;
+    $("jobs-err").textContent = "";
+    $("ask-background").disabled = composerBusy;
+    renderJobs();
+  } catch (error) {
+    if (error.status === 503) return disableJobs(error.message); // not enabled: stop polling
+    $("jobs-err").textContent = "Tasks unavailable. Retrying…";
+  }
+  const busy = jobs.some((job) => ACTIVE.has(job.status));
+  jobsTimer = setTimeout(refreshJobs, busy ? 1000 : 5000);
+}
+
+for (const chip of document.querySelectorAll(".chip[data-filter]")) {
+  chip.addEventListener("click", () => {
+    jobFilter = chip.dataset.filter;
+    for (const other of document.querySelectorAll(".chip[data-filter]")) other.setAttribute("aria-pressed", String(other === chip));
+    renderJobs();
+  });
+}
+
+/* ---------- Service status ---------- */
+let lastStatus = null, statusCurrent = false, socketState = "connecting";
+
+function setDot(service, level, text) {
+  const item = document.querySelector(`.service-dots [data-service="${service}"]`);
+  item.querySelector(".dot").className = `dot ${level}`;
+  item.querySelector(".state").textContent = `: ${text}`;
+  item.title = text;
+}
+
+function serviceCard(title, level, label, rows) {
+  return el("section", { class: "panel service", "data-service": title },
+    el("h2", {}, el("span", { text: title }), el("span", { class: `pill ${level}`, text: label })),
+    el("dl", {}, ...rows.flatMap(([k, v]) => [el("dt", { text: k }), el("dd", { text: String(v) })])));
+}
+
+function renderStatus() {
+  const s = lastStatus;
+  setDot("voice", socketState === "connected" ? "ok" : socketState === "connecting" ? "" : "warn",
+    socketState === "connected" ? "voice controls connected" : `voice controls ${socketState}`);
+  $("status-note").textContent = statusCurrent ? "Provider configuration shows whether a key is present."
+    : s ? "Status request failed. Showing the last successful check." : "Waiting for server status.";
+  if (!statusCurrent) {
+    setDot("documents", "warn", "document status unavailable");
+    setDot("worker", "warn", "worker status unavailable");
+    $("index-state").textContent = s ? "Last known" : "Waiting for server";
+    $("index-state").className = "pill warn";
+  }
+  if (!s) return;
+  const docs = s.documents;
+  const worker = s.jobs.worker;
+  const indexState = docs.available ? docs.state.charAt(0).toUpperCase() + docs.state.slice(1) : "Unavailable";
+  const coverage = docs.available && docs.passages ? "ok" : "bad";
+  if (statusCurrent) {
+    setDot("documents", coverage, docs.available ? `${docs.passages} passages from ${docs.files} files` : "index unavailable");
+    setDot("worker", !s.jobs.enabled ? "" : worker && worker.running ? "ok" : "warn",
+      !s.jobs.enabled ? "background jobs disabled" : worker && worker.running ? "worker running" : "worker not running");
+    $("index-state").textContent = indexState;
+    $("index-state").className = `pill ${coverage}`;
+  }
+  $("index-files").textContent = docs.available ? docs.files : "—";
+  $("index-passages").textContent = docs.available ? docs.passages : "—";
+  $("index-name").textContent = docs.available ? docs.name : "—";
+  $("index-retrieval").textContent = docs.available ? docs.retrieval.toUpperCase() : "—";
+
+  const counts = s.jobs.counts || {};
+  $("services").replaceChildren(
+    serviceCard("Documents", coverage, indexState,
+      docs.available ? [["Index", docs.name], ["Files", docs.files], ["Passages", docs.passages], ["Retrieval", docs.retrieval.toUpperCase()]]
+        : [["Index", "Could not be read"]]),
+    serviceCard("Voice", socketState === "connected" ? "ok" : "warn", socketState === "connected" ? "Connected" : socketState,
+      [["Speech", `${s.speech.provider} · ${s.speech.stt} / ${s.speech.tts}`], ["Keyterms", s.speech.keyterms],
+        ["Voice clients", s.speech.voice_clients], ["Audio", s.speech.mode === "pi" ? "Pi USB microphone and speaker" : "Browser devices"]]),
+    serviceCard("Document answers", s.answers.configured ? "ok" : "bad", s.answers.configured ? "Configured" : "Missing key",
+      [["Model", s.answers.model], ["Route", "OpenRouter"]]),
+    serviceCard("Web research", s.web.configured ? "ok" : "bad", s.web.configured ? "Configured" : "Missing key",
+      [["Search", s.web.provider], ["Quotes", "Verified against retrieved text"]]),
+    serviceCard("Background worker", !s.jobs.enabled ? "" : worker && worker.running ? "ok" : "warn",
+      !s.jobs.enabled ? "Disabled" : worker && worker.running ? "Running" : "Not running",
+      s.jobs.enabled ? [["Last heartbeat", worker && worker.last_heartbeat_s !== null ? ago(worker.last_heartbeat_s) : "never"],
+        ["Active", (counts.queued || 0) + (counts.running || 0)], ["Completed", counts.completed || 0],
+        ["Needs attention", (counts.interrupted || 0) + (counts.failed || 0)]]
+        : [["Enable", "Start the server with --jobs-db and run the worker"]]),
+    serviceCard("Access", s.access.token_required ? "ok" : "", s.access.token_required ? "Token required" : "Local only",
+      [["Clients", s.access.token_required ? "Every request needs the shared token" : "Bound to this computer"]]),
+  );
+}
+
+async function refreshStatus() {
+  try {
+    lastStatus = await api("/api/status");
+    statusCurrent = true;
+    const mode = lastStatus.speech.mode || "browser";
+    if (voiceMode === null) {
+      voiceMode = mode;
+      $("voice-hint").textContent = mode === "pi"
+        ? "Voice searches documents. Wait for Listening, then speak near the Pi."
+        : "Hold to ask your documents. Release when finished.";
+      connect();
+    } else if (voiceMode !== mode) {
+      location.reload();
+    }
+  } catch (error) {
+    statusCurrent = false;
+    if (error.status === 401) location.assign("/");
+  }
+  renderStatus();
+}
+$("refresh-status").addEventListener("click", refreshStatus);
+$("refresh-documents").addEventListener("click", refreshStatus);
+
+/* ---------- Voice: push-to-talk over /ws ---------- */
+const talk = $("talk");
+let voiceMode = null;
+let ws, micCtx, micNode, micStream, playCtx, playAt = 0, holding = false, releasedAt = 0, voiceTurn = null;
+
+function setSocket(stateName) {
+  socketState = stateName;
+  $("voice-state").textContent = stateName === "connected" ? "Voice connected" : stateName === "connecting" ? "Voice connecting" : "Voice reconnecting…";
+  renderStatus();
+}
+
+function connect() {
+  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => {
+    setSocket("connected");
+    talk.disabled = false;
+    $("talk-label").textContent = voiceMode === "pi" ? "Start voice" : "Hold to talk";
+  };
+  ws.onclose = () => {
+    if (voiceMode === "pi" && voiceTurn) {
+      voiceTurn.assistant.error("Voice connection lost. Start a new question after reconnecting.");
+      voiceTurn = null;
+    }
+    setSocket("reconnecting");
+    talk.disabled = true;
+    $("talk-label").textContent = "Reconnecting…";
+    setTimeout(connect, 1500);
+  };
+  ws.onmessage = (event) => {
+    if (voiceMode === "pi") {
+      if (typeof event.data === "string") onPiVoice(JSON.parse(event.data));
+    } else if (typeof event.data === "string") onVoiceJson(JSON.parse(event.data));
+    else onVoiceAudio(event.data);
+  };
+}
+
+talk.addEventListener("click", () => {
+  if (voiceMode !== "pi" || ws?.readyState !== WebSocket.OPEN) return;
+  if (voiceTurn) {
+    talk.disabled = true;
+    talk.setAttribute("aria-pressed", "false");
+    $("talk-label").textContent = "Answering…";
+    ws.send(JSON.stringify({ type: "stop" }));
+  } else {
+    $("err").textContent = "";
+    talk.disabled = true;
+    $("talk-label").textContent = "Starting…";
+    voiceTurn = { user: userTurn("Starting Pi microphone…", "voice"), assistant: assistantTurn("documents") };
+    voiceTurn.assistant.pending("Opening Pi microphone…");
+    ws.send(JSON.stringify({ type: "start" }));
+  }
+});
+
+function onPiVoice(message) {
+  const turn = voiceTurn;
+  if (message.type === "pi_idle" || (message.type === "error" && message.stage === "pi_busy")) {
+    if (turn && message.stage === "pi_busy") turn.assistant.error("The Pi is already answering another voice question.");
+    talk.disabled = false;
+    talk.setAttribute("aria-pressed", "false");
+    $("talk-label").textContent = "Start voice";
+    voiceTurn = null;
+  } else if (turn && message.type === "pi_listening") {
+    turn.user.set("Listening…", true);
+    turn.assistant.pending("Listening on the Pi…");
+    talk.disabled = false;
+    talk.setAttribute("aria-pressed", "true");
+    $("talk-label").textContent = "Stop voice";
+  } else if (turn && message.type === "pi_answering") {
+    talk.disabled = true;
+    talk.setAttribute("aria-pressed", "false");
+    $("talk-label").textContent = "Answering…";
+    turn.assistant.pending("Answering…");
+  } else if (turn && (message.type === "interim" || message.type === "transcript")) {
+    turn.user.set(message.text || "(no speech recognised)", message.type === "interim");
+  } else if (turn && message.type === "answer") {
+    renderAnswer(turn.assistant, "documents", message.result);
+  } else if (turn && message.type === "done") {
+    renderTimings(message.timings, {});
+    if (message.errors?.length) $("err").textContent = `Voice errors: ${message.errors.map((error) => error.stage).join(", ")}`;
+    else turn.assistant.meta.textContent = "Voice · playback completed on the Pi";
+    turn.assistant.done();
+    voiceTurn = null;
+  } else if (turn && message.type === "error") {
+    turn.assistant.error("Pi voice is unavailable. Check the USB audio devices and speech provider.");
+  }
+}
+
+function finishVoiceTurn() {
+  talk.disabled = ws.readyState !== WebSocket.OPEN;
+  $("talk-label").textContent = "Hold to talk";
+  if (voiceTurn && voiceTurn.assistant) voiceTurn.assistant.done();
+  voiceTurn = null; // the server sends "done" after the last audio chunk
+}
+
+function onVoiceJson(m) {
+  const t = voiceTurn;
+  if (!t) return;
+  if (m.type === "interim") t.user.set(m.text, true);
+  else if (m.type === "transcript") {
+    t.user.set(m.text || "(no speech recognised)", false);
+    t.browser["Release → transcript (browser)"] = performance.now() - releasedAt;
+  } else if (m.type === "answer") {
+    renderAnswer(t.assistant, "documents", m.result);
+  } else if (m.type === "done") {
+    renderTimings(m.timings, t.browser);
+    const first = t.browser["Release → playback scheduled (browser)"];
+    t.assistant.meta.textContent = `Voice · ${t.audioBytes ? `spoken reply, playback scheduled ${ms(first)} after release` : "no spoken reply"}`;
+    if (m.errors && m.errors.length) $("err").textContent = `Provider errors: ${m.errors.map((e) => e.stage).join(", ")}`;
+    finishVoiceTurn();
+  } else if (m.type === "error") {
+    t.assistant.error(`Voice is unavailable (${m.stage}).`);
+    finishVoiceTurn();
+  }
+}
+
+function onVoiceAudio(buffer) {
+  if (!voiceTurn) return;
+  if (!playCtx) playCtx = new AudioContext({ sampleRate: 24000 });
+  const pcm = new Int16Array(buffer), samples = new Float32Array(pcm.length);
+  for (let i = 0; i < pcm.length; i++) samples[i] = pcm[i] / 32768;
+  const audio = playCtx.createBuffer(1, samples.length, 24000);
+  audio.copyToChannel(samples, 0);
+  const node = playCtx.createBufferSource();
+  node.buffer = audio;
+  node.connect(playCtx.destination);
+  const at = Math.max(playCtx.currentTime + 0.02, playAt);
+  node.start(at);
+  playAt = at + audio.duration;
+  if (!voiceTurn.audioBytes) {
+    voiceTurn.browser["Release → playback scheduled (browser)"] = performance.now() + (at - playCtx.currentTime) * 1000 - releasedAt;
+  }
+  voiceTurn.audioBytes += buffer.byteLength;
+}
+
+function renderTimings(server, browser) {
+  const rows = { "STT finalize (server)": server.stt_finalize_ms, "Document QA (server)": server.qa_ms,
+    "TTS first byte (server)": server.tts_first_byte_ms, "Stop → first audio sent (server)": server.first_audio_sent_ms,
+    "Stop → last audio sent (server)": voiceMode === "pi" ? null : server.total_ms,
+    "Stop → Pi playback drain": server.playback_drain_ms, ...browser };
+  $("timings").replaceChildren(el("tbody", {}, ...Object.entries(rows).filter(([, v]) => v !== null && v !== undefined)
+    .map(([k, v]) => el("tr", {}, el("td", { text: k }), el("td", { text: ms(v) })))));
+}
+
+async function startTalk() {
+  if (voiceMode !== "browser" || holding || talk.disabled) return;
+  holding = true;
+  voiceTurn = null;
+  $("err").textContent = "";
+  try {
+    if (!micCtx) {
+      micStream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+      micCtx = new AudioContext({ sampleRate: 16000 });
+      await micCtx.audioWorklet.addModule("/static/capture-worklet.js");
+      micNode = new AudioWorkletNode(micCtx, "capture");
+      micCtx.createMediaStreamSource(micStream).connect(micNode);
+      micNode.port.onmessage = (event) => { if (holding && ws.readyState === WebSocket.OPEN) ws.send(event.data); };
+    }
+    await micCtx.resume();
+    if (playCtx) await playCtx.resume();
+    if (!holding) return; // released while the microphone was opening
+    playAt = 0;
+    voiceTurn = { user: userTurn("Listening…", "voice"), assistant: null, browser: {}, audioBytes: 0 };
+    voiceTurn.user.set("Listening…", true);
+    ws.send(JSON.stringify({ type: "start" }));
+    talk.setAttribute("aria-pressed", "true");
+    $("talk-label").textContent = "Listening… release to ask";
+  } catch (error) {
+    holding = false;
+    $("err").textContent = `Microphone unavailable: ${error.message}`;
+  }
+}
+
+function stopTalk() {
+  if (!holding) return;
+  holding = false;
+  talk.setAttribute("aria-pressed", "false");
+  if (!voiceTurn || voiceTurn.assistant) return; // released before the microphone opened
+  releasedAt = performance.now();
+  talk.disabled = true;
+  $("talk-label").textContent = "Answering…";
+  voiceTurn.assistant = assistantTurn("documents");
+  voiceTurn.assistant.pending("Answering…");
+  setTimeout(() => ws.send(JSON.stringify({ type: "stop" })), 120); // let the last microphone frames flush
+}
+
+talk.addEventListener("pointerdown", (event) => { event.preventDefault(); startTalk(); });
+window.addEventListener("pointerup", stopTalk);
+window.addEventListener("pointercancel", stopTalk);
+const typingTarget = (target) => target !== talk && target.closest && target.closest("input, textarea, select, button, a, [contenteditable]");
+window.addEventListener("keydown", (event) => {
+  if (voiceMode !== "browser" || event.code !== "Space" || event.repeat || currentView !== "conversation" || typingTarget(event.target)) return;
+  event.preventDefault();
+  startTalk();
+});
+window.addEventListener("keyup", (event) => {
+  if (event.code === "Space" && holding) { event.preventDefault(); stopTalk(); }
+});
+
+/* ---------- Start ---------- */
+// Keep new turns clear of the sticky composer when they scroll into view.
+const dock = document.querySelector(".dock");
+new ResizeObserver(() => document.documentElement.style.setProperty("--dock-height", `${dock.offsetHeight}px`)).observe(dock);
+route(false);
+// Status says whether this server runs background jobs; only then poll /api/jobs.
+refreshStatus().then(() => {
+  if (lastStatus && !lastStatus.jobs.enabled) disableJobs("Background tasks are not enabled. Start the server with --jobs-db and run the worker.");
+  else refreshJobs();
+});
+setInterval(refreshStatus, 10000);

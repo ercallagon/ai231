@@ -129,6 +129,10 @@ class Transcriber:
             await self.ws.close()
         return " ".join(self.finals).strip()
 
+    async def close(self):
+        self._keepalive.cancel()
+        await self.ws.close()
+
     def usage(self):
         return {"provider": "deepgram", "model": STT_MODEL, "request_id": self.request_id,
                 "audio_seconds_sent": round(self.audio_bytes / 2 / STT_RATE, 3),

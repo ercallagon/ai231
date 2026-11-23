@@ -136,6 +136,19 @@ class JobTests(unittest.TestCase):
         self.assertEqual([c[0] for c in fakes.calls], ["select"])
         self.assertIsNone(jobs.retry(self.db, job_id), "completed jobs cannot be retried")
 
+    def test_worker_heartbeat_and_counts_are_visible_to_the_server(self):
+        self.assertEqual(jobs.worker_status(self.db), {"running": False, "last_heartbeat_s": None})
+        jobs.submit(self.db, "When?")
+        fakes = Fakes()
+        jobs.Worker(self.db, fakes.gather, fakes.select).serve(once=True)
+        status = jobs.worker_status(self.db)
+        self.assertTrue(status["running"])
+        self.assertLess(status["last_heartbeat_s"], 5)
+        self.assertEqual(jobs.counts(self.db), {"completed": 1})
+        with jobs.connect(self.db) as db:
+            db.execute("UPDATE worker_heartbeat SET beat_at = beat_at - ?", (jobs.STALE_SECONDS + 1,))
+        self.assertFalse(jobs.worker_status(self.db)["running"])
+
     def test_provider_error_is_failed_not_interrupted(self):
         job_id = jobs.submit(self.db, "When?")
         def broken(question, domains):

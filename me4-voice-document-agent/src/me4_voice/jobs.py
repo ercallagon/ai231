@@ -15,6 +15,7 @@ import argparse
 from contextlib import closing, contextmanager
 import fcntl
 import json
+import os
 from pathlib import Path
 import sqlite3
 import sys
@@ -28,6 +29,8 @@ KIND = "web_research"
 ACTIVE = ("queued", "running")
 RETRYABLE = ("interrupted", "failed")
 POLL_SECONDS = 0.25
+HEARTBEAT_SECONDS = 5
+STALE_SECONDS = 90  # longer than one run (Tavily 20 s + OpenRouter 30 s timeouts), so a busy worker is not "stopped"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY, kind TEXT NOT NULL, status TEXT NOT NULL, request TEXT NOT NULL,
@@ -36,6 +39,8 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE TABLE IF NOT EXISTS job_events (
   job_id TEXT NOT NULL, at REAL NOT NULL, event TEXT NOT NULL, detail TEXT);
 CREATE INDEX IF NOT EXISTS jobs_by_status ON jobs (status, created_at);
+CREATE TABLE IF NOT EXISTS worker_heartbeat (
+  id INTEGER PRIMARY KEY CHECK (id = 1), pid INTEGER NOT NULL, started_at REAL NOT NULL, beat_at REAL NOT NULL);
 """
 
 
@@ -104,6 +109,21 @@ def recent(path, limit=10):
     return [view(row) for row in rows]
 
 
+def counts(path):
+    with connect(path) as db:
+        return {row["status"]: row["n"] for row in db.execute("SELECT status, count(*) AS n FROM jobs GROUP BY status")}
+
+
+def worker_status(path):
+    """Whether a worker has written a heartbeat recently. Read-only; never touches the worker lock."""
+    with connect(path) as db:
+        row = db.execute("SELECT pid, started_at, beat_at FROM worker_heartbeat WHERE id=1").fetchone()
+    if row is None:
+        return {"running": False, "last_heartbeat_s": None}
+    age = max(0.0, time() - row["beat_at"])
+    return {"running": age < STALE_SECONDS, "last_heartbeat_s": round(age, 1), "started_at": row["started_at"]}
+
+
 def retry(path, job_id):
     """Explicitly requeue an interrupted or failed job. Returns the job, or None if not retryable."""
     with connect(path) as db:
@@ -134,6 +154,15 @@ class Worker:
         self.path = path
         self.gather = gather or research.gather
         self.select = select or research.select
+        self.started_at, self.last_beat = time(), 0.0
+
+    def beat(self):
+        if time() - self.last_beat < HEARTBEAT_SECONDS:
+            return
+        with connect(self.path) as db:
+            db.execute("INSERT OR REPLACE INTO worker_heartbeat VALUES (1, ?, ?, ?)",
+                       (os.getpid(), self.started_at, time()))
+        self.last_beat = time()
 
     def claim(self):
         with connect(self.path) as db:
@@ -185,6 +214,7 @@ class Worker:
     def serve(self, once=False):
         recover(self.path)
         while True:
+            self.beat()
             row = self.claim()
             if row is not None:
                 self.run(row)

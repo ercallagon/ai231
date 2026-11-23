@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en" data-theme="system">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Swift ME4</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/dashboard.css">
+<script src="/static/dashboard.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="shell" data-ui-build="me4-dashboard-2">
+  <header class="topbar">
+    <a class="brand" href="#conversation" aria-label="Swift ME4 conversation">
+      <svg class="brand-mark" aria-hidden="true" viewBox="0 0 36 36"><rect x="1" y="1" width="34" height="34" rx="11"/><path d="m10 20 7-10-1 7h10l-7 10 1-7z"/></svg>
+      <span class="brand-word">Swift</span>
+    </a>
+    <nav aria-label="Main">
+      <a href="#conversation" data-view="conversation"><span class="nav-icon icon-conversation" aria-hidden="true"></span>Conversation</a>
+      <a href="#documents" data-view="documents"><span class="nav-icon icon-documents" aria-hidden="true"></span>Documents</a>
+      <a href="#tasks" data-view="tasks"><span class="nav-icon icon-tasks" aria-hidden="true"></span>Tasks <span class="count" id="nav-active" hidden></span></a>
+      <a href="#system" data-view="system"><span class="nav-icon icon-system" aria-hidden="true"></span>System</a>
+    </nav>
+    <div class="header-actions">
+      <ul class="service-dots" aria-label="Service status">
+        <li data-service="voice"><span class="dot"></span><span class="label">Voice</span><span class="sr-only state"></span></li>
+        <li data-service="documents"><span class="dot"></span><span class="label">Documents</span><span class="sr-only state"></span></li>
+        <li data-service="worker"><span class="dot"></span><span class="label">Worker</span><span class="sr-only state"></span></li>
+      </ul>
+      <div class="theme-row">
+        <label for="theme">Appearance</label>
+        <select id="theme" class="theme">
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section id="view-conversation" class="view conversation-layout" aria-labelledby="conversation-title">
+      <div class="conversation panel">
+        <div class="conversation-head">
+          <h1 id="conversation-title">Conversation</h1>
+          <button class="text-button" id="clear-log" type="button" hidden>Clear conversation</button>
+        </div>
+        <div class="welcome" id="welcome">
+          <div class="welcome-mark" aria-hidden="true"><span></span></div>
+          <h2>What would you like to ask?</h2>
+          <p>Ask about your indexed documents by text or voice, or turn on web research in the composer.</p>
+        </div>
+        <ol id="log" class="log" role="log" aria-live="polite" aria-label="Conversation"></ol>
+
+        <div class="dock">
+          <form id="composer" class="composer" novalidate>
+            <label class="sr-only" for="question">Question</label>
+            <textarea id="question" rows="2" maxlength="400" placeholder="Ask about your documents…"></textarea>
+            <div class="web-options" id="web-options" hidden>
+              <label class="sr-only" for="domain">Limit to a domain</label>
+              <input id="domain" maxlength="253" spellcheck="false" autocomplete="off" placeholder="Limit to a domain (optional)">
+              <button class="button" id="ask-background" type="button">Run in background</button>
+            </div>
+            <div class="composer-actions">
+              <button class="button tool-button" id="web-mode" type="button" aria-pressed="false" aria-controls="web-options"><span class="nav-icon icon-web" aria-hidden="true"></span>Web research</button>
+              <div class="submit-actions">
+                <button id="talk" class="talk" type="button" disabled aria-pressed="false" aria-describedby="voice-hint">
+                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="2" width="8" height="13" rx="4"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></svg>
+                  <span id="talk-label">Connecting…</span>
+                </button>
+                <button class="button primary" id="ask" type="submit">Send <span aria-hidden="true">↑</span></button>
+              </div>
+            </div>
+          </form>
+          <div class="voice-copy">
+            <strong id="voice-state">Voice connecting</strong>
+            <span id="voice-hint">Voice searches indexed documents.</span>
+          </div>
+          <p id="err" class="error" role="alert"></p>
+        </div>
+      </div>
+
+      <aside class="activity panel" aria-labelledby="activity-title">
+        <div class="activity-head">
+          <h2 id="activity-title">Recent tasks</h2>
+          <a class="text-button" href="#tasks">View all</a>
+        </div>
+        <ul id="activity-list" class="activity-list"></ul>
+        <p class="muted" id="activity-empty">Background research tasks will appear here.</p>
+      </aside>
+    </section>
+
+    <section id="view-documents" class="view" aria-labelledby="documents-title" hidden>
+      <div class="view-head">
+        <div><h1 id="documents-title">Documents</h1><p class="muted">Check what Swift can search on this server.</p></div>
+        <button class="button" id="refresh-documents" type="button">Refresh</button>
+      </div>
+      <div class="document-grid">
+        <section class="panel document-index" aria-labelledby="index-title">
+          <div class="section-head"><h2 id="index-title">Search index</h2><span id="index-state" class="pill">Checking</span></div>
+          <dl class="index-stats">
+            <div><dt>Indexed files</dt><dd id="index-files">—</dd></div>
+            <div><dt>Searchable passages</dt><dd id="index-passages">—</dd></div>
+          </dl>
+          <dl class="index-details">
+            <dt>Database</dt><dd id="index-name">—</dd>
+            <dt>Retrieval</dt><dd id="index-retrieval">—</dd>
+          </dl>
+          <a href="#conversation" class="text-button">Ask about your documents <span aria-hidden="true">↗</span></a>
+        </section>
+        <section class="panel document-formats" aria-labelledby="formats-title">
+          <h2 id="formats-title">Supported formats</h2>
+          <ul class="format-list"><li>PDF</li><li>PPTX</li><li>Markdown</li><li>TXT</li></ul>
+          <p class="muted">ZIP intake runs from the Pi command line. CSV files are kept for separate calculations.</p>
+        </section>
+      </div>
+    </section>
+
+    <section id="view-tasks" class="view" aria-labelledby="tasks-title" hidden>
+      <div class="view-head">
+        <div>
+          <h1 id="tasks-title">Tasks</h1>
+          <p class="muted">Follow background research, inspect events, and retry interrupted jobs.</p>
+        </div>
+        <div class="filters" role="group" aria-label="Show tasks">
+          <button type="button" class="chip" data-filter="all" aria-pressed="true">All</button>
+          <button type="button" class="chip" data-filter="active" aria-pressed="false">Active</button>
+          <button type="button" class="chip" data-filter="attention" aria-pressed="false">Needs attention</button>
+          <button type="button" class="chip" data-filter="done" aria-pressed="false">Completed</button>
+        </div>
+      </div>
+      <p id="jobs-err" class="error" role="alert"></p>
+      <div id="jobs" class="jobs"></div>
+      <p class="panel muted" id="jobs-empty" hidden>No tasks match this filter.</p>
+    </section>
+
+    <section id="view-system" class="view" aria-labelledby="system-title" hidden>
+      <div class="view-head">
+        <div>
+          <h1 id="system-title">System</h1>
+          <p class="muted">Server status, provider configuration, and voice timings.</p>
+        </div>
+        <button class="button" id="refresh-status" type="button">Refresh</button>
+      </div>
+      <p class="muted service-note" id="status-note" role="status">Checking server status…</p>
+      <div class="services" id="services"></div>
+      <section class="panel" aria-labelledby="timings-title">
+        <h2 id="timings-title">Latest voice turn</h2>
+        <table id="timings"><tbody><tr><td class="muted empty">No voice turn yet.</td></tr></tbody></table>
+      </section>
+    </section>
+  </main>
+
+</div>
+</body>
+</html>
