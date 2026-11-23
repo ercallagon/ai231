@@ -44,6 +44,7 @@ class VisualAnswerTest(unittest.TestCase):
             progressive.publish_native(db, self.root, {"root": str(self.root)})
             with db:
                 db.execute("UPDATE progressive_sources SET ocr_done=1")
+                db.execute("INSERT INTO progressive_vectors SELECT id, X'00' FROM evidence")
                 db.execute("CREATE TABLE progressive_visual_pages (id, path, locator, digest)")
                 db.execute("INSERT INTO progressive_visual_pages VALUES (?, ?, ?, ?)",
                            tuple(hit[k] for k in ("id", "path", "locator", "digest")))
@@ -79,6 +80,42 @@ class VisualAnswerTest(unittest.TestCase):
         self.assertEqual(self.pdf.Pixmap(png).pixel(10, 10), (255, 0, 0))
         with self.assertRaisesRegex(ValueError, "out of range"):
             visual.original_pixels(self.row(path, "slide 3"))
+
+    def test_title_only_pptx_raster_uses_opted_in_visual_path(self):
+        from pptx import Presentation
+
+        path = self.root / "titled.pptx"
+        deck = Presentation()
+        png = visual.original_pixels(self.hit)
+        for with_picture, with_body in ((True, False), (True, True), (False, False)):
+            slide = deck.slides.add_slide(deck.slide_layouts[5])
+            slide.shapes.title.text = "Regional hold schedule"
+            if with_picture:
+                slide.shapes.add_picture(BytesIO(png), 0, 0, width=deck.slide_width, height=deck.slide_height)
+            if with_body:
+                table = slide.shapes.add_table(1, 1, 0, 0, deck.slide_width, deck.slide_height).table
+                table.cell(0, 0).text = "North allocation is eight days"
+        deck.save(path)
+
+        title_and_raster = self.row(path, "slide 1", "Regional hold schedule OCR output")
+        with (patch.object(app, "complete_visual", return_value=(reply(answer="9 days", count=-1), 1)) as model,
+              patch.object(app, "complete") as text_model):
+            answer = self.ask_with(title_and_raster)
+        text_model.assert_not_called()
+        self.assertEqual(model.call_args.args[1]["I1"], (title_and_raster, png))
+        self.assertEqual(answer["answer"], "9 days")
+        self.assertEqual(answer["sources"], [{"id": title_and_raster["id"], "path": str(path),
+                                              "locator": "slide 1", "evidence_kind": "pixels"}])
+
+        for hit, enable in ((title_and_raster, False), (self.row(path, "slide 2", "Native table body"), True),
+                            (self.row(path, "slide 3", "Regional hold schedule"), True)):
+            with (self.subTest(hit=hit, enable=enable), patch.object(app, "complete_visual") as model,
+                  patch.object(app, "complete", return_value=({}, 1)) as text_model):
+                self.ask_with(hit, enable=enable)
+                model.assert_not_called()
+                text_model.assert_called_once_with("What shape?", [hit])
+
+        self.assertFalse(visual.title_raster_slide(title_and_raster | {"digest": "stale"}))
 
     def test_rejects_unbound_citations_and_invalid_counts(self):
         images = {"I1": (self.hit, visual.original_pixels(self.hit))}

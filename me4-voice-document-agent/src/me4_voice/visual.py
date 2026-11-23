@@ -11,6 +11,7 @@ from .progressive import slide_picture
 
 
 MAX_IMAGE_BYTES = 6 * 1024 * 1024
+RASTER_TYPES = {"image/png", "image/jpeg", "image/gif", "image/bmp", "image/tiff"}
 
 
 class SourceChanged(ValueError):
@@ -20,34 +21,68 @@ class SourceChanged(ValueError):
 def candidates(db, hits):
     if not table_exists(db, "progressive_visual_pages"):
         return []
-    # A textless figure can leave a couple of stray OCR tokens. Restrict visual
-    # answers to low-text pages that have a registered original visual locator.
-    low_text = [row for row in hits if len(row["text"].split()) <= 2]
-    if not low_text:
+    possible = [row for row in hits if len(row["text"].split()) <= 2 or Path(row["path"]).suffix.lower() == ".pptx"]
+    if not possible:
         return []
-    placeholders = ",".join("?" for _ in low_text)
+    placeholders = ",".join("?" for _ in possible)
     originals = {tuple(row) for row in db.execute(
         f"SELECT id, path, locator, digest FROM progressive_visual_pages WHERE id IN ({placeholders})",
-        [row["id"] for row in low_text],
+        [row["id"] for row in possible],
     )}
-    return [row for row in low_text if (row["id"], row["path"], row["locator"], row["digest"]) in originals]
+    return [row for row in possible if (row["id"], row["path"], row["locator"], row["digest"]) in originals
+            and (len(row["text"].split()) <= 2 or title_raster_slide(row))]
 
 
-def original_pixels(row):
-    import pymupdf
-
-    path = Path(row["path"])
-    suffix = path.suffix.lower()
-    unit = {".pdf": "page", ".pptx": "slide"}.get(suffix)
-    match = re.fullmatch(rf"{unit} ([1-9][0-9]*)", row["locator"]) if unit else None
+def position_for(locator, unit):
+    match = re.fullmatch(rf"{unit} ([1-9][0-9]*)", locator) if unit else None
     if not match:
         raise ValueError("Unsupported visual locator.")
-    position = int(match[1]) - 1
+    return int(match[1]) - 1
+
+
+def verified_data(row):
+    path = Path(row["path"])
     if path.resolve(strict=True) != path:
         raise SourceChanged
     data = path.read_bytes()
     if sha256(data).hexdigest() != row["digest"]:
         raise SourceChanged
+    return data
+
+
+def exact_slide(data, position):
+    from pptx import Presentation
+
+    deck = Presentation(BytesIO(data))
+    if position >= len(deck.slides):
+        raise ValueError("PPTX slide is out of range.")
+    return deck.slides[position], deck.slide_width * deck.slide_height
+
+
+def title_raster_slide(row):
+    from pptx.exc import PackageNotFoundError
+
+    try:
+        slide, area = exact_slide(verified_data(row), position_for(row["locator"], "slide"))
+        title = slide.shapes.title
+        if title is None or not title.text.strip():
+            return False
+        # DrawingML text includes text inside grouped shapes and native tables.
+        if any(shape.has_chart or shape.element.xpath(".//a:t[normalize-space()]")
+               for shape in slide.shapes if shape.shape_id != title.shape_id):
+            return False
+        picture = slide_picture(slide, area)
+        return picture is not None and picture.image.content_type in RASTER_TYPES
+    except (OSError, ValueError, RuntimeError, BadZipFile, PackageNotFoundError):
+        return False
+
+
+def original_pixels(row):
+    import pymupdf
+
+    suffix = Path(row["path"]).suffix.lower()
+    position = position_for(row["locator"], {".pdf": "page", ".pptx": "slide"}.get(suffix))
+    data = verified_data(row)
 
     if suffix == ".pdf":
         with pymupdf.open(stream=data, filetype="pdf") as pdf:
@@ -57,12 +92,8 @@ def original_pixels(row):
             scale = min(2, 2048 / max(page.rect.width, page.rect.height))
             return page.get_pixmap(matrix=pymupdf.Matrix(scale, scale)).tobytes("png")
 
-    from pptx import Presentation
-
-    deck = Presentation(BytesIO(data))
-    if position >= len(deck.slides):
-        raise ValueError("PPTX slide is out of range.")
-    picture = slide_picture(deck.slides[position], deck.slide_width * deck.slide_height)
+    slide, area = exact_slide(data, position)
+    picture = slide_picture(slide, area)
     if picture is None:
         raise ValueError("PPTX slide has no supported raster picture.")
     return pymupdf.Pixmap(picture.image.blob).tobytes("png")
