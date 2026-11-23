@@ -1,6 +1,6 @@
 # Swift ME4 status
 
-ME4 has a working local document Q&A CLI, including an opt-in resumable ingest mode qualified on the 190 MiB synthetic fixture. A laptop browser voice slice passes replayed-audio tests with live providers. Physical microphone and speaker use, boot services, and background execution are not yet verified or integrated.
+ME4 has a working local document Q&A CLI, including an opt-in resumable ingest mode qualified on the 190 MiB synthetic fixture. A laptop browser voice slice passes replayed-audio tests with live providers. Browser-submitted web research runs as a durable background job. Physical microphone and speaker use, boot services, and background execution are not yet verified or integrated.
 
 ## Verified vertical slice
 
@@ -17,6 +17,12 @@ ME4 has a working local document Q&A CLI, including an opt-in resumable ingest m
     - Release to transcript shown took 547–579 ms. Release to playback scheduled took 2.63–3.49 s, about 150 ms more than the server's stop to first audio sent.
     - Windows PowerShell reached the WSL server on `localhost` over HTTP and WebSocket in 35 ms. Edge and Chrome are installed on Windows.
   - **Not yet verified:** physical microphone, speaker, acoustic latency, and a Windows-side browser session. Evidence is in ignored `scratch/voice-slice/` and `scratch/voice-browser/`.
+
+- **Background web research jobs:** `python -m me4_voice.jobs --db data/jobs.sqlite worker` runs a single supervised SQLite worker beside the voice server started with `--jobs-db`.
+  - **Durability:** a browser submission returns a durable job ID immediately (HTTP 202 in 76 ms). The worker records intent before each Tavily or OpenRouter call and stores the search before selection. On restart, jobs with no call in flight resume. A job whose call was in flight becomes `interrupted` and is called again only after an explicit Retry, which reuses the stored search.
+  - **Live run (one case):** the browser closed right after submission and the worker was SIGKILLed during the OpenRouter call. After restart the record was intact and no call repeated. A fresh browser showed the interruption, and Retry completed with the same URL and quote as the stored result, `https://www.python.org/downloads/release/python-3140`, "Release date: Oct. 7, 2025". The quote was found on the live original. Usage was 1 Tavily credit and $0.00128 for the completed selection; the killed selection may also have been billed.
+  - **Focused tests:** seven focused tests cover completion, SIGKILL of a real worker process during each step, resume between steps, provider failure, and the endpoints.
+  - **Not yet verified:** a process supervisor such as systemd, multiple concurrent jobs, and other task types. Evidence is in ignored `scratch/background-jobs/`.
 
 ## Verified in isolated trials
 
@@ -35,4 +41,4 @@ ME4 has a working local document Q&A CLI, including an opt-in resumable ingest m
 - **Next:** run one physical laptop test of the voice page in Windows Chrome or Edge, covering an answerable question and an abstention. Record the browser timings and confirm audible playback by ear. Then measure acoustic speech-end to first sound with a second recording device. Automated browser and localhost checks already pass.
 - Qualify headless Pi microphone and speaker, boot supervision, network recovery, and direct dashboard access. Confirm the demo laptop, private LAN, and whether selected dataset excerpts may leave the device.
 - Confirm the demo ingest window and required coverage. Qualification still needs representative demo inputs and host measurements, corpus-wide textless discovery, and arbitrary deck rendering.
-- Connect voice and durable tasks after the CLI passes. GitHub execution stays optional.
+- Put the job worker under a supervisor and decide whether voice should submit background tasks. GitHub execution stays optional.

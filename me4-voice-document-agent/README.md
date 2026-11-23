@@ -55,3 +55,16 @@ Open http://localhost:8765 in Chrome or Edge on the laptop, including from Windo
 - **Providers:** speech goes to Deepgram (Nova-3 recognition, Aura-2 voice). The transcript and up to six retrieved excerpts go to OpenRouter, exactly as `ask` does.
 - **Display:** the page shows the transcript, the verified quote, the original file and location, and timings.
 - **Keyterms:** Nova-3 is prompted with terms taken from indexed headings and names. Use `--no-index-keyterms` to disable this.
+
+## Background web research jobs
+
+Web Research needs a Tavily key in Git-ignored `configs/tavily.local.env` as `ME4_TAVILY_API_KEY=…` with mode `0600`. To run research as durable background jobs, start the page with a job database and run the single worker in a second terminal:
+
+```bash
+.venv/bin/python -m me4_voice.voice_server --db data/documents.sqlite --jobs-db data/jobs.sqlite
+.venv/bin/python -m me4_voice.jobs --db data/jobs.sqlite worker
+```
+
+In Web Research, choose **Run in background**. The job ID is stored at once. The job keeps running if the page closes, and its status and verified sources appear under Background jobs. `me4_voice.jobs --db data/jobs.sqlite status [ID]` shows the same record and its event log.
+
+If the worker stops between provider calls, it resumes on restart. If it stops during a Tavily or OpenRouter call, the job becomes `interrupted` and is not called again automatically. Choose **Retry** (or run `me4_voice.jobs … retry ID`) after deciding the repeat is acceptable; a retry reuses a stored search.

@@ -32,7 +32,11 @@
   #research-form button { justify-self:start; cursor:pointer; }
   #research-sources a { color:var(--accent); overflow-wrap:anywhere; }
   #research-sources blockquote { margin:4px 0 0; }
-  #research-answer { white-space:pre-line; }
+  #research-answer, .job .answer { white-space:pre-line; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; }
+  .job { border-top:1px solid var(--line); padding:10px 0; } .job:first-child { border-top:0; }
+  .job .meta { color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
+  .job button { margin-top:6px; }
 </style>
 </head>
 <body>
@@ -61,7 +65,10 @@
         <input id="research-question" maxlength="400" required>
         <label for="research-domain">Limit to a domain (optional)</label>
         <input id="research-domain" placeholder="python.org" maxlength="253" spellcheck="false">
-        <button id="research-submit" type="submit">Search the web</button>
+        <div class="row">
+          <button id="research-submit" type="submit">Search the web</button>
+          <button id="research-job" type="button">Run in background</button>
+        </div>
       </form>
     </section>
     <section><h2>Web answer</h2>
@@ -69,6 +76,11 @@
       <div id="research-answer"></div>
       <div id="research-sources"></div>
       <div id="research-timing" class="note"></div>
+    </section>
+    <section><h2>Background jobs</h2>
+      <p class="note">Jobs keep running on the laptop after this page closes and survive a worker restart. A job interrupted during a provider call is not repeated automatically; choose Retry.</p>
+      <div id="jobs-err" class="error" role="alert"></div>
+      <div id="jobs" aria-live="polite"></div>
     </section>
   </div>
 </main>
@@ -175,6 +187,82 @@ $("mode").addEventListener("change", () => {
   const research = $("mode").value === "research";
   $("document-panel").hidden = research;
   $("research-panel").hidden = !research;
+  if (research) refreshJobs();
+});
+
+function renderWebSources(box, list) {
+  for (const source of list || []) {
+    const url = new URL(source.url);
+    if (url.protocol !== "https:" && url.protocol !== "http:") continue;
+    const card = document.createElement("div"), link = document.createElement("a");
+    const quote = document.createElement("blockquote");
+    card.className = "cite";
+    link.setAttribute("href", source.url);
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = source.url;
+    quote.textContent = source.quote;
+    card.append(link, quote);
+    box.append(card);
+  }
+}
+
+const JOB_LABELS = { queued: "Queued", running: "Running", completed: "Completed", failed: "Failed",
+  interrupted: "Interrupted: provider outcome unknown" };
+let jobsTimer = null;
+
+function renderJob(job) {
+  const el = document.createElement("div"); el.className = "job"; el.dataset.id = job.id; el.dataset.status = job.status;
+  const head = document.createElement("div"); head.className = "status " + job.status;
+  head.textContent = JOB_LABELS[job.status] || job.status;
+  if (job.status === "completed" && job.result)
+    head.textContent += job.result.status === "answered" ? " · Verified web answer" : " · No verified web answer";
+  const q = document.createElement("div"); q.textContent = job.request.question;
+  const meta = document.createElement("div"); meta.className = "meta";
+  meta.textContent = [job.id, job.request.domains.length ? "domain " + job.request.domains.join(", ") : "",
+    job.reason || "", job.runs > 1 ? `${job.runs} runs` : ""].filter(Boolean).join(" · ");
+  el.append(head, q, meta);
+  if (job.result) {
+    const a = document.createElement("div"); a.className = "answer"; a.textContent = job.result.answer;
+    const src = document.createElement("div"); src.className = "sources"; renderWebSources(src, job.result.sources);
+    el.append(a, src);
+  }
+  if (job.status === "interrupted" || job.status === "failed") {
+    const b = document.createElement("button"); b.type = "button"; b.textContent = "Retry";
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      const r = await fetch(`/api/jobs/${encodeURIComponent(job.id)}/retry`, { method: "POST" });
+      if (!r.ok) $("jobs-err").textContent = (await r.json()).error || "Retry failed.";
+      refreshJobs();
+    });
+    el.append(b);
+  }
+  return el;
+}
+
+async function refreshJobs() {
+  clearTimeout(jobsTimer);
+  try {
+    const r = await fetch("/api/jobs"), body = await r.json();
+    if (!r.ok) { $("jobs-err").textContent = body.error || "Jobs unavailable."; $("research-job").disabled = true; return; }
+    $("jobs-err").textContent = "";
+    $("jobs").replaceChildren(...body.jobs.map(renderJob));
+    if (!body.jobs.length) $("jobs").textContent = "No jobs yet.";
+    if (body.jobs.some((j) => j.status === "queued" || j.status === "running")) jobsTimer = setTimeout(refreshJobs, 1000);
+  } catch (e) { $("jobs-err").textContent = "Jobs unavailable."; jobsTimer = setTimeout(refreshJobs, 3000); }
+}
+
+$("research-job").addEventListener("click", async () => {
+  if (!$("research-form").reportValidity()) return;
+  const button = $("research-job"); button.disabled = true;
+  try {
+    const r = await fetch("/api/jobs", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: $("research-question").value, domain: $("research-domain").value.trim() }) });
+    const body = await r.json();
+    if (!r.ok) throw new Error(body.error || "Submission failed.");
+    $("jobs-err").textContent = "";
+  } catch (e) { $("jobs-err").textContent = e.message; }
+  finally { button.disabled = false; refreshJobs(); }
 });
 
 $("research-form").addEventListener("submit", async (event) => {
@@ -199,20 +287,7 @@ $("research-form").addEventListener("submit", async (event) => {
     status.className = "status " + result.status;
     status.textContent = result.status === "answered" ? "Verified web answer" : "No verified web answer";
     answer.textContent = result.answer;
-    for (const source of result.sources) {
-      const url = new URL(source.url);
-      if (url.protocol !== "https:" && url.protocol !== "http:") continue;
-      const card = document.createElement("div"), link = document.createElement("a");
-      const quote = document.createElement("blockquote");
-      card.className = "cite";
-      link.setAttribute("href", source.url);
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      link.textContent = source.url;
-      quote.textContent = source.quote;
-      card.append(link, quote);
-      sources.append(card);
-    }
+    renderWebSources(sources, result.sources);
     $("research-timing").textContent = `${Math.round(performance.now() - started)} ms in browser`;
   } catch (error) {
     status.className = "status error";

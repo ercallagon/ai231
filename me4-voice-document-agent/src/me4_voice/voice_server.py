@@ -22,6 +22,7 @@ import aiohttp
 from aiohttp import web
 
 from . import deepgram as dg
+from . import jobs
 from .__main__ import ask
 from .research import research
 
@@ -167,7 +168,8 @@ class VoiceApp:
                             "usage": {"stt": record["stt_usage"], "tts": tts_usage}})
 
 
-async def research_query(request):
+async def research_request(request):
+    """Validated (question, domains), or an error response. Shared by the direct and job endpoints."""
     if request.content_type != "application/json":
         return web.json_response({"error": "Send a JSON research question."}, status=415)
     try:
@@ -182,19 +184,70 @@ async def research_query(request):
         domain and not re.fullmatch(r"(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}", domain)
     ):
         return web.json_response({"error": "Enter a domain such as python.org."}, status=400)
+    return question, (domain,) if domain else ()
+
+
+async def research_query(request):
+    parsed = await research_request(request)
+    if isinstance(parsed, web.Response):
+        return parsed
     try:
-        result = await asyncio.to_thread(research, question, (domain,) if domain else ())
+        result = await asyncio.to_thread(research, *parsed)
     except (OSError, RuntimeError, ValueError):
         return web.json_response({"error": "Web research is unavailable. Check the provider configuration or try again."},
                                  status=502)
     return web.json_response(result)
 
 
-def build_app(db_path, bge_model=None, log_path=None, keyterms=()):
+class JobRoutes:
+    """Submit and view durable web research jobs. The separate worker process runs them."""
+
+    def __init__(self, jobs_db):
+        self.jobs_db = jobs_db
+        if jobs_db:
+            jobs.initialize(jobs_db)
+
+    def disabled(self):
+        return web.json_response({"error": "Background jobs are not enabled. Start the server with --jobs-db."},
+                                 status=503)
+
+    async def submit(self, request):
+        if not self.jobs_db:
+            return self.disabled()
+        parsed = await research_request(request)
+        if isinstance(parsed, web.Response):
+            return parsed
+        job_id = await asyncio.to_thread(jobs.submit, self.jobs_db, *parsed)
+        return web.json_response(await asyncio.to_thread(jobs.get, self.jobs_db, job_id), status=202)
+
+    async def recent(self, request):
+        if not self.jobs_db:
+            return self.disabled()
+        return web.json_response({"jobs": await asyncio.to_thread(jobs.recent, self.jobs_db)})
+
+    async def one(self, request):
+        if not self.jobs_db:
+            return self.disabled()
+        job = await asyncio.to_thread(jobs.get, self.jobs_db, request.match_info["job_id"], True)
+        return web.json_response(job) if job else web.json_response({"error": "No such job."}, status=404)
+
+    async def retry(self, request):
+        if not self.jobs_db:
+            return self.disabled()
+        job = await asyncio.to_thread(jobs.retry, self.jobs_db, request.match_info["job_id"])
+        return web.json_response(job) if job else web.json_response(
+            {"error": "Only interrupted or failed jobs can be retried."}, status=409)
+
+
+def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None):
     voice = VoiceApp(db_path, bge_model, log_path, keyterms)
+    job_routes = JobRoutes(jobs_db)
     app = web.Application()
     app.add_routes([web.get("/", voice.index), web.get("/ws", voice.socket),
-                    web.post("/api/research", research_query)])
+                    web.post("/api/research", research_query),
+                    web.post("/api/jobs", job_routes.submit), web.get("/api/jobs", job_routes.recent),
+                    web.get("/api/jobs/{job_id}", job_routes.one),
+                    web.post("/api/jobs/{job_id}/retry", job_routes.retry)])
     return app
 
 
@@ -207,12 +260,13 @@ def main():
     parser.add_argument("--log", type=Path, help="append one JSON line per turn")
     parser.add_argument("--keyterm", action="append", default=[], help="extra Nova-3 keyterm prompt (repeatable)")
     parser.add_argument("--no-index-keyterms", action="store_true", help="do not prompt Nova-3 with indexed vocabulary")
+    parser.add_argument("--jobs-db", type=Path, help="enable background web research jobs (run `me4_voice.jobs worker` on it)")
     args = parser.parse_args()
     if not args.db.is_file():
         parser.error("No document index. Run ingest first.")
     keyterms = list(dict.fromkeys(args.keyterm + ([] if args.no_index_keyterms else index_keyterms(args.db))))
     print(f"Nova-3 keyterms ({len(keyterms)}): {', '.join(keyterms)}", flush=True)
-    web.run_app(build_app(args.db, args.bge_model, args.log, keyterms), host=args.host, port=args.port)
+    web.run_app(build_app(args.db, args.bge_model, args.log, keyterms, args.jobs_db), host=args.host, port=args.port)
 
 
 if __name__ == "__main__":

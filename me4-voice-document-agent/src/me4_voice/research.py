@@ -110,31 +110,37 @@ def verify(completion, evidence):
     return {"status": "answered", "answer": "\n".join(row["quote"] for row in sources), "sources": sources}
 
 
+def gather(question, domains=()):
+    """Step 1: one Tavily search, reduced to the retained source text. JSON-serialisable."""
+    data, search_ms = search(question, domains)
+    return {"evidence": retain_sources(data["results"]), "search_ms": search_ms, "usage": data.get("usage")}
+
+
+def select(question, evidence):
+    """Step 2: one OpenRouter quote selection, verified against the retained source text."""
+    if not evidence:
+        return abstain("no_source_text"), None, None
+    today = datetime.now(UTC).date().isoformat()
+    urls = json.dumps({row["id"]: row["url"] for row in evidence})
+    completion, model_ms = complete(
+        f"Question: {question}\nToday's UTC date: {today}. For time-sensitive questions, "
+        "require evidence that establishes the requested date or current status. A historical "
+        "claim alone does not establish current status. Respect any requested publisher or page. "
+        "Choose a short contiguous quote and preserve any punctuation inside it. "
+        f"Abstain if the evidence is insufficient. Source URLs by evidence ID: {urls}", evidence)
+    return verify(completion, evidence), model_ms, completion.get("usage")
+
+
 def research(question, domains=()):
     question = question.strip()
     if not question:
         raise ValueError("Enter a web research question.")
     started = perf_counter()
-    data, search_ms = search(question, domains)
-    evidence = retain_sources(data["results"])
-    model_ms = None
-    model_usage = None
-    if evidence:
-        today = datetime.now(UTC).date().isoformat()
-        urls = json.dumps({row["id"]: row["url"] for row in evidence})
-        completion, model_ms = complete(
-            f"Question: {question}\nToday's UTC date: {today}. For time-sensitive questions, "
-            "require evidence that establishes the requested date or current status. A historical "
-            "claim alone does not establish current status. Respect any requested publisher or page. "
-            "Choose a short contiguous quote and preserve any punctuation inside it. "
-            f"Abstain if the evidence is insufficient. Source URLs by evidence ID: {urls}", evidence)
-        result = verify(completion, evidence)
-        model_usage = completion.get("usage")
-    else:
-        result = abstain("no_source_text")
-    return {**result, "timing_ms": {"search": search_ms, "model": model_ms,
+    gathered = gather(question, domains)
+    result, model_ms, model_usage = select(question, gathered["evidence"])
+    return {**result, "timing_ms": {"search": gathered["search_ms"], "model": model_ms,
                                     "total": (perf_counter() - started) * 1000},
-            "usage": {"tavily": data.get("usage"), "openrouter": model_usage}}
+            "usage": {"tavily": gathered["usage"], "openrouter": model_usage}}
 
 
 def main():
