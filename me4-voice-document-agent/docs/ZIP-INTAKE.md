@@ -1,4 +1,16 @@
-# Local ZIP intake
+# ZIP intake
+
+## Browser workflow
+
+Open **Documents** in the authenticated Pi dashboard. Choose or drop a ZIP, then select **Upload and index**. The progress bar covers transfer to the Pi. During extraction and indexing, the status lists searchable files, passages, pending OCR, and skipped formats. Wait for **You can ask questions now**, then open **Conversation**. Native evidence is searchable before OCR and semantic enrichment finish.
+
+The Pi keeps each archive, extracted originals, and progressive database in a private upload directory. A new archive becomes the active corpus when it first has searchable passages. Unreadable archives and interrupted transfers leave the previous corpus available. Reloading the browser restores status. If the Pi service restarts after accepting the archive, it continues the import using the saved files and checkpoints. A stopped indexing operation can be resumed in Documents. Earlier corpora remain on disk.
+
+To enable browser intake, configure the Pi HTTPS service with `--uploads-dir`, `--tessdata` and `--bge-model`. Allow time for larger archives and scanned pages. ZIP data is extracted and indexed locally. A live document answer sends retrieved excerpts to the configured model provider.
+
+Voice uses the dashboard's existing Pi USB Start and Stop controls. ME3's “Hey Swift” wakeword is not integrated in ME4.
+
+## Pi command-line workflow
 
 Run on the Pi from the ME4 project with the existing document environment active. Keep datasets under the ignored `data/` directory and use a fresh directory and database name for each archive.
 

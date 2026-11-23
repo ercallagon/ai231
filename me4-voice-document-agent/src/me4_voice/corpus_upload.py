@@ -1,0 +1,233 @@
+"""Authenticated browser ZIP intake backed by ME4's existing CLI stages."""
+
+import asyncio
+from collections import Counter
+from contextlib import closing, suppress
+import fcntl
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import sys
+from urllib.parse import unquote
+from uuid import uuid4
+
+from aiohttp import web
+from aiohttp.web_protocol import RequestPayloadError
+
+from . import progressive, zip_intake
+
+
+def save(path, value):
+    pending = path.with_suffix(".tmp")
+    with pending.open("w") as output:
+        json.dump(value, output)
+        output.flush()
+        os.fsync(output.fileno())
+    pending.replace(path)
+    sync_directory(path.parent)
+
+
+def sync_directory(path):
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def load(path):
+    return json.loads(path.read_text()) if path.is_file() else None
+
+
+def coverage(db_path):
+    if not db_path.is_file():
+        return None
+    try:
+        with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True, timeout=.3)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN")
+            if not progressive.enabled(db):
+                return None
+            status = progressive.status(db)
+            status["indexed_files"] = db.execute("SELECT count(DISTINCT path) FROM evidence").fetchone()[0]
+            return status
+    except sqlite3.Error:
+        # A newly created database may still be publishing its first transaction.
+        return None
+
+
+class CorpusUpload:
+    def __init__(self, root, baseline_db, tessdata, bge_model):
+        self.root = root.resolve()
+        self.baseline_db = baseline_db
+        self.tessdata = tessdata.resolve(strict=True)
+        self.bge_model = bge_model.resolve(strict=True)
+        self.record = None
+        self.active = None
+        self.task = None
+
+    @property
+    def active_db(self):
+        return self.root / self.active["id"] / "documents.sqlite" if self.active else self.baseline_db
+
+    def update(self, phase, error=None):
+        record = self.record | {"phase": phase, "error": error}
+        save(self.root / "upload.json", record)
+        self.record = record
+
+    async def lifecycle(self, app):
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if self.root.stat().st_mode & 0o077:
+            raise ValueError("The ZIP upload directory must be owner-only.")
+        with (self.root / "upload.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.record = load(self.root / "upload.json")
+            self.active = load(self.root / "active.json")
+            if self.record and self.record["phase"] in {"receiving", "extracting", "indexing"}:
+                folder = self.root / self.record["id"]
+                if (folder / "archive.zip").is_file():
+                    self.begin(folder)
+                else:
+                    (folder / "archive.part").unlink(missing_ok=True)
+                    self.update("failed", "Upload was interrupted. Choose the ZIP again.")
+            try:
+                yield
+            finally:
+                if self.task and not self.task.done():
+                    self.task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await self.task
+
+    def busy(self):
+        return self.record and self.record["phase"] in {"receiving", "extracting", "indexing"}
+
+    async def receive(self, request):
+        if self.busy():
+            return web.json_response({"error": "Wait for the current ZIP import to finish."}, status=409)
+        if request.content_type != "application/zip" or request.headers.get("Content-Encoding", "identity") != "identity":
+            return web.json_response({"error": "Choose a ZIP file."}, status=415)
+        name = unquote(request.headers.get("X-ME4-Filename", ""))
+        if (not name.lower().endswith(".zip") or len(name) > 255 or "/" in name or "\\" in name
+                or any(ord(char) < 32 for char in name)):
+            return web.json_response({"error": "Choose a file with a .zip extension."}, status=400)
+        size = request.content_length
+        if not size or size > zip_intake.MAX_ARCHIVE:
+            return web.json_response({"error": "Use a nonempty ZIP up to 2 GiB."}, status=413)
+        if shutil.disk_usage(self.root).free < size + zip_intake.DISK_RESERVE:
+            return web.json_response({"error": "The Pi does not have enough space to receive this ZIP."}, status=507)
+        identity = uuid4().hex
+        folder = self.root / identity
+        folder.mkdir(mode=0o700)
+        self.record = {"id": identity, "name": name, "bytes": size}
+        self.update("receiving")
+        part = folder / "archive.part"
+        try:
+            received = 0
+            with part.open("xb") as output:
+                async with asyncio.timeout(900):
+                    async for chunk in request.content.iter_chunked(zip_intake.CHUNK_SIZE):
+                        received += len(chunk)
+                        if received > size:
+                            raise ValueError("Upload exceeded its declared size.")
+                        await asyncio.to_thread(output.write, chunk)
+                await asyncio.to_thread(output.flush)
+                await asyncio.to_thread(os.fsync, output.fileno())
+            if received != size:
+                raise ValueError("The ZIP transfer was incomplete.")
+            part.rename(folder / "archive.zip")
+            await asyncio.to_thread(sync_directory, folder)
+        except (OSError, ValueError, RequestPayloadError, asyncio.TimeoutError, asyncio.CancelledError) as error:
+            part.unlink(missing_ok=True)
+            self.update("failed", "Upload was interrupted or storage was unavailable. Choose the ZIP again.")
+            if isinstance(error, asyncio.CancelledError):
+                raise
+            return web.json_response({"error": self.record["error"]}, status=400)
+        self.begin(folder)
+        return web.json_response({"id": identity}, status=202)
+
+    def begin(self, folder):
+        self.update("indexing" if (folder / "files.json").is_file() else "extracting")
+        self.task = asyncio.create_task(self.process(folder))
+
+    async def retry(self, request):
+        if not self.record or self.busy():
+            return web.json_response({"error": "There is no stopped import to resume."}, status=409)
+        folder = self.root / self.record["id"]
+        if self.record["phase"] != "failed" or not (folder / "files.json").is_file():
+            return web.json_response({"error": "Choose a ZIP again."}, status=409)
+        self.begin(folder)
+        return web.json_response({"id": self.record["id"]}, status=202)
+
+    def publish(self, folder, snapshot):
+        if snapshot and snapshot["passages"] and (not self.active or self.active["id"] != folder.name):
+            active = {"id": folder.name, "name": self.record["name"]}
+            save(self.root / "active.json", active)
+            self.active = active
+
+    async def run_stage(self, args, folder, *, indexing=False):
+        process = await asyncio.create_subprocess_exec(sys.executable, "-B", "-m", *args,
+                                                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        output = asyncio.create_task(process.communicate())
+        try:
+            if indexing:
+                while not output.done() and (not self.active or self.active["id"] != folder.name):
+                    done, _ = await asyncio.wait((output,), timeout=.35)
+                    if not done:
+                        self.publish(folder, await asyncio.to_thread(coverage, folder / "documents.sqlite"))
+            stdout, stderr = await asyncio.shield(output)
+        finally:
+            if process.returncode is None:
+                with suppress(ProcessLookupError):
+                    process.kill()
+                await output
+        if process.returncode:
+            detail = stderr.decode(errors="replace").strip()
+            if not indexing and detail.startswith("zip_intake: "):
+                raise ValueError(detail.removeprefix("zip_intake: ")[:500])
+            (folder / "stage-error.log").write_bytes(stderr)
+            raise ValueError("Indexing stopped. Resume to continue from the saved checkpoints." if indexing else
+                             "ZIP extraction stopped. Check the archive and try again.")
+        return json.loads(stdout)
+
+    async def process(self, folder):
+        originals, db_path, report = folder / "originals", folder / "documents.sqlite", folder / "files.json"
+        try:
+            if not report.is_file():
+                if originals.is_dir():
+                    await asyncio.to_thread(shutil.rmtree, originals)
+                result = await self.run_stage(("me4_voice.zip_intake", str(folder / "archive.zip"), str(originals)), folder)
+                save(report, result["files"])
+            self.update("indexing")
+            result = await self.run_stage(("me4_voice", "--db", str(db_path), "ingest", str(originals),
+                                           "--progressive", "--tessdata", str(self.tessdata),
+                                           "--bge-model", str(self.bge_model)), folder, indexing=True)
+            self.publish(folder, result)
+            if result["passages"]:
+                self.update("complete")
+            else:
+                self.update("failed", "This ZIP produced no searchable text. The previous index is still available.")
+        except (OSError, ValueError) as error:
+            self.update("failed", str(error))
+
+    async def status(self, request):
+        if not self.record:
+            return web.json_response({"upload": None})
+        record = self.record.copy()
+        folder = self.root / record["id"]
+        snapshot = await asyncio.to_thread(coverage, folder / "documents.sqlite")
+        files = await asyncio.to_thread(load, folder / "files.json")
+        record["active"] = bool(self.active and self.active["id"] == record["id"])
+        record["can_resume"] = record["phase"] == "failed" and files is not None and (
+            snapshot is None or snapshot["state"] != "empty")
+        record["coverage"] = snapshot
+        if files:
+            record["formats"] = dict(Counter(file["status"] for file in files))
+            skipped = [file for file in files if not file["status"].startswith("ready_")]
+            record["skipped"] = skipped[:30]
+        if snapshot:
+            snapshot["failure_count"] = len(snapshot["failures"])
+            snapshot["failures"] = [{**file, "path": str(Path(file["path"]).relative_to(folder / "originals"))}
+                                    for file in snapshot["failures"][:30]]
+        return web.json_response({"upload": record})

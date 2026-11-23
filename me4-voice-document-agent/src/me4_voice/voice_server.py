@@ -28,6 +28,7 @@ from aiohttp import web
 
 from . import deepgram as dg
 from . import jobs, openrouter, pi_ptt, progressive
+from .corpus_upload import CorpusUpload
 from . import research as web_research
 from .__main__ import ask
 from .research import research
@@ -178,12 +179,16 @@ def ask_sync(db_path, question, bge_model):
 
 
 class VoiceApp:
-    def __init__(self, db_path, bge_model=None, log_path=None, keyterms=()):
+    def __init__(self, db_path, bge_model=None, log_path=None, keyterms=(), uploads=None):
         self.db_path, self.bge_model, self.keyterms = db_path, bge_model, keyterms
+        self.uploads = uploads
         self.log_path = Path(log_path) if log_path else None
         self.key = dg.api_key()
         self.sockets = set()
         self.pi_owner = None
+
+    def document_db(self):
+        return self.uploads.active_db if self.uploads else self.db_path
 
     async def close_sockets(self, app):
         # A permanently connected Pi would otherwise hold graceful shutdown open until its timeout.
@@ -204,7 +209,7 @@ class VoiceApp:
         if isinstance(parsed, web.Response):
             return parsed
         try:
-            result = await asyncio.to_thread(ask_sync, self.db_path, parsed[1], self.bge_model)
+            result = await asyncio.to_thread(ask_sync, self.document_db(), parsed[1], self.bge_model)
         except (OSError, sqlite3.Error, ValueError, RuntimeError):
             return web.json_response({"error": "Document answers are unavailable. Check the index and provider."},
                                      status=502)
@@ -335,7 +340,7 @@ class VoiceApp:
         if transcript:
             qa_start = perf_counter()
             try:
-                result = await asyncio.to_thread(ask_sync, self.db_path, transcript, self.bge_model)
+                result = await asyncio.to_thread(ask_sync, self.document_db(), transcript, self.bge_model)
             except (OSError, sqlite3.Error, ValueError, RuntimeError) as error:
                 result = {"status": "error", "answer": "The document service is unavailable.", "sources": [],
                           "reason": f"{type(error).__name__}: {error}"}
@@ -471,16 +476,23 @@ def index_summary(db_path):
     return {"available": True, "name": Path(db_path).name, "files": files, "passages": passages, "state": state}
 
 
-def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None, token=None, pi_devices=None):
-    voice = VoiceApp(db_path, bge_model, log_path, keyterms)
+def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None, token=None, pi_devices=None,
+              uploads=None):
+    if uploads and (not token or not pi_devices):
+        raise ValueError("Browser ZIP intake requires authenticated Pi HTTPS mode.")
+    voice = VoiceApp(db_path, bge_model, log_path, keyterms, uploads)
     job_routes = JobRoutes(jobs_db)
 
     async def status(request):
         """Service indicators for the dashboard: configuration and liveness only, never key values."""
         def collect():
             worker = jobs.worker_status(jobs_db) if jobs_db else None
+            documents = index_summary(voice.document_db())
+            active = uploads.active if uploads else None
             return {
-                "documents": {**index_summary(db_path), "retrieval": "bge" if bge_model else "fts5"},
+                "documents": {**documents,
+                              "retrieval": "bge" if bge_model and documents.get("state") == "ready" else "fts5",
+                              "uploads_enabled": uploads is not None, "archive": active["name"] if active else None},
                 "speech": {"configured": True, "provider": "Deepgram", "stt": dg.STT_MODEL, "tts": dg.TTS_MODEL,
                            "keyterms": len(keyterms), "voice_clients": len(voice.sockets),
                            "mode": "pi" if pi_devices else "browser"},
@@ -515,6 +527,11 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
                     web.post("/api/jobs", job_routes.submit), web.get("/api/jobs", job_routes.recent),
                     web.get("/api/jobs/{job_id}", job_routes.one),
                     web.post("/api/jobs/{job_id}/retry", job_routes.retry)])
+    if uploads:
+        app.cleanup_ctx.append(uploads.lifecycle)
+        app.add_routes([web.get("/api/documents/upload", uploads.status),
+                        web.post("/api/documents/upload", uploads.receive),
+                        web.post("/api/documents/upload/retry", uploads.retry)])
     return app
 
 
@@ -528,6 +545,8 @@ def main():
     parser.add_argument("--keyterm", action="append", default=[], help="extra Nova-3 keyterm prompt (repeatable)")
     parser.add_argument("--no-index-keyterms", action="store_true", help="do not prompt Nova-3 with indexed vocabulary")
     parser.add_argument("--jobs-db", type=Path, help="enable background web research jobs (run `me4_voice.jobs worker` on it)")
+    parser.add_argument("--uploads-dir", type=Path, help="private Pi directory for browser ZIP intake")
+    parser.add_argument("--tessdata", type=Path, help="qualified OCR assets for browser ZIP intake")
     parser.add_argument("--pi-microphone", help="ALSA input for Pi-local voice")
     parser.add_argument("--pi-speaker", help="ALSA output for Pi-local voice")
     parser.add_argument("--tls-cert", type=Path)
@@ -544,6 +563,14 @@ def main():
     pi_devices = (args.pi_microphone, args.pi_speaker) if args.pi_microphone or args.pi_speaker else None
     if pi_devices and (not all(pi_devices) or not token or not args.tls_cert or not args.tls_key):
         parser.error("Pi audio requires both ALSA devices, a private access token, and TLS.")
+    uploads = None
+    if args.uploads_dir:
+        if not pi_devices or not args.tessdata or not args.bge_model:
+            parser.error("--uploads-dir requires Pi HTTPS mode, --tessdata and --bge-model.")
+        try:
+            uploads = CorpusUpload(args.uploads_dir, args.db, args.tessdata, args.bge_model)
+        except OSError as error:
+            parser.error(str(error))
     if bool(args.tls_cert) != bool(args.tls_key):
         parser.error("--tls-cert and --tls-key are required together.")
     tls = None
@@ -559,7 +586,7 @@ def main():
     print(f"Client token: {'required on every request' if token else 'off (loopback only)'}", flush=True)
     keyterms = list(dict.fromkeys(args.keyterm + ([] if args.no_index_keyterms else index_keyterms(args.db))))
     print(f"Nova-3 keyterms ({len(keyterms)}): {', '.join(keyterms)}", flush=True)
-    web.run_app(build_app(args.db, args.bge_model, args.log, keyterms, args.jobs_db, token, pi_devices),
+    web.run_app(build_app(args.db, args.bge_model, args.log, keyterms, args.jobs_db, token, pi_devices, uploads),
                 host=args.host, port=args.port, ssl_context=tls)
 
 

@@ -96,6 +96,31 @@
         <div><h1 id="documents-title">Documents</h1><p class="muted">Check what Swift can search on this server.</p></div>
         <button class="button" id="refresh-documents" type="button">Refresh</button>
       </div>
+      <section class="panel upload-panel" id="upload-panel" aria-labelledby="upload-title" hidden>
+        <div class="section-head"><h2 id="upload-title">Import documents</h2><span class="pill">ZIP · up to 2 GiB</span></div>
+        <form id="upload-form">
+          <input class="sr-only" id="file-zip" type="file" accept=".zip,application/zip" tabindex="-1">
+          <button class="zip-drop" id="choose-zip" type="button">
+            <strong>Choose a ZIP</strong><span>or drop it here</span>
+          </button>
+          <div class="upload-actions">
+            <span id="selected-zip">No file selected</span>
+            <button class="button primary" id="upload-zip" type="submit" disabled>Upload and index</button>
+            <button class="button" id="cancel-zip" type="button" hidden>Cancel upload</button>
+          </div>
+        </form>
+        <p class="muted upload-note">The Pi starts using the new archive when its first passages are searchable.</p>
+        <div class="upload-status" id="upload-status" hidden>
+          <div class="section-head">
+            <strong id="upload-name"></strong><span class="pill" id="upload-phase"></span>
+          </div>
+          <progress id="upload-progress" max="100" aria-label="ZIP import progress"></progress>
+          <p id="upload-summary" class="muted upload-note" role="status"></p>
+          <details id="upload-details" hidden><summary>Skipped files and indexing issues</summary><ul id="upload-issues"></ul></details>
+          <button class="button" id="resume-zip" type="button" hidden>Resume indexing</button>
+        </div>
+        <p id="upload-error" class="error" role="alert"></p>
+      </section>
       <div class="document-grid">
         <section class="panel document-index" aria-labelledby="index-title">
           <div class="section-head"><h2 id="index-title">Search index</h2><span id="index-state" class="pill">Checking</span></div>
@@ -104,6 +129,7 @@
             <div><dt>Searchable passages</dt><dd id="index-passages">—</dd></div>
           </dl>
           <dl class="index-details">
+            <dt>Source archive</dt><dd id="index-archive">—</dd>
             <dt>Database</dt><dd id="index-name">—</dd>
             <dt>Retrieval</dt><dd id="index-retrieval">—</dd>
           </dl>
@@ -112,7 +138,7 @@
         <section class="panel document-formats" aria-labelledby="formats-title">
           <h2 id="formats-title">Supported formats</h2>
           <ul class="format-list"><li>PDF</li><li>PPTX</li><li>Markdown</li><li>TXT</li></ul>
-          <p class="muted">ZIP intake runs from the Pi command line. CSV files are kept for separate calculations.</p>
+          <p class="muted">CSV files are kept for separate calculations. DOCX and XLSX are skipped.</p>
         </section>
       </div>
     </section>

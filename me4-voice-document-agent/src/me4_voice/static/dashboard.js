@@ -64,6 +64,7 @@ function route(focus) {
   }
   if (currentView === "tasks") refreshJobs();
   if (currentView === "documents" || currentView === "system") refreshStatus();
+  if (currentView === "documents") pollUpload();
   if (focus) {
     window.scrollTo(0, 0);
     $("main").focus({ preventScroll: true });
@@ -408,6 +409,7 @@ function renderStatus() {
   $("index-files").textContent = docs.available ? docs.files : "—";
   $("index-passages").textContent = docs.available ? docs.passages : "—";
   $("index-name").textContent = docs.available ? docs.name : "—";
+  $("index-archive").textContent = docs.available ? docs.archive || "Initial index" : "—";
   $("index-retrieval").textContent = docs.available ? docs.retrieval.toUpperCase() : "—";
 
   const counts = s.jobs.counts || {};
@@ -437,6 +439,8 @@ async function refreshStatus() {
   try {
     lastStatus = await api("/api/status");
     statusCurrent = true;
+    $("upload-panel").hidden = !lastStatus.documents.uploads_enabled;
+    if (currentView === "documents" && !uploadTimer && !uploadPolling) pollUpload();
     const mode = lastStatus.speech.mode || "browser";
     if (voiceMode === null) {
       voiceMode = mode;
@@ -454,7 +458,166 @@ async function refreshStatus() {
   renderStatus();
 }
 $("refresh-status").addEventListener("click", refreshStatus);
-$("refresh-documents").addEventListener("click", refreshStatus);
+$("refresh-documents").addEventListener("click", () => { refreshStatus(); pollUpload(); });
+
+/* ---------- Professor ZIP intake ---------- */
+const zipInput = $("file-zip"), zipDrop = $("choose-zip");
+const uploadPath = "/api/documents/upload";
+const uploadPhases = { receiving: "Receiving", extracting: "Checking archive", indexing: "Indexing",
+  complete: "Complete", failed: "Needs attention" };
+let pickedZip = null, transfer = null, uploadRecord = null, uploadPolling = false, uploadTimer = null;
+
+function importRunning(record) {
+  return ["receiving", "extracting", "indexing"].includes(record?.phase);
+}
+
+function uploadControls() {
+  const busy = !!transfer || importRunning(uploadRecord);
+  zipDrop.disabled = busy;
+  $("upload-zip").disabled = busy || !pickedZip;
+  $("cancel-zip").hidden = !transfer;
+}
+
+function chooseZip(file) {
+  if (transfer || importRunning(uploadRecord) || !file) return;
+  $("upload-error").textContent = "";
+  pickedZip = null;
+  if (!/\.zip$/i.test(file.name) || !file.size || file.size > 2 * 1024 ** 3) {
+    $("upload-error").textContent = "Choose a nonempty ZIP file up to 2 GiB.";
+  } else {
+    pickedZip = file;
+  }
+  $("selected-zip").textContent = pickedZip
+    ? `${pickedZip.name} · ${(pickedZip.size / 1024 ** 2).toFixed(2)} MiB` : "No file selected";
+  uploadControls();
+}
+
+zipDrop.addEventListener("click", () => zipInput.click());
+zipInput.addEventListener("change", () => { chooseZip(zipInput.files[0]); zipInput.value = ""; });
+for (const event of ["dragenter", "dragover"]) zipDrop.addEventListener(event, (e) => {
+  e.preventDefault();
+  if (!zipDrop.disabled) zipDrop.classList.add("drag-over");
+});
+for (const event of ["dragleave", "drop"]) zipDrop.addEventListener(event, (e) => {
+  e.preventDefault();
+  zipDrop.classList.remove("drag-over");
+  if (event === "drop") chooseZip(e.dataTransfer.files[0]);
+});
+
+function renderUpload(record) {
+  uploadRecord = record;
+  uploadControls();
+  $("upload-status").hidden = !record;
+  if (!record) return;
+  const snapshot = record.coverage;
+  $("upload-name").textContent = record.name;
+  $("upload-phase").textContent = uploadPhases[record.phase] || record.phase;
+  $("upload-phase").className = `pill ${record.phase === "failed" ? "warn" : record.phase === "complete" ? "ok" : "active"}`;
+  const progress = $("upload-progress");
+  progress.hidden = !importRunning(record);
+  if (importRunning(record)) progress.removeAttribute("value");
+  $("resume-zip").hidden = !record.can_resume;
+  const messages = [];
+  if (snapshot) {
+    messages.push(`${snapshot.indexed_files} of ${record.formats?.ready_for_ingest ?? snapshot.files} files searchable · ${snapshot.passages} passages.`);
+    if (record.active && record.phase === "indexing") {
+      messages.push(`You can ask questions now. OCR pending on ${snapshot.ocr_pending} files. ${snapshot.vectors} passages embedded.`);
+    }
+  } else if (importRunning(record)) {
+    messages.push("The previous index stays available until the new archive has searchable passages.");
+  }
+  const skipped = Object.entries(record.formats || {}).filter(([key]) => !key.startsWith("ready_"))
+    .reduce((total, [, count]) => total + count, 0);
+  if (skipped) messages.push(`${skipped} skipped.`);
+  const csv = record.formats?.ready_for_csv_calculation;
+  if (csv) messages.push(`${csv} CSV files kept for calculations.`);
+  if (snapshot?.failure_count) messages.push(`${snapshot.failure_count} indexing issues.`);
+  if (record.error) messages.push(record.error);
+  const summary = messages.join(" ");
+  if ($("upload-summary").textContent !== summary) $("upload-summary").textContent = summary;
+  const issues = [
+    ...(record.skipped || []).map((row) => `${row.path} · ${row.status === "skipped_hidden" ? "Hidden file" : "Unsupported format"}`),
+    ...(snapshot?.failures || []).map((row) => `${row.path} · ${row.native_error || row.ocr_error}`),
+  ];
+  $("upload-details").hidden = !issues.length;
+  if (issues.join("\n") !== Array.from($("upload-issues").children, (item) => item.textContent).join("\n")) {
+    $("upload-issues").replaceChildren(...issues.map((line) => el("li", { text: line })));
+  }
+}
+
+async function pollUpload() {
+  clearTimeout(uploadTimer);
+  uploadTimer = null;
+  if (uploadPolling || transfer || !lastStatus?.documents.uploads_enabled || currentView !== "documents") return;
+  uploadPolling = true;
+  try {
+    const { upload } = await api(uploadPath);
+    const activated = upload?.active && (!uploadRecord?.active || uploadRecord.id !== upload.id
+      || uploadRecord.phase !== upload.phase);
+    if (!transfer) renderUpload(upload);
+    if (activated) refreshStatus();
+  } catch (error) {
+    $("upload-error").textContent = error.message;
+  } finally {
+    uploadPolling = false;
+    if (!transfer && currentView === "documents") {
+      uploadTimer = setTimeout(pollUpload, importRunning(uploadRecord) ? 500 : 2500);
+    }
+  }
+}
+
+$("upload-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if ($("upload-zip").disabled) return;
+  const file = pickedZip;
+  const xhr = new XMLHttpRequest();
+  transfer = xhr;
+  uploadControls();
+  $("upload-error").textContent = "";
+  $("upload-status").hidden = false;
+  $("upload-name").textContent = file.name;
+  $("upload-phase").className = "pill active";
+  $("upload-phase").textContent = "Uploading";
+  $("upload-details").hidden = true;
+  $("resume-zip").hidden = true;
+  $("upload-summary").textContent = "Transferring the ZIP to the Pi…";
+  const progress = $("upload-progress");
+  progress.hidden = false;
+  progress.value = 0;
+  xhr.upload.addEventListener("progress", (e) => {
+    if (e.lengthComputable) progress.value = Math.round(e.loaded * 100 / e.total);
+  });
+  xhr.addEventListener("loadend", () => {
+    transfer = null;
+    if (xhr.status === 202) {
+      pickedZip = null;
+      $("selected-zip").textContent = "No file selected";
+      $("upload-phase").textContent = "Checking archive";
+    } else {
+      $("upload-error").textContent = xhr.response?.error || "Upload did not finish. You can try again.";
+    }
+    uploadControls();
+    pollUpload();
+  });
+  xhr.open("POST", uploadPath);
+  xhr.responseType = "json";
+  xhr.setRequestHeader("Content-Type", "application/zip");
+  xhr.setRequestHeader("X-ME4-Filename", encodeURIComponent(file.name));
+  xhr.send(file);
+});
+$("cancel-zip").addEventListener("click", () => transfer?.abort());
+$("resume-zip").addEventListener("click", async () => {
+  $("resume-zip").disabled = true;
+  try {
+    await api(`${uploadPath}/retry`, {});
+    $("upload-error").textContent = "";
+  } catch (error) {
+    $("upload-error").textContent = error.message;
+  } finally {
+    $("resume-zip").disabled = false;
+    pollUpload();
+  }
+});
 
 /* ---------- Voice: push-to-talk over /ws ---------- */
 const talk = $("talk");
