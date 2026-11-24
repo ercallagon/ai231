@@ -138,6 +138,13 @@ CONTINUES = re.compile(r"^\W*(?:and|but|also|so|then|or|what about|how about)\b|
                        r"\b(?:it|its|it's|they|them|their|that|those|these|there|he|she|his|her)\b", re.I)
 
 
+# Words asking for a figure computed across sources. The combined route only pairs two quotes, so such a question
+# needs the loop's calculate tool. A false match costs only latency: the loop can do anything combined does.
+COMPUTED = re.compile(r"\b(?:how (?:much|many) (?:more|less|fewer|higher|lower|would|will|do|does|did)|difference|"
+                      r"total|sum|altogether|percent(?:age)?|times as)\b|%|\b\d+(?:\.\d+)?[ -](?:miles?|km|"
+                      r"kilomet(?:er|re)s?|hours?|days?|nights?|weeks?|months?|units?|items?|people|trips?)\b", re.I)
+
+
 def continues(question):
     """A follow-up that leans on the earlier question and names nothing of its own ("And when is it planned?")."""
     return bool(CONTINUES.search(question)) and not any(word[:1].isupper() for word in question.split()[1:])
@@ -152,7 +159,7 @@ def web_clauses(question):
     return dict(enumerate(choices[:6], start=1))
 
 
-def decision(completion, clauses):
+def decision(completion, clauses, computed=False):
     try:
         choice = completion["choices"][0]
         if choice["finish_reason"] != "stop":
@@ -168,6 +175,11 @@ def decision(completion, clauses):
             and not value.get("task_repository") and (str(value.get("document_query") or "").strip()
                                                       or value.get("web_clause"))):
         value = dict(value, route="agent")  # a build that needs document or web facts first: the loop gathers them
+    if computed and isinstance(value, dict) and value.get("route") == "combined" and set(value) == set(ROUTE_FIELDS):
+        # Live 2026-11-24, router only, 6 runs each: "How much more per mile is the IRS rate than ours?" and "How
+        # much would a 120 mile trip pay under each?" went to combined 6 of 12 times. Combined can't compute, and
+        # the first question's only clause carries "our", so those replies would also be rejected as invalid.
+        value = dict(value, route="agent")
     if isinstance(value, dict) and value.get("route") == "agent" and set(value) == set(ROUTE_FIELDS):
         # The loop plans from the user's own words and history only, so any other field the router filled is
         # unused (live: agent replies arrived with a document query, a web clause and a task goal).
@@ -235,6 +247,9 @@ def ask_sync(db_path, question, bge_model):
         return ask(db, question, bge_model, visual_answers=visual_answers_enabled())
 
 
+COMBINED_MODEL_FAILED = "The language model was unavailable, so I couldn't compare the sources."
+
+
 def combined(db_path, bge_model, question, doc_query, web_query):
     with open_index(db_path) as db:
         documents, _, _ = retrieve_evidence(db, doc_query, bge_model)
@@ -255,13 +270,16 @@ def combined(db_path, bge_model, question, doc_query, web_query):
         return outcome("abstained", "I could not find web evidence for the public part." if not found
                        else failure["answer"], failure["reason"]) | {"usage": usage}
     urls = json.dumps({row["id"]: row["url"] for row in web}, ensure_ascii=False)
-    data, model_ms = openrouter.complete(
-        f"{question}\nUse exactly one directly supporting quote from the documents (E- IDs) and one "
-        f"from the web (W IDs). UTC date: {datetime.now(UTC).date()}. For a current claim, require "
-        "evidence that establishes the requested time or current status. Abstain if either source type "
-        f"is missing, unresponsive, or conflicts on the same fact. Original web URLs: {urls}",
-        documents + web,
-    )
+    try:
+        data, model_ms = openrouter.complete(
+            f"{question}\nUse exactly one directly supporting quote from the documents (E- IDs) and one "
+            f"from the web (W IDs). UTC date: {datetime.now(UTC).date()}. For a current claim, require "
+            "evidence that establishes the requested time or current status. Abstain if either source type "
+            f"is missing, unresponsive, or conflicts on the same fact. Original web URLs: {urls}",
+            documents + web,
+        )
+    except (OSError, RuntimeError, ValueError):  # the search was still paid for, so its usage is kept
+        return outcome("abstained", COMBINED_MODEL_FAILED, "model_unavailable") | {"usage": usage}
     result = verify(data, documents, web_evidence=web)
     if result["status"] == "answered":
         rows = {row["id"]: row for row in web}
@@ -414,7 +432,7 @@ def turn(db_path, question, bge_model=None, *, previous_question="", history=Non
             "recent_tasks": desk.context() if desk is not None else [],
         }, ensure_ascii=False), "swift_route", ROUTE_SCHEMA)
         routing_usage = completion.get("usage")
-        route, answer, doc, web_query, task = decision(completion, clauses) or (
+        route, answer, doc, web_query, task = decision(completion, clauses, bool(COMPUTED.search(question))) or (
             "clarify", "I could not choose a reliable source. Try naming the document or public topic.", "", "", None)
         if (route == "web" and joined and web_query == question and continues(question)):
             # Live 2026-11-24, router only: for "And when is the launch planned?" and "What about 2018?" after a
@@ -446,7 +464,12 @@ def turn(db_path, question, bge_model=None, *, previous_question="", history=Non
         elif route == "combined" and not web:
             result = outcome("abstained", WEB_UNAVAILABLE, "web_unavailable")
         elif route == "combined":
-            result = combined(db_path, bge_model, question, doc, web_query)
+            try:  # a provider failure is said plainly, as on the web route, never raised as a generic error
+                result = combined(db_path, bge_model, question, doc, web_query)
+            except research.SearchError as error:
+                result = outcome("abstained", error.spoken, "web_failed")
+            except (OSError, RuntimeError, ValueError):
+                result = outcome("abstained", COMBINED_MODEL_FAILED, "model_unavailable")
         elif route == "task":
             result = start_task(task, tasks)
         elif route == "action":

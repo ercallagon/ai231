@@ -105,6 +105,19 @@ class LoopTests(unittest.TestCase):
                                                       {"expression": "0.76 * 120", "value": "91.2"}])
         self.assertEqual(set(self.searches), {"current IRS business standard mileage rate"})
 
+    def test_the_spoken_answer_is_plain_text_with_swifts_citations_only(self):
+        from me4_voice import voice_server
+
+        script = Script([call("search_documents", query="travel policy mileage reimbursement rate")],
+                        [call("web_research", query="current IRS business standard mileage rate")],
+                        "**Mileage:** the policy pays `0.65` dollars per mile\n- the IRS rate is 76 cents\n\n"
+                        "Sources: *Travel policy* (file) and IRS.gov (web).")
+        result = self.loop(script).run("Compare our mileage rate with the current IRS rate")
+        self.assertEqual(result["answer"], "Mileage: the policy pays 0.65 dollars per mile. the IRS rate is 76 cents")
+        speech = voice_server.spoken(result)
+        self.assertEqual(speech.count("That is from"), 1)
+        self.assertNotRegex(speech, r"[*`]|Sources:")
+
     def test_a_web_query_never_carries_a_document_only_figure(self):
         script = Script([call("search_documents", query="travel policy mileage rate")],
                         [call("web_research", query="is 0.65 dollars per mile a fair mileage rate")],
@@ -235,6 +248,38 @@ class LoopTests(unittest.TestCase):
         self.assertEqual((result["route"], result["status"]), ("agent", "answered"), result)
         self.assertIn("4.5", result["answer"])
         self.assertTrue(all(Path(s["path"]).name == "trials.csv" for s in result["sources"]))
+
+    def test_a_comparison_that_needs_a_computed_figure_goes_to_the_loop(self):
+        measured = {  # the router-only run of 2026-11-24 (6 replies each); the rule only reads the user's words
+            "Compare our travel policy's mileage rate with the current IRS standard mileage rate": False,
+            "How does our mileage rate compare with the IRS rate?": False,
+            "Is our mileage rate higher or lower than the IRS standard rate?": False,
+            "How much more per mile is the IRS standard rate than our travel policy's rate?": True,
+            "How much would a 120 mile trip pay under our policy and under the IRS rate?": True,
+            "What percentage of the IRS rate does our policy pay?": True,
+            "What is the total of our 3-night hotel cap and today's IRS meal allowance?": True,
+        }
+        for question, computed in measured.items():
+            with self.subTest(question):
+                self.assertEqual(bool(agent.COMPUTED.search(question)), computed)
+
+        route = {"route": "combined", "answer": "", "document_query": "travel policy mileage rate", "web_clause": 2,
+                 "task_goal": "", "task_publish": False, "task_edit": False, "action": "", "action_value": "",
+                 "task_op": "", "task_ref": "", "task_repository": ""}
+        router = ({"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(route)}}],
+                   "usage": {"total_tokens": 300}}, 4.0)
+        script = Script([call("search_documents", query="travel policy mileage reimbursement rate")],
+                        [call("web_research", query="current IRS business standard mileage rate")],
+                        [call("calculate", expression="0.76 - 0.65")],
+                        "The IRS rate of 76 cents is 0.11 dollars more per mile than the policy's 0.65.")
+        structured = lambda prompt, content, name, schema, **k: router if name == "swift_route" else quote_selector(  # noqa: E731
+            prompt, content, name, schema, **k)
+        with patch.object(agent.openrouter, "request_completion", side_effect=structured), \
+                patch.object(agent.openrouter, "request_tools", side_effect=script):
+            result = agent.turn(self.db, "How much more per mile is the IRS standard rate than our travel policy's "
+                                "rate?", desk=self.desk, devices=self.owner, web=True)
+        self.assertEqual((result["route"], result["status"]), ("agent", "answered"), result)
+        self.assertIn("0.11", result["answer"])
 
     def test_a_single_route_evidence_abstention_gets_one_loop_attempt_and_capability_limits_never_do(self):
         def routed(**fields):

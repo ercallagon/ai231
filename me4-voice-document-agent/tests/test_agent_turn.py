@@ -157,6 +157,23 @@ class AgentTurnTests(unittest.TestCase):
                 self.assertEqual((result["status"], result["reason"], result["sources"]),
                                  ("abstained", reason, []))
 
+    def test_combined_says_why_when_search_or_the_model_fails(self):
+        from urllib.error import HTTPError
+
+        refusal = HTTPError("https://api.tavily.com/search", 432, "Plan limit", {}, None)
+        with patch.object(agent.research, "search", side_effect=agent.research.SearchError(
+                "HTTP 432", False, agent.research.SEARCH_REFUSALS[refusal.code])), \
+                patch.object(agent.openrouter, "request_completion",
+                             return_value=(route("combined", doc=DOCUMENT_QUESTION, web=3), 1.0)):
+            result = agent.turn(self.db, COMBINED_QUESTION)
+        self.assertEqual((result["status"], result["reason"], result["route"]), ("abstained", "web_failed", "combined"))
+        self.assertEqual(result["answer"], "This Swift's web search credits are used up, so nothing was searched.")
+        with patch.object(agent.openrouter, "request_completion", side_effect=[
+                (route("combined", doc=DOCUMENT_QUESTION, web=3), 1.0), RuntimeError("OpenRouter returned HTTP 503.")]):
+            result = agent.turn(self.db, COMBINED_QUESTION)
+        self.assertEqual((result["status"], result["reason"]), ("abstained", "model_unavailable"))
+        self.assertEqual(result["search_credits"], 1, "the search before the model failure is still counted")
+
     def test_combined_stops_before_search_when_local_evidence_is_unavailable(self):
         self.original.write_text("The document has changed.", encoding="utf-8")
         with patch.object(agent.openrouter, "request_completion", return_value=(
