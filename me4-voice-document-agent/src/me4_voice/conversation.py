@@ -6,6 +6,7 @@ last few (agent.CONTEXT_TURNS). A turn interrupted by barge-in keeps the user's 
 reply, as in ME3's history. Old turns and idle conversations expire.
 """
 
+from datetime import UTC, datetime, timedelta
 import re
 import sqlite3
 from threading import Lock
@@ -19,7 +20,10 @@ CREATE TABLE IF NOT EXISTS conversation_turns (
   conversation_id TEXT NOT NULL, request_id TEXT NOT NULL, at REAL NOT NULL, question TEXT NOT NULL,
   answer TEXT NOT NULL, status TEXT NOT NULL, route TEXT, PRIMARY KEY (conversation_id, request_id));
 CREATE INDEX IF NOT EXISTS conversation_turns_by_time ON conversation_turns (conversation_id, at);
+CREATE TABLE IF NOT EXISTS provider_spend (
+  day TEXT PRIMARY KEY, turns INTEGER NOT NULL, cost_usd REAL NOT NULL, search_credits REAL NOT NULL);
 """
+SPEND_DAYS = 60
 
 
 def valid(conversation_id):
@@ -57,6 +61,33 @@ class Conversations:
         answer = (result.get("answer") or "") if result.get("status") == "answered" else ""
         self.write(conversation_id, request_id, question.strip(), answer, result.get("status") or "error",
                    result.get("route"))
+        self.spent(result.get("cost_usd"), result.get("search_credits"))
+
+    def spent(self, cost_usd, search_credits):
+        """Add one turn's provider spend to today's UTC total (daily totals kept SPEND_DAYS days)."""
+        cost = float(cost_usd) if isinstance(cost_usd, (int, float)) else 0.0
+        credits = float(search_credits) if isinstance(search_credits, (int, float)) else 0.0
+        today = datetime.now(UTC).date()
+        with self.lock, self.db:
+            self.db.execute(
+                "INSERT INTO provider_spend VALUES (?,1,?,?) ON CONFLICT (day) DO UPDATE SET turns=turns+1, "
+                "cost_usd=cost_usd+excluded.cost_usd, search_credits=search_credits+excluded.search_credits",
+                (today.isoformat(), cost, credits))
+            self.db.execute("DELETE FROM provider_spend WHERE day<?",
+                            ((today - timedelta(days=SPEND_DAYS)).isoformat(),))
+
+    def spend(self, days=7):
+        """Turns, OpenRouter dollars and Tavily credits today and over the last `days` UTC days."""
+        today = datetime.now(UTC).date()
+        with self.lock:
+            rows = self.db.execute("SELECT * FROM provider_spend WHERE day>=?",
+                                   ((today - timedelta(days=days - 1)).isoformat(),)).fetchall()
+
+        def total(selected):
+            return {"turns": sum(r["turns"] for r in selected),
+                    "cost_usd": round(sum(r["cost_usd"] for r in selected), 4),
+                    "search_credits": sum(r["search_credits"] for r in selected)}
+        return {"today": total([r for r in rows if r["day"] == today.isoformat()]), f"last_{days}_days": total(rows)}
 
     def interrupted(self, conversation_id, request_id, question):
         """Barge-in: the question stays follow-up context and the unheard reply is dropped."""

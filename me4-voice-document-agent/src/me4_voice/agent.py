@@ -467,10 +467,30 @@ def turn(db_path, question, bge_model=None, *, previous_question="", history=Non
         if route in ESCALATE and result["status"] != "answered" and result.get("reason") in ESCALATE[route]:
             escalated = compose(db_path, bge_model, question, history, web, tasks, devices, desk, operation_id)
             if escalated["status"] == "answered":  # else keep the single route's more specific abstention
-                route, result = "agent", escalated | {"escalated_from": route}
+                route, result = "agent", escalated | {"escalated_from": route, "usage": {
+                    "agent": escalated.get("usage"), route: result.get("usage")}}  # both attempts were paid for
     timings = result.get("timings", {}) | {"routing_ms": routing_ms,
                                           "answer_ms": round((perf_counter() - started) * 1_000, 3)}
     if result.get("fallback"):
         route = "documents"
+    spend = {"cost_usd": 0.0, "search_credits": 0.0}
+    tally(routing_usage, spend)
+    tally(result.get("usage"), spend)
     return result | {"route": route, "timings": timings, "routing_usage": routing_usage,
-                     "document_matches": len(probe), "web_available": web}
+                     "document_matches": len(probe), "web_available": web,
+                     "cost_usd": round(spend["cost_usd"], 6), "search_credits": spend["search_credits"]}
+
+
+def tally(usage, spend):
+    """Provider spend in any usage record a pipeline returns (nested per call, as research and the loop report)."""
+    if isinstance(usage, dict):
+        for key, value in usage.items():
+            if key == "cost" and isinstance(value, (int, float)) and not isinstance(value, bool):
+                spend["cost_usd"] += value
+            elif key == "credits" and isinstance(value, (int, float)) and not isinstance(value, bool):
+                spend["search_credits"] += value
+            elif key not in {"cost_details", "prompt_tokens_details", "completion_tokens_details"}:
+                tally(value, spend)
+    elif isinstance(usage, list):
+        for item in usage:
+            tally(item, spend)

@@ -126,6 +126,7 @@ class Loop:
         self.today = today
         self.grounded = {str(today.year), str(today.month), str(today.day)}
         self.task = self.action = None
+        self.tool_usage = []  # what the tools themselves spent (quote selection, table plans, research)
 
     def ground(self, *texts):
         for text in texts:
@@ -201,6 +202,8 @@ class Loop:
             return {"error": f"Unknown tool {name}."}
         if name in {"search_documents", "table_calculation"} and result.get("status") == "answered":
             self.private += [result.get("answer") or "", *(s.get("quote") or "" for s in result.get("sources") or [])]
+        if result.get("usage"):
+            self.tool_usage.append(result["usage"])
         if name in STATE_TOOLS and result.get("answer"):
             self.receipts.append(result["answer"])
         if result.get("status") == "answered":
@@ -228,7 +231,7 @@ class Loop:
             "sources": self.sources if status == "answered" else [],  # never partial citations
             "tools": [{"name": c["name"], "ok": c["ok"]} for c in self.calls],
             "timings": {"model_ms": round(model_ms, 1), "loop_ms": round((perf_counter() - started) * 1000, 1)},
-            "usage": {"openrouter": usage, "rounds": rounds}}
+            "usage": {"openrouter": usage, "rounds": rounds, "tools": self.tool_usage}}
         if self.task:
             result["task"] = self.task
         if self.action:

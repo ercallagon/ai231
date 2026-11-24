@@ -205,6 +205,11 @@ if (!/^[0-9a-f]{32}$/.test(conversationId || "")) {
 }
 
 function usageCost(result) {
+  if (typeof result.cost_usd === "number") {  // the server's total over every model call of the turn
+    const credits = result.search_credits
+      ? `${result.search_credits} search credit${result.search_credits === 1 ? "" : "s"}` : "";
+    return [result.cost_usd ? `$${result.cost_usd.toFixed(5)}` : "", credits].filter(Boolean).join(" · ");
+  }
   const costs = [result.routing_usage?.cost, result.usage?.cost, result.usage?.openrouter?.cost];
   const total = costs.filter((c) => typeof c === "number").reduce((a, b) => a + b, 0);
   return total ? `$${total.toFixed(5)}` : "";
@@ -218,6 +223,10 @@ function turnMeta(result, prefix) {
     t.routing_ms != null ? `routing ${ms(t.routing_ms)}` : "",
     result.document_matches ? `${result.document_matches} matching file${result.document_matches === 1 ? "" : "s"}` : "",
     result.fallback ? "answered from documents (web unavailable)" : "",
+    result.escalated_from ? `retried in steps after ${result.escalated_from}` : "",
+    Array.isArray(result.tools) && result.tools.length
+      ? "tools " + result.tools.map((t) => t.name.replaceAll("_", " ") + (t.ok ? "" : " (refused)")).join(", ")
+      : "",
     result.web_available === false && (result.route === "web" || result.route === "combined")
       ? "web research not configured" : "",
     usageCost(result)].filter(Boolean).join(" · ");
@@ -563,6 +572,10 @@ function renderStatus() {
     serviceCard("Web research", s.web.configured ? "ok" : "bad", s.web.configured ? "Configured" : "Missing key",
       [["Search", s.web.provider], ["Quotes", "Verified against retrieved text"],
         ["Without a key", "Swift says so, or answers from cited documents"]]),
+    serviceCard("Provider spend", s.spend ? "ok" : "", s.spend ? `$${s.spend.today.cost_usd.toFixed(4)} today` : "Unavailable",
+      s.spend ? [["Turns today", s.spend.today.turns], ["Search credits today", s.spend.today.search_credits],
+        ["Last 7 days", `$${s.spend.last_7_days.cost_usd.toFixed(4)} · ${s.spend.last_7_days.search_credits} credits · ${s.spend.last_7_days.turns} turns`],
+        ["Counted", "OpenRouter and Tavily usage each answer reports"]] : [["Spend", "Unavailable"]]),
     serviceCard("Conversation context", s.context ? "ok" : "", s.context?.durable ? "Durable" : "This server run",
       s.context ? [["Conversations", s.context.conversations], ["Turns held", s.context.turns],
         ["Kept per conversation", s.context.keep_turns], ["Expires after", `${Math.round(s.context.ttl_s / 3600)} h`]]

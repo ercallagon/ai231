@@ -51,7 +51,8 @@ SECURITY_HEADERS = {
     "Permissions-Policy": "microphone=(self), camera=(), geolocation=()",
 }
 ANSWER_FIELDS = ("status", "answer", "reason", "sources", "timings", "model", "usage")
-TURN_FIELDS = ANSWER_FIELDS + ("route", "routing_usage", "fallback", "document_matches", "web_available", "task")
+TURN_FIELDS = ANSWER_FIELDS + ("route", "routing_usage", "fallback", "document_matches", "web_available", "task",
+                               "tools", "escalated_from", "cost_usd", "search_credits")
 # ME3's spoken session controls, matched on the whole finalized hands-free transcript.
 SESSION_CONTROLS = {
     "end": ({"end session", "goodbye", "end conversation", "that's all", "stop listening"},
@@ -1001,6 +1002,7 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
                 "web": {"configured": configured(web_research.api_key), "provider": "Tavily"},
                 "jobs": {"enabled": bool(jobs_db), "worker": worker, "counts": jobs.counts(jobs_db) if jobs_db else {}},
                 "context": conversations.stats() | {"durable": bool(jobs_db)},
+                "spend": conversations.spend(),
                 "actions": site_task.tools_status() | {"enabled": bool(jobs_db)},
                 "devices": {"backend": devices.backend, "media": devices.media.configured,
                             "active_schedules": len(devices.schedules())},
