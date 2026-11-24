@@ -113,7 +113,7 @@ Run this at `https://<pi>:8765/` in one browser conversation. Record PASS or FAI
 
 The steps leave only these traces, all removed by rollback: new turns, one local site task, the restored device state, and an uploaded corpus (the previous index stays available).
 
-1. **System view.** The Documents, Voice, Background worker and Devices cards show their expected state.
+1. **System view.** The Documents, Voice, Background worker, Devices and Provider spend cards show their expected state. Note the spend card's turns and dollars for today.
 2. **Unfamiliar documents.** Upload a ZIP the agent has never seen: PDF, PPTX, DOCX, XLSX or CSV, one photo, and one corrupt file.
    - Every file reports its status, and the corrupt one fails alone.
    - Ask one fact. The answer cites a file and location.
@@ -125,6 +125,8 @@ The steps leave only these traces, all removed by rollback: new turns, one local
    - Ask "And what about <related item>?" as a follow-up.
    - Without a key, Swift must say web research isn't configured, and must not answer from memory.
 5. **Mixed answer** (with the key). "Compare <fact from the documents> with the current <public standard>." The answer has one document citation and one dated web citation.
+   - **Composite.** "How much more is <the public figure> than our <document figure>?" The answer states the computed difference, says it in plain speech with one Swift citation line, and the turn shows the tools it used (document search, web research, calculate).
+   - Provider spend for today has risen by the turns just asked, with a per-turn cost on each answer.
 6. **Natural conversation.** Say "never mind" in the middle: nothing is cancelled. Then "What can you do?": a short direct answer with no citations.
 7. **Task continuity.**
    - "Build a one-page <topic> site with a <button> that <does something>." Swift starts it without claiming success.
