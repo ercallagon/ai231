@@ -51,8 +51,17 @@ SECURITY_HEADERS = {
 }
 ANSWER_FIELDS = ("status", "answer", "reason", "sources", "timings", "model", "usage")
 TURN_FIELDS = ANSWER_FIELDS + ("route", "routing_usage")
-# Swift never speaks its own wake phrase while barge-in listens; quotes stay verbatim in the dashboard.
-WAKE_PHRASE = re.compile(r"\bhey[\s,]+swift\b", re.I)
+# ME3's spoken session controls, matched on the whole finalized hands-free transcript.
+SESSION_CONTROLS = {
+    "end": ({"end session", "goodbye", "end conversation", "that's all", "stop listening"},
+            "Session ended. Say “Hey Swift” to start again."),
+    "stop": ({"stop", "stop speaking", "stop talking"}, "Stopped. Ask another question when ready."),
+}
+
+
+def session_control(transcript):
+    phrase = re.sub(r"\s+", " ", transcript.casefold().replace("’", "'")).strip(" .,!?;:")
+    return next((name for name, (phrases, _) in SESSION_CONTROLS.items() if phrase in phrases), None)
 TOKEN_NAME = "ME4_VOICE_TOKEN"
 COOKIE = "me4_voice_token"
 PI_COOKIE = "__Host-me4_voice"
@@ -439,14 +448,20 @@ class VoiceApp:
             nonlocal previous
             if superseded is not None:  # never overlap an interrupted reply's cleanup with the next turn
                 await asyncio.gather(superseded, return_exceptions=True)
+            context = {}
             try:
                 async with asyncio.timeout(120):
                     await transcriber.start()
                     await transcriber.send(pcm)
                     text = await self.pi_answer(ws, transcriber, devices[1], stopped,
-                                                previous=previous, handsfree=True)
+                                                previous=previous, handsfree=True, context=context)
                     if text:
                         previous = text
+            except asyncio.CancelledError:
+                # ME3 keeps the user's finalized question as context; the interrupted reply is dropped.
+                if context.get("question"):
+                    previous = context["question"]
+                raise
             except SpeechError as error:
                 await self.speech_error(ws, error, transcriber.trace)
             except (OSError, RuntimeError, TimeoutError) as error:
@@ -462,7 +477,13 @@ class VoiceApp:
                 except asyncio.CancelledError:
                     await closing
                     raise
-            if not stop.is_set():
+            if stop.is_set():
+                return
+            if context.get("control") == "end":
+                previous = ""
+                detector.seek_wake()
+                await event("wake", reason="session_ended")
+            else:
                 detector.resume()
                 await event("speech", reason="turn_finished")
 
@@ -516,7 +537,7 @@ class VoiceApp:
             self.pi_owner = self.pi_mode = None
             await event("idle", reason="capture_released")
 
-    async def turn(self, ws, transcriber, *, speaker=None, stop=None, previous="", handsfree=False):
+    async def turn(self, ws, transcriber, *, speaker=None, stop=None, previous="", handsfree=False, context=None):
         if stop is None:
             stop = perf_counter()
         trace = transcriber.trace
@@ -530,6 +551,19 @@ class VoiceApp:
         record["errors"] += [{"stage": "stt", **e} for e in transcriber.errors]
         await ws.send_json({"type": "transcript", "text": transcript, "stt_finalize_ms": timings["stt_finalize_ms"],
                             **trace})
+        control = session_control(transcript) if handsfree else None
+        if context is not None:
+            context.update(question="" if control else transcript, control=control)
+        if control:  # begin_input already stopped the prior reply; no model call and nothing to speak
+            answer = {key: None for key in TURN_FIELDS} | {"status": "control", "route": "control", "sources": [],
+                                                            "answer": SESSION_CONTROLS[control][1]}
+            await ws.send_json({"type": "answer", "result": answer, "spoken_text": "", "qa_ms": None, **trace})
+            timings["total_ms"] = dg.ms(stop)
+            record.update(result=answer, control=control, timings=timings)
+            self.log(record)
+            await ws.send_json({"type": "done", "timings": timings, "errors": record["errors"],
+                                "usage": {"stt": record["stt_usage"], "tts": None}, **trace})
+            return ""
         if transcript:
             qa_start = perf_counter()
             try:
@@ -542,8 +576,6 @@ class VoiceApp:
         else:
             result = {"status": "no_speech", "answer": "I did not catch a question.", "sources": []}
         text = spoken(result)
-        if handsfree and self.duplex:
-            text = WAKE_PHRASE.sub("Swift", text)
         answer = {k: result.get(k) for k in TURN_FIELDS}
         await ws.send_json({"type": "answer", "result": answer, "spoken_text": text,
                             "qa_ms": timings.get("qa_ms"), **trace})
@@ -712,6 +744,7 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
         snapshot["speech"].update(mcp=services, configured=all(s["state"] == "ready" for s in services.values()),
                                   handsfree={"available": voice.wake is not None, "state": voice.wake_state,
                                              "duplex": voice.duplex,
+                                             "session_idle_s": getattr(voice.wake, "session_idle_s", None),
                                              "echo_control": "pipewire-webrtc" if voice.duplex else None},
                                   microphone_owner=voice.pi_mode)
         return web.json_response(snapshot)
@@ -765,10 +798,12 @@ def main():
     parser.add_argument("--pi-speaker", help="ALSA output, or pipewire:<node.name>, for Pi-local voice")
     parser.add_argument("--pi-echo-cancel", action="store_true", default=os.getenv("ME4_PI_ECHO_CANCEL") == "1",
                         help="the PipeWire microphone is echo-cancelled against the PipeWire speaker; "
-                             "listen for Hey Swift barge-in during replies")
+                             "keep listening during replies so speech interrupts them")
     parser.add_argument("--wake-assets", type=Path, default=os.getenv("ME4_WAKE_ASSETS"))
     parser.add_argument("--wake-keywords", type=Path, default=os.getenv("ME4_WAKE_KEYWORDS"))
     parser.add_argument("--silero-model", type=Path, default=os.getenv("ME4_SILERO_MODEL"))
+    parser.add_argument("--session-idle-seconds", type=float, default=float(os.getenv("ME4_SESSION_IDLE_S", "60")),
+                        help="hands-free session inactivity before “Hey Swift” is needed again (5–600)")
     parser.add_argument("--tls-cert", type=Path)
     parser.add_argument("--tls-key", type=Path)
     args = parser.parse_args()
@@ -789,7 +824,7 @@ def main():
         if not pi_devices or not all(wake_paths):
             parser.error("Hands-free mode requires Pi HTTPS audio and all three wake/VAD asset paths.")
         try:
-            wake = WakeVad(*wake_paths)
+            wake = WakeVad(*wake_paths, session_idle_s=args.session_idle_seconds)
         except (ImportError, OSError, ValueError, RuntimeError) as error:
             parser.error(f"Hands-free setup failed: {error}")
     if args.pi_echo_cancel:

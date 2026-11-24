@@ -122,6 +122,7 @@ function statusText(kind, status) {
   }
   if (status === "abstained") return kind === "web" ? "No verified web answer" : "No verified answer";
   if (status === "no_speech") return "No speech recognised";
+  if (status === "control") return "Voice control";
   return status === "error" ? "Unavailable" : status;
 }
 
@@ -437,7 +438,7 @@ function renderStatus() {
         ["Hey Swift", s.speech.handsfree?.available ? s.speech.handsfree.state : "Unconfigured"],
         ["Voice clients", s.speech.voice_clients],
         ["Audio", s.speech.mode !== "pi" ? "Browser devices" : s.speech.handsfree?.duplex
-          ? "Pi microphone with echo control · Hey Swift interrupts replies" : "Pi USB microphone and speaker"]]),
+          ? "Pi microphone with echo control · speech interrupts replies" : "Pi USB microphone and speaker"]]),
     serviceCard("Document answers", s.answers.configured ? "ok" : "bad", s.answers.configured ? "Configured" : "Missing key",
       [["Model", s.answers.model], ["Route", "OpenRouter"]]),
     serviceCard("Web research", s.web.configured ? "ok" : "bad", s.web.configured ? "Configured" : "Missing key",
@@ -696,9 +697,9 @@ function showHandsfree(state) {
     idle: "Wait for Listening, then speak near the Pi.",
     arming: "Opening the Pi microphone…",
     wake: "Pi microphone armed. Say “Hey Swift”.",
-    speech: "Listening on the Pi. Speak naturally.",
+    speech: "Listening on the Pi. Ask follow-ups without “Hey Swift”; say “goodbye” to end.",
     answering: lastStatus?.speech?.handsfree?.duplex
-      ? "Answering on the Pi. Say “Hey Swift” to interrupt."
+      ? "Answering on the Pi. Speak to interrupt."
       : "Answering on the Pi…",
     disarming: "Releasing the Pi microphone…",
   }[state];
@@ -736,10 +737,15 @@ function onPiVoice(message) {
     if (handsfreeState === "disarming" && message.state !== "idle") return;
     showHandsfree(message.state);
     if (message.reason === "speech_timeout") $("err").textContent = "Voice turn timed out. Say “Hey Swift” to try again.";
+    if (message.reason === "idle_timeout" || message.reason === "session_ended") {
+      $("voice-hint").textContent = message.reason === "session_ended"
+        ? "Session ended. Say “Hey Swift” to start again."
+        : "Session idle. Say “Hey Swift” to start again.";
+    }
     if (message.reason === "barge_in" && voiceTurn) {
       const { status, meta } = voiceTurn.assistant;
       if (status.classList.contains("pending")) { status.className = "status"; status.textContent = "Interrupted"; }
-      meta.textContent = "Voice · reply interrupted by “Hey Swift”";
+      meta.textContent = "Voice · reply interrupted by your speech";
       voiceTurn.assistant.done();
       voiceTurn = null;
     }

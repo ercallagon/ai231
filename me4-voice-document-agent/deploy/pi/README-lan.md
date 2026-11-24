@@ -63,13 +63,13 @@ In the dashboard, **Start voice** opens Pi audio. Wait for **Listening**, speak 
 
 Install `requirements-handsfree.txt` into the existing Pi environment. Supply the three ME3 GigaSpeech Zipformer INT8 models and `tokens.txt` in one local directory, the matching `hey-swift-keywords.txt`, and the tested Sherpa Silero ONNX export. Verify the Silero file's SHA-256 is `9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6`. Swift loads local paths and does not download at startup. [Sherpa keyword assets](https://k2-fsa.github.io/sherpa/onnx/kws/index.html) · [Silero model download](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx)
 
-Set `ME4_WAKE_ASSETS`, `ME4_WAKE_KEYWORDS`, and `ME4_SILERO_MODEL` in the existing dashboard service environment file. After the next service restart, sign in and select **Arm Hey Swift**. Speak the phrase once and ask successive questions. After 15 seconds of idle listening, say the wake phrase again. Select **Disarm Hey Swift** before using push-to-talk. Closing the owning tab releases the microphone. Run any standalone F8 recorder in a separate session with audio ownership released.
+Set `ME4_WAKE_ASSETS`, `ME4_WAKE_KEYWORDS`, and `ME4_SILERO_MODEL` in the existing dashboard service environment file. After the next service restart, sign in and select **Arm Hey Swift**. Speak the phrase once and ask successive questions without it. Say “goodbye”, “end session”, or “that's all” to end the session, or “stop” to stop a reply. After 60 seconds without speech, say the wake phrase again. Set `ME4_SESSION_IDLE_S` to change that timeout (5–600 seconds). Select **Disarm Hey Swift** before using push-to-talk. Closing the owning tab releases the microphone. Run any standalone F8 recorder in a separate session with audio ownership released.
 
 While a reply plays, the default gate discards microphone frames and resumes after a short playback tail.
 
 ### Optional full-duplex barge-in
 
-With PipeWire echo control, Swift keeps listening while it speaks. Saying “Hey Swift” stops the reply and takes the next question. Echo-cancelled replies cannot start a turn.
+With PipeWire echo control, Swift keeps listening while it speaks. Speaking stops the reply, and that speech becomes the next question. No wake phrase is needed during the session. Swift's own echo-cancelled voice cannot start a turn.
 
 1. Find the physical node names with `wpctl status -n`. Render and install the canceller:
 

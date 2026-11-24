@@ -7,20 +7,29 @@ from .deepgram import STT_RATE
 
 FRAME = 320  # ME3 Sherpa frame size, 20 ms
 PREROLL = 16  # 320 ms around the wake decision to retain an immediate command
-IDLE_S = 15
+SESSION_IDLE_S = 60  # ME3 voice-session inactivity default; replies count as activity
 MAX_SPEECH_S = 20
+# While Swift speaks, a confirmed onset needs Silero >= 0.9 for 0.16 s on the echo-cancelled input.
+# In the Pi WebRTC replay, ME3's 0.7 admitted a residual-echo burst and 0.8 was borderline; 0.9
+# admitted no echo with the residual raised by up to 40 dB and still caught every near-end onset.
+BARGE_THRESHOLD = 0.9
 MODEL_SUFFIX = "-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
 
 
 class WakeVad:
     """One detector pair for the Pi microphone owner, independent of provider transport.
 
-    With ``duplex`` set, the input is echo-cancelled against the speaker. While Swift answers,
-    only a spotted "Hey Swift" may interrupt (ME3's confirmed-evidence barge-in rule); Silero
-    stays closed so residual echo can never become a turn.
+    "Hey Swift" opens a session; later questions need no wake phrase until the session idles out
+    or is ended. With ``duplex`` set, the input is echo-cancelled against Swift's own reply, so
+    Silero keeps listening while Swift answers. A confirmed speech onset (BARGE_THRESHOLD for
+    0.16 s) interrupts, and the listening VAD's segment, which already holds that onset, becomes
+    the next question. Echo-only segments heard during a reply are discarded.
     """
 
-    def __init__(self, assets, keywords, silero):
+    def __init__(self, assets, keywords, silero, session_idle_s=SESSION_IDLE_S):
+        if not 5 <= session_idle_s <= 600:
+            raise ValueError("The session idle timeout must be 5–600 seconds.")
+        self.session_idle_s = session_idle_s
         import numpy
         import sherpa_onnx
 
@@ -34,15 +43,19 @@ class WakeVad:
             **{name: str(path) for name, path in files.items()}, num_threads=1, provider="cpu",
             keywords_threshold=0.25, keywords_score=1.0, max_active_paths=4,
         )
-        config = sherpa_onnx.VadModelConfig()
-        config.sample_rate, config.num_threads, config.provider = STT_RATE, 1, "cpu"
-        config.silero_vad.model = str(silero)
-        config.silero_vad.threshold = 0.7
-        config.silero_vad.min_speech_duration = 0.16
-        config.silero_vad.min_silence_duration = 0.4
-        config.silero_vad.max_speech_duration = MAX_SPEECH_S
-        config.silero_vad.window_size = 512
-        self.vad = sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=25)
+        def detector(threshold):
+            config = sherpa_onnx.VadModelConfig()
+            config.sample_rate, config.num_threads, config.provider = STT_RATE, 1, "cpu"
+            config.silero_vad.model = str(silero)
+            config.silero_vad.threshold = threshold
+            config.silero_vad.min_speech_duration = 0.16
+            config.silero_vad.min_silence_duration = 0.4
+            config.silero_vad.max_speech_duration = MAX_SPEECH_S
+            config.silero_vad.window_size = 512
+            return sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=25)
+
+        self.vad = detector(0.7)  # ME3/Pipecat VAD start: confidence 0.7, 0.16 s; stop after 0.4 s
+        self.barge = detector(BARGE_THRESHOLD)
         self.reset()
 
     def reset(self):
@@ -57,14 +70,19 @@ class WakeVad:
     def seek_wake(self):
         self.state = "wake"
         self.speech_started = None
+        self.resume_at = self.last_activity = self.position
         self.spotter()
         self.vad.reset()
+        self.barge.reset()
 
     def resume(self):
         self.state = "speech"
-        self.speech_started = None
         self.last_activity = self.position
-        # Discard the immediate playback tail; with echo control this is a second safeguard.
+        if self.duplex:  # Silero heard the whole reply through echo control: keep any onset in progress
+            self.resume_at = self.position
+            return
+        self.speech_started = None
+        # Discard the immediate playback tail of a half-duplex reply.
         self.resume_at = self.position + STT_RATE // 5
         self.vad.reset()
 
@@ -92,9 +110,8 @@ class WakeVad:
                     or (self.state == "speech" and self.position <= self.resume_at)):
                 continue
             samples = self.np.frombuffer(self.buffer[start:cursor], dtype="<i2").astype("float32") / 32768
-            if self.state in {"wake", "answering"}:
+            if self.state == "wake":
                 if self.spotted(samples):
-                    kind = "wake" if self.state == "wake" else "barge_in"
                     self.state = "speech"
                     self.speech_started = None
                     self.resume_at = self.last_activity = self.position
@@ -102,10 +119,22 @@ class WakeVad:
                     for frame in self.preroll:
                         self.vad.accept_waveform(frame)
                     self.preroll.clear()
-                    events.append((kind, self.position, b""))
+                    events.append(("wake", self.position, b""))
                 continue
 
             self.vad.accept_waveform(samples)
+            if self.state == "answering":  # duplex only: half-duplex replies never reach Silero
+                self.last_activity = self.position  # Swift's reply keeps the session open
+                self.barge.accept_waveform(samples)
+                while not self.barge.empty():
+                    self.barge.pop()
+                if not self.barge.is_speech_detected():
+                    while not self.vad.empty():
+                        self.vad.pop()  # echo-only segments never become turns
+                    continue
+                self.state = "speech"
+                self.speech_started = self.position
+                events.append(("barge_in", self.position, b""))
             if self.vad.is_speech_detected():
                 self.last_activity = self.position
                 if self.speech_started is None:
@@ -118,13 +147,13 @@ class WakeVad:
                     events.append(("speech_timeout", self.position, b""))
                 else:
                     self.state = "answering"
-                    if self.duplex:
-                        self.spotter()  # fresh spotter for barge-in during this reply
+                    self.speech_started = None
+                    self.barge.reset()
                     events.append(("utterance", self.position, (segment * 32768).astype("<i2").tobytes()))
             elif self.speech_started is not None and self.position - self.speech_started >= MAX_SPEECH_S * STT_RATE:
                 self.seek_wake()
                 events.append(("speech_timeout", self.position, b""))
-            elif self.position - self.last_activity >= IDLE_S * STT_RATE:
+            elif self.position - self.last_activity >= self.session_idle_s * STT_RATE:
                 self.seek_wake()
                 events.append(("idle_timeout", self.position, b""))
         del self.buffer[:cursor]
