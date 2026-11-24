@@ -172,7 +172,9 @@ def spoken(result):
     citations = []
     for source in result["sources"][:2]:
         if "url" in source:
-            citations.append(urlsplit(source["url"]).hostname)
+            when = (f" ({'published' if source.get('date_basis') == 'published' else 'dated'} "
+                    f"{web_research.spoken_date(source['date'])})" if source.get("date") else "")
+            citations.append(urlsplit(source["url"]).hostname + when)
         else:
             citations.append(f"{Path(source['path']).name}, {spoken_locator(source['locator'])}")
     suffix = f" That is from {' and '.join(citations)}." if citations else ""

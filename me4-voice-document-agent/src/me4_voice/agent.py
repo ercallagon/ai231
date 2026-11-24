@@ -188,11 +188,15 @@ def combined(db_path, bge_model, question, doc_query, web_query):
                        "source_changed_reingest")
     # Never send the rewritten document query, prior turn, or retrieved text to search.
     gathered = research.gather(web_query)
-    web = gathered["evidence"]
+    today = datetime.now(UTC).date()
+    need = research.period(web_query, today)
+    found = research.dated(gathered["evidence"], today)
+    web = [row for row in found if not research.too_old(row, need, today) and research.names_year(row, need)]
     usage = {"tavily": gathered["usage"], "openrouter": None}
     if not web:
-        return outcome("abstained", "I could not find web evidence for the public part.", "no_source_text") | {
-            "usage": usage}
+        failure = research.period_failure(found, need, None if found else "no_source_text")
+        return outcome("abstained", "I could not find web evidence for the public part." if not found
+                       else failure["answer"], failure["reason"]) | {"usage": usage}
     urls = json.dumps({row["id"]: row["url"] for row in web}, ensure_ascii=False)
     data, model_ms = openrouter.complete(
         f"{question}\nUse exactly one directly supporting quote from the documents (E- IDs) and one "
@@ -313,6 +317,10 @@ def turn(db_path, question, bge_model=None, *, previous_question="", history=Non
         route, result = "task_status", answer
     else:
         clauses = web_clauses(question)
+        if history and history[-1].get("route") == "web" and history[-1].get("user"):
+            # A research follow-up ("what about Georgia?") searches with the earlier public question it refines.
+            # Both are the user's own words; the router still picks only a public-safe clause.
+            clauses[len(clauses) + 1] = f"{str(history[-1]['user']).strip()[:MAX_QUESTION]} {question}"
         probe = document_probe(db_path, question)
         indexed_tables = table_summary(db_path)
         completion, routing_ms = openrouter.request_completion(ROUTE_PROMPT, json.dumps({

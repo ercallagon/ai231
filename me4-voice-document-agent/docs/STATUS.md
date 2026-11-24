@@ -150,6 +150,31 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
   Four code mutations each fail tests: no readback, no approval gate, an authenticated public fetch, and always re-pushing. A real headless Chromium check showed the approval panel, Approve, the published result and the Actions card.
   - **No real GitHub write, MCP server binary, Pages build or paid generation has been run.** Live validation needs approval, a scoped token and the official server.
 
+## Time-aware, bounded web research
+
+- **Flow.** Tavily search returns page text, which is dated. Stale or wrong-year pages are dropped before any model call. The model selects a quote, which is verified verbatim, then checked for period, and cited with its date.
+  - A search snippet never becomes evidence (`raw_content` only).
+  - Inaccessible pages (no page text, such as 403s) are dropped.
+- **Dates.**
+  - A source's date is the publisher date reported by Tavily, or else the latest date its page text mentions; future dates are ignored.
+  - Questions with "today"/"yesterday" need evidence at most 3 days old. "Latest"/"current"/"recent"/"this week" need 45 days. A named year must appear in the source's date or within 300 characters of the quoted words.
+  - Spoken and dashboard citations carry the date ("nasa.example (published 18 November 2026)").
+  - When only old evidence exists, Swift says "I only found older sources; the newest is from …" and never calls it current.
+- **Bounded fallback.** There is at most one alternative search, chosen by what failed:
+  - dated news in the needed time range for fresh questions;
+  - otherwise a deeper search that excludes the domains already tried.
+  - A timeout or 5xx retries once; auth or quota errors stop immediately.
+  - The ceiling is two searches and two model calls, and every attempt is recorded with its outcome and provider counts.
+- **Conflicts, follow-ups and mixed answers.**
+  - Conflicts: the selector sees every source's date, quotes the newest only when it clearly supersedes the others, and otherwise abstains.
+  - Follow-ups: "What about Georgia?" after a web turn is offered as the earlier public question plus the new words, as a user-authored clause the router may pick.
+  - Mixed document-plus-web answers apply the same freshness and year filter to the web side and keep separate provenance.
+- **Regression evidence (frozen dated sources, doubles only).**
+  - ME3's wrong-year Michigan answer: the 2024-only page never reaches the model, and the fallback finds the 2026 source (2 searches, 1 model call).
+  - "Latest Artemis update": no model call on stale pages; dated news is then used (`as_of` 2026-11-18).
+  - Other cases: stale-only evidence, a misleading snippet, a 403 page, 502 retry, 401 stop, an invented quote, and abstention, each staying within the bounds.
+  - Live Tavily and model quality were not re-measured (paid calls).
+
 ## Task lifecycle and natural task awareness
 
 - **Asking about tasks without IDs.** "What's running?", "How's the website?", "Continue the last task", "Stop that task", "What did you finish?" and paraphrases are answered by the server from durable job state (`task_status.Desk`).

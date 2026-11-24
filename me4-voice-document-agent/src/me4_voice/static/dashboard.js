@@ -137,8 +137,9 @@ function webCitation(source) {
   let url;
   try { url = new URL(source.url); } catch { return null; }
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  const when = source.date ? `${source.date_basis === "published" ? "Published" : "Page dated"} ${source.date}` : "Undated source";
   return el("div", { class: "cite" }, el("a", { href: source.url, target: "_blank", rel: "noopener noreferrer", text: source.url }),
-    el("blockquote", { text: source.quote }));
+    el("div", { class: "ids", text: when }), el("blockquote", { text: source.quote }));
 }
 
 function renderAnswer(turn, kind, result) {
