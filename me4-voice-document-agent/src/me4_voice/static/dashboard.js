@@ -370,6 +370,7 @@ function jobCard(job) {
       el("p", { class: "answer", text: r.answer || "" }),
       r.url ? el("div", { class: "sources" }, el("div", { class: "cite" }, externalLink(r.url))) : null,
       el("div", { class: "ids", text: [r.tests ? `${r.tests.files} file(s) · checks ${r.tests.passed ? "passed" : "failed"}`
+        + (r.tests.checks_run ? ` · ${r.tests.checks_passed}/${r.tests.checks_run} behaviour checks` : "")
         + (r.tests.browser ? " · loaded in headless Chromium" : " · browser check not configured") : "",
         r.receipts ? `writes via ${[r.receipts.repository.backend, r.receipts.push.backend].join(" / ")} · commit ${String(r.receipts.push.commit).slice(0, 7)}` : ""]
         .filter(Boolean).join(" · ") }));

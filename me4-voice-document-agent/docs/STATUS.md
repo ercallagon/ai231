@@ -150,6 +150,23 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
   Four code mutations each fail tests: no readback, no approval gate, an authenticated public fetch, and always re-pushing. A real headless Chromium check showed the approval panel, Approve, the published result and the Actions card.
   - **No real GitHub write, MCP server binary, Pages build or paid generation has been run.** Live validation needs approval, a scoped token and the official server.
 
+## Official GitHub MCP interoperability and executed artifact checks
+
+- **The real server, not a stand-in.** `github/github-mcp-server` v2.1.0 (released 2026-11-03; SHA-256 checked; an ARM64 build exists) runs in this environment. Real `tools/list` results:
+  - 23 tools for `context,repos` and 91 for `all`, and no Pages tool in any toolset. That justifies REST for Pages alone.
+  - `create_repository(name, description, private, autoInit, organization)` and `push_files(owner, repo, branch, files, message)` match ME4's calls.
+  - ME4 now starts the server with only `GITHUB_TOOLS=get_me,create_repository,push_files`, and discovery returns exactly those three.
+- **Real invocation, offline.** The official binary was pointed at the fake GitHub API through its loopback Enterprise-Server host (`GITHUB_HOST=http://127.0.0.1:…`, REST under `/api/v3`).
+  - `create_repository` sends `POST /user/repos`. `push_files` reads the ref and parent commit, then sends one tree with inline content, a commit and a ref update. GitHub errors come back as MCP `is_error` with GitHub's message.
+  - Three contract fixes came from this:
+    1. ME4 passed `GITHUB_API_URL`, which the server ignores; it now passes `GITHUB_HOST`.
+    2. The fake's thin Git responses made the server crash. They now match GitHub's documented shapes.
+    3. An MCP write error is now an unknown outcome, because a 502 can follow an applied write.
+  - The full site-task suite passes through the official binary, including 502-after-apply on repository creation and on the ref update, a worker killed mid-push, an edit, rejection and refusals. Each case produced exactly one repository and one commit per change. Every API request carried the single configured credential. Measured lifecycle: 0.65 s cold discovery, 0.12 s per write call, no leftover processes. **All of this is offline only: no request reached github.com.**
+- **Executed artifacts.** Generation must now return 1–5 behaviour checks (click a selector, then expect text). Sandboxed headless Chromium (no name resolution, temporary profile, CPU and file limits) runs them over the DevTools protocol, together with uncaught-exception capture.
+  - A button that does nothing fails its check. One repair receives the concrete failure, and it is judged by the original checks, so a repair that drops its tests still fails.
+  - Live model generation remains unrun (it is a paid provider call).
+
 ## Unfamiliar documents: DOCX, XLSX, CSV and exact tables (checkpoint 3)
 
 - **Formats.** DOCX, XLSX and CSV are indexed by both the default and progressive ingest, including browser ZIP upload. They use stdlib OOXML readers, so the Pi needs no new dependency.

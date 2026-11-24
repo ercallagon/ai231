@@ -17,20 +17,24 @@ DOUBLE = Path(__file__).resolve().parent / "github_doubles.py"
 CHROME = Path(os.environ.get("ME4_TEST_CHROMIUM", "/home/ej/ai231/me4-voice-document-agent/scratch/voice-browser/"
               "browsers/chromium_headless_shell-1248/chrome-headless-shell-linux64/chrome-headless-shell"))
 INDEX = ('<!doctype html><html lang="en"><head><title>Tide clock</title><link rel="stylesheet" href="style.css">'
-         '</head><body><h1>Tide clock</h1><p id="t"></p><script>document.getElementById("t").textContent = '
-         '"High tide 06:40";</script></body></html>')
+         '</head><body><h1>Tide clock</h1><p id="t"></p><button id="next">Next tide</button><script>'
+         'document.getElementById("t").textContent = "High tide 06:40";'
+         'document.getElementById("next").onclick = () => { document.getElementById("t").textContent = '
+         '"High tide 18:55"; };</script></body></html>')
+CHECKS = [{"click": "", "expect": "#t", "contains": "06:40"}, {"click": "#next", "expect": "#t", "contains": "18:55"}]
 FILES = [{"path": "index.html", "content": INDEX}, {"path": "style.css", "content": "body{font-family:sans-serif}"}]
 
 
 class Generator:
-    def __init__(self, *outputs):
+    def __init__(self, *outputs, checks=None):
         self.outputs, self.calls = list(outputs), []
+        self.checks = CHECKS if checks is None else checks
 
     def __call__(self, goal, existing=None, failures=None):
         self.calls.append({"goal": goal, "existing": existing, "failures": failures})
         files = self.outputs.pop(0) if self.outputs else FILES
         return {"summary": "A one-page tide clock.", "files": site_task.checked_files(files), "model_ms": 1.0,
-                "usage": {"cost": 0.001}}
+                "checks": self.checks, "usage": {"cost": 0.001}}
 
 
 class SiteTaskTests(unittest.TestCase):
@@ -238,8 +242,34 @@ class SiteTaskTests(unittest.TestCase):
             "<!doctype html><title>x</title><body><script>missingFunction();</script></body>")}])
         report = site_task.run_tests("st-0123456789abcdef", files, str(CHROME))
         self.assertTrue(report["browser"])
-        self.assertEqual(report["failures"], ["Page error: Uncaught ReferenceError: missingFunction is not defined"])
-        self.assertTrue(site_task.run_tests("st-0123456789abcdee", site_task.checked_files(FILES), str(CHROME))["passed"])
+        self.assertEqual(report["failures"], ["Page error: ReferenceError: missingFunction is not defined"])
+        good = site_task.run_tests("st-0123456789abcdee", site_task.checked_files(FILES), str(CHROME), CHECKS)
+        self.assertEqual((good["passed"], good["checks_run"], good["checks_passed"]), (True, 2, 2))
+        # Behaviour is executed, not just rendered: a button that does nothing fails its check.
+        inert = [{"path": "index.html", "content": INDEX.replace('"High tide 18:55"', '"High tide 06:40"')}, FILES[1]]
+        bad = site_task.run_tests("st-0123456789abcded", site_task.checked_files(inert), str(CHROME), CHECKS)
+        self.assertEqual(bad["failures"], ['Check 2 failed: #t shows "High tide 06:40", not "18:55"'])
+
+    @unittest.skipUnless(CHROME.exists(), "headless Chromium not available")
+    def test_failed_behaviour_is_repaired_once_and_judged_by_the_original_checks(self):
+        inert = [{"path": "index.html", "content": INDEX.replace('"High tide 18:55"', '"High tide 06:40"')}, FILES[1]]
+        generator = Generator(inert, FILES)
+        job_id = jobs.submit_task(self.db, site_task.KIND, {"goal": "Tide clock with a Next tide button"})
+        self.run_worker(site_task.Handler(generator=generator, chromium=str(CHROME)))
+        job = jobs.get(self.db, job_id)
+        self.assertEqual(job["status"], "completed", job["error"])
+        self.assertEqual([s["step"] for s in job["steps"]], ["generate", "test", "repair", "retest"])
+        self.assertEqual(generator.calls[1]["failures"], ['Check 2 failed: #t shows "High tide 06:40", not "18:55"'])
+        self.assertEqual((job["result"]["tests"]["checks_run"], job["result"]["tests"]["checks_passed"]), (2, 2))
+        # A repair that drops its checks is still judged by the original ones, and fails.
+        weakened = Generator(inert, inert)
+        weakened.checks = CHECKS
+        failing = jobs.submit_task(self.db, site_task.KIND, {"goal": "Tide clock with a Next tide button"})
+        def relaxing(goal, existing=None, failures=None):
+            output = weakened(goal, existing, failures)
+            return output | {"checks": []} if failures else output
+        self.run_worker(site_task.Handler(generator=relaxing, chromium=str(CHROME)))
+        self.assertEqual(jobs.get(self.db, failing)["error"]["code"], "artifact_test_failed")
 
     def test_credential_file_must_be_private_and_is_redacted(self):
         path = Path(self.tmp.name) / "github.local.env"
@@ -358,3 +388,69 @@ class SiteTaskAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("couldn't find a finished site", result["answer"])
         self.assertEqual(agent.start_task({"goal": "x", "publish": False, "edit": False}, None)["reason"],
                          "tasks_unavailable")
+
+
+OFFICIAL_MCP = os.environ.get("ME4_TEST_GITHUB_MCP", "")
+
+
+@unittest.skipUnless(OFFICIAL_MCP and Path(OFFICIAL_MCP).exists(), "official github-mcp-server binary not configured")
+class OfficialGitHubMcpTests(SiteTaskTests):
+    """The released github/github-mcp-server binary performs the writes against the offline fake GitHub API."""
+
+    def setUp(self):
+        super().setUp()
+        os.environ["ME4_GITHUB_API"] = self.fake.url + "/api/v3"  # Enterprise Server layout the binary uses
+        os.environ["ME4_GITHUB_MCP_COMMAND"] = f"{OFFICIAL_MCP} stdio"
+
+    def test_publish_through_mcp_after_approval_with_verified_postconditions(self):
+        self.skipTest("covered by the official-server publish test below")
+
+    def test_rest_fallback_retries_read_back_instead_of_repeating_writes(self):
+        os.environ["ME4_GITHUB_MCP_COMMAND"] = ""  # the fallback, against the same Enterprise-layout API
+        super().test_rest_fallback_retries_read_back_instead_of_repeating_writes()
+
+    def test_real_discovery_is_least_privilege_and_has_no_pages_tool(self):
+        client = gh.GitHub(TOKEN)
+        self.assertEqual(client.mcp_tools(), {"get_me", "create_repository", "push_files"})
+        self.assertEqual((client.backend("push_files"), client.backend("enable_pages")), ("mcp", "rest"))
+
+    def test_official_server_publishes_and_retries_safely_after_unknown_outcomes(self):
+        handler = site_task.Handler(generator=Generator(), poll_s=0, polls=3)
+        self.fake.faults = {("POST", "/user/repos"): 1, ("PATCH", r"/repos/.*/git/refs/heads/main"): 1}
+        job_id = self.submit()
+        self.run_worker(handler)
+        self.assertEqual(self.fake.writes(), [], "nothing is written before approval")
+        self.approve(job_id)
+        self.run_worker(handler)
+        job = jobs.get(self.db, job_id)
+        self.assertEqual((job["status"], job["error"]["code"], job["error"]["step"]),
+                         ("failed", "github_mcp_tool_error", "repository"))
+        for _ in range(2):
+            jobs.retry(self.db, job_id)
+            self.run_worker(handler)
+        job = jobs.get(self.db, job_id)
+        self.assertEqual(job["status"], "completed", job["error"])
+        receipts = job["result"]["receipts"]
+        self.assertFalse(receipts["repository"]["created"])
+        self.assertTrue(receipts["push"]["already_current"])
+        writes = self.fake.writes()
+        self.assertEqual(sum(w == ("POST", "/user/repos") for w in writes), 1)
+        self.assertEqual(sum(w[0] == "POST" and w[1].endswith("/git/commits") for w in writes), 1)
+        self.assertEqual(sum(w[0] == "POST" and w[1].endswith("/git/trees") for w in writes), 1,
+                         "the official server sent one tree with inline content")
+        authorized = {entry[2] for entry in self.fake.log if not entry[1].startswith("/site/")}
+        self.assertEqual(authorized, {True}, "every API request carried the one configured credential")
+        self.assert_secret_free()
+
+        # An edit through the official server pushes only the changed file in one commit.
+        edited = Generator([{"path": "index.html", "content": INDEX.replace("06:40", "07:15")}, FILES[1]])
+        second = self.submit(goal="Change the high tide time to 07:15", base_task=job_id)
+        handler = site_task.Handler(generator=edited, poll_s=0, polls=3)
+        self.run_worker(handler)
+        self.assertEqual(jobs.get(self.db, second)["approval"]["plan"]["actions"],
+                         ["Commit 2 file(s) to the default branch"])
+        self.approve(second)
+        self.run_worker(handler)
+        job = jobs.get(self.db, second)
+        self.assertEqual((job["status"], job["result"]["receipts"]["push"]["changed"]), ("completed", ["index.html"]))
+        self.assertIn("mcp:push_files", job["result"]["receipts"]["calls"])

@@ -1,5 +1,5 @@
 """Offline GitHub doubles: a REST + Pages + public-site server, and (run as a script) an MCP stdio server
-that exposes the official github-mcp-server tool names and performs them against GITHUB_API_URL."""
+that exposes the official github-mcp-server tool names and performs them against GITHUB_HOST (Enterprise Server layout, like the official server)."""
 
 import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -70,6 +70,7 @@ class FakeGitHub:
             def handle_one(self, method):
                 parts = urlsplit(self.path)
                 path, query = unquote(parts.path), parts.query
+                path = path.removeprefix("/api/v3")  # GitHub Enterprise Server layout used by the official server
                 authorized = self.headers.get("Authorization") == f"Bearer {TOKEN}"
                 with fake.lock:
                     fake.log.append((method, path, authorized, self.headers.get("Authorization") is not None))
@@ -81,7 +82,7 @@ class FakeGitHub:
                         return self.reply(200, raw=fake.blobs[fake.files_at(f"{owner}/{name}")["index.html"]])
                     if not authorized:
                         return self.reply(401, {"message": "Bad credentials"})
-                    body = self.body() if method in {"POST", "PATCH"} else None
+                    body = self.body() if method in {"POST", "PATCH", "PUT"} else None
                     status, value = fake.route(method, path, query, body)
                     for (fm, pattern), count in list(fake.faults.items()):
                         if count and fm == method and re.fullmatch(pattern, path):
@@ -97,6 +98,18 @@ class FakeGitHub:
 
             def do_PATCH(self):
                 self.handle_one("PATCH")
+
+            def do_PUT(self):
+                self.handle_one("PUT")
+
+            def do_DELETE(self):
+                self.handle_one("DELETE")
+
+            def do_HEAD(self):  # the official server reads token scopes from response headers at start
+                self.send_response(200)
+                self.send_header("X-OAuth-Scopes", "repo")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
 
         return Handler
 
@@ -125,22 +138,39 @@ class FakeGitHub:
             sha = self.files_at(full).get(rest[len("/contents/"):])
             return (200, {"sha": sha, "path": rest[10:]}) if sha else (404, {"message": "Not Found"})
         if rest.startswith("/git/ref/heads/") and method == "GET":
-            return 200, {"object": {"sha": repo["refs"][rest[len("/git/ref/heads/"):]]}}
+            branch = rest[len("/git/ref/heads/"):]
+            if branch not in repo["refs"]:
+                return 404, {"message": "Not Found"}
+            return 200, self.ref_json(branch, repo["refs"][branch])
         if rest.startswith("/git/commits/") and method == "GET":
-            return 200, {"tree": {"sha": self.commits[rest[len("/git/commits/"):]]["tree"]}}
+            sha = rest[len("/git/commits/"):]
+            return (200, self.commit_json(sha)) if sha in self.commits else (404, {"message": "Not Found"})
+        if rest.startswith("/git/blobs/") and method == "GET":
+            sha = rest[len("/git/blobs/"):]
+            if sha not in self.blobs:
+                return 404, {"message": "Not Found"}
+            return 200, {"sha": sha, "encoding": "base64", "size": len(self.blobs[sha]),
+                         "content": base64.b64encode(self.blobs[sha]).decode()}
         if rest == "/git/blobs" and method == "POST":
             return 201, {"sha": self.blob(base64.b64decode(body["content"]))}
         if rest == "/git/trees" and method == "POST":
             tree = dict(self.trees[body["base_tree"]])
-            tree.update({entry["path"]: entry["sha"] for entry in body["tree"]})
+            for entry in body["tree"]:  # go-github sends inline content; REST clients send blob SHAs
+                tree[entry["path"]] = entry.get("sha") or self.blob(entry["content"].encode())
             sha = uuid.uuid4().hex
             self.trees[sha] = tree
-            return 201, {"sha": sha}
+            return 201, {"sha": sha, "truncated": False,
+                         "tree": [{"path": k, "mode": "100644", "type": "blob", "sha": v} for k, v in tree.items()]}
         if rest == "/git/commits" and method == "POST":
-            return 201, {"sha": self.commit(body["tree"], body["parents"], body["message"])}
+            if body["tree"] not in self.trees or any(p not in self.commits for p in body["parents"]):
+                return 422, {"message": "Tree or parent SHA is invalid"}
+            return 201, self.commit_json(self.commit(body["tree"], body["parents"], body["message"]))
         if rest.startswith("/git/refs/heads/") and method == "PATCH":
-            repo["refs"][rest[len("/git/refs/heads/"):]] = body["sha"]
-            return 200, {"object": {"sha": body["sha"]}}
+            branch = rest[len("/git/refs/heads/"):]
+            if body["sha"] not in self.commits:
+                return 422, {"message": "Object does not exist"}
+            repo["refs"][branch] = body["sha"]
+            return 200, self.ref_json(branch, body["sha"])
         if rest == "/pages" and method == "GET":
             return (200, self.pages[full]) if full in self.pages else (404, {"message": "Not Found"})
         if rest == "/pages" and method == "POST":
@@ -158,6 +188,18 @@ class FakeGitHub:
             return 200, {"status": "built", "commit": repo["refs"][repo["default_branch"]]}
         return 404, {"message": "Not Found"}
 
+    def ref_json(self, branch, sha):
+        return {"ref": f"refs/heads/{branch}", "node_id": "REF_x", "url": f"{self.url}/ref",
+                "object": {"sha": sha, "type": "commit", "url": f"{self.url}/commit/{sha}"}}
+
+    def commit_json(self, sha):
+        commit = self.commits[sha]
+        return {"sha": sha, "node_id": "C_x", "url": f"{self.url}/c/{sha}", "html_url": f"{self.url}/h/{sha}",
+                "message": commit["message"], "tree": {"sha": commit["tree"], "url": f"{self.url}/t"},
+                "parents": [{"sha": p, "url": f"{self.url}/c/{p}"} for p in commit["parents"]],
+                "author": {"name": "swift", "email": "swift@example.invalid", "date": "2026-11-24T00:00:00Z"},
+                "committer": {"name": "swift", "email": "swift@example.invalid", "date": "2026-11-24T00:00:00Z"}}
+
     def repo_json(self, full):
         repo = self.repos[full]
         return {"full_name": full, "owner": {"login": full.split("/")[0]}, "private": repo["private"],
@@ -173,7 +215,7 @@ def serve_mcp():
 
     from me4_voice.github import GitHub
 
-    api = GitHub(os.environ["GITHUB_PERSONAL_ACCESS_TOKEN"], api=os.environ["GITHUB_API_URL"], mcp_command="")
+    api = GitHub(os.environ["GITHUB_PERSONAL_ACCESS_TOKEN"], api=os.environ["GITHUB_HOST"] + "/api/v3", mcp_command="")
     server = MCPServer("github-mcp-server", log_level="WARNING")
 
     def get_me() -> str:

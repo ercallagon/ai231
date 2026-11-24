@@ -1,7 +1,8 @@
 """One GitHub credential, used through the official GitHub MCP server where it has the tool, else REST.
 
 Writes (create repository, push files) prefer the official server (`github/github-mcp-server`, run as
-`ME4_GITHUB_MCP_COMMAND`, e.g. ``/opt/github-mcp-server stdio``). The smallest REST fallback covers the
+`ME4_GITHUB_MCP_COMMAND`, e.g. ``/opt/github-mcp-server stdio``; qualified with v2.1.0, which has no Pages
+tool in any toolset). The smallest REST fallback covers the
 writes when no MCP command is configured, plus what that server does not offer (GitHub Pages) and every
 postcondition readback. Readbacks deliberately go through REST: a write is verified on a separate path.
 
@@ -26,7 +27,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 TOKEN_NAMES = ("ME4_GITHUB_TOKEN",)
 LOCAL_ENV = Path(__file__).resolve().parents[2] / "configs" / "github.local.env"
 API = "https://api.github.com"
-MCP_TOOLSETS = "context,repos"
+MCP_TOOLS = "get_me,create_repository,push_files"  # least privilege: only the tools Swift calls
 OWNER_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
 TOKEN_SHAPES = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")
@@ -128,9 +129,11 @@ class GitHub:
 
     # ---------- Official GitHub MCP server ----------
     def mcp_env(self):
-        return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/tmp"),
-                "GITHUB_PERSONAL_ACCESS_TOKEN": self._token, "GITHUB_TOOLSETS": MCP_TOOLSETS,
-                **({"GITHUB_API_URL": self.api} if self.api != API else {})}
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/tmp"),
+               "GITHUB_PERSONAL_ACCESS_TOKEN": self._token, "GITHUB_TOOLS": MCP_TOOLS}
+        if self.api != API:  # GitHub Enterprise Server layout (REST under /api/v3); tests use a loopback host
+            env["GITHUB_HOST"] = self.api.removesuffix("/api/v3")
+        return env
 
     async def _mcp(self, name=None, arguments=None):
         from mcp import Client, StdioServerParameters
@@ -166,8 +169,10 @@ class GitHub:
             raise GitHubError("github_mcp_unavailable", self.redact(f"GitHub MCP {name} failed "
                               f"({type(error).__name__})."), unknown=True) from None
         if failed:
+            # The server reports GitHub's error, but a write may still have been applied (e.g. a 502 after
+            # the change): the caller reads back before any retry.
             raise GitHubError("github_mcp_tool_error", self.redact(f"GitHub MCP {name} reported: {text[:200]}"),
-                              unknown=False)
+                              unknown=True)
         return text
 
     # ---------- Operations ----------
