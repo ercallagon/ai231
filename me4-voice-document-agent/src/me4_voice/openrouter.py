@@ -106,6 +106,22 @@ def request_completion(prompt, content, name, schema, max_tokens=1024):
             "name": name, "strict": True, "schema": schema,
         }},
     }
+    return post(body, timeout=30 if max_tokens <= 1024 else 120)
+
+
+def request_tools(messages, tools, max_tokens=1024):
+    """One tool-calling step on the same pinned model and provider route (the agent loop's only model call)."""
+    return post({
+        "model": MODEL,
+        "provider": {"only": [ROUTE], "allow_fallbacks": False, "require_parameters": True},
+        "messages": messages,
+        "tools": tools,
+        "reasoning": {"effort": "low"},
+        "max_tokens": max_tokens,
+    }, timeout=45)
+
+
+def post(body, timeout):
     request = Request(
         "https://openrouter.ai/api/v1/chat/completions", json.dumps(body).encode(),
         {"Authorization": f"Bearer {api_key()}", "Content-Type": "application/json",
@@ -113,7 +129,7 @@ def request_completion(prompt, content, name, schema, max_tokens=1024):
     )
     started = perf_counter()
     try:
-        with build_opener(NoRedirect()).open(request, timeout=30 if max_tokens <= 1024 else 120) as response:
+        with build_opener(NoRedirect()).open(request, timeout=timeout) as response:
             data = json.load(response)
     except HTTPError as error:
         raise RuntimeError(f"OpenRouter returned HTTP {error.code}.") from None

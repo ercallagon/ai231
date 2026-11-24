@@ -67,6 +67,14 @@ class ContractTests(unittest.TestCase):
         for completion in good:
             with self.subTest(json.loads(completion["choices"][0]["message"]["content"])["route"]):
                 self.assertIsNotNone(agent.decision(completion, clauses))
+        planned = agent.decision(routed(route="agent", document_query="python release", web_clause=2,
+                                        task_goal="Build a page"), clauses)
+        self.assertEqual(planned[0::2], ("agent", "", None), "the loop plans from the user's words only")
+        needs_facts = agent.decision(routed(route="task", task_goal="A checklist page from the manual",
+                                            document_query="pump manual steps"), clauses)
+        self.assertEqual(needs_facts[0], "agent", "a build that needs document facts goes to the loop first")
+        unused = agent.decision(routed(route="web", web_clause=2, document_query="memo"), clauses)
+        self.assertEqual(unused[2:4], ("", clauses[2]), "the web search uses only the user's clause")
         stray = agent.decision(routed(route="task_status", task_op="cancel", answer="I've stopped the task."), clauses)
         self.assertEqual(stray[1], "", "a task reply is worded from the registry, never from the model's text")
         bad = {"repository on a non-task route": routed(answer="Hi", task_repository="notes-site"),
@@ -75,7 +83,6 @@ class ContractTests(unittest.TestCase):
                "status route without an op": routed(route="task_status"),
                "unknown op": routed(route="task_status", task_op="delete"),
                "combined with the whole question": routed(route="combined", document_query="m", web_clause=1),
-               "web with a document query": routed(route="web", web_clause=2, document_query="memo"),
                "string where boolean": routed(route="task", task_goal="x", task_publish="yes"),
                "extra field": {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(
                    json.loads(routed()["choices"][0]["message"]["content"]) | {"answer": "Hi", "tool": "x"})}}]},

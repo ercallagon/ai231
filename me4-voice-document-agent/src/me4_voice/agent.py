@@ -22,7 +22,7 @@ CONTEXT_TURNS, CONTEXT_ANSWER_CHARS = 3, 200  # bounded conversation context sen
 PROBE_FILES = 3
 WEB_UNAVAILABLE = ("I can't check public sources because web research isn't configured on this Swift. "
                    "I can answer from your indexed documents or general knowledge.")
-ROUTES = ("direct", "documents", "data", "web", "combined", "clarify", "task", "action", "task_status")
+ROUTES = ("direct", "documents", "data", "web", "combined", "clarify", "task", "action", "task_status", "agent")
 CORE_FIELDS = ("route", "answer", "document_query", "web_clause")
 TASK_FIELDS = ("task_goal", "task_publish", "task_edit")
 ACTION_FIELDS = ("action", "action_value")
@@ -62,7 +62,9 @@ ROUTE_PROMPT = (
     "the user does not mention documents, and for document follow-ups. Use web for public facts needing "
     "verification or current information, even if web_research_available is false. When the user "
     "corrects or refines an earlier request, route the corrected request. "
-    "Use combined only when the user needs both their indexed material and public evidence. "
+    "Use combined only when the user needs both their indexed material and public evidence for one comparison "
+    "without arithmetic; any how much, total, difference or percentage that needs figures from more than one "
+    "source is agent. "
     "Use clarify if intent, referent, or permission to search publicly is unclear. "
     "For documents or combined, write a standalone document_query, using recent_turns only when needed "
     "to resolve a reference or a correction. For web or combined, set web_clause to the number of a "
@@ -71,7 +73,8 @@ ROUTE_PROMPT = (
     "Clarify if no clause is safe and specific enough. Set web_clause to 0 for other routes. "
     "indexed_tables lists spreadsheet and CSV tables (file, sheet, columns, row count). Use data for exact "
     "calculations or lookups over those tables: totals, averages, counts, minimums, maximums, or values in "
-    "rows matching conditions; write the standalone question in document_query. "
+    "rows matching conditions; write the standalone question in document_query. Use agent instead when two or "
+    "more table results must be compared or combined. "
     "Use task when the user asks Swift to build, make, change or publish a website, web page, or small "
     "browser app or game (not for questions). Set task_goal to a standalone description of what to build or "
     "change, resolving references from recent_turns; set task_edit true when it changes the site Swift "
@@ -90,6 +93,9 @@ ROUTE_PROMPT = (
     "unfinished work (continue), or explicitly to stop or cancel a task (cancel). Set task_ref to words naming the "
     "task (for example website or its topic), or empty for the latest. Never cancel for a bare stop, stop talking "
     "or never mind: those interrupt speech only. For other routes set task_op and task_ref empty. "
+    "Use agent when one request needs several steps or capabilities together: figures from documents, tables or "
+    "the web that must be calculated or compared, a site built from document or researched facts, two or more "
+    "device actions, or several separate lookups. Never use agent for one question, one action or one task. "
     "Set answer only for direct or clarify, and leave unused text fields empty; for other routes set "
     "task_goal empty and task_publish and task_edit false."
 )
@@ -99,9 +105,13 @@ ACTION_CLAIM = re.compile(r"\b(?:I've|I have|I'll|I will|I'm|I am)\s+(?:now\s+|j
                           r"stopped|stopping|cancel(?:l)?ed|cancel(?:l)?ing|started|starting|built|building|"
                           r"published|publishing|pushed|pushing|sent|sending|saved|saving|deleted|deleting|"
                           r"turned|changed|changing|created|creating|set|setting|forgotten|cleared|"
-                          r"stop|cancel|start|build|publish|push|send|save|delete|turn|change|create|forget|clear"
-                          r")\b", re.I)
+                          r"stop|cancel|start|build|publish|push|send|save|delete|turn|change|create|forget|clear|"
+                          r"reset|resetting|added|adding|removed|removing|updated|updating|scheduled|enabled|disabled"
+                          r")\b", re.I)  # live 2026-11-24: "I've reset the context." for "Never mind"
 NO_ACTION = "Okay. I haven't changed anything."
+# A single route that abstains for these evidence reasons gets one attempt through the agent loop, which can split
+# the request into narrower verified steps. Capability limits (no web key, refused task, changed source) never do.
+ESCALATE = {"data": {"plan_refused", "plan_invalid", "no_matching_rows"}, "documents": {"no_retrieval_matches"}}
 OPERATIONS = {"+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv}
 
 
@@ -145,6 +155,20 @@ def decision(completion, clauses):
         # An older router reply lacks later optional fields: each one defaults to "not used".
         value = {"task_goal": "", "task_publish": False, "task_edit": False, "action": "", "action_value": "",
                  "task_op": "", "task_ref": "", "task_repository": ""} | value
+    if (isinstance(value, dict) and value.get("route") == "task" and set(value) == set(ROUTE_FIELDS)
+            and not value.get("task_repository") and (str(value.get("document_query") or "").strip()
+                                                      or value.get("web_clause"))):
+        value = dict(value, route="agent")  # a build that needs document or web facts first: the loop gathers them
+    if isinstance(value, dict) and value.get("route") == "agent" and set(value) == set(ROUTE_FIELDS):
+        # The loop plans from the user's own words and history only, so any other field the router filled is
+        # unused (live: agent replies arrived with a document query, a web clause and a task goal).
+        value = {key: "" for key in ROUTE_FIELDS} | {"route": "agent", "web_clause": 0, "task_publish": False,
+                                                     "task_edit": False}
+    if isinstance(value, dict) and value.get("route") in {"web", "task", "action", "task_status"} and set(
+            value) == set(ROUTE_FIELDS):
+        # These routes never read document_query (a web search uses only the user's own clause). Live 2026-11-24:
+        # 1 of 3 replies for a plain web question repeated the question there and was rejected as invalid.
+        value = dict(value, document_query="")
     if (not isinstance(value, dict) or set(value) != set(ROUTE_FIELDS)
             or type(value["web_clause"]) is not int
             or any(not isinstance(value[key], str)
@@ -326,6 +350,13 @@ def start_task(task, submit):
     return outcome("answered", f"{start}{then}") | {"task": {"id": job["id"], "kind": job["kind"], "status": job["status"]}}
 
 
+def compose(db_path, bge_model, question, history, web, tasks, devices, desk, operation_id):
+    from . import agent_loop
+
+    return agent_loop.Loop(db_path, bge_model, history=history, web=web, submit=tasks, devices=devices, desk=desk,
+                           operation_id=operation_id).run(question)
+
+
 def run_action(owner, operation_id, action, value):
     """Execute one device or everyday action through Swift's single device owner and report its receipt."""
     if action in devices.CONSEQUENTIAL:
@@ -406,6 +437,8 @@ def turn(db_path, question, bge_model=None, *, previous_question="", history=Non
             result = start_task(task, tasks)
         elif route == "action":
             result = run_action(devices, operation_id, task["action"], task["value"])
+        elif route == "agent":  # several capabilities in one request: the bounded tool loop composes them
+            result = compose(db_path, bge_model, question, history, web, tasks, devices, desk, operation_id)
         elif route == "task_status" and desk is not None and task["op"] == "cancel" and not desk.explicit_cancel(
                 question):
             # Live A/B (2026-11-24): with a build just requested, the router cancelled it for "Okay, stop.",
@@ -417,6 +450,10 @@ def turn(db_path, question, bge_model=None, *, previous_question="", history=Non
                 "abstained", TASKS_UNAVAILABLE, "tasks_unavailable")
         else:
             result = outcome("abstained", answer, "route_uncertain")
+        if route in ESCALATE and result["status"] != "answered" and result.get("reason") in ESCALATE[route]:
+            escalated = compose(db_path, bge_model, question, history, web, tasks, devices, desk, operation_id)
+            if escalated["status"] == "answered":  # else keep the single route's more specific abstention
+                route, result = "agent", escalated | {"escalated_from": route}
     timings = result.get("timings", {}) | {"routing_ms": routing_ms,
                                           "answer_ms": round((perf_counter() - started) * 1_000, 3)}
     if result.get("fallback"):

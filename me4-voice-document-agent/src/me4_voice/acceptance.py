@@ -232,8 +232,9 @@ class CapReached(RuntimeError):
 class Recorder:
     """Captures the router payload and reply of each turn, and meters every provider request against caps."""
 
-    def __init__(self, request_completion, search, caps=None):
+    def __init__(self, request_completion, search, caps=None, request_tools=None):
         self.inner_completion, self.inner_search, self.caps = request_completion, search, caps or {}
+        self.inner_tools = request_tools or openrouter.request_tools
         self.calls, self.searches, self.tokens, self.cost = 0, 0, 0, 0.0
         self.router_reply, self.clauses, self.stopped, self.pages = None, None, None, {}
         self.search_credits = 0
@@ -254,11 +255,7 @@ class Recorder:
         self.check("model")
         self.calls += 1
         completion, elapsed = self.inner_completion(prompt, content, name, schema, **kwargs)
-        usage = completion.get("usage") or {}
-        if self.caps and not isinstance(usage.get("total_tokens"), int):
-            self.stopped = "a response reported no usage, so spend cannot be metered"  # fail closed
-        self.tokens += int(usage.get("total_tokens") or 0)
-        self.cost += float(usage.get("cost") or 0)
+        self.meter(completion.get("usage") or {})
         if name == "swift_route":
             self.clauses = {int(k): v for k, v in json.loads(content)["web_clauses"].items()}
             try:
@@ -266,6 +263,20 @@ class Recorder:
             except (KeyError, IndexError, TypeError, ValueError):
                 self.router_reply = None
         return completion, elapsed
+
+    def request_tools(self, messages, tools, **kwargs):
+        """The agent loop's tool-calling requests, metered and capped like every other model request."""
+        self.check("model")
+        self.calls += 1
+        completion, elapsed = self.inner_tools(messages, tools, **kwargs)
+        self.meter(completion.get("usage") or {})
+        return completion, elapsed
+
+    def meter(self, usage):
+        if self.caps and not isinstance(usage.get("total_tokens"), int):
+            self.stopped = "a response reported no usage, so spend cannot be metered"  # fail closed
+        self.tokens += int(usage.get("total_tokens") or 0)
+        self.cost += float(usage.get("cost") or 0)
 
     def search(self, question, domains=(), **plan):
         self.check("search")
@@ -285,6 +296,7 @@ async def run_cases(cases, root, recorder, stack):
 
     db, jobs_db = setup(root)
     stack.enter_context(patch.object(openrouter, "request_completion", recorder.request_completion))
+    stack.enter_context(patch.object(openrouter, "request_tools", recorder.request_tools))
     stack.enter_context(patch.object(research, "search", recorder.search))
     client = TestClient(TestServer(voice_server.build_app(db, jobs_db=jobs_db)))
     await client.start_server()

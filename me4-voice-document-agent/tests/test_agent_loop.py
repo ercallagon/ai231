@@ -1,0 +1,275 @@
+"""The bounded tool loop behind the router's "agent" route, with a scripted tool-calling model (mock evidence).
+
+Real: ME4's document answers and quote verification, exact table calculations, the task registry and desk, the
+simulated device owner and the loop's guards. Doubles: the tool-calling model and the web search provider.
+"""
+
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from me4_voice import agent, agent_loop, devices as device_actions, jobs, research, task_status
+
+CORPUS = {
+    "pump-manual.md": "# Pump manual\n\n## Commissioning\n\nThe pump test pressure is 6 bar for 15 minutes.\n\n"
+                      "## Safety\n\nIsolate the supply before opening the casing.\n",
+    "travel-policy.md": "# Travel policy\n\n## Mileage reimbursement\n\nThe mileage reimbursement rate for private "
+                        "car use is 0.65 dollars per mile.\n",
+    "trials.csv": "Plot,Variety,Yield\nA1,Rex,64.5\nA2,Rex,70.25\nB1,Nova,61\nB2,Nova,67.25\n",
+    "supplier.md": "# Supplier review\n\n## Pumps\n\nOur pump supplier is Kestrel Hydraulics of Leeds.\n",
+}
+IRS = {"url": "https://www.irs.gov/tax-professionals/standard-mileage-rates", "published_date": "2026-06-30",
+       "raw_content": "Updated June 30, 2026. The standard mileage rate for business use is 76 cents per mile."}
+
+
+def call(name, **arguments):
+    return {"id": f"c-{name}-{len(json.dumps(arguments))}", "type": "function",
+            "function": {"name": name, "arguments": json.dumps(arguments)}}
+
+
+class Script:
+    """Replays tool-calling steps; each step is a list of tool calls or a final text answer."""
+
+    def __init__(self, *steps):
+        self.steps, self.seen = list(steps), []
+
+    def __call__(self, messages, tools):
+        self.seen.append([dict(m) for m in messages])
+        step = self.steps.pop(0)
+        message = {"role": "assistant", "content": step} if isinstance(step, str) else {
+            "role": "assistant", "content": "", "tool_calls": step}
+        return {"choices": [{"finish_reason": "stop", "message": message}],
+                "usage": {"total_tokens": 500, "cost": 0.0001}}, 10.0
+
+    def tool_outputs(self):
+        return [json.loads(m["content"]) for m in self.seen[-1] if m["role"] == "tool"]
+
+
+def quote_selector(prompt, content, name, schema, **kwargs):
+    """The real verifier checks whatever this returns against the original evidence; tables run exactly."""
+    body = json.loads(content)
+    if name == "table_query":
+        question, table = body["question"], body["tables"][0]["id"]
+        plan = {"abstain": False, "table": table, "operation": "average", "column": "Yield", "filters": [],
+                "group_by": ""}
+        if "A2" in question:
+            plan |= {"operation": "list", "filters": [{"column": "Plot", "op": "eq", "value": "A2"}]}
+        return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(plan)}}],
+                "usage": {"total_tokens": 100, "cost": 0.0001}}, 5.0
+    wanted = ("0.65 dollars per mile", "6 bar for 15 minutes", "Isolate the supply", "76 cents per mile",
+              "Kestrel Hydraulics of Leeds")
+    quotes = [{"id": row["id"], "quote": w} for row in body["evidence"] for w in wanted if w in row["text"]][:2]
+    return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(
+        {"abstain": not quotes, "quotes": quotes})}}], "usage": {"total_tokens": 100, "cost": 0.0001}}, 5.0
+
+
+class LoopTests(unittest.TestCase):
+    def setUp(self):
+        from me4_voice import acceptance
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with patch.object(acceptance, "CORPUS", CORPUS):
+            self.db, self.jobs_db = acceptance.setup(root)
+        self.searches = []
+
+        def search(query, domains=(), **plan):
+            self.searches.append(query)
+            return {"results": [IRS], "usage": {"credits": 1}}, 3.0
+
+        self.enterContext(patch.object(research, "search", side_effect=search))
+        self.enterContext(patch.object(agent.openrouter, "request_completion", side_effect=quote_selector))
+        self.owner = device_actions.Devices()
+        self.addCleanup(self.owner.close)
+        self.desk = task_status.Desk(self.jobs_db, "conv")
+
+    def loop(self, script, **kwargs):
+        from me4_voice import voice_server
+
+        return agent_loop.Loop(self.db, web=True, devices=self.owner, desk=self.desk, request_tools=script,
+                               submit=lambda task: voice_server.submit_site_task(self.jobs_db, "conv", task), **kwargs)
+
+    def test_composes_documents_web_and_exact_arithmetic_with_every_figure_verified(self):
+        script = Script([call("search_documents", query="travel policy mileage reimbursement rate")],
+                        [call("web_research", query="current IRS business standard mileage rate")],
+                        [call("calculate", expression="0.65 * 120"), call("calculate", expression="0.76 * 120")],
+                        "Our policy pays 78 dollars for 120 miles; the IRS rate of 76 cents gives 91.2 dollars "
+                        "(travel-policy.md, irs.gov).")
+        result = self.loop(script).run("How much would our policy pay for 120 miles, and the IRS rate?")
+        self.assertEqual((result["status"], result["reason"]), ("answered", None), result)
+        self.assertEqual({"web" if s.get("url") else "documents" for s in result["sources"]}, {"web", "documents"})
+        self.assertEqual([t["name"] for t in result["tools"]],
+                         ["search_documents", "web_research", "calculate", "calculate"])
+        self.assertEqual(script.tool_outputs()[-2:], [{"expression": "0.65 * 120", "value": "78"},
+                                                      {"expression": "0.76 * 120", "value": "91.2"}])
+        self.assertEqual(set(self.searches), {"current IRS business standard mileage rate"})
+
+    def test_a_web_query_never_carries_a_document_only_figure(self):
+        script = Script([call("search_documents", query="travel policy mileage rate")],
+                        [call("web_research", query="is 0.65 dollars per mile a fair mileage rate")],
+                        [call("web_research", query="current IRS mileage rate")], "The IRS rate is 76 cents.")
+        result = self.loop(script).run("Is our mileage rate fair compared with the IRS?")
+        refusal = json.loads([m for m in script.seen[2] if m["role"] == "tool"][-1]["content"])
+        self.assertIn("private document detail", refusal["error"])
+        self.assertEqual(set(self.searches), {"current IRS mileage rate"}, "the private figure never reached search")
+        self.assertEqual(result["status"], "answered")
+
+    def test_a_web_query_never_carries_a_private_name_the_user_did_not_say(self):
+        script = Script([call("search_documents", query="who is our pump supplier")],
+                        [call("web_research", query="Kestrel Hydraulics Leeds reviews")],
+                        [call("web_research", query="how to choose a reliable pump supplier")], "Check references.")
+        self.loop(script).run("Is our pump supplier any good?")
+        refusal = json.loads([m for m in script.seen[2] if m["role"] == "tool"][-1]["content"])
+        self.assertIn("private document detail ('Kestrel')", refusal["error"])
+        self.assertEqual(set(self.searches), {"how to choose a reliable pump supplier"})
+        self.searches.clear()
+        said = Script([call("search_documents", query="who is our pump supplier")],
+                      [call("web_research", query="Kestrel Hydraulics Leeds reviews")], "Here is what I found.")
+        self.loop(said).run("Our supplier is Kestrel Hydraulics in Leeds. Are they any good?")
+        self.assertEqual(self.searches, ["Kestrel Hydraulics Leeds reviews"], "the user's own words may be searched")
+        self.searches.clear()
+        tables = Script([call("table_calculation", question="Yield of plot A2")],
+                        [call("web_research", query="is a wheat yield of 70.25 good")], "I can't say.")
+        self.loop(tables).run("Is plot A2's yield good for wheat?")
+        self.assertEqual(self.searches, [], "a value from the user's tables is private too")
+
+    def test_unverified_figures_get_one_correction_then_an_honest_abstention(self):
+        script = Script("It would cost 99 dollars.", "It would cost 99 dollars.")
+        result = self.loop(script).run("How much is a 120 mile trip?")
+        self.assertIn("No tool returned these figures: 99", script.seen[1][-1]["content"])
+        self.assertEqual((result["status"], result["reason"], result["sources"]),
+                         ("abstained", "unverified_figures", []))
+        fixed = self.loop(Script("It would cost 99 dollars.", [call("calculate", expression="0.65 * 120")],
+                                 "At 0.65 a mile it is 78 dollars.")).run("At 0.65 a mile, a 120 mile trip?")
+        self.assertEqual(fixed["status"], "answered")
+
+    def test_device_and_task_outcomes_are_reported_in_swifts_own_words(self):
+        script = Script([call("device_action", action="set_color", value="blue"),
+                         call("device_action", action="set_timer", value="5 minutes")],
+                        "Done! I've made everything perfect.")
+        result = self.loop(script).run("Turn the light blue and set a timer for 5 minutes.")
+        self.assertEqual(result["status"], "answered")
+        self.assertNotIn("perfect", result["answer"], "no model paraphrase of device outcomes")
+        self.assertIn("blue", result["answer"])
+        self.assertIn("timer", result["answer"].casefold())
+        snapshot = self.owner.snapshot()
+        self.assertEqual(snapshot["light"]["color"], "blue")
+        self.assertEqual(len(snapshot["schedules"]), 1)
+
+    def test_a_site_goal_carries_only_verified_facts_and_the_receipt_says_what_happens_next(self):
+        before = {j["id"] for j in jobs.overview(self.jobs_db)}
+        script = Script([call("start_site_task", goal="Checklist: test at 6 bar for 15 minutes", publish=True,
+                              edit=False, repository="")],
+                        [call("search_documents", query="pump commissioning test pressure")],
+                        [call("search_documents", query="pump safety step before opening the casing")],
+                        [call("start_site_task", goal="Checklist: test at 6 bar for 15 minutes; isolate the supply "
+                                                      "before opening the casing", publish=True, edit=False,
+                              repository="")],
+                        "Here is the plan from pump-manual.md.")
+        result = self.loop(script).run("Build and publish a checklist site from our pump manual's steps.")
+        refusal = json.loads([m for m in script.seen[1] if m["role"] == "tool"][-1]["content"])
+        self.assertIn("figures no tool returned (15, 6)", refusal["error"])
+        [job] = [j for j in jobs.overview(self.jobs_db) if j["id"] not in before]
+        self.assertIn("6 bar for 15 minutes", job["request"]["goal"])
+        self.assertTrue(job["request"]["publish"])
+        self.assertIn("Publishing to GitHub waits for your approval in Tasks.", result["answer"])
+        self.assertEqual(result["task"]["id"], job["id"])
+
+    def test_cancel_through_the_loop_still_needs_explicit_words(self):
+        [tide] = [j for j in jobs.overview(self.jobs_db) if j["status"] == "running"]
+        script = Script([call("task_status", op="cancel", ref="")], "Okay.")
+        result = self.loop(script).run("Okay, stop.")
+        self.assertTrue(result["answer"].startswith("Should I stop the site task"))
+        self.assertEqual(jobs.get(self.jobs_db, tide["id"])["cancel_requested"], 0)
+
+    def test_tool_and_model_failures_are_reported_truthfully(self):
+        with patch.object(research, "search", side_effect=RuntimeError("Tavily returned HTTP 502.")):
+            script = Script([call("web_research", query="latest Artemis news")],
+                            "I couldn't verify the latest Artemis news right now.")
+            result = self.loop(script).run("What's the latest Artemis news and when is the next launch?")
+        self.assertEqual(script.tool_outputs(), [{"error": "The web_research tool failed (RuntimeError); it was not "
+                                                           "verified."}])
+        self.assertEqual((result["status"], result["sources"]), ("answered", []))
+
+        def down(messages, tools):
+            raise RuntimeError("OpenRouter returned HTTP 503.")
+
+        result = self.loop(down).run("Compare our yields with the regional average.")
+        self.assertEqual((result["status"], result["reason"], result["sources"]),
+                         ("abstained", "model_unavailable", []))
+
+    def test_the_step_and_tool_budgets_end_in_a_truthful_partial_answer(self):
+        endless = Script(*[[call("calculate", expression=f"{n} + 1")] for n in range(20)])
+        result = self.loop(endless).run("Keep counting.")
+        self.assertEqual((result["status"], result["reason"]), ("abstained", "step_limit"))
+        self.assertLessEqual(len(result["tools"]), agent_loop.MAX_TOOL_CALLS)
+
+    def test_a_reply_without_tools_never_reports_an_action(self):
+        result = self.loop(Script("Understood. I've reset the context.")).run("Never mind.")
+        self.assertEqual(result["answer"], agent.NO_ACTION)
+
+    def test_arithmetic_is_exact_and_accepts_nothing_but_numbers(self):
+        self.assertEqual(agent_loop.arithmetic("0.1 + 0.2"), "0.3")
+        self.assertEqual(agent_loop.arithmetic("(70.25 - 65.75) / 65.75 * 100"), "6.8441064639")
+        for bad in ("__import__('os').system('id')", "2 ** 1000", "x + 1", "len('a')"):
+            with self.subTest(bad=bad), self.assertRaises((ValueError, SyntaxError)):
+                agent_loop.arithmetic(bad)
+
+    def test_the_router_hands_composite_requests_to_the_loop(self):
+        route = {"route": "agent", "answer": "", "document_query": "", "web_clause": 0, "task_goal": "",
+                 "task_publish": False, "task_edit": False, "action": "", "action_value": "", "task_op": "",
+                 "task_ref": "", "task_repository": ""}
+        router = ({"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(route)}}],
+                   "usage": {"total_tokens": 300}}, 4.0)
+        script = Script([call("table_calculation", question="average Yield across all plots")],
+                        [call("table_calculation", question="Yield of plot A2")],
+                        [call("calculate", expression="70.25 - 65.75")],
+                        "Plot A2 yielded 70.25, which is 4.5 above the average of 65.75 (trials.csv).")
+        structured = lambda prompt, content, name, schema, **k: router if name == "swift_route" else quote_selector(  # noqa: E731
+            prompt, content, name, schema, **k)
+        with patch.object(agent.openrouter, "request_completion", side_effect=structured), \
+                patch.object(agent.openrouter, "request_tools", side_effect=script):
+            result = agent.turn(self.db, "How does plot A2 compare with the average yield?", desk=self.desk,
+                                devices=self.owner)
+        self.assertEqual((result["route"], result["status"]), ("agent", "answered"), result)
+        self.assertIn("4.5", result["answer"])
+        self.assertTrue(all(Path(s["path"]).name == "trials.csv" for s in result["sources"]))
+
+    def test_a_single_route_evidence_abstention_gets_one_loop_attempt_and_capability_limits_never_do(self):
+        def routed(**fields):
+            route = {"route": "data", "answer": "", "document_query": "How does plot A2 compare with the average?",
+                     "web_clause": 0, "task_goal": "", "task_publish": False, "task_edit": False, "action": "",
+                     "action_value": "", "task_op": "", "task_ref": "", "task_repository": ""} | fields
+            return ({"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(route)}}],
+                     "usage": {"total_tokens": 300}}, 4.0)
+
+        refused = {"abstain": True, "table": "", "operation": "list", "column": "", "filters": [], "group_by": ""}
+
+        def structured(prompt, content, name, schema, **k):
+            if name == "swift_route":
+                return routed()
+            if name == "table_query" and "compare" in json.loads(content)["question"]:
+                return ({"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(refused)}}],
+                         "usage": {"total_tokens": 100}}, 5.0)
+            return quote_selector(prompt, content, name, schema, **k)
+
+        script = Script([call("table_calculation", question="average Yield across all plots")],
+                        [call("table_calculation", question="Yield of plot A2")],
+                        [call("calculate", expression="70.25 - 65.75")], "A2 is 4.5 above the 65.75 average.")
+        with patch.object(agent.openrouter, "request_completion", side_effect=structured), \
+                patch.object(agent.openrouter, "request_tools", side_effect=script):
+            result = agent.turn(self.db, "How does plot A2 compare with the average?", desk=self.desk)
+        self.assertEqual((result["route"], result["escalated_from"], result["status"]), ("agent", "data", "answered"))
+
+        unused = Script()
+        with patch.object(agent.openrouter, "request_completion", return_value=routed(route="web", web_clause=1,
+                                                                                     document_query="")), \
+                patch.object(agent.openrouter, "request_tools", side_effect=unused):
+            result = agent.turn(self.db, "What is the latest Python release?", desk=self.desk, web=False)
+        self.assertEqual((result["route"], result["reason"]), ("web", "web_unavailable"))
+        self.assertEqual(unused.seen, [], "a missing capability is reported, not retried through the loop")
+
+
+if __name__ == "__main__":
+    unittest.main()
