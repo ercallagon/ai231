@@ -8,7 +8,7 @@ Swift is a Pi-hosted document and web research agent. The laptop opens the dashb
 2. Open **Documents**, select the professor's ZIP, and choose **Upload and index**. Switch to Conversation when Swift reports searchable evidence. The Pi can continue OCR and semantic embedding in the background. [ZIP workflow and limits](docs/ZIP-INTAKE.md)
 3. Ask Swift by typing or use **Start voice** and **Stop voice**. Swift chooses an answer, local utility, document search, public web research, or both sources. Check the original file locator or publisher link beside each quote. Open **Web options** to force web research, limit the domain, or send a question to the worker with **Run in background**.
 
-PDF, PPTX, Markdown and TXT are indexed. CSV files are retained for separate calculations. DOCX and XLSX are reported and skipped. Follow-ups can use the previous answered question within the open dashboard. Conversation persistence and the “Hey Swift” wakeword remain open.
+PDF, PPTX, DOCX, XLSX, CSV, Markdown and TXT are indexed. Spreadsheet and CSV tables also answer exact calculations (totals, averages, counts, minimums, maximums, lookups), cited by file, sheet and row. Follow-ups use server-held conversation context. Conversation persistence and the “Hey Swift” wakeword remain open.
 
 ## Data and services
 

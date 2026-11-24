@@ -93,7 +93,7 @@ function userTurn(text, via) {
 }
 
 const SOURCE_LABELS = { auto: "Swift", direct: "Swift", utility: "Local utility", documents: "Documents",
-  web: "Web", combined: "Documents + web", clarify: "Swift", background: "Background · Web", task: "Task" };
+  web: "Web", combined: "Documents + web", clarify: "Swift", background: "Background · Web", task: "Task", data: "Table" };
 
 function assistantTurn(source) {
   showLog();
@@ -118,6 +118,7 @@ function assistantTurn(source) {
 function statusText(kind, status) {
   if (status === "answered") {
     if (kind === "web") return "Verified web answer";
+    if (kind === "data") return "Calculated from the table";
     return kind === "direct" || kind === "utility" ? "Answered" : "Verified answer";
   }
   if (status === "abstained") return kind === "web" ? "No verified web answer" : "No verified answer";
@@ -674,8 +675,6 @@ function renderUpload(record) {
   const skipped = Object.entries(record.formats || {}).filter(([key]) => !key.startsWith("ready_"))
     .reduce((total, [, count]) => total + count, 0);
   if (skipped) messages.push(`${skipped} skipped.`);
-  const csv = record.formats?.ready_for_csv_calculation;
-  if (csv) messages.push(`${csv} CSV files kept for calculations.`);
   if (snapshot?.failure_count) messages.push(`${snapshot.failure_count} indexing issues.`);
   if (record.error) messages.push(record.error);
   const summary = messages.join(" ");

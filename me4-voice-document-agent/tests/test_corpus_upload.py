@@ -25,7 +25,7 @@ def archive():
     buffer = BytesIO()
     with ZipFile(buffer, "w") as output:
         output.writestr("Manuals/rule.md", "A specific wait time.")
-        output.writestr("Office/log.xlsx", "unsupported")
+        output.writestr("Office/log.xls", "unsupported")
     return buffer.getvalue()
 
 

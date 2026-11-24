@@ -7,7 +7,11 @@ import json
 from pathlib import Path
 import re
 import sqlite3
+from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
+import csv
+
+from . import tables
 
 from .index import EVIDENCE_SCHEMA, evidence_id, excerpt, extract, index_root, input_files, retrieve, table_exists
 
@@ -61,12 +65,14 @@ def forget_source(db, path):
     db.execute("DELETE FROM progressive_vectors WHERE id IN (SELECT id FROM evidence WHERE path=?)", (path,))
     db.execute("DELETE FROM evidence WHERE path=?", (path,))
     db.execute("DELETE FROM progressive_sources WHERE path=?", (path,))
+    tables.forget(db, path)
 
 
 def publish_native(db, root, settings):
     from pptx.exc import PackageNotFoundError
 
-    errors = (OSError, ValueError, RuntimeError, BadZipFile, PackageNotFoundError)
+    errors = (OSError, ValueError, RuntimeError, BadZipFile, PackageNotFoundError, ParseError, UnicodeDecodeError,
+              csv.Error)
     reused = indexed = 0
     with db:
         db.execute("BEGIN IMMEDIATE")
@@ -87,16 +93,17 @@ def publish_native(db, root, settings):
             name = str(path)
             old = previous.pop(name, None)
             digest = failure = None
-            chunks = []
+            chunks, found = [], []
             try:
                 data = path.read_bytes()
                 digest = sha256(data).hexdigest()
                 if old is not None and digest == old["digest"] and old["native_error"] is None:
                     reused += 1
                     continue
-                chunks = list(extract(path, data))
+                chunks = list(extract(path, data, found))
             except errors as error:
                 failure = type(error).__name__
+                found = []
             forget_source(db, name)
             needs_ocr = path.suffix.lower() in VISION_SUFFIXES and failure is None
             db.execute("INSERT INTO progressive_sources VALUES (?, ?, ?, ?, NULL)",
@@ -105,6 +112,8 @@ def publish_native(db, root, settings):
                 (evidence_id(root, path, digest, locator), name, locator, digest, body)
                 for locator, body in chunks
             ))
+            tables.store(db, path, digest, found, lambda locator, path=path, digest=digest:
+                         evidence_id(root, path, digest, locator))
             indexed += failure is None
         for name in previous:
             forget_source(db, name)

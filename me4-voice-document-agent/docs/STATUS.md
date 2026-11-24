@@ -150,6 +150,22 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
   Four code mutations each fail tests: no readback, no approval gate, an authenticated public fetch, and always re-pushing. A real headless Chromium check showed the approval panel, Approve, the published result and the Actions card.
   - **No real GitHub write, MCP server binary, Pages build or paid generation has been run.** Live validation needs approval, a scoped token and the official server.
 
-The professor's archive remains unknown. Rehearse boot through browser upload and citation using a representative demo-size archive and check whether the submission requires DOCX or XLSX support. Those formats are currently skipped. CSV is retained for separate calculations.
+## Unfamiliar documents: DOCX, XLSX, CSV and exact tables (checkpoint 3)
+
+- **Formats.** DOCX, XLSX and CSV are indexed by both the default and progressive ingest, including browser ZIP upload. They use stdlib OOXML readers, so the Pi needs no new dependency.
+  - DOCX gives heading sections with paragraph numbers, tables row by row, and image alt text. Tracked deletions and field codes are excluded.
+  - XLSX gives visible sheets with original row numbers, shared and inline strings, exact decimal numbers, booleans, error cells as empty, and dates (including the 1904 system) as ISO dates.
+  - CSV uses dialect sniffing.
+  - Limits: 64 MiB per XML part; DTD/entity declarations are refused; 20 sheets, 200 columns and 50,000 rows per table. A cut table never gets an exact aggregate.
+  - A malformed member is reported while the rest is indexed. Interrupting the first progressive publish leaves nothing half-written, and a rescan replaces or removes the tables of changed or deleted files.
+- **Exact calculations.** The router sees table names, columns and row counts, but no cell values, and chooses `data` for totals, averages, counts, minimums, maximums and lookups. A second structured call fills a query plan (table, operation, column, filters, grouping). It is never SQL or code. The plan is validated against the real columns and types, then run with Decimal arithmetic.
+  - Answers state the matching rows, skipped empty cells and excluded non-numeric values (by row), and cite the file, sheet, row ranges and column. A changed source file or an invalid plan abstains.
+- **DuckDB was not adopted.** It is a native wheel that this environment may not execute; reading XLSX would need a runtime extension download on the Pi; and SQLite plus Decimal already meets exactness at demo scale. No A/B was possible here, so DuckDB remains a candidate if tables grow past 50,000 rows.
+- **Evidence (offline, provider doubles).** Ten table tests use Word- and Excel-shaped packages built by the tests. They cover cell typing and dates, partial ingestion with a malformed XLSX and a DTD DOCX, exact sums (0.1 + 0.2 + 1200.5 = 1200.8), grouping, date filters, lookups, refusals, truncation, source change, 32 concurrent read-only queries, agent routing without cell values, ZIP to progressive ingest with an interruption and rescans, and the 20,000-row bound.
+  - Measured locally: a 20,000-row XLSX ingests in 0.53 s, with a 13 MiB parse peak and a 2.7 MiB index.
+  - The Harbor and Faculty demo archives ingest in the same time as before (12 and 19 ms) with the same top retrieval results. Harbor's Excel-made XLSX, DOCX and CSV are now indexed; Faculty's two 34-byte placeholder files are reported as malformed.
+- **Visual support.** Not added: OCR of images inside DOCX or XLSX, chart contents, and scanned DOCX. Original-pixel visual answers remain limited to PDF and PPTX; DOCX images are searchable only by their alt text.
+
+The professor's archive remains unknown. Rehearse boot through browser upload and citation using a representative demo-size archive.
 
 [Pi setup](../deploy/pi/README-lan.md) · [ZIP intake](ZIP-INTAKE.md) · [Architecture decisions](DECISIONS.md)

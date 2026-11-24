@@ -67,8 +67,6 @@ def plan_members(archive):
             status = "skipped_hidden"
         elif suffix in SUFFIXES:
             status = "ready_for_ingest"
-        elif suffix == ".csv":
-            status = "ready_for_csv_calculation"
         else:
             status = "unsupported_format"
         if status.startswith("ready_") and (entry.flag_bits & 1 or entry.compress_type not in {ZIP_STORED, ZIP_DEFLATED}):

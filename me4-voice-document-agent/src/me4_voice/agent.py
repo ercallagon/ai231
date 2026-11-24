@@ -10,7 +10,7 @@ import re
 import sqlite3
 from time import perf_counter
 
-from . import openrouter, research
+from . import openrouter, research, tables
 from .__main__ import ask, retrieve_evidence, verify
 from .index import STOP_WORDS, retrieve, source_current
 
@@ -19,7 +19,7 @@ CONTEXT_TURNS, CONTEXT_ANSWER_CHARS = 3, 200  # bounded conversation context sen
 PROBE_FILES = 3
 WEB_UNAVAILABLE = ("I can't check public sources because web research isn't configured on this Swift. "
                    "I can answer from your indexed documents or general knowledge.")
-ROUTES = ("direct", "documents", "web", "combined", "clarify", "task")
+ROUTES = ("direct", "documents", "data", "web", "combined", "clarify", "task")
 CORE_FIELDS = ("route", "answer", "document_query", "web_clause")
 TASK_FIELDS = ("task_goal", "task_publish", "task_edit")
 ROUTE_FIELDS = CORE_FIELDS + TASK_FIELDS
@@ -55,6 +55,9 @@ ROUTE_PROMPT = (
     "public-only clause from web_clauses. Never choose a clause with private or local document details. "
     "For combined, choose only a public subclause, never clause 1 (the full question). "
     "Clarify if no clause is safe and specific enough. Set web_clause to 0 for other routes. "
+    "indexed_tables lists spreadsheet and CSV tables (file, sheet, columns, row count). Use data for exact "
+    "calculations or lookups over those tables: totals, averages, counts, minimums, maximums, or values in "
+    "rows matching conditions; write the standalone question in document_query. "
     "Use task when the user asks Swift to build, make, change or publish a website, web page, or small "
     "browser app or game (not for questions). Set task_goal to a standalone description of what to build or "
     "change, resolving references from recent_turns; set task_edit true when it changes the site Swift "
@@ -118,7 +121,7 @@ def decision(completion, clauses):
     needs_web = route in {"web", "combined"}
     if (route not in ROUTES or len(answer) > 600 or len(doc) > MAX_QUESTION
             or bool(answer) != (route in {"direct", "clarify"})
-            or bool(doc) != (route in {"documents", "combined"})
+            or bool(doc) != (route in {"documents", "combined", "data"})
             or (needs_web and number not in clauses)
             or (not needs_web and number != 0) or (route == "combined" and number == 1)):
         return None
@@ -210,6 +213,19 @@ def documents_fallback(db_path, bge_model, question, reason):
     return None
 
 
+def table_summary(db_path):
+    try:
+        with open_index(db_path) as db:
+            return tables.router_summary(db)
+    except sqlite3.Error:
+        return []
+
+
+def data_answer(db_path, question):
+    with open_index(db_path) as db:
+        return tables.answer(db, question)
+
+
 def start_task(task, submit):
     """Hand a build or publish request to the durable task worker; the reply says what happens next."""
     if submit is None:
@@ -240,9 +256,10 @@ def turn(db_path, question, bge_model=None, *, previous_question="", history=Non
     else:
         clauses = web_clauses(question)
         probe = document_probe(db_path, question)
+        indexed_tables = table_summary(db_path)
         completion, routing_ms = openrouter.request_completion(ROUTE_PROMPT, json.dumps({
             "question": question, "recent_turns": recent_context(history), "document_matches": probe,
-            "web_research_available": web, "web_clauses": clauses,
+            "web_research_available": web, "web_clauses": clauses, "indexed_tables": indexed_tables,
         }, ensure_ascii=False), "swift_route", ROUTE_SCHEMA)
         routing_usage = completion.get("usage")
         route, answer, doc, web_query, task = decision(completion, clauses) or (
@@ -251,6 +268,10 @@ def turn(db_path, question, bge_model=None, *, previous_question="", history=Non
             result = outcome("answered", answer)
         elif route == "documents":
             result = ask_sync(db_path, doc, bge_model)
+        elif route == "data":
+            result = data_answer(db_path, doc)
+            if result["status"] != "answered" and result["reason"] == "no_matching_table" and probe:
+                result = documents_fallback(db_path, bge_model, question, "no_matching_table") or result
         elif route == "web" and not web:
             # Report the capability truthfully; a question about indexed files may still have a cited answer.
             result = (probe and documents_fallback(db_path, bge_model, question, "web_unavailable")) or outcome(

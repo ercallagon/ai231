@@ -5,10 +5,14 @@ from io import BytesIO
 from pathlib import Path
 import re
 import sqlite3
+from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
+import csv
+
+from . import tables
 
 
-SUFFIXES = {".txt", ".md", ".pdf", ".pptx"}
+SUFFIXES = {".txt", ".md", ".pdf", ".pptx", ".docx", ".csv", ".xlsx"}
 STOP_WORDS = set("a an and are as at be by can did do does for from how i in is it "
                  "of on or should that the to was were what when where which who with".split())
 MAX_EXCERPT = 3_000
@@ -94,9 +98,21 @@ def slide_chunks(data):
                 yield f"slide {number} notes", notes
 
 
-def extract(path, data):
+def extract(path, data, tables_out=None):
+    """Passages as (locator, text). CSV and XLSX tables are also appended to tables_out for calculations."""
     suffix = path.suffix.lower()
-    if suffix == ".pdf":
+    if suffix in {".csv", ".xlsx"}:
+        from .tables import file_tables, passages
+
+        found = file_tables(path, data)
+        if tables_out is not None:
+            tables_out.extend(found)
+        yield from passages(found)
+    elif suffix == ".docx":
+        from .ooxml import docx_chunks
+
+        yield from docx_chunks(data)
+    elif suffix == ".pdf":
         yield from pdf_chunks(data)
     elif suffix == ".pptx":
         yield from slide_chunks(data)
@@ -115,13 +131,16 @@ def ingest(db, root):
         if table_exists(db, "progressive_config"):
             raise ValueError("Use ingest --progressive to update this database.")
         db.execute("DELETE FROM evidence")
+        tables.forget(db)
         for path in input_files(root):
             relative = path.relative_to(root)
             try:
                 data = path.read_bytes()
                 digest = sha256(data).hexdigest()
-                chunks = list(extract(path, data))
-            except (OSError, ValueError, RuntimeError, BadZipFile, PackageNotFoundError) as error:
+                found = []
+                chunks = list(extract(path, data, found))
+            except (OSError, ValueError, RuntimeError, BadZipFile, PackageNotFoundError, ParseError,
+                    UnicodeDecodeError, csv.Error) as error:
                 skipped.append({"path": str(relative), "reason": type(error).__name__})
                 continue
             if not chunks:
@@ -131,6 +150,7 @@ def ingest(db, root):
                 db.execute("INSERT INTO evidence VALUES (?, ?, ?, ?, ?)",
                            (evidence_id(root, path, digest, locator), str(path), locator, digest, body))
                 passages += 1
+            tables.store(db, path, digest, found, lambda locator: evidence_id(root, path, digest, locator))
             indexed += 1
         if not passages:
             raise ValueError("No supported documents with extractable text; the index was not replaced.")

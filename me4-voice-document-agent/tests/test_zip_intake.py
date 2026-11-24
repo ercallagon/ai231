@@ -17,7 +17,7 @@ def test_streams_nested_sources_and_reports_unsupported_files(tmp_path, monkeypa
     monkeypatch.setattr(zip_intake, "CHUNK_SIZE", 3)
     archive = make_zip(tmp_path / "intake.zip", [
         ("Manuals/Note.MD", "check the meter"), ("Tables/Readings.csv", "batch,units\n8,15"),
-        ("Office/log.xlsx", "skip"), ("Office/note.docx", "skip"), (".hidden/skip.txt", "skip"),
+        ("Office/log.xls", "skip"), ("Office/note.doc", "skip"), (".hidden/skip.txt", "skip"),
     ])
     output = tmp_path / "docs"
     result = zip_intake.extract_zip(archive, output)
@@ -25,7 +25,7 @@ def test_streams_nested_sources_and_reports_unsupported_files(tmp_path, monkeypa
     assert (output / "Tables/Readings.csv").read_text() == "batch,units\n8,15"
     assert not (output / "Office").exists()
     assert [item["status"] for item in result["files"]] == [
-        "ready_for_ingest", "ready_for_csv_calculation", "unsupported_format", "unsupported_format",
+        "ready_for_ingest", "ready_for_ingest", "unsupported_format", "unsupported_format",
         "skipped_hidden",
     ]
     with pytest.raises(FileExistsError):

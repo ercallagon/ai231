@@ -1,0 +1,262 @@
+"""DOCX/XLSX/CSV ingestion and exact table answers (provider doubles only)."""
+
+from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+from time import perf_counter
+import tracemalloc
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from office_fixtures import docx, paragraph, table, xlsx  # noqa: E402
+from me4_voice import agent, ooxml, tables, zip_intake  # noqa: E402
+from me4_voice.index import ingest, retrieve  # noqa: E402
+from me4_voice.progressive import publish_native  # noqa: E402
+
+LEDGER = ("record,region,category,approval,units,price\n1,North,Foam,approved,12,1.10\n2,North,Foam,pending,120,0.20\n"
+          "3,South,Foam,approved,200,\n4,South,Valve,approved,7,3.30\n5,North,Valve,approved,,0.10\n"
+          "6,North,Valve,rejected,n/a,2.00\n")
+SALES = {"Q3": [(1, ["Region", "Month", "Revenue", "Closed", "Note"]),
+                (2, ["North", ("date", 45474), 1200.5, True, None]),
+                (3, ["South", ("date", 45505), 0.1, False, ("inline", "late order")]),
+                (5, ["North", ("date", 45536), 0.2, True, ("error", "#DIV/0!")])],
+         "Hidden": [(1, ["secret"]), (2, ["value"])]}
+
+
+def plan(**values):
+    body = {"abstain": False, "table": "", "operation": "sum", "column": "", "filters": [], "group_by": ""} | values
+    return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(body)}}], "usage": {"cost": 0.0001}}, 3.0
+
+
+class Corpus(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "docs"
+        self.root.mkdir()
+        (self.root / "ledger.csv").write_text(LEDGER)
+        (self.root / "sales.xlsx").write_bytes(xlsx(SALES, hidden={"Hidden"}))
+        (self.root / "handbook.docx").write_bytes(docx(
+            paragraph("Field handbook", "Title") + paragraph("Restart", "Heading1")
+            + paragraph("Wait 41 seconds before restart.", deleted="Wait 30 seconds.")
+            + paragraph("", alt="Wiring diagram: red lead to terminal B")
+            + paragraph("Parts", "Heading2") + table([["Part", "Count"], ["Valve", "4"]])))
+        (self.root / "broken.xlsx").write_bytes(b"PK\x03\x04 not a workbook")
+        (self.root / "bomb.docx").write_bytes(docx(paragraph("x"), doctype=True))
+        self.db_path = Path(self.tmp.name) / "documents.sqlite"
+        with closing(sqlite3.connect(self.db_path)) as db:
+            self.report = ingest(db, self.root)
+
+    def ask(self, question, **values):
+        with patch.object(tables.openrouter, "request_completion", return_value=plan(**values)) as model, \
+                closing(sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)) as db:
+            result = tables.answer(db, question)
+        self.sent = json.loads(model.call_args[0][1]) if model.call_args else None
+        return result
+
+    def table_id(self, name, sheet=None):
+        with closing(sqlite3.connect(self.db_path)) as db:
+            return db.execute("SELECT id FROM data_tables WHERE path LIKE ? AND coalesce(sheet,'')=?",
+                              (f"%{name}", sheet or "")).fetchone()[0]
+
+
+class IngestTests(Corpus):
+    def test_partial_ingestion_keeps_good_files_and_reports_malformed_ones(self):
+        self.assertEqual(self.report["files_indexed"], 3)
+        self.assertEqual(sorted((s["path"], s["reason"]) for s in self.report["skipped"]),
+                         [("bomb.docx", "ValueError"), ("broken.xlsx", "BadZipFile")])
+        with closing(sqlite3.connect(self.db_path)) as db:
+            db.row_factory = sqlite3.Row
+            locators = {(Path(r["path"]).name, r["locator"]): r["text"] for r in db.execute("SELECT * FROM evidence")}
+            sheets = [r["sheet"] for r in db.execute("SELECT sheet FROM data_tables ORDER BY sheet")]
+            hits = retrieve(db, "late order South")
+        self.assertEqual(sheets, [None, "Q3"], "hidden sheets are not indexed")
+        self.assertEqual(locators[("handbook.docx", "Field handbook / Restart (paragraph 3)")],
+                         "Wait 41 seconds before restart.")
+        self.assertIn(("handbook.docx", "Field handbook / Restart / image 1 (paragraph 4)"), locators)
+        self.assertEqual(locators[("handbook.docx", "Field handbook / Restart / Parts (table 1, rows 1–2)")],
+                         "Part | Count\nValve | 4")
+        self.assertNotIn("30 seconds", " ".join(locators.values()), "deleted revisions are not content")
+        self.assertEqual(locators[("sales.xlsx", "sheet Q3, rows 2–5")].splitlines()[1],
+                         "row 3: Region South; Month 2024-08-01; Revenue 0.1; Closed FALSE; Note late order")
+        self.assertEqual((Path(hits[0]["path"]).name, hits[0]["locator"]), ("sales.xlsx", "sheet Q3, rows 2–5"))
+        self.assertIn("price (number)", locators[("ledger.csv", "columns")])
+
+    def test_single_row_sheets_stay_searchable_text(self):
+        # Shaped like the Harbor packet's Excel file: A1 "sample", B1 17.
+        found = tables.file_tables(Path("Inspection.xlsx"), xlsx({"Sheet1": [(1, ["sample", 17])]}))
+        self.assertEqual(list(tables.passages(found)), [("sheet Sheet1, row 1", "sample | 17")])
+
+    def test_cell_types_dates_and_errors_are_read_exactly(self):
+        name, rows, cut = next(ooxml.xlsx_sheets(xlsx(SALES), 100, 10))
+        self.assertEqual((name, cut), ("Q3", False))
+        self.assertEqual(rows[1:], [(2, ["North", "2024-07-01", "1200.5", "TRUE"]),
+                                    (3, ["South", "2024-08-01", "0.1", "FALSE", "late order"]),
+                                    (5, ["North", "2024-09-01", "0.2", "TRUE", None])])
+        _, rows, _ = next(ooxml.xlsx_sheets(xlsx({"S": [(1, ["d"]), (2, [("date", 0)])]}, date1904=True), 10, 10))
+        self.assertEqual(rows[1][1], ["1904-01-01"])
+        with self.assertRaises(ValueError):
+            list(ooxml.docx_chunks(docx(paragraph("x"), doctype=True)))
+
+
+class AnswerTests(Corpus):
+    def test_exact_totals_with_filters_nulls_and_non_numeric_values(self):
+        ledger = self.table_id("ledger.csv")
+        result = self.ask("How many units did North order?", table=ledger, column="units",
+                          filters=[{"column": "region", "op": "eq", "value": "north"}])
+        self.assertEqual(result["answer"], "The total of units where region is north is 132 (4 matching rows; "
+                         "1 empty value skipped; 1 non-numeric value excluded (row 7)).")
+        self.assertEqual(result["sources"][0]["locator"], "rows 2–3, 6–7, column units")
+        self.assertEqual(result["calculation"]["rows"], [2, 3, 6, 7])
+        sales = self.table_id("sales.xlsx", "Q3")
+        result = self.ask("Total Q3 revenue", table=sales, column="Revenue")
+        self.assertEqual(result["calculation"]["results"][0]["value"], "1200.8", "no binary floating point drift")
+        self.assertEqual(result["sources"][0]["locator"], "sheet Q3, rows 2–3, 5, column Revenue")
+        self.assertNotIn("North", json.dumps(self.sent["tables"][0]["columns"][2]), "only that column's own examples")
+
+    def test_groups_dates_lookups_and_counts(self):
+        ledger = self.table_id("ledger.csv")
+        result = self.ask("Average price per category", table=ledger, operation="average", column="price",
+                          group_by="category")
+        self.assertEqual(result["answer"], "The average of price, by category: Foam: 0.65 (3 rows; 1 empty value "
+                         "skipped); Valve: 1.8 (3 rows).")
+        sales = self.table_id("sales.xlsx", "Q3")
+        result = self.ask("Revenue after July", table=sales, operation="list", column="Revenue",
+                          filters=[{"column": "Month", "op": "gt", "value": "2024-07-31"}])
+        self.assertEqual(result["answer"], "The values of Revenue where Month > 2024-07-31 is 0.1 (row 3); 0.2 (row 5) "
+                         "(2 matching rows).")
+        result = self.ask("How many approved records?", table=ledger, operation="count", column="",
+                          filters=[{"column": "approval", "op": "eq", "value": "approved"}])
+        self.assertEqual(result["calculation"]["results"][0]["value"], "4")
+
+    def test_invalid_plans_truncated_tables_and_changed_sources_abstain(self):
+        ledger = self.table_id("ledger.csv")
+        self.assertEqual(self.ask("units", table=ledger, column="weight")["reason"], "plan_refused")
+        self.assertEqual(self.ask("units", table=ledger, column="region")["answer"],
+                         "region isn't numeric, so it can't be added or averaged.")
+        self.assertEqual(self.ask("units", table=ledger, column="units", filters=[
+            {"column": "region", "op": "gt", "value": "M"}])["reason"], "plan_refused")
+        self.assertEqual(self.ask("units", table="E-unknown", column="units")["reason"], "plan_refused")
+        self.assertEqual(self.ask("weather in Paris", table=ledger)["reason"], "no_matching_table")
+        with closing(sqlite3.connect(self.db_path)) as db, db:
+            db.execute("UPDATE data_tables SET truncated=1 WHERE id=?", (ledger,))
+        self.assertEqual(self.ask("units by region", table=ledger, column="units")["reason"], "table_truncated")
+        (self.root / "ledger.csv").write_text(LEDGER + "7,South,Foam,approved,1,1\n")
+        self.assertEqual(self.ask("units by region", table=ledger, column="units")["reason"], "source_changed_reingest")
+
+    def test_concurrent_queries_on_read_only_connections_agree(self):
+        ledger = self.table_id("ledger.csv")
+        with patch.object(tables.openrouter, "request_completion", return_value=plan(
+                table=ledger, column="units", filters=[{"column": "category", "op": "eq", "value": "Foam"}])):
+            def one(_):
+                with closing(sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)) as db:
+                    return tables.answer(db, "Foam units by region")["answer"]
+            with ThreadPoolExecutor(8) as pool:
+                answers = set(pool.map(one, range(32)))
+        self.assertEqual(answers, {"The total of units where category is Foam is 332 (3 matching rows)."})
+
+    def test_agent_routes_calculations_to_tables_without_sending_cell_values(self):
+        ledger = self.table_id("ledger.csv")
+        routed = []
+
+        def provider(prompt, content, name, schema, max_tokens=1024):
+            if name == "swift_route":
+                routed.append(json.loads(content))
+                return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps({
+                    "route": "data", "answer": "", "document_query": "Total units ordered in the North region",
+                    "web_clause": 0, "task_goal": "", "task_publish": False, "task_edit": False})}}]}, 4.0
+            return plan(table=ledger, column="units", filters=[{"column": "region", "op": "eq", "value": "North"}])
+
+        with patch.object(agent.openrouter, "request_completion", side_effect=provider), \
+                patch.object(agent, "web_available", return_value=False):
+            result = agent.turn(self.db_path, "How many units did the North region order in total?")
+        self.assertEqual((result["route"], result["status"]), ("data", "answered"))
+        self.assertTrue(result["answer"].startswith("The total of units where region is North is 132"))
+        summary = {t["file"]: t for t in routed[0]["indexed_tables"]}
+        self.assertEqual(summary["ledger.csv"]["columns"], ["record", "region", "category", "approval", "units", "price"])
+        self.assertNotIn("Foam", json.dumps(routed[0]["indexed_tables"]))
+        from me4_voice.voice_server import spoken
+        self.assertTrue(spoken(result).endswith("That is from ledger.csv, rows 2–3, 6–7, column units."))
+
+
+class RobustnessTests(unittest.TestCase):
+    def test_zip_to_progressive_index_restarts_and_replaces_tables(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            archive = base / "packet.zip"
+            with ZipFile(archive, "w") as package:
+                package.writestr("Packet/ledger.csv", LEDGER)
+                package.writestr("Packet/sales.xlsx", xlsx(SALES))
+                package.writestr("Packet/handbook.docx", docx(paragraph("Wait 41 seconds before restart.")))
+                package.writestr("Packet/broken.docx", b"not a zip")
+            report = zip_intake.extract_zip(archive, base / "docs")
+            self.assertEqual({f["status"] for f in report["files"]}, {"ready_for_ingest"})
+            root = base / "docs"
+            db_path = base / "index.sqlite"
+            with closing(sqlite3.connect(db_path)) as db:
+                db.row_factory = sqlite3.Row
+                calls = {"n": 0}
+                real = tables.store
+
+                def dies_on_second_table(*args):
+                    calls["n"] += 1
+                    if calls["n"] == 2:
+                        raise KeyboardInterrupt("power loss")
+                    return real(*args)
+
+                with patch.object(tables, "store", side_effect=dies_on_second_table), self.assertRaises(KeyboardInterrupt):
+                    publish_native(db, root, {"root": str(root)})
+                self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='evidence'").fetchone(),
+                                  "an interrupted first publish leaves nothing half-written")
+                self.assertEqual(publish_native(db, root, {"root": str(root)}), (0, 3))
+                failed = dict(db.execute("SELECT path, native_error FROM progressive_sources WHERE native_error IS NOT NULL"))
+                self.assertEqual(list(failed.values()), ["BadZipFile"])
+                self.assertEqual(db.execute("SELECT count(*) FROM data_tables").fetchone()[0], 3)
+                (root / "Packet/ledger.csv").write_text("record,units\n1,5\n")
+                self.assertEqual(publish_native(db, root, {"root": str(root)})[1], 1)
+                columns = [json.loads(r[0]) for r in db.execute(
+                    "SELECT columns FROM data_tables WHERE path LIKE '%ledger.csv'")]
+                self.assertEqual([[c["name"] for c in cs] for cs in columns], [["record", "units"]])
+                (root / "Packet/sales.xlsx").unlink()
+                publish_native(db, root, {"root": str(root)})
+                self.assertEqual(db.execute("SELECT count(*) FROM data_rows").fetchone()[0], 1)
+
+    def test_large_sheet_is_bounded_in_memory_rows_and_storage(self):
+        rows = [(1, ["id", "site", "units"])] + [(n, [n, f"site-{n % 40}", n % 97]) for n in range(2, 20_002)]
+        data = xlsx({"Big": rows})
+        tracemalloc.start()
+        started = perf_counter()
+        found = tables.file_tables(Path("big.xlsx"), data)
+        parse_s = perf_counter() - started
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        self.assertEqual((len(found[0]["rows"]), found[0]["truncated"]), (20_000, False))
+        self.assertLess(peak, 120 * 1024 ** 2, f"peak {peak / 1024 ** 2:.0f} MiB")
+        with patch.object(tables, "MAX_ROWS", 5_000):
+            cut = tables.file_tables(Path("big.xlsx"), data)[0]
+        self.assertEqual((len(cut["rows"]), cut["truncated"]), (5_000, True))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "docs"
+            root.mkdir()
+            (root / "big.xlsx").write_bytes(data)
+            db_path = Path(directory) / "documents.sqlite"
+            started = perf_counter()
+            with closing(sqlite3.connect(db_path)) as db:
+                ingest(db, root)
+            ingest_s = perf_counter() - started
+            size = os.path.getsize(db_path)
+        self.assertLess(size, 30 * 1024 ** 2)
+        print(f"\n20k-row XLSX: parse {parse_s:.2f} s, peak {peak / 1024 ** 2:.0f} MiB, ingest {ingest_s:.2f} s, "
+              f"index {size / 1024 ** 2:.1f} MiB ({len(data) / 1024:.0f} KiB source)")
+
+
+if __name__ == "__main__":
+    unittest.main()
