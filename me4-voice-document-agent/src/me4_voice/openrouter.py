@@ -86,7 +86,8 @@ def complete_visual(question, images):
     for identity, (row, pixels) in images.items():
         content.extend([
             {"type": "text", "text": f"Evidence ID {identity} · {Path(row['path']).name} · {row['locator']}"},
-            {"type": "image_url", "image_url": {"url": "data:image/png;base64," + b64encode(pixels).decode()}},
+            {"type": "image_url", "image_url": {"url": ("data:image/jpeg;base64," if pixels[:2] == b"\xff\xd8"
+                                                        else "data:image/png;base64,") + b64encode(pixels).decode()}},
         ])
     return request_completion(VISUAL_PROMPT, content, "grounded_visual_answer", VISUAL_SCHEMA)
 

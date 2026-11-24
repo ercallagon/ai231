@@ -129,8 +129,9 @@ function statusText(kind, status) {
 
 function docCitation(source) {
   const name = String(source.path || "").split("/").pop();
-  return el("div", { class: "cite" }, el("div", { class: "loc", text: `${name} · ${source.locator}` }),
-    el("blockquote", { text: source.quote }), el("div", { class: "path", text: source.path }));
+  const kind = { pixels: "visual reading of the original image", ocr: "text read by OCR" }[source.evidence_kind];
+  return el("div", { class: "cite" }, el("div", { class: "loc", text: `${name} · ${source.locator}${kind ? ` · ${kind}` : ""}` }),
+    source.quote ? el("blockquote", { text: source.quote }) : null, el("div", { class: "path", text: source.path }));
 }
 
 function webCitation(source) {

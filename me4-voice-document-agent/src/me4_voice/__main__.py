@@ -122,10 +122,30 @@ def retrieve_evidence(db, question, bge_model=None, *, visual_hints=True, visual
     return [row for row in evidence if row["text"]], index, visual_rows
 
 
+VISUAL_QUESTION = re.compile(
+    r"\b(charts?|graphs?|plots?|diagrams?|figures?|photos?|pictures?|images?|drawings?|maps?|screenshots?|"
+    r"colou?rs?|look(?:s)? like|shown|depict\w*|visible|arrows?|bars?|trend|lines? on|pie|axis|legend)\b", re.I)
+PHOTO_ONLY_TEXT = ("I can only read the text in {name} (OCR). Answering about what the image shows needs visual "
+                   "answers, which are off on this Swift.")
+
+
+def label_provenance(result, evidence):
+    """Text answers from photos and scans are OCR: say so, so they are never mistaken for a visual reading."""
+    photos = {row["id"] for row in evidence if visual.is_photo(row)}
+    for source in result.get("sources") or []:
+        if source.get("id") in photos and "evidence_kind" not in source:
+            source["evidence_kind"] = "ocr"
+    return result
+
+
 def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False):
     started = perf_counter()
     evidence, index, visual_rows = retrieve_evidence(
         db, question, bge_model, visual_hints=visual_hints, visual_answers=visual_answers)
+    visual_question = bool(VISUAL_QUESTION.search(question))
+    photos = [row for row in evidence[:3] if visual.is_photo(row)] if visual_question else []
+    if visual_answers and photos and not visual_rows:
+        visual_rows = photos[:2]  # interpret the original photo, not its OCR text
     retrieval_ms = (perf_counter() - started) * 1_000
     model_ms = None
     metadata = {}
@@ -147,8 +167,11 @@ def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False
         result = abstain("source_changed_reingest")
     else:
         data, model_ms = complete(question, evidence)
-        result = verify(data, evidence)
+        result = label_provenance(verify(data, evidence), evidence)
         metadata = {field: data.get(field) for field in ("id", "model", "provider", "usage")}
+        if photos and result["status"] != "answered":
+            result |= {"answer": PHOTO_ONLY_TEXT.format(name=Path(photos[0]["path"]).name),
+                       "reason": "visual_answers_disabled"}
     if index is not None:
         result["index"] = index
         if (index["state"] in {"enriching", "incomplete"}

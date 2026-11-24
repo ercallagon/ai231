@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from fractions import Fraction
 import json
 import operator
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -180,9 +181,14 @@ def open_index(path):
     return closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True))
 
 
+def visual_answers_enabled():
+    """Original pixels go to the vision model only when the owner enabled it (ME4_VISUAL_ANSWERS=1)."""
+    return os.environ.get("ME4_VISUAL_ANSWERS", "").strip() == "1"
+
+
 def ask_sync(db_path, question, bge_model):
     with open_index(db_path) as db:
-        return ask(db, question, bge_model)
+        return ask(db, question, bge_model, visual_answers=visual_answers_enabled())
 
 
 def combined(db_path, bge_model, question, doc_query, web_query):

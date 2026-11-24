@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 from zipfile import BadZipFile
 
-from .index import table_exists
+from .index import IMAGE_SUFFIXES, table_exists
 from .progressive import slide_picture
 
 
@@ -77,10 +77,41 @@ def title_raster_slide(row):
         return False
 
 
+def is_photo(row):
+    """A photo or scan indexed as one image: its text is OCR, and its pixels are the original."""
+    return Path(row["path"]).suffix.lower() in IMAGE_SUFFIXES and row["locator"] == "image"
+
+
+def photo_pixels(data, long_side=2048):
+    import pymupdf
+
+    pixmap = pymupdf.Pixmap(data)
+    if pixmap.alpha:
+        pixmap = pymupdf.Pixmap(pixmap, 0)
+    if pixmap.colorspace is None or pixmap.colorspace.n not in {1, 3}:
+        pixmap = pymupdf.Pixmap(pymupdf.csRGB, pixmap)
+    steps = 0
+    while max(pixmap.width, pixmap.height) >> steps > long_side:
+        steps += 1
+    if steps:
+        pixmap.shrink(steps)
+    # A detailed photo can exceed the per-question image budget as PNG: send high-quality JPEG instead, halving
+    # at most twice more, so two photos always fit rather than one being silently dropped.
+    for _ in range(3):
+        if len(encoded := pixmap.tobytes("png")) <= MAX_IMAGE_BYTES // 2:
+            return encoded
+        if len(encoded := pixmap.tobytes("jpeg", jpg_quality=90)) <= MAX_IMAGE_BYTES // 2:
+            return encoded
+        pixmap.shrink(1)
+    raise ValueError("The photo is too detailed to send within the image budget.")
+
+
 def original_pixels(row):
     import pymupdf
 
     suffix = Path(row["path"]).suffix.lower()
+    if is_photo(row):
+        return photo_pixels(verified_data(row))
     position = position_for(row["locator"], {".pdf": "page", ".pptx": "slide"}.get(suffix))
     data = verified_data(row)
 

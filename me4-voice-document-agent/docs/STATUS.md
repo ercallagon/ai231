@@ -150,6 +150,21 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
   Four code mutations each fail tests: no readback, no approval gate, an authenticated public fetch, and always re-pushing. A real headless Chromium check showed the approval panel, Approve, the published result and the Actions card.
   - **No real GitHub write, MCP server binary, Pages build or paid generation has been run.** Live validation needs approval, a scoped token and the official server.
 
+## Photos: OCR text versus visual reading, multi-document provenance
+
+- **Highest-value visual gap closed.** Photos and scans were OCR-searchable, but a visual question about one ("which bar is tallest in the sales chart?") could only be answered from OCR text, which has no colours, sizes or shapes. Original-pixel answers covered PDF and PPTX only, and only from the CLI.
+  - The agent's documents route now sends a visual question to the existing original-pixel vision path when the top evidence is a photo (`.png`, `.jpg`, `.jpeg`, locator `image`).
+  - The photo is checked against its indexed SHA-256 (a changed photo abstains `source_changed_reingest`). Alpha and CMYK are normalised, and the photo is scaled to at most 2048 px.
+  - Encoding: PNG when it fits half the 6 MB per-question budget, otherwise quality-90 JPEG, halving at most twice more. A 12 MP photo-like image becomes a 0.63 MB JPEG at 2000×1500 in 0.96 s; before the fix it was a 7.3 MB PNG that would have been silently dropped.
+- **Never invented.** Requests go through the existing strict visual schema and verifier: an abstention or an unknown evidence ID is never an answer.
+- **Owner opt-in.** Original pixels go to the vision model only with `ME4_VISUAL_ANSWERS=1`, which is off by default. When it is off, a visual question about a photo gets "I can only read the text in sales-chart.png (OCR)…" (`visual_answers_disabled`).
+- **Provenance in speech and on the dashboard.**
+  - A text answer from a photo is labelled `ocr`: spoken "…, text read from the image"; on the dashboard, "text read by OCR".
+  - A visual answer is labelled `pixels`: spoken "my reading of the image sales-chart.png itself, not its text"; on the dashboard, "visual reading of the original image".
+- **Multi-document questions.** With real FTS retrieval, both conflicting versions (a 2024 manual and a 2026 bulletin) reach the selector, but an unrelated note does not. An answer cites each file with its locator and quote, and an abstention carries no partial citations. Conflicts are still decided by the selector's abstain rule; no heuristic contradiction scanner was added (ME3's whole-passage scanner misfired).
+- **Evidence.** These results are offline, with model doubles and real PyMuPDF pixels. The mutation check (removing photo routing) fails 4 tests. Live vision-model quality on photos was not measured (it would be a paid call on user images).
+- **Still not supported.** Images embedded inside DOCX/XLSX, native chart objects, and scanned DOCX.
+
 ## Existing repositories, steering and observable site tasks
 
 - **Edit an existing repository.** "Add a footer to my notes-site repo and push it" routes to a site task with `task_repository`.

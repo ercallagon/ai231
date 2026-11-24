@@ -27,3 +27,4 @@
 | Research freshness | Date every web source (publisher date, else the latest date in the page text). Filter stale and wrong-year pages before the model, verify the period of each quote, and cite dates. Allow one fallback search chosen by the failure: at most two searches and two model calls. |
 | Existing-repository edits | Read with the official MCP `get_file_contents`, verified per blob SHA. Push only changed files after an approval that names them. Refuse when the head moved since the read. Never delete. |
 | Steering | A mid-build change is a follow-up edit gated in the atomic claim until its base task stops, then builds on that result. No new process or scheduler. |
+| Photo visual answers | Reuse the original-pixel vision path for photos when the question is visual, behind `ME4_VISUAL_ANSWERS=1`. Label every document source `ocr` or `pixels` in speech and on the dashboard. Fit the image budget with JPEG and bounded downscaling, never by dropping the image. |

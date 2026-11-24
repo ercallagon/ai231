@@ -175,6 +175,10 @@ def spoken(result):
             when = (f" ({'published' if source.get('date_basis') == 'published' else 'dated'} "
                     f"{web_research.spoken_date(source['date'])})" if source.get("date") else "")
             citations.append(urlsplit(source["url"]).hostname + when)
+        elif source.get("evidence_kind") == "pixels" and Path(source["path"]).suffix.lower() in {".png", ".jpg", ".jpeg"}:
+            citations.append(f"my reading of the image {Path(source['path']).name} itself, not its text")
+        elif source.get("evidence_kind") == "ocr":
+            citations.append(f"{Path(source['path']).name}, text read from the image")
         else:
             citations.append(f"{Path(source['path']).name}, {spoken_locator(source['locator'])}")
     suffix = f" That is from {' and '.join(citations)}." if citations else ""
