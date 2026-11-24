@@ -1,0 +1,284 @@
+"""deploy/pi/setup.py in a sandbox HOME that mimics today's Pi deployment.
+
+Real: the script, file moves, permissions, env rewriting, SQLite backups and restores, preflight and the unittest
+gate (with a stand-in module list). Stubs (mock evidence): systemctl, journalctl, curl, dpkg-query, sudo and
+systemd-run, so no service, package or network is touched. A live run on the Pi remains the deployment itself.
+"""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+
+PROJECT = Path(__file__).resolve().parents[1]
+SHA = "0123abc"
+SECRETS = {"ME4_VOICE_TOKEN": "voice-secret-1", "ME4_DEEPGRAM_API_KEY": "dg-secret-2",
+           "ME4_OPENROUTER_API_KEY": "or-secret-3", "ME4_SPOTIFY_CLIENT_SECRET": "spot-secret-4"}
+STUBS = {
+    "systemctl": r'''
+import json, os, sys
+home = os.environ["HOME"]; state_file = f"{home}/stub-state.json"
+state = json.load(open(state_file))
+args = [a for a in sys.argv[1:] if a != "--user"]
+open(f"{home}/stub-log", "a").write(" ".join(args) + "\n")
+names = [a.removesuffix(".service") for a in args[1:]]
+if args[0] == "is-active":
+    print("\n".join(state.get(n, "inactive") for n in names)); sys.exit(0 if all(state.get(n) == "active" for n in names) else 3)
+if args[0] in ("start", "stop"):
+    for n in names:
+        state[n] = "inactive" if args[0] == "stop" else os.environ.get("STUB_START_STATE", "active")
+json.dump(state, open(state_file, "w"))
+''',
+    "curl": 'import os; print(os.environ.get("STUB_HTTP", "401"), end="")',
+    "journalctl": 'pass',
+    "dpkg-query": 'print("install ok installed", end="")',
+    "sudo": 'import os, sys; open(os.environ["HOME"] + "/stub-log", "a").write("SUDO\\n"); sys.exit(1)',
+    "systemd-run": r'''
+import os, sys
+args = sys.argv[1:]; open(os.environ["HOME"] + "/stub-log", "a").write("systemd-run " + " ".join(args[:args.index("--")]) + "\n")
+os.execvp(args[args.index("--") + 1], args[args.index("--") + 1:])
+''',
+}
+
+try:
+    import aiohttp  # noqa: F401  (preflight imports the dashboard's requirements)
+except ImportError:
+    aiohttp = None
+
+
+def tree(root):
+    """Every file's bytes under root, for exact before/after comparisons."""
+    return {str(p.relative_to(root)): p.read_bytes() for p in sorted(Path(root).rglob("*")) if p.is_file()}
+
+
+@unittest.skipIf(aiohttp is None, "voice requirements not installed")
+class PiSetupTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        h = self.home
+        # Today's deployment: code and credentials scattered in scratch folders, as found on the Pi.
+        old = h / "ai231/me4/scratch/run.x"
+        (old / "src").mkdir(parents=True)
+        (old / "configs").mkdir()
+        self.private(old / "configs/voice.local.env", f"ME4_VOICE_TOKEN={SECRETS['ME4_VOICE_TOKEN']}\n")
+        creds = h / "ai231/me4/scratch/zip.y/configs"
+        creds.mkdir(parents=True)
+        self.private(creds / "deepgram.local.env", f"ME4_DEEPGRAM_API_KEY={SECRETS['ME4_DEEPGRAM_API_KEY']}\n")
+        self.private(creds / "openrouter.local.env", f"ME4_OPENROUTER_API_KEY={SECRETS['ME4_OPENROUTER_API_KEY']}\n")
+        data = h / "data"
+        (data / "bge").mkdir(parents=True)
+        (data / "tessdata").mkdir()
+        (data / "tessdata/eng.traineddata").write_bytes(b"x")
+        (data / "uploads").mkdir(mode=0o700)
+        for name in ("documents", "jobs"):
+            with sqlite3.connect(data / f"{name}.sqlite") as db:
+                db.execute("CREATE TABLE t (v TEXT)")
+                db.execute("INSERT INTO t VALUES ('original')")
+        tls = h / "ai231/me4/scratch/tls"
+        tls.mkdir(parents=True)
+        (tls / "server.pem").write_text("CERT")
+        self.private(tls / "server.key", "PRIVATE KEY")
+        self.env = h / ".config/me4-voice/pi-lan.env"
+        self.private(self.env, "\n".join([
+            "# Pi LAN dashboard", "ME4_PYTHON=/usr/bin/python3.13", f"PYTHONPATH={old / 'src'}:/elsewhere/deps",
+            f"ME4_DB={data / 'documents.sqlite'}", f"ME4_JOBS_DB={data / 'jobs.sqlite'}", f"ME4_BGE_MODEL={data / 'bge'}",
+            f"ME4_TESSDATA={data / 'tessdata'}", f"ME4_UPLOADS_DIR={data / 'uploads'}",
+            f"ME4_VOICE_LOG={data / 'voice.jsonl'}", "ME4_MICROPHONE=plughw:CARD=USBMic,DEV=0",
+            "ME4_SPEAKER=plughw:CARD=USBSpeaker,DEV=0", f"ME4_TLS_CERT={tls / 'server.pem'}",
+            f"ME4_TLS_KEY={tls / 'server.key'}", f"ME4_SPOTIFY_CLIENT_SECRET={SECRETS['ME4_SPOTIFY_CLIENT_SECRET']}", ""]))
+        units = h / ".config/systemd/user"
+        for service, files in (("me4-pi-lan", ("deepgram", "openrouter")), ("me4-pi-lan-jobs", ("openrouter",))):
+            (units / f"{service}.service.d").mkdir(parents=True)
+            (units / f"{service}.service").write_text(f"[Unit]\nDescription=old {service}\n")
+            self.private(units / f"{service}.service.d/pi-local-providers.conf", "[Service]\n" + "".join(
+                f"EnvironmentFile=%h/ai231/me4/scratch/zip.y/configs/{f}.local.env\n" for f in files))
+        # The approved release, staged as UPGRADE.md step 1 does.
+        self.release = h / "swift-me4/releases" / SHA
+        shutil.copytree(PROJECT / "src", self.release / "src", ignore=shutil.ignore_patterns("__pycache__"))
+        (self.release / "deploy/pi").mkdir(parents=True)
+        for name in ("setup.py", "me4-pi-lan.service", "me4-pi-lan-jobs.service"):
+            shutil.copy2(PROJECT / "deploy/pi" / name, self.release / "deploy/pi" / name)
+        for path in PROJECT.glob("requirements*.txt"):
+            shutil.copy2(path, self.release / path.name)
+        (self.release / "RELEASE").write_text(SHA + "\n")
+        (self.release / "tests").mkdir()
+        (self.release / "deploy/pi/qualification-tests.txt").write_text("# sandbox stand-in\ntest_sandbox_gate\n")
+        self.gate(passing=True)
+        # A built environment: this interpreter, plus a stand-in for FastEmbed (not installed on the laptop).
+        stub = h / "stub-site/fastembed"
+        stub.mkdir(parents=True)
+        (stub / "__init__.py").write_text("")
+        self.venv = h / "venv"
+        (self.venv / "bin").mkdir(parents=True)
+        python = self.venv / "bin/python"
+        python.write_text(f'#!/bin/sh\nPYTHONPATH="{h / "stub-site"}${{PYTHONPATH:+:$PYTHONPATH}}" exec {sys.executable} "$@"\n')
+        python.chmod(0o755)
+        (self.venv / ".complete").write_text("")
+        self.bin = h / "stub-bin"
+        self.bin.mkdir()
+        for name, body in STUBS.items():
+            (self.bin / name).write_text(f"#!{sys.executable}\n{body}")
+            (self.bin / name).chmod(0o755)
+        (h / "stub-state.json").write_text(json.dumps({"me4-pi-lan": "active", "me4-pi-lan-jobs": "active"}))
+        self.before = tree(h / ".config") | {f"data/{k}": v for k, v in tree(data).items()}
+
+    @staticmethod
+    def private(path, text):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        path.chmod(0o600)
+
+    def gate(self, passing):
+        (self.release / "tests/test_sandbox_gate.py").write_text(
+            "import unittest\nclass Gate(unittest.TestCase):\n    def test_gate(self):\n"
+            f"        self.assertTrue({passing})\n")
+
+    def setup(self, *args, stdin="", **env):
+        result = subprocess.run(
+            [sys.executable, str(self.release / "deploy/pi/setup.py"), *args], input=stdin, text=True,
+            capture_output=True, cwd=self.home, timeout=300, start_new_session=True,  # no tty: getpass reads stdin
+            env={"HOME": str(self.home), "PATH": f"{self.bin}:/usr/bin:/bin", "LANG": "C.UTF-8"} | env)
+        output = result.stdout + result.stderr
+        for secret in SECRETS.values():
+            self.assertNotIn(secret, output, "a secret was printed")
+        return result.returncode, output
+
+    def install(self, *args, **env):
+        return self.setup("install", "--venv", str(self.venv), "--health-wait", "3", *args, **env)
+
+    def log(self):
+        path = self.home / "stub-log"
+        return path.read_text().splitlines() if path.exists() else []
+
+    def rows(self, name):
+        with sqlite3.connect(self.home / f"data/{name}.sqlite") as db:
+            return [row[0] for row in db.execute("SELECT v FROM t")]
+
+    def test_check_is_read_only_and_names_what_install_will_do(self):
+        code, out = self.setup("check", "--venv", str(self.venv))
+        self.assertEqual(code, 0, out)
+        self.assertIn("Credential voice      (ME4_VOICE_TOKEN): collect from", out)
+        self.assertIn("configs/voice.local.env", out)
+        self.assertIn("Credential tavily     (ME4_TAVILY_API_KEY): not configured (optional)", out)
+        self.assertIn("ME4_SPOTIFY_CLIENT_SECRET", out)
+        self.assertIn("pi-local-providers.conf", out)
+        self.assertEqual(tree(self.home / ".config") | {f"data/{k}": v for k, v in tree(self.home / "data").items()},
+                         self.before)
+        self.assertEqual(self.log(), [])
+
+    def test_install_moves_every_credential_to_owner_only_files_and_switches_after_the_gate(self):
+        code, out = self.install()
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"Swift {SHA} is running and healthy", out)
+        config = self.home / ".config/me4-voice"
+        creds = config / "credentials"
+        self.assertEqual(stat.S_IMODE(creds.stat().st_mode), 0o700)
+        expected = {"voice.env": "ME4_VOICE_TOKEN", "deepgram.env": "ME4_DEEPGRAM_API_KEY",
+                    "openrouter.env": "ME4_OPENROUTER_API_KEY", "other.env": "ME4_SPOTIFY_CLIENT_SECRET"}
+        self.assertEqual(sorted(p.name for p in creds.iterdir()), sorted(expected))
+        for name, key in expected.items():
+            self.assertEqual(stat.S_IMODE((creds / name).stat().st_mode), 0o600)
+            self.assertEqual((creds / name).read_text(), f"{key}={SECRETS[key]}\n")
+        env = self.env.read_text()
+        for secret in SECRETS.values():
+            self.assertNotIn(secret, env, "pi-lan.env holds no secrets")
+        self.assertIn(f"PYTHONPATH={self.release / 'src'}\n", env)
+        self.assertIn(f"ME4_PYTHON={self.venv / 'bin/python'}\n", env)
+        self.assertIn(f"ME4_TLS_KEY={config / 'tls/server.key'}\n", env)
+        self.assertIn(f"ME4_DEVICE_DB={self.home / 'swift-me4/data/devices.sqlite'}\n", env)
+        self.assertIn("# Pi LAN dashboard\n", env, "other lines are kept")
+        self.assertEqual((config / "tls/server.key").read_text(), "PRIVATE KEY")
+        self.assertEqual(stat.S_IMODE((config / "tls/server.key").stat().st_mode), 0o600)
+        units = self.home / ".config/systemd/user"
+        dashboard = (units / "me4-pi-lan.service.d/swift-credentials.conf").read_text()
+        worker = (units / "me4-pi-lan-jobs.service.d/swift-credentials.conf").read_text()
+        self.assertIn("credentials/voice.env", dashboard)
+        self.assertNotIn("deepgram", worker, "the worker gets only what it uses")
+        self.assertNotIn("scratch", dashboard + worker)
+        self.assertEqual([p.name for p in (units / "me4-pi-lan.service.d").iterdir()], ["swift-credentials.conf"])
+        self.assertEqual((units / "me4-pi-lan.service").read_bytes(),
+                         (self.release / "deploy/pi/me4-pi-lan.service").read_bytes())
+        log = self.log()
+        self.assertIn("systemd-run --user --scope --quiet --property=TasksMax=256 --property=MemoryMax=1536M", log)
+        order = [line.split()[0] for line in log if line.split()[0] in ("stop", "daemon-reload", "enable", "start")]
+        self.assertLess(log.index(next(l for l in log if l.startswith("is-active me4-pi-lan"))),
+                        log.index(next(l for l in log if l.startswith("stop"))), "states are read before the stop")
+        self.assertEqual(order, ["stop", "daemon-reload", "enable", "start"], "gate first, then stop, back up, switch")
+        self.assertNotIn("SUDO", log)
+        backup = (self.home / "swift-me4/backups/latest").resolve()
+        self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o700)
+        with sqlite3.connect(backup / "me4_jobs_db.sqlite") as db:
+            self.assertEqual([r[0] for r in db.execute("SELECT v FROM t")], ["original"])
+        for source in ("ai231/me4/scratch/zip.y/configs/deepgram.local.env", "ai231/me4/scratch/run.x/configs/voice.local.env"):
+            self.assertTrue((self.home / source).is_file(), "originals are left for the owner to remove after acceptance")
+
+        # Idempotent: a second run changes nothing and restarts nothing.
+        mark = len(self.log())
+        code, out = self.install()
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"Already at {SHA} and healthy. Nothing changed.", out)
+        self.assertFalse([line for line in self.log()[mark:] if line.split()[0] in ("stop", "start", "daemon-reload")])
+
+        # Rollback restores configuration, units, drop-ins and databases exactly, and restarts the old services.
+        with sqlite3.connect(self.home / "data/jobs.sqlite") as db:
+            db.execute("UPDATE t SET v='written by the new release'")
+        code, out = self.setup("rollback")
+        self.assertEqual(code, 0, out)
+        restored = tree(self.home / ".config")
+        for path, content in self.before.items():
+            if not path.startswith("data/"):
+                self.assertEqual(restored.get(path), content, path)
+        self.assertFalse((units / "me4-pi-lan.service.d/swift-credentials.conf").exists())
+        self.assertEqual(self.rows("jobs"), ["original"])
+        self.assertIn("services: active active", out)
+
+    def test_a_failing_gate_switches_nothing(self):
+        self.gate(passing=False)
+        code, out = self.install()
+        self.assertEqual(code, 1, out)
+        self.assertIn("Not switched: the qualification tests failed. The running services were not touched.", out)
+        self.assertFalse([line for line in self.log() if line.split()[0] in ("stop", "start", "daemon-reload")])
+        self.assertEqual(self.env.read_bytes(), self.before["me4-voice/pi-lan.env"])
+
+    def test_an_unhealthy_switch_rolls_back_automatically(self):
+        code, out = self.install(STUB_HTTP="000")
+        self.assertEqual(code, 1, out)
+        self.assertIn("Health check failed: the dashboard answered HTTP 000, expected 401. Rolling back.", out)
+        restored = tree(self.home / ".config")
+        for path, content in self.before.items():
+            if not path.startswith("data/"):
+                self.assertEqual(restored.get(path), content, path)
+        self.assertEqual(self.rows("documents"), ["original"])
+        self.assertIn("services: active active", out)
+
+    def test_missing_required_credentials_stop_before_any_change_and_can_be_entered_hidden(self):
+        (self.home / "ai231/me4/scratch/run.x/configs/voice.local.env").unlink()
+        code, out = self.install()
+        self.assertNotEqual(code, 0)
+        self.assertIn("Required credential(s) not found: voice. Rerun with --add-credential voice", out)
+        self.assertFalse((self.home / ".config/me4-voice/credentials").exists())
+        self.assertEqual(self.log(), [])
+        code, out = self.install("--add-credential", "voice", "tavily", stdin="typed-voice-token\ntvly-typed\n")
+        self.assertEqual(code, 0, out)
+        creds = self.home / ".config/me4-voice/credentials"
+        self.assertEqual((creds / "voice.env").read_text(), "ME4_VOICE_TOKEN=typed-voice-token\n")
+        self.assertEqual((creds / "tavily.env").read_text(), "ME4_TAVILY_API_KEY=tvly-typed\n")
+        self.assertNotIn("typed-voice-token", out)
+        self.assertNotIn("tvly-typed", out)
+        self.assertIn("INFO  fresh web research                 Tavily key set", out)
+
+    def test_refuses_to_run_outside_a_staged_release(self):
+        (self.release / "RELEASE").write_text("deadbee\n")
+        code, out = self.setup("check", "--venv", str(self.venv))
+        self.assertNotEqual(code, 0)
+        self.assertIn("matching RELEASE file", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

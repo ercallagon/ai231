@@ -1,0 +1,542 @@
+#!/usr/bin/env python3
+"""Swift ME4 on the Pi: one idempotent, reversible setup or upgrade from an approved Git release.
+
+Run it from the staged release (UPGRADE.md step 1), as the service user, never as root:
+
+    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py check      # read-only: what install would do
+    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py install    # gate, back up, switch, verify (auto-rollback)
+    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py rollback   # restore the state before the last install
+
+Credentials go to owner-only files under ~/.config/me4-voice/credentials/ (one per provider). Existing ones are
+collected, without being printed, from where the running services find them today. Only key names and file
+locations are ever printed. Databases stay where they are; install takes consistent copies before switching, and
+rollback restores them, the previous environment file, unit files and drop-ins exactly.
+"""
+
+import argparse
+from datetime import datetime
+import getpass
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tarfile
+import time
+
+HOME = Path.home()
+ROOT = HOME / "swift-me4"
+CONFIG = HOME / ".config" / "me4-voice"
+CREDENTIALS = CONFIG / "credentials"
+TLS = CONFIG / "tls"
+UNITS = HOME / ".config" / "systemd" / "user"
+ENV = CONFIG / "pi-lan.env"
+DASHBOARD, WORKER = SERVICES = ("me4-pi-lan", "me4-pi-lan-jobs")
+DROP_IN = "swift-credentials.conf"
+# file stem: (key, services that load it, required)
+SECRETS = {"voice": ("ME4_VOICE_TOKEN", (DASHBOARD,), True),
+           "deepgram": ("ME4_DEEPGRAM_API_KEY", (DASHBOARD,), True),
+           "openrouter": ("ME4_OPENROUTER_API_KEY", SERVICES, True),
+           "tavily": ("ME4_TAVILY_API_KEY", SERVICES, False),
+           "github": ("ME4_GITHUB_TOKEN", SERVICES, False)}
+OTHER = "other"  # any other secret-named setting found in pi-lan.env (for example Spotify), dashboard only
+SECRET_WORDS = ("TOKEN", "KEY", "SECRET", "PASSWORD")
+NOT_SECRET = {"ME4_TLS_KEY", "ME4_TLS_CERT", "ME4_WAKE_KEYWORDS"}  # paths
+APT = ("python3-venv", "chromium", "python3-gpiozero", "python3-lgpio")
+MCP_SHA256 = "34d5a268f65cd1e9b7107fa976f3571ccd575f9df00cec489fec79a039923a22"  # v2.1.0 Linux arm64 archive
+MCP_BINARY = ROOT / "bin" / "github-mcp-server-2.1.0"
+WORKER_LIMITS = ("TasksMax=256", "MemoryMax=1536M")  # the worker unit's bounds: the gate's tests run under them
+DATA_KEYS = ("ME4_DB", "ME4_JOBS_DB", "ME4_DEVICE_DB")
+HEALTH_URL = "https://localhost:8765/"
+
+
+def say(text=""):
+    print(text, flush=True)
+
+
+def is_secret(key):
+    return key not in NOT_SECRET and any(word in key for word in SECRET_WORDS)
+
+
+def read_lines(path):
+    """[(line, key or None)] as systemd's EnvironmentFile reads them. Never sourced."""
+    out = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        key = None
+        if stripped and not stripped.startswith("#") and "=" in stripped:
+            key = stripped.removeprefix("export ").split("=", 1)[0].strip()
+        out.append((line, key))
+    return out
+
+
+def read_env(path):
+    values = {}
+    if Path(path).is_file():
+        for line, key in read_lines(path):
+            if key:
+                values[key] = line.split("=", 1)[1].strip().strip("\"'")
+    return values
+
+
+def write_private(path, text, mode=0o600):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    temporary = path.with_name(f".{path.name}.partial")
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.chmod(temporary, mode)
+    os.replace(temporary, path)
+
+
+def run(command, check=True, **kwargs):
+    return subprocess.run(command, check=check, text=True, **kwargs)
+
+
+def systemctl(*args, check=True):
+    return run(["systemctl", "--user", *args], check=check, capture_output=True)
+
+
+def release():
+    """The staged release this script belongs to; its directory must be named by the approved commit."""
+    folder = Path(__file__).resolve().parents[2]
+    marker = folder / "RELEASE"
+    sha = marker.read_text().strip() if marker.is_file() else ""
+    if not re.fullmatch(r"[0-9a-f]{7,40}", sha) or folder.name != sha or folder.parent != ROOT / "releases":
+        raise SystemExit(f"Run this from a release staged as {ROOT}/releases/<commit> with a matching RELEASE file.")
+    return folder, sha
+
+
+def dropin_files(service):
+    folder = UNITS / f"{service}.service.d"
+    return sorted(folder.glob("*.conf")) if folder.is_dir() else []
+
+
+def dropin_env_files():
+    """EnvironmentFile= paths the current drop-ins load (systemd %h expanded)."""
+    files = []
+    for service in SERVICES:
+        for conf in dropin_files(service):
+            for line in conf.read_text().splitlines():
+                if line.strip().startswith("EnvironmentFile="):
+                    value = line.split("=", 1)[1].strip().lstrip("-").replace("%h", str(HOME))
+                    files.append(Path(value))
+    return files
+
+
+def old_configs(current):
+    """configs/ next to the code the services run today: Swift falls back to <project>/configs/<name>.local.env."""
+    return [Path(entry).parent / "configs" for entry in current.get("PYTHONPATH", "").split(":")[:1] if entry]
+
+
+def credential_sources(current):
+    """Where the running services can find each secret today, in the order Swift would use them."""
+    sources = {}
+    for stem, (key, _, _) in SECRETS.items():
+        found = []
+        if current.get(key):
+            found.append(ENV)
+        found += [path for path in dropin_env_files() if path.is_file() and read_env(path).get(key)]
+        found += [path for folder in old_configs(current) for path in [folder / f"{stem}.local.env"]
+                  if path.is_file() and read_env(path).get(key)]
+        sources[stem] = found
+    return sources
+
+
+def credential_file(stem):
+    return CREDENTIALS / f"{stem}.env"
+
+
+def requirement_files(folder):
+    return [folder / name for name in ("requirements.txt", "requirements-voice.txt", "requirements-pi.txt",
+                                       "requirements-handsfree.txt")]
+
+
+def venv_path(folder, python):
+    digest = hashlib.sha256()
+    for path in requirement_files(folder):
+        digest.update(path.read_bytes())
+    digest.update(run([python, "-c", "import sys; print(sys.version)"], capture_output=True).stdout.encode())
+    return ROOT / "venvs" / digest.hexdigest()[:12]
+
+
+def missing_apt():
+    missing = []
+    for package in APT:
+        result = run(["dpkg-query", "-W", "-f=${Status}", package], check=False, capture_output=True)
+        if "install ok installed" not in result.stdout:
+            missing.append(package)
+    return missing
+
+
+def plan(folder, sha, args):
+    current = read_env(ENV)
+    sources = credential_sources(current)
+    secrets = {}
+    for stem, (key, _, required) in SECRETS.items():
+        if credential_file(stem).is_file():
+            secrets[stem] = "present"
+        elif sources[stem]:
+            secrets[stem] = f"collect from {sources[stem][0]}"
+        elif stem in (args.add_credential or []):
+            secrets[stem] = "ask (hidden prompt)"
+        else:
+            secrets[stem] = "MISSING (required)" if required else "not configured (optional)"
+    others = sorted(key for key in current if is_secret(key) and key not in {k for k, _, _ in SECRETS.values()})
+    tls = {key: current[key] for key in ("ME4_TLS_CERT", "ME4_TLS_KEY")
+           if current.get(key) and not Path(current[key]).is_relative_to(CONFIG)}
+    scratch = {key: current[key] for key in (*DATA_KEYS, "ME4_UPLOADS_DIR", "ME4_VOICE_LOG", "ME4_BGE_MODEL",
+                                             "ME4_TESSDATA") if "/scratch/" in current.get(key, "")}
+    return {"release": sha, "current": current, "secrets": secrets, "other_secrets": others, "tls": tls,
+            "scratch_data": scratch, "apt_missing": [] if args.no_apt else missing_apt(),
+            "replaced_dropins": [str(p) for s in SERVICES for p in dropin_files(s) if p.name != DROP_IN]}
+
+
+def next_env(folder, venv, plan_):
+    """The new pi-lan.env: every existing setting kept, secrets moved out, code and paths pointed at the release."""
+    current = plan_["current"]
+    changes = {"ME4_PYTHON": str(venv / "bin" / "python"), "PYTHONPATH": str(folder / "src")}
+    if "ME4_TLS_CERT" in plan_["tls"]:
+        changes["ME4_TLS_CERT"] = str(TLS / "server.pem")
+    if "ME4_TLS_KEY" in plan_["tls"]:
+        changes["ME4_TLS_KEY"] = str(TLS / "server.key")
+    if not current.get("ME4_DEVICE_DB"):
+        changes["ME4_DEVICE_DB"] = str(ROOT / "data" / "devices.sqlite")
+    if not current.get("ME4_CHROMIUM") and Path("/usr/bin/chromium").is_file():
+        changes["ME4_CHROMIUM"] = "/usr/bin/chromium"
+    if not current.get("ME4_GITHUB_MCP_COMMAND") and MCP_BINARY.is_file():
+        changes["ME4_GITHUB_MCP_COMMAND"] = f"{MCP_BINARY} stdio"
+    lines, seen = [], set()
+    for line, key in read_lines(ENV) if ENV.is_file() else []:
+        if key and is_secret(key):
+            continue  # now in ~/.config/me4-voice/credentials/
+        if key in changes:
+            if key in seen:
+                continue
+            line, _ = f"{key}={changes[key]}", seen.add(key)
+        lines.append(line)
+    lines += [f"{key}={value}" for key, value in changes.items() if key not in seen]
+    return "\n".join(lines) + "\n"
+
+
+def dropin_text(service):
+    lines = ["# Written by deploy/pi/setup.py: Swift's credentials, one owner-only file per provider.", "[Service]"]
+    for stem, (_, services, _) in SECRETS.items():
+        if service in services:
+            lines.append(f"EnvironmentFile=-%h/.config/me4-voice/credentials/{stem}.env")
+    if service == DASHBOARD:
+        lines.append(f"EnvironmentFile=-%h/.config/me4-voice/credentials/{OTHER}.env")
+    return "\n".join(lines) + "\n"
+
+
+def show(plan_, folder, venv):
+    say(f"Release {plan_['release']} at {folder}")
+    say(f"Python environment: {venv} ({'ready' if (venv / '.complete').is_file() else 'will be built'})")
+    say(f"System packages to install: {', '.join(plan_['apt_missing']) or 'none'}")
+    for stem, state in plan_["secrets"].items():
+        say(f"Credential {stem:<10} ({SECRETS[stem][0]}): {state}")
+    if plan_["other_secrets"]:
+        say(f"Secret settings moved out of pi-lan.env into credentials/{OTHER}.env: {', '.join(plan_['other_secrets'])}")
+    for key, path in plan_["tls"].items():
+        say(f"{key}: copied from {path} into {TLS}")
+    for path in plan_["replaced_dropins"]:
+        say(f"Drop-in replaced (kept in the backup): {path}")
+    for key, path in plan_["scratch_data"].items():
+        say(f"Note: {key} is under a scratch folder ({path}); it is kept in place and backed up.")
+    if MCP_BINARY.is_file():
+        say(f"GitHub MCP server: {MCP_BINARY}")
+
+
+def ensure_venv(folder, python):
+    venv = venv_path(folder, python)
+    if (venv / ".complete").is_file():
+        return venv
+    if venv.exists():  # an interrupted build: start again (it is marked complete only at the end)
+        shutil.rmtree(venv)
+    venv.parent.mkdir(parents=True, exist_ok=True)
+    say(f"Building the Python environment {venv.name} (system packages visible for gpiozero and lgpio)…")
+    run([python, "-m", "venv", "--system-site-packages", str(venv)])
+    pip = [str(venv / "bin" / "python"), "-m", "pip", "install", "--no-cache-dir", "--disable-pip-version-check"]
+    run([*pip, "-r", str(folder / "requirements-pi.txt"), "-r", str(folder / "requirements-handsfree.txt")])
+    freeze = run([str(venv / "bin" / "python"), "-m", "pip", "freeze"], capture_output=True).stdout
+    (venv / "freeze.txt").write_text(freeze)
+    (venv / ".complete").write_text(datetime.now().isoformat())
+    return venv
+
+
+def install_mcp(archive):
+    digest = hashlib.sha256(Path(archive).read_bytes()).hexdigest()
+    if digest != MCP_SHA256:
+        raise SystemExit("The GitHub MCP archive does not match the v2.1.0 arm64 release checksum; nothing installed.")
+    with tarfile.open(archive) as bundle:
+        member = bundle.getmember("github-mcp-server")
+        if not member.isfile():
+            raise SystemExit("Unexpected GitHub MCP archive layout.")
+        data = bundle.extractfile(member).read()
+    MCP_BINARY.parent.mkdir(parents=True, exist_ok=True)
+    temporary = MCP_BINARY.with_name(MCP_BINARY.name + ".partial")
+    temporary.write_bytes(data)
+    os.chmod(temporary, 0o700)
+    os.replace(temporary, MCP_BINARY)
+    version = run([str(MCP_BINARY), "--version"], capture_output=True).stdout
+    say(f"GitHub MCP server installed: {' '.join(version.split()[:5])}")
+
+
+def collect_credentials(plan_, args):
+    CREDENTIALS.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(CREDENTIALS, 0o700)
+    current = plan_["current"]
+    sources = credential_sources(current)
+    for stem, (key, _, _) in SECRETS.items():
+        target = credential_file(stem)
+        if target.is_file():
+            if stem in (args.add_credential or []):
+                say(f"Credential {stem}: kept the existing file (delete {target} to replace it).")
+            continue
+        value = next((read_env(path).get(key) for path in sources[stem]), None)
+        if not value and stem in (args.add_credential or []):
+            value = getpass.getpass(f"{key} (input hidden, empty to skip): ").strip()
+        if value:
+            write_private(target, f"{key}={value}\n")
+            say(f"Credential {stem}: stored in {target} (owner-only).")
+    if plan_["other_secrets"]:
+        target = credential_file(OTHER)
+        kept = read_env(target)
+        text = "".join(f"{key}={value}\n" for key, value in (kept | {
+            key: current[key] for key in plan_["other_secrets"] if key not in kept}).items())
+        write_private(target, text)
+    for key, name in (("ME4_TLS_CERT", "server.pem"), ("ME4_TLS_KEY", "server.key")):
+        if key in plan_["tls"] and not (TLS / name).is_file():
+            write_private(TLS / name, "")
+            shutil.copyfile(plan_["tls"][key], TLS / name)
+            os.chmod(TLS / name, 0o600)
+
+
+def gate(folder, venv, env_file, current):
+    """Preflight and the ARM64 qualification tests, with the new environment, before anything is switched."""
+    python = str(venv / "bin" / "python")
+    base = {"PATH": "/usr/bin:/bin", "HOME": str(HOME), "LANG": "C.UTF-8"}
+    files = [env_file, *(credential_file(stem) for stem in [*SECRETS, OTHER] if credential_file(stem).is_file())]
+    say("Preflight with the new configuration:")
+    preflight = run([python, "-m", "me4_voice.preflight", *[arg for f in files for arg in ("--env", str(f))]],
+                    check=False, cwd=folder, env=base | {"PYTHONPATH": str(folder / "src")})
+    if preflight.returncode:
+        return "preflight did not print Ready."
+    modules = [line.strip() for line in (folder / "deploy" / "pi" / "qualification-tests.txt").read_text().splitlines()
+               if line.strip() and not line.startswith("#")]
+    test_env = base | {"PYTHONPATH": f"{folder / 'src'}:{folder / 'tests'}"}
+    if Path("/usr/bin/chromium").is_file():
+        test_env["ME4_TEST_CHROMIUM"] = "/usr/bin/chromium"
+    if current.get("ME4_TESSDATA"):
+        test_env["ME4_TEST_TESSDATA"] = current["ME4_TESSDATA"]
+    if MCP_BINARY.is_file():
+        test_env["ME4_TEST_GITHUB_MCP"] = str(MCP_BINARY)
+    command = [python, "-m", "unittest", "-q", *modules]
+    if scope := shutil.which("systemd-run"):  # the worker's own task and memory bounds
+        command = [scope, "--user", "--scope", "--quiet", *[f"--property={limit}" for limit in WORKER_LIMITS],
+                   "--", *command]
+        test_env |= {key: os.environ[key] for key in ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
+                     if key in os.environ}  # systemd-run --user reaches the user manager through these
+    say(f"Qualification tests ({len(modules)} modules, under {' '.join(WORKER_LIMITS)})…")
+    started = time.monotonic()
+    tests = run(command, check=False, cwd=folder, env=test_env, timeout=1800)
+    if tests.returncode:
+        return "the qualification tests failed"
+    say(f"Qualification tests passed in {time.monotonic() - started:.0f} s.")
+    return None
+
+
+def backup_database(source, target):
+    with sqlite3.connect(Path(source).resolve().as_uri() + "?mode=ro", uri=True) as src, sqlite3.connect(target) as dst:
+        src.backup(dst)
+    os.chmod(target, 0o600)
+
+
+def service_states():
+    return {service: systemctl("is-active", service, check=False).stdout.strip() for service in SERVICES}
+
+
+def take_backup(sha, current, states):
+    """Consistent copies, taken with the services stopped; states are those from before the stop."""
+    folder = ROOT / "backups" / f"{datetime.now():%Y%m%d-%H%M%S}-before-{sha}"
+    folder.mkdir(parents=True, mode=0o700)
+    manifest = {"release": sha, "created": datetime.now().isoformat(), "active": states, "env": ENV.is_file(),
+                "units": [], "dropins": {}, "databases": {}}
+    if ENV.is_file():
+        shutil.copy2(ENV, folder / "pi-lan.env")
+    for service in SERVICES:
+        unit = UNITS / f"{service}.service"
+        if unit.is_file():
+            shutil.copy2(unit, folder / unit.name)
+            manifest["units"].append(unit.name)
+        manifest["dropins"][service] = [conf.name for conf in dropin_files(service)]
+        for conf in dropin_files(service):
+            (folder / "dropins" / service).mkdir(parents=True, exist_ok=True, mode=0o700)
+            shutil.copy2(conf, folder / "dropins" / service / conf.name)
+    for key in DATA_KEYS:
+        if current.get(key) and Path(current[key]).is_file():
+            backup_database(current[key], folder / f"{key.lower()}.sqlite")
+            manifest["databases"][key] = current[key]
+    (folder / "manifest.json").write_text(json.dumps(manifest, indent=1))
+    latest = ROOT / "backups" / "latest"
+    temporary = latest.with_name("latest.partial")
+    temporary.unlink(missing_ok=True)
+    temporary.symlink_to(folder.name)
+    os.replace(temporary, latest)
+    return folder
+
+
+def healthy(started_at, wait_s=60):
+    deadline = time.monotonic() + wait_s
+    problem = "services did not become active"
+    while time.monotonic() < deadline:
+        states = systemctl("is-active", *SERVICES, check=False).stdout.split()
+        if states == ["active"] * len(SERVICES):
+            code = run(["curl", "-sk", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "5", HEALTH_URL],
+                       check=False, capture_output=True).stdout.strip()
+            journal = run(["journalctl", "--user", "-u", DASHBOARD, "-u", WORKER, "--since", started_at,
+                           "--no-pager", "-q"], check=False, capture_output=True).stdout
+            if "Traceback" in journal:
+                return "a service logged a traceback"
+            if code == "401":
+                return None
+            problem = f"the dashboard answered HTTP {code or 'nothing'}, expected 401"
+        time.sleep(2)
+    return problem
+
+
+def matches_current(env_text, folder):
+    if not ENV.is_file() or ENV.read_text() != env_text:
+        return False
+    for service in SERVICES:
+        unit = UNITS / f"{service}.service"
+        if not unit.is_file() or unit.read_bytes() != (folder / "deploy" / "pi" / unit.name).read_bytes():
+            return False
+        if [c.name for c in dropin_files(service)] != [DROP_IN] or \
+                (UNITS / f"{service}.service.d" / DROP_IN).read_text() != dropin_text(service):
+            return False
+    return True
+
+
+def switch(folder, env_text):
+    write_private(ENV, env_text)
+    for service in SERVICES:
+        shutil.copyfile(folder / "deploy" / "pi" / f"{service}.service", UNITS / f"{service}.service")
+        os.chmod(UNITS / f"{service}.service", 0o644)
+        for conf in dropin_files(service):
+            if conf.name != DROP_IN:
+                conf.unlink()  # its copy is in the backup
+        write_private(UNITS / f"{service}.service.d" / DROP_IN, dropin_text(service))
+    systemctl("daemon-reload")
+    systemctl("enable", *[f"{service}.service" for service in SERVICES])
+    systemctl("start", *[f"{service}.service" for service in SERVICES])
+
+
+def install(args):
+    folder, sha = release()
+    python = args.python
+    venv = Path(args.venv) if args.venv else venv_path(folder, python)
+    plan_ = plan(folder, sha, args)
+    show(plan_, folder, venv)
+    missing = [stem for stem, state in plan_["secrets"].items() if state.startswith("MISSING")]
+    if missing:
+        raise SystemExit(f"Required credential(s) not found: {', '.join(missing)}. Rerun with --add-credential "
+                         f"{' '.join(missing)} to enter them (hidden). Nothing was changed.")
+    if plan_["apt_missing"]:
+        run(["sudo", "apt-get", "install", "-y", "--no-install-recommends", *plan_["apt_missing"]])
+    if not args.venv:
+        venv = ensure_venv(folder, python)
+    if args.github_mcp_archive:
+        install_mcp(args.github_mcp_archive)
+    collect_credentials(plan_, args)
+    env_text = next_env(folder, venv, plan_)
+    if matches_current(env_text, folder) and healthy(datetime.now().strftime("%Y-%m-%d %H:%M:%S"), 10) is None:
+        say(f"Already at {sha} and healthy. Nothing changed.")
+        return 0
+    candidate = CONFIG / f"pi-lan.env.{sha}"
+    write_private(candidate, env_text)
+    if problem := gate(folder, venv, candidate, plan_["current"]):
+        say(f"Not switched: {problem}. The running services were not touched.")
+        return 1
+    states = service_states()  # before stopping: rollback restarts exactly what was running
+    systemctl("stop", *[f"{service}.service" for service in SERVICES], check=False)
+    backup = take_backup(sha, plan_["current"], states)
+    say(f"Backed up the previous configuration and databases to {backup}")
+    started_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        switch(folder, env_text)
+        problem = healthy(started_at, args.health_wait)
+    except (OSError, subprocess.CalledProcessError) as error:
+        problem = f"{type(error).__name__} while switching"
+    if problem:
+        say(f"Health check failed: {problem}. Rolling back.")
+        rollback(backup)
+        return 1
+    say(f"Swift {sha} is running and healthy. To undo: python3 {Path(__file__).resolve()} rollback {backup}")
+    return 0
+
+
+def rollback(folder):
+    folder = Path(folder).resolve()
+    manifest = json.loads((folder / "manifest.json").read_text())
+    systemctl("stop", *[f"{service}.service" for service in SERVICES], check=False)
+    if manifest["env"]:
+        write_private(ENV, (folder / "pi-lan.env").read_text())
+    for service in SERVICES:
+        name = f"{service}.service"
+        if name in manifest["units"]:
+            shutil.copyfile(folder / name, UNITS / name)
+            os.chmod(UNITS / name, 0o644)
+        for conf in dropin_files(service):
+            conf.unlink()
+        for conf_name in manifest["dropins"].get(service, []):
+            target = UNITS / f"{service}.service.d" / conf_name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(folder / "dropins" / service / conf_name, target)
+    for key, path in manifest["databases"].items():
+        shutil.copyfile(folder / f"{key.lower()}.sqlite", path)
+        for suffix in ("-wal", "-shm"):
+            Path(path + suffix).unlink(missing_ok=True)
+    systemctl("daemon-reload")
+    active = [f"{service}.service" for service, state in manifest["active"].items() if state == "active"]
+    if active:
+        systemctl("start", *active)
+    states = systemctl("is-active", *SERVICES, check=False).stdout.split()
+    say(f"Restored the state from before {manifest['release']} ({folder.name}); services: {' '.join(states)}.")
+    return 0 if all(state == "active" for state, service in zip(states, SERVICES)
+                    if manifest["active"].get(service) == "active") else 1
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in ("check", "install"):
+        command = sub.add_parser(name)
+        command.add_argument("--python", default="/usr/bin/python3.13", help="interpreter for the environment")
+        command.add_argument("--venv", help="use this already-built environment instead of building one")
+        command.add_argument("--add-credential", nargs="*", choices=list(SECRETS), default=[],
+                             help="ask (hidden) for these credentials when no existing one is found")
+        command.add_argument("--github-mcp-archive", help="github-mcp-server_Linux_arm64.tar.gz (v2.1.0) to install")
+        command.add_argument("--no-apt", action="store_true", help="do not check or install system packages")
+        command.add_argument("--health-wait", type=int, default=60, help="seconds to wait for healthy services")
+    undo = sub.add_parser("rollback")
+    undo.add_argument("backup", nargs="?", default=str(ROOT / "backups" / "latest"))
+    args = parser.parse_args(argv)
+    if os.geteuid() == 0:
+        raise SystemExit("Run as the service user, not root (sudo is used only for missing system packages).")
+    if args.command == "rollback":
+        return rollback(args.backup)
+    if args.command == "install":
+        return install(args)
+    folder, sha = release()
+    show(plan(folder, sha, args), folder, Path(args.venv) if args.venv else venv_path(folder, args.python))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,17 @@
+# ARM64 qualification set run by setup.py install before switching (qualified at 5c8db61: 138 tests, 55 s, 348 MB).
+test_research_time
+test_research
+test_contracts
+test_acceptance
+test_end_to_end
+test_task_status
+test_site_task
+test_photo_visual
+test_multi_document
+test_devices
+test_preflight
+test_agent_turn
+test_jobs
+test_tables
+test_mixed_zip
+test_visual_answers

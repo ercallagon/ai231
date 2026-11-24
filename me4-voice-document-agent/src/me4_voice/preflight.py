@@ -76,6 +76,9 @@ def checks(env):
                 parent = parent.parent
             yield f"{key.lower()} location", os.access(parent, os.W_OK | os.X_OK), "writable" if os.access(
                 parent, os.W_OK | os.X_OK) else f"cannot create under {parent}"
+    if env.get("ME4_TLS_CERT") or env.get("ME4_MICROPHONE"):  # the LAN dashboard refuses to start without it
+        yield "dashboard access token", bool(env.get("ME4_VOICE_TOKEN")), \
+            "ME4_VOICE_TOKEN set" if env.get("ME4_VOICE_TOKEN") else "missing: the LAN dashboard will not start"
     if tessdata := env.get("ME4_TESSDATA"):
         yield "tessdata eng", (Path(tessdata).expanduser() / "eng.traineddata").is_file(), "eng.traineddata"
     if env.get("ME4_DEVICE_BACKEND") == "pi":

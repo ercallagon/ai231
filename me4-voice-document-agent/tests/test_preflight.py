@@ -55,6 +55,13 @@ class PreflightTests(unittest.TestCase):
         self.assertIn("FAIL  github mcp binary", out, "a configured but missing binary is a failure, not a pass")
         self.assertNotIn("hidden", out)
 
+    def test_the_lan_dashboard_needs_its_access_token_in_the_service_environment(self):
+        _, out = self.run_preflight("ME4_MICROPHONE=plughw:CARD=USBMic,DEV=0\n")
+        self.assertIn("FAIL  dashboard access token             missing: the LAN dashboard will not start", out)
+        _, out = self.run_preflight("ME4_MICROPHONE=plughw:CARD=USBMic,DEV=0\n", extra="ME4_VOICE_TOKEN=v-hidden\n")
+        self.assertIn("PASS  dashboard access token             ME4_VOICE_TOKEN set", out)
+        self.assertNotIn("v-hidden", out)
+
     def test_private_key_permissions_and_gpio_requirements_are_checked(self):
         _, out = self.run_preflight("ME4_TLS_KEY={tmp}/server.key\nME4_DEVICE_BACKEND=pi\n")
         self.assertIn("FAIL  me4_tls_key                        not owner-only", out)
