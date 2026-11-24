@@ -16,6 +16,7 @@ before its next step (a provider call already in flight is never cut off mid-req
 """
 
 import argparse
+import hashlib
 from contextlib import closing, contextmanager
 import fcntl
 import json
@@ -32,7 +33,7 @@ from . import research
 KIND = "web_research"
 ACTIVE = ("queued", "running")
 RETRYABLE = ("interrupted", "failed", "cancelled")
-CANCELLABLE = ("queued", "interrupted", "failed")
+CANCELLABLE = ("queued", "interrupted", "failed", "awaiting_approval")
 POLL_SECONDS = 0.25
 HEARTBEAT_SECONDS = 5
 STALE_SECONDS = 90  # longer than one run (Tavily 20 s + OpenRouter 30 s timeouts), so a busy worker is not "stopped"
@@ -50,11 +51,24 @@ CREATE TABLE IF NOT EXISTS job_steps (
   job_id TEXT NOT NULL, step TEXT NOT NULL, status TEXT NOT NULL, output TEXT, error TEXT,
   attempts INTEGER NOT NULL DEFAULT 0, started_at REAL, finished_at REAL, PRIMARY KEY (job_id, step));
 """
-COLUMNS = {"cancel_requested": "INTEGER NOT NULL DEFAULT 0", "error": "TEXT"}  # added to older databases
+COLUMNS = {"cancel_requested": "INTEGER NOT NULL DEFAULT 0", "error": "TEXT",
+           "approval": "TEXT"}  # added to older databases
 
 
 class Cancelled(Exception):
     pass
+
+
+class AwaitingApproval(Exception):
+    """A consequential step needs a person's decision on exactly this plan."""
+
+    def __init__(self, plan):
+        super().__init__("approval required")
+        self.plan = plan
+
+
+def plan_digest(plan):
+    return hashlib.sha256(json.dumps(plan, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
 class TaskError(Exception):
@@ -141,15 +155,41 @@ def view(row, events=None, steps=()):
     job = {"id": row["id"], "kind": row["kind"], "status": row["status"],
            "request": json.loads(row["request"]), "inflight": row["inflight"], "reason": row["reason"],
            "error": json.loads(row["error"]) if row["error"] else None,
+           "approval": json.loads(row["approval"]) if row["approval"] else None,
            "cancel_requested": bool(row["cancel_requested"]),
            "runs": row["runs"], "created_at": row["created_at"], "updated_at": row["updated_at"],
            "finished_at": row["finished_at"], "search_stored": row["gathered"] is not None,
            "steps": [step_view(step) for step in steps],
-           "result": json.loads(row["result"]) if row["result"] else None}
+           "result": public_result(row["result"])}
     job["progress"] = {"done": sum(s["status"] == "done" for s in job["steps"]), "current": row["inflight"]}
     if events is not None:
         job["events"] = [{"at": e["at"], "event": e["event"]} for e in events]
     return job
+
+
+def public_result(raw):
+    """File contents stay in the database; views carry the manifest and links."""
+    result = json.loads(raw) if raw else None
+    if isinstance(result, dict) and "files" in result:
+        result = {k: v for k, v in result.items() if k != "files"}
+    return result
+
+
+def stored_files(path, job_id):
+    with connect(path) as db:
+        row = db.execute("SELECT kind, status, result FROM jobs WHERE id=?", (job_id,)).fetchone()
+    if not row or not row["result"]:
+        return None
+    return {"kind": row["kind"], "status": row["status"], "files": json.loads(row["result"]).get("files")}
+
+
+def latest(path, kind, conversation_id):
+    """The newest completed task of a kind started from one conversation (for "change it" follow-ups)."""
+    with connect(path) as db:
+        row = db.execute("SELECT id, request FROM jobs WHERE kind=? AND status='completed' AND "
+                         "json_extract(request, '$.conversation_id')=? ORDER BY created_at DESC LIMIT 1",
+                         (kind, conversation_id)).fetchone()
+    return (row["id"], json.loads(row["request"])) if row else None
 
 
 def steps_of(db, job_ids):
@@ -203,6 +243,27 @@ def retry(path, job_id):
         # A step whose outcome was unknown is attempted again; completed steps are reused.
         db.execute("DELETE FROM job_steps WHERE job_id=? AND status!='done'", (job_id,))
         event(db, job_id, "retry_requested", {"after": row["status"], "unknown_step": row["inflight"]})
+    return get(path, job_id)
+
+
+def decide(path, job_id, approval_id, approve):
+    """Record a person's decision on the pending plan. Returns the job, or None if nothing matches."""
+    with connect(path) as db:
+        row = db.execute("SELECT status, approval FROM jobs WHERE id=?", (job_id,)).fetchone()
+        approval = json.loads(row["approval"]) if row and row["approval"] else None
+        if not row or row["status"] != "awaiting_approval" or not approval or approval["id"] != approval_id \
+                or approval.get("decision"):
+            return None
+        approval |= {"decision": "approved" if approve else "rejected", "decided_at": time()}
+        if approve:
+            update(db, job_id, status="queued", approval=json.dumps(approval, ensure_ascii=False))
+            event(db, job_id, "approved", {"approval_id": approval_id})
+        else:
+            update(db, job_id, status="cancelled", reason="approval_rejected", finished_at=time(),
+                   approval=json.dumps(approval, ensure_ascii=False),
+                   error=json.dumps(error_detail("approval_rejected", "The plan was rejected; nothing was written.",
+                                                 "approval", retryable=False)))
+            event(db, job_id, "rejected", {"approval_id": approval_id})
     return get(path, job_id)
 
 
@@ -275,6 +336,21 @@ class Steps:
             if event_name:
                 event(db, self.job_id, event_name, detail)
 
+    def approve(self, plan):
+        """Continue only with an approval of exactly this plan; otherwise pause the task for one."""
+        digest = plan_digest(plan)
+        stored = self.stored("approval")
+        if stored is not None and stored["digest"] == digest:
+            return stored
+        with connect(self.worker.path) as db:
+            row = db.execute("SELECT approval FROM jobs WHERE id=?", (self.job_id,)).fetchone()
+        approval = json.loads(row["approval"]) if row["approval"] else None
+        if approval and approval["digest"] == digest and approval.get("decision") == "approved":
+            receipt = {"approval_id": approval["id"], "digest": digest, "decided_at": approval["decided_at"]}
+            self.save("approval", receipt, "approval_used", {"approval_id": approval["id"]})
+            return receipt
+        raise AwaitingApproval(plan)
+
     def run(self, name, call, *, done_event=None, detail=None, reused_event=None):
         self.check()
         stored = self.stored(name)
@@ -314,7 +390,9 @@ class Worker:
         self.path = path
         self.gather = gather or research.gather
         self.select = select or research.select
-        self.handlers = {KIND: self.web_research, **(handlers or {})}
+        from . import site_task  # registers its kind
+
+        self.handlers = {KIND: self.web_research, site_task.KIND: site_task.Handler(), **(handlers or {})}
         self.started_at, self.last_beat = time(), 0.0
 
     def beat(self):
@@ -347,6 +425,14 @@ class Worker:
             if handler is None:
                 raise TaskError("unknown_task_kind", f"No worker handler for {row['kind']}.", retryable=False)
             result = handler(steps, json.loads(row["request"]))
+        except AwaitingApproval as pause:
+            approval = {"id": f"ap-{uuid.uuid4().hex[:12]}", "digest": plan_digest(pause.plan), "plan": pause.plan,
+                        "requested_at": time()}
+            with connect(self.path) as db:
+                update(db, row["id"], status="awaiting_approval", inflight=None,
+                       approval=json.dumps(approval, ensure_ascii=False))
+                event(db, row["id"], "approval_requested", {"approval_id": approval["id"]})
+            return
         except Cancelled:
             self.finish(row["id"], "cancelled", reason="cancelled",
                         error=error_detail("cancelled", "Cancelled at a step boundary.", retryable=True))
@@ -447,4 +533,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    from me4_voice.jobs import main as package_main  # one module instance for kinds and exception types
+
+    package_main()

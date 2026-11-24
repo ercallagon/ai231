@@ -1,0 +1,241 @@
+"""One GitHub credential, used through the official GitHub MCP server where it has the tool, else REST.
+
+Writes (create repository, push files) prefer the official server (`github/github-mcp-server`, run as
+`ME4_GITHUB_MCP_COMMAND`, e.g. ``/opt/github-mcp-server stdio``). The smallest REST fallback covers the
+writes when no MCP command is configured, plus what that server does not offer (GitHub Pages) and every
+postcondition readback. Readbacks deliberately go through REST: a write is verified on a separate path.
+
+The token comes only from the process environment (the systemd EnvironmentFile on the Pi) or from a
+private ``configs/github.local.env`` (mode 0600, owned by this user, not a symlink). It is sent only in the
+Authorization header or the MCP child's environment, and redacted from every error this module raises.
+"""
+
+import asyncio
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import stat
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+TOKEN_NAMES = ("ME4_GITHUB_TOKEN",)
+LOCAL_ENV = Path(__file__).resolve().parents[2] / "configs" / "github.local.env"
+API = "https://api.github.com"
+MCP_TOOLSETS = "context,repos"
+OWNER_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
+TOKEN_SHAPES = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")
+
+
+class GitHubError(RuntimeError):
+    """A failed GitHub operation. ``unknown`` means the write may have happened (read back first)."""
+
+    def __init__(self, code, message, *, unknown=False, status=None):
+        super().__init__(message)
+        self.code, self.unknown, self.status = code, unknown, status
+
+
+def read_token(environ=None, path=None):
+    environ = os.environ if environ is None else environ
+    for name in TOKEN_NAMES:
+        if value := environ.get(name, "").strip():
+            return value
+    path = Path(environ.get("ME4_GITHUB_ENV_FILE") or path or LOCAL_ENV)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise GitHubError("github_credential_unsafe", "The GitHub credential file must not be a symlink.") from None
+    with os.fdopen(fd) as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_size > 4096:
+            raise GitHubError("github_credential_unsafe", "The GitHub credential file must be private (chmod 600).")
+        for line in stream.read().splitlines():
+            name, _, value = line.strip().removeprefix("export ").partition("=")
+            if name.strip() in TOKEN_NAMES and value.strip():
+                return value.strip().strip("\"'")
+    return None
+
+
+def blob_sha(content):
+    """Git's blob ID, so a readback compares exactly what GitHub stored."""
+    data = content.encode() if isinstance(content, str) else content
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class GitHub:
+    def __init__(self, token, *, api=None, mcp_command=None, timeout=20):
+        if not token or len(token) > 4096:
+            raise GitHubError("github_not_configured", "No GitHub credential is configured.")
+        self._token = token
+        self.api = (api or os.environ.get("ME4_GITHUB_API") or API).rstrip("/")
+        command = os.environ.get("ME4_GITHUB_MCP_COMMAND", "") if mcp_command is None else mcp_command
+        self.mcp_command = shlex.split(command) if command else []
+        self.timeout = timeout
+        self._mcp_tools = None
+        self.calls = []  # (backend, operation): receipts and tests, never arguments
+
+    def __repr__(self):
+        return f"GitHub(api={self.api!r}, mcp={bool(self.mcp_command)})"
+
+    @classmethod
+    def from_environment(cls):
+        token = read_token()
+        return cls(token) if token else None
+
+    def redact(self, text):
+        text = str(text).replace(self._token, "[redacted]") if self._token else str(text)
+        return TOKEN_SHAPES.sub("[redacted]", text)
+
+    # ---------- REST ----------
+    def rest(self, method, path, body=None, *, ok=(200, 201, 204), missing_ok=False):
+        url = self.api + path
+        data = None if body is None else json.dumps(body).encode()
+        request = Request(url, data, method=method, headers={
+            "Authorization": f"Bearer {self._token}", "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "swift-me4",
+            **({"Content-Type": "application/json"} if data else {})})
+        self.calls.append(("rest", f"{method} {re.sub(r'/contents/.*', '/contents/…', path)}"))
+        try:
+            with build_opener(NoRedirect()).open(request, timeout=self.timeout) as response:
+                status, raw = response.status, response.read()
+        except HTTPError as error:
+            status, raw = error.code, error.read()
+        except (URLError, TimeoutError, OSError) as error:
+            raise GitHubError("github_unreachable", self.redact(f"GitHub request failed ({type(error).__name__})."),
+                              unknown=method != "GET") from None
+        if status == 404 and missing_ok:
+            return status, None
+        if status not in ok:
+            raise GitHubError(f"github_http_{status}", f"GitHub returned HTTP {status} for {method} "
+                              f"{self.redact(path.split('/contents/')[0])}.", unknown=status >= 500 and method != "GET",
+                              status=status)
+        try:
+            return status, json.loads(raw) if raw else None
+        except ValueError:
+            raise GitHubError("github_bad_response", "GitHub returned invalid JSON.", unknown=method != "GET") from None
+
+    # ---------- Official GitHub MCP server ----------
+    def mcp_env(self):
+        return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/tmp"),
+                "GITHUB_PERSONAL_ACCESS_TOKEN": self._token, "GITHUB_TOOLSETS": MCP_TOOLSETS,
+                **({"GITHUB_API_URL": self.api} if self.api != API else {})}
+
+    async def _mcp(self, name=None, arguments=None):
+        from mcp import Client, StdioServerParameters
+
+        params = StdioServerParameters(command=self.mcp_command[0], args=self.mcp_command[1:], env=self.mcp_env())
+        async with Client(params, mode="legacy", cache=None, read_timeout_seconds=self.timeout) as client:
+            if name is None:
+                return [tool.name for tool in (await client.list_tools()).tools]
+            reply = await client.call_tool(name, arguments, read_timeout_seconds=self.timeout)
+            text = " ".join(getattr(part, "text", "") for part in reply.content)
+            return reply.is_error, text
+
+    def mcp_tools(self):
+        """Discover the MCP server's tools once; an unavailable server means REST for everything."""
+        if self._mcp_tools is None:
+            if not self.mcp_command:
+                self._mcp_tools = set()
+            else:
+                try:
+                    self._mcp_tools = set(asyncio.run(asyncio.wait_for(self._mcp(), self.timeout)))
+                except Exception:
+                    self._mcp_tools = set()
+        return self._mcp_tools
+
+    def backend(self, tool):
+        return "mcp" if tool in self.mcp_tools() else "rest"
+
+    def mcp_call(self, name, arguments):
+        self.calls.append(("mcp", name))
+        try:
+            failed, text = asyncio.run(asyncio.wait_for(self._mcp(name, arguments), self.timeout + 5))
+        except Exception as error:
+            raise GitHubError("github_mcp_unavailable", self.redact(f"GitHub MCP {name} failed "
+                              f"({type(error).__name__})."), unknown=True) from None
+        if failed:
+            raise GitHubError("github_mcp_tool_error", self.redact(f"GitHub MCP {name} reported: {text[:200]}"),
+                              unknown=False)
+        return text
+
+    # ---------- Operations ----------
+    def me(self):
+        return self.rest("GET", "/user")[1]["login"]
+
+    def repository(self, owner, repo):
+        return self.rest("GET", f"/repos/{quote(owner)}/{quote(repo)}", missing_ok=True)[1]
+
+    def create_repository(self, name, *, private, description=""):
+        if self.backend("create_repository") == "mcp":
+            self.mcp_call("create_repository", {"name": name, "description": description, "private": private,
+                                                 "autoInit": True})
+        else:
+            self.rest("POST", "/user/repos", {"name": name, "description": description, "private": private,
+                                              "auto_init": True})
+
+    def file_sha(self, owner, repo, path, ref):
+        _, value = self.rest("GET", f"/repos/{quote(owner)}/{quote(repo)}/contents/{quote(path)}?ref={quote(ref)}",
+                             missing_ok=True)
+        return value.get("sha") if isinstance(value, dict) else None
+
+    def head(self, owner, repo, branch):
+        _, value = self.rest("GET", f"/repos/{quote(owner)}/{quote(repo)}/git/ref/heads/{quote(branch)}")
+        return value["object"]["sha"]
+
+    def push_files(self, owner, repo, branch, files, message):
+        if self.backend("push_files") == "mcp":
+            self.mcp_call("push_files", {"owner": owner, "repo": repo, "branch": branch, "message": message,
+                                         "files": [{"path": f["path"], "content": f["content"]} for f in files]})
+            return
+        # REST: one commit through the Git data API (blobs, tree, commit, ref update).
+        base = f"/repos/{quote(owner)}/{quote(repo)}/git"
+        parent = self.head(owner, repo, branch)
+        tree = self.rest("GET", f"{base}/commits/{parent}")[1]["tree"]["sha"]
+        entries = []
+        for f in files:
+            blob = self.rest("POST", f"{base}/blobs", {"content": base64.b64encode(f["content"].encode()).decode(),
+                                                       "encoding": "base64"})[1]["sha"]
+            entries.append({"path": f["path"], "mode": "100644", "type": "blob", "sha": blob})
+        new_tree = self.rest("POST", f"{base}/trees", {"base_tree": tree, "tree": entries})[1]["sha"]
+        commit = self.rest("POST", f"{base}/commits", {"message": message, "tree": new_tree, "parents": [parent]})[1]
+        self.rest("PATCH", f"{base}/refs/heads/{quote(branch)}", {"sha": commit["sha"]})
+
+    def pages(self, owner, repo):
+        return self.rest("GET", f"/repos/{quote(owner)}/{quote(repo)}/pages", missing_ok=True)[1]
+
+    def enable_pages(self, owner, repo, branch):
+        self.rest("POST", f"/repos/{quote(owner)}/{quote(repo)}/pages", {"source": {"branch": branch, "path": "/"}},
+                  ok=(201,))
+
+    def latest_build(self, owner, repo):
+        return self.rest("GET", f"/repos/{quote(owner)}/{quote(repo)}/pages/builds/latest", missing_ok=True)[1]
+
+    def public_fetch(self, url):
+        """Fetch the published page anonymously (no credential) and return its bytes."""
+        parts = urlsplit(url)
+        loopback_test = self.api != API and parts.hostname in {"127.0.0.1", "localhost"}
+        if parts.scheme != "https" and not loopback_test:
+            raise GitHubError("pages_url_untrusted", "The Pages URL is not HTTPS.")
+        self.calls.append(("public", "GET pages"))
+        try:
+            with build_opener(NoRedirect()).open(Request(url, headers={"User-Agent": "swift-me4"}),
+                                                 timeout=self.timeout) as response:
+                return response.read(2 * 1024 * 1024)
+        except HTTPError as error:
+            raise GitHubError("pages_not_live", f"The published page returned HTTP {error.code}.",
+                              status=error.code) from None
+        except (URLError, TimeoutError, OSError) as error:
+            raise GitHubError("pages_unreachable", f"The published page could not be fetched "
+                              f"({type(error).__name__}).") from None

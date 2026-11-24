@@ -28,7 +28,7 @@ import aiohttp
 from aiohttp import web
 
 from . import deepgram as dg
-from . import agent, jobs, openrouter, pi_ptt, progressive
+from . import agent, jobs, openrouter, pi_ptt, progressive, site_task
 from .agent import ask_sync
 from .corpus_upload import CorpusUpload
 from . import research as web_research
@@ -51,7 +51,7 @@ SECURITY_HEADERS = {
     "Permissions-Policy": "microphone=(self), camera=(), geolocation=()",
 }
 ANSWER_FIELDS = ("status", "answer", "reason", "sources", "timings", "model", "usage")
-TURN_FIELDS = ANSWER_FIELDS + ("route", "routing_usage", "fallback", "document_matches", "web_available")
+TURN_FIELDS = ANSWER_FIELDS + ("route", "routing_usage", "fallback", "document_matches", "web_available", "task")
 # ME3's spoken session controls, matched on the whole finalized hands-free transcript.
 SESSION_CONTROLS = {
     "end": ({"end session", "goodbye", "end conversation", "that's all", "stop listening"},
@@ -265,8 +265,10 @@ class VoiceApp:
     async def agent_turn(self, question, previous="", conversation="", request_id=None):
         """One shared agent turn. A conversation ID supplies server-held context and records the turn."""
         history = self.conversations.history(conversation) if conversation else None
+        jobs_db = getattr(self, "jobs_db", None)
+        tasks = (lambda task: submit_site_task(jobs_db, conversation, task)) if jobs_db else None
         result = await asyncio.to_thread(agent.turn, self.document_db(), question, self.bge_model,
-                                         previous_question=previous, history=history)
+                                         previous_question=previous, history=history, tasks=tasks)
         if conversation:
             self.conversations.record(conversation, request_id or uuid4().hex, question, result)
         return result
@@ -795,6 +797,23 @@ async def research_query(request):
     return web.json_response(result)
 
 
+def submit_site_task(jobs_db, conversation, task):
+    """Start a site task for the agent. An edit continues the latest finished site of this conversation."""
+    request = {"goal": task["goal"], "publish": task["publish"]}
+    if conversation:
+        request["conversation_id"] = conversation
+    if task["edit"]:
+        base = jobs.latest(jobs_db, site_task.KIND, conversation) if conversation else None
+        if base is None:
+            raise ValueError("I couldn't find a finished site from this conversation to change.")
+        request |= {"base_task": base[0], "repository": base[1]["repository"], "visibility": base[1]["visibility"]}
+    return jobs.get(jobs_db, jobs.submit_task(jobs_db, site_task.KIND, request))
+
+
+PREVIEW_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".json": "application/json",
+                 ".svg": "image/svg+xml", ".txt": "text/plain", ".md": "text/plain"}
+
+
 class JobRoutes:
     """Submit and view durable web research jobs. The separate worker process runs them."""
 
@@ -815,6 +834,48 @@ class JobRoutes:
             return parsed
         job_id = await asyncio.to_thread(jobs.submit, self.jobs_db, *parsed)
         return web.json_response(await asyncio.to_thread(jobs.get, self.jobs_db, job_id), status=202)
+
+    async def submit_task(self, request):
+        if not self.jobs_db:
+            return self.disabled()
+        try:
+            body = await request.json()
+            kind = body.pop("kind")
+            job_id = await asyncio.to_thread(jobs.submit_task, self.jobs_db, kind, body)
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            message = str(error) if isinstance(error, ValueError) else "Send a JSON task with a kind."
+            return web.json_response({"error": message}, status=400)
+        return web.json_response(await asyncio.to_thread(jobs.get, self.jobs_db, job_id), status=202)
+
+    async def approval(self, request):
+        if not self.jobs_db:
+            return self.disabled()
+        try:
+            body = await request.json()
+            approval_id, approve = body["approval_id"], body["approve"]
+            if not isinstance(approval_id, str) or type(approve) is not bool:
+                raise TypeError
+        except (ValueError, KeyError, TypeError):
+            return web.json_response({"error": "Send approval_id and approve (true or false)."}, status=400)
+        job = await asyncio.to_thread(jobs.decide, self.jobs_db, request.match_info["job_id"], approval_id, approve)
+        return web.json_response(job) if job else web.json_response(
+            {"error": "This approval is no longer pending."}, status=409)
+
+    async def file(self, request):
+        """Preview a task's stored file. Sandboxed: it runs with an opaque origin and cannot call this API."""
+        if not self.jobs_db:
+            return self.disabled()
+        stored = await asyncio.to_thread(jobs.stored_files, self.jobs_db, request.match_info["job_id"])
+        path = request.match_info["path"]
+        match = next((f for f in (stored or {}).get("files") or () if f["path"] == path), None)
+        if match is None:
+            return web.json_response({"error": "No such file."}, status=404)
+        return web.Response(text=match["content"], content_type=PREVIEW_TYPES[Path(path).suffix], headers={
+            "Content-Security-Policy": "sandbox allow-scripts; default-src 'self' 'unsafe-inline' data:; "
+                                       "connect-src 'none'; form-action 'none'"})
+
+    async def tools(self, request):
+        return web.json_response(await asyncio.to_thread(site_task.tools_status))
 
     async def recent(self, request):
         if not self.jobs_db:
@@ -871,6 +932,7 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
     if wake is not None and (not token or not pi_devices):
         raise ValueError("Hands-free audio requires authenticated Pi HTTPS mode.")
     voice = VoiceApp(db_path, bge_model, log_path, keyterms, uploads, speech, wake, conversations)
+    voice.jobs_db = jobs_db
     job_routes = JobRoutes(jobs_db)
 
     async def status(request):
@@ -890,7 +952,7 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
                 "web": {"configured": configured(web_research.api_key), "provider": "Tavily"},
                 "jobs": {"enabled": bool(jobs_db), "worker": worker, "counts": jobs.counts(jobs_db) if jobs_db else {}},
                 "context": conversations.stats() | {"durable": bool(jobs_db)},
-                "coding": {"enabled": False, "note": "Coding tasks are the next milestone."},
+                "actions": site_task.tools_status() | {"enabled": bool(jobs_db)},
                 "access": {"token_required": token is not None},
             }
         snapshot, services = await asyncio.gather(asyncio.to_thread(collect), voice.speech.health())
@@ -928,6 +990,9 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
                     web.get("/api/jobs/{job_id}", job_routes.one),
                     web.post("/api/jobs/{job_id}/retry", job_routes.retry),
                     web.post("/api/jobs/{job_id}/cancel", job_routes.cancel),
+                    web.post("/api/jobs/{job_id}/approval", job_routes.approval),
+                    web.get("/api/jobs/{job_id}/files/{path:.+}", job_routes.file),
+                    web.post("/api/tasks", job_routes.submit_task), web.get("/api/tools", job_routes.tools),
                     web.get("/api/conversations/{conversation_id}", voice.conversation_view),
                     web.delete("/api/conversations/{conversation_id}", voice.conversation_clear)])
     if uploads:

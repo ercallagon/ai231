@@ -73,7 +73,10 @@ class DashboardApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status["speech"]["keyterms"], 1)
         self.assertEqual(status["jobs"]["counts"], {"queued": 1})
         self.assertFalse(status["jobs"]["worker"]["running"])
-        self.assertFalse(status["coding"]["enabled"])
+        actions = status["actions"]
+        self.assertTrue(actions["enabled"])
+        self.assertEqual([t["name"] for t in actions["tools"] if t["consequential"]],
+                         ["github.create_repository", "github.push_files", "github.configure_pages"])
         for secret in ("dg-secret-value", "or-secret-value"):
             self.assertNotIn(secret, text)
 

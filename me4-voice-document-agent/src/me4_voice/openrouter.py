@@ -91,7 +91,7 @@ def complete_visual(question, images):
     return request_completion(VISUAL_PROMPT, content, "grounded_visual_answer", VISUAL_SCHEMA)
 
 
-def request_completion(prompt, content, name, schema):
+def request_completion(prompt, content, name, schema, max_tokens=1024):
     body = {
         "model": MODEL,
         "provider": {"only": [ROUTE], "allow_fallbacks": False, "require_parameters": True},
@@ -100,7 +100,7 @@ def request_completion(prompt, content, name, schema):
             {"role": "user", "content": content},
         ],
         "reasoning": {"effort": "low"},
-        "max_tokens": 1024,
+        "max_tokens": max_tokens,
         "response_format": {"type": "json_schema", "json_schema": {
             "name": name, "strict": True, "schema": schema,
         }},
@@ -112,7 +112,7 @@ def request_completion(prompt, content, name, schema):
     )
     started = perf_counter()
     try:
-        with build_opener(NoRedirect()).open(request, timeout=30) as response:
+        with build_opener(NoRedirect()).open(request, timeout=30 if max_tokens <= 1024 else 120) as response:
             data = json.load(response)
     except HTTPError as error:
         raise RuntimeError(f"OpenRouter returned HTTP {error.code}.") from None

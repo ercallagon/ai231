@@ -4,11 +4,11 @@
 
 const $ = (id) => document.getElementById(id);
 const VIEWS = ["conversation", "documents", "tasks", "system"];
-const ACTIVE = new Set(["queued", "running"]);
+const ACTIVE = new Set(["queued", "running", "awaiting_approval"]);
 const ATTENTION = new Set(["interrupted", "failed", "cancelled"]);
 const JOB_LABELS = { queued: "Queued", running: "Running", completed: "Completed", failed: "Failed",
-  interrupted: "Interrupted: provider outcome unknown", cancelled: "Cancelled" };
-const KIND_LABELS = { web_research: "Web research", coding: "Coding task" };
+  interrupted: "Interrupted: provider outcome unknown", cancelled: "Cancelled", awaiting_approval: "Needs your approval" };
+const KIND_LABELS = { web_research: "Web research", site_task: "Site task" };
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -93,7 +93,7 @@ function userTurn(text, via) {
 }
 
 const SOURCE_LABELS = { auto: "Swift", direct: "Swift", utility: "Local utility", documents: "Documents",
-  web: "Web", combined: "Documents + web", clarify: "Swift", background: "Background · Web" };
+  web: "Web", combined: "Documents + web", clarify: "Swift", background: "Background · Web", task: "Task" };
 
 function assistantTurn(source) {
   showLog();
@@ -149,6 +149,41 @@ function renderAnswer(turn, kind, result) {
   turn.answer.textContent = result.answer || "";
   turn.sources.replaceChildren(...(result.sources || []).map((source) =>
     source.url ? webCitation(source) : docCitation(source)).filter(Boolean));
+  if (result.task) {
+    turn.sources.append(el("div", { class: "cite" }, el("a", { href: "#tasks", text: `Follow task ${result.task.id} in Tasks` })));
+    refreshJobs();
+  }
+}
+
+function externalLink(href) {
+  try {
+    const url = new URL(href);
+    if (url.protocol === "https:" || url.protocol === "http:") return el("a", { href, target: "_blank", rel: "noopener noreferrer", text: href });
+  } catch { /* not a URL */ }
+  return null;
+}
+
+// A consequential plan waits here: the person sees every write before it happens.
+function approvalPanel(job) {
+  const plan = job.approval.plan;
+  const panel = el("div", { class: "approval" }, el("span", { class: "small-label", text: "APPROVAL NEEDED" }),
+    el("p", { text: `GitHub account ${plan.owner} · ${plan.visibility} repository ${plan.repository}` }),
+    el("ul", {}, ...plan.actions.map((action) => el("li", { text: action }))),
+    el("p", { class: "ids", text: `Files: ${plan.files.join(", ")}` }));
+  const decide = (approve) => async () => {
+    for (const b of panel.querySelectorAll("button")) b.disabled = true;
+    try {
+      await api(`/api/jobs/${encodeURIComponent(job.id)}/approval`, { approval_id: job.approval.id, approve });
+      $("jobs-err").textContent = "";
+    } catch (error) { $("jobs-err").textContent = error.message; }
+    refreshJobs();
+  };
+  const approve = el("button", { class: "button primary", type: "button", text: "Approve and publish" });
+  const reject = el("button", { class: "button", type: "button", text: "Reject" });
+  approve.addEventListener("click", decide(true));
+  reject.addEventListener("click", decide(false));
+  panel.append(el("div", { class: "actions" }, approve, reject));
+  return panel;
 }
 
 /* ---------- Server-held conversation context ---------- */
@@ -309,12 +344,13 @@ function followJob(turn, job) {
 function jobCard(job) {
   const status = el("span", { class: `pill ${job.status === "completed" ? "ok" : ATTENTION.has(job.status) ? "bad" : "active"}`,
     text: JOB_LABELS[job.status] || job.status });
-  const ids = [job.id, job.request.domains && job.request.domains.length ? `domain ${job.request.domains.join(", ")}` : "",
+  const ids = [job.id, job.request.repository ? `repo ${job.request.repository}${job.request.publish ? " · publish" : " · local"}` : "",
+    job.request.base_task ? `edits ${job.request.base_task}` : "", job.request.domains && job.request.domains.length ? `domain ${job.request.domains.join(", ")}` : "",
     job.reason || "", job.runs > 1 ? `${job.runs} runs` : "", job.search_stored && job.status !== "completed" ? "search stored" : ""]
     .filter(Boolean).join(" · ");
   const card = el("article", { class: "job", "data-id": job.id, "data-status": job.status, "data-updated": String(job.updated_at) },
     el("div", { class: "turn-head" }, el("span", { class: "small-label", text: (KIND_LABELS[job.kind] || job.kind).toUpperCase() }), status),
-    el("p", { class: "question", text: job.request.question || "" }),
+    el("p", { class: "question", text: job.request.question || job.request.goal || "" }),
     el("div", { class: "ids", text: ids }));
   if (job.steps && job.steps.length) {
     card.append(el("ol", { class: "steps" }, ...job.steps.map((step) =>
@@ -325,7 +361,20 @@ function jobCard(job) {
   if (job.error && job.status !== "completed") {
     card.append(el("p", { class: "job-error", text: `${job.error.code.replaceAll("_", " ")}${job.error.step ? ` at ${job.error.step}` : ""}: ${job.error.message}` }));
   }
-  if (job.result) {
+  if (job.status === "awaiting_approval" && job.approval) card.append(approvalPanel(job));
+  if (job.result && job.kind === "site_task") {
+    const r = job.result;
+    const result = el("div", { class: "result" },
+      el("div", { class: "status answered", text: r.url ? "Published and verified" : "Built and tested" }),
+      el("p", { class: "answer", text: r.answer || "" }),
+      r.url ? el("div", { class: "sources" }, el("div", { class: "cite" }, externalLink(r.url))) : null,
+      el("div", { class: "ids", text: [r.tests ? `${r.tests.files} file(s) · checks ${r.tests.passed ? "passed" : "failed"}`
+        + (r.tests.browser ? " · loaded in headless Chromium" : " · browser check not configured") : "",
+        r.receipts ? `writes via ${[r.receipts.repository.backend, r.receipts.push.backend].join(" / ")} · commit ${String(r.receipts.push.commit).slice(0, 7)}` : ""]
+        .filter(Boolean).join(" · ") }));
+    if (Array.isArray(r.artifacts) && r.artifacts.length) result.append(artifactList(r.artifacts));
+    card.append(result);
+  } else if (job.result) {
     const result = el("div", { class: "result" },
       el("div", { class: `status ${job.result.status}`, text: statusText("web", job.result.status) }),
       el("p", { class: "answer", text: job.result.answer || "" }),
@@ -517,6 +566,14 @@ function renderStatus() {
         ["Active", (counts.queued || 0) + (counts.running || 0)], ["Completed", counts.completed || 0],
         ["Needs attention", (counts.interrupted || 0) + (counts.failed || 0)], ["Cancelled", counts.cancelled || 0]]
         : [["Enable", "Start the server with --jobs-db and run the worker"]]),
+    serviceCard("Actions", !s.actions?.enabled ? "" : s.actions.github.configured ? "ok" : "warn",
+      !s.actions?.enabled ? "Disabled" : s.actions.github.configured ? "GitHub ready" : "Local only",
+      s.actions ? [["GitHub", s.actions.github.configured ? `Configured · writes via ${s.actions.github.writes === "mcp" ? "GitHub MCP" : "REST"}`
+          : s.actions.github.error ? s.actions.github.error.replaceAll("_", " ") : "No credential: sites stay local"],
+        ["Approval", "Required before every repository, commit or Pages write"],
+        ["Browser check", s.actions.chromium ? "Headless Chromium, no network" : "Static checks only"],
+        ["Tools", s.actions.tools.filter((t) => t.available).length + " of " + s.actions.tools.length + " available"]]
+        : [["Actions", "Unavailable"]]),
     serviceCard("Access", s.access.token_required ? "ok" : "", s.access.token_required ? "Token required" : "Local only",
       [["Clients", s.access.token_required ? "Every request needs the shared token" : "Bound to this computer"]]),
   );

@@ -19,8 +19,11 @@ CONTEXT_TURNS, CONTEXT_ANSWER_CHARS = 3, 200  # bounded conversation context sen
 PROBE_FILES = 3
 WEB_UNAVAILABLE = ("I can't check public sources because web research isn't configured on this Swift. "
                    "I can answer from your indexed documents or general knowledge.")
-ROUTES = ("direct", "documents", "web", "combined", "clarify")
-ROUTE_FIELDS = ("route", "answer", "document_query", "web_clause")
+ROUTES = ("direct", "documents", "web", "combined", "clarify", "task")
+CORE_FIELDS = ("route", "answer", "document_query", "web_clause")
+TASK_FIELDS = ("task_goal", "task_publish", "task_edit")
+ROUTE_FIELDS = CORE_FIELDS + TASK_FIELDS
+TASKS_UNAVAILABLE = "I can build sites only when the background task worker is enabled on this Swift."
 ROUTE_SCHEMA = {
     "type": "object",
     "properties": {
@@ -28,6 +31,9 @@ ROUTE_SCHEMA = {
         "answer": {"type": "string"},
         "document_query": {"type": "string"},
         "web_clause": {"type": "integer"},
+        "task_goal": {"type": "string"},
+        "task_publish": {"type": "boolean"},
+        "task_edit": {"type": "boolean"},
     },
     "required": list(ROUTE_FIELDS),
     "additionalProperties": False,
@@ -49,7 +55,13 @@ ROUTE_PROMPT = (
     "public-only clause from web_clauses. Never choose a clause with private or local document details. "
     "For combined, choose only a public subclause, never clause 1 (the full question). "
     "Clarify if no clause is safe and specific enough. Set web_clause to 0 for other routes. "
-    "Set answer only for direct or clarify, and leave unused text fields empty."
+    "Use task when the user asks Swift to build, make, change or publish a website, web page, or small "
+    "browser app or game (not for questions). Set task_goal to a standalone description of what to build or "
+    "change, resolving references from recent_turns; set task_edit true when it changes the site Swift "
+    "built earlier in this conversation; set task_publish true only when the user asks to publish it "
+    "(GitHub, GitHub Pages, online, live). Publishing always waits for the user's approval. "
+    "Set answer only for direct or clarify, and leave unused text fields empty; for other routes set "
+    "task_goal empty and task_publish and task_edit false."
 )
 OPERATIONS = {"+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv}
 
@@ -90,11 +102,18 @@ def decision(completion, clauses):
         value = json.loads(choice["message"]["content"])
     except (IndexError, KeyError, TypeError, ValueError):
         return None
+    if isinstance(value, dict) and set(value) == set(CORE_FIELDS):  # an older router reply without task fields
+        value |= {"task_goal": "", "task_publish": False, "task_edit": False}
     if (not isinstance(value, dict) or set(value) != set(ROUTE_FIELDS)
             or type(value["web_clause"]) is not int
-            or any(not isinstance(value[key], str) for key in ("route", "answer", "document_query"))):
+            or any(not isinstance(value[key], str) for key in ("route", "answer", "document_query", "task_goal"))
+            or any(type(value[key]) is not bool for key in ("task_publish", "task_edit"))):
         return None
     route, answer, doc = (value[field].strip() for field in ("route", "answer", "document_query"))
+    goal = value["task_goal"].strip()
+    if bool(goal) != (route == "task") or len(goal) > 2000 or (
+            route != "task" and (value["task_publish"] or value["task_edit"])):
+        return None
     number = value["web_clause"]
     needs_web = route in {"web", "combined"}
     if (route not in ROUTES or len(answer) > 600 or len(doc) > MAX_QUESTION
@@ -103,7 +122,8 @@ def decision(completion, clauses):
             or (needs_web and number not in clauses)
             or (not needs_web and number != 0) or (route == "combined" and number == 1)):
         return None
-    return route, answer, doc, clauses.get(number, "")
+    task = {"goal": goal, "publish": value["task_publish"], "edit": value["task_edit"]} if goal else None
+    return route, answer, doc, clauses.get(number, ""), task
 
 
 def open_index(path):
@@ -190,7 +210,21 @@ def documents_fallback(db_path, bge_model, question, reason):
     return None
 
 
-def turn(db_path, question, bge_model=None, *, previous_question="", history=None, web=None):
+def start_task(task, submit):
+    """Hand a build or publish request to the durable task worker; the reply says what happens next."""
+    if submit is None:
+        return outcome("abstained", TASKS_UNAVAILABLE, "tasks_unavailable")
+    try:
+        job = submit(task)
+    except ValueError as error:
+        return outcome("abstained", str(error), "task_refused")
+    then = (" Publishing to GitHub waits for your approval in Tasks." if task["publish"]
+            else " I'll keep it local; ask me to publish it when you're ready.")
+    return outcome("answered", f"I've started building that as task {job['id']}. I'll test it before anything "
+                   f"else.{then}") | {"task": {"id": job["id"], "kind": job["kind"], "status": job["status"]}}
+
+
+def turn(db_path, question, bge_model=None, *, previous_question="", history=None, web=None, tasks=None):
     started = perf_counter()
     question = question.strip()
     if history is None:
@@ -211,8 +245,8 @@ def turn(db_path, question, bge_model=None, *, previous_question="", history=Non
             "web_research_available": web, "web_clauses": clauses,
         }, ensure_ascii=False), "swift_route", ROUTE_SCHEMA)
         routing_usage = completion.get("usage")
-        route, answer, doc, web_query = decision(completion, clauses) or (
-            "clarify", "I could not choose a reliable source. Try naming the document or public topic.", "", "")
+        route, answer, doc, web_query, task = decision(completion, clauses) or (
+            "clarify", "I could not choose a reliable source. Try naming the document or public topic.", "", "", None)
         if route == "direct":
             result = outcome("answered", answer)
         elif route == "documents":
@@ -234,6 +268,8 @@ def turn(db_path, question, bge_model=None, *, previous_question="", history=Non
             result = outcome("abstained", WEB_UNAVAILABLE, "web_unavailable")
         elif route == "combined":
             result = combined(db_path, bge_model, question, doc, web_query)
+        elif route == "task":
+            result = start_task(task, tasks)
         else:
             result = outcome("abstained", answer, "route_uncertain")
     timings = result.get("timings", {}) | {"routing_ms": routing_ms,

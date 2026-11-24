@@ -120,6 +120,36 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
   - The original kill and restart tests still pass, alongside new cancellation, error and registered-kind tests.
 - **Observable in the dashboard (real headless Chromium with provider doubles).** After a reload, the earlier turn was restored from the server and the follow-up was routed with it. Answer lines show the route, server time, routing time, matching files and provider cost. Task cards show steps, errors, Retry and Cancel (the cancel request reached the database). The System view shows a conversation-context card and the web-unavailable behaviour. Suites: 106 tests with assets; 98 plus 8 asset-gated skips without.
 
+## Site tasks and GitHub actions (checkpoint 2)
+
+- **Reuses ME3's workflow on ME4's task interface.** ME3 has a large LangGraph runtime, which is not ported. A request to "build, change or publish a site" routes to `task`, which starts a durable `site_task`. Its steps are:
+  1. `generate`: the model returns file text only.
+  2. `test`: link, resource and title checks, then a sandboxed headless Chromium load. Uncaught page errors fail the test.
+  3. One bounded `repair` and `retest`.
+  4. `plan` and `approval`.
+  5. `repository`, `push`, `pages`, `verify`.
+  "Change it" follow-ups edit the latest finished site from the same conversation and push only the changed files.
+- **Tools and credential.** Writes use the official GitHub MCP server (`create_repository`, `push_files`) when `ME4_GITHUB_MCP_COMMAND` is set, discovered through `list_tools`. Otherwise they use REST. REST also covers what that server lacks (Pages) and every readback. `/api/tools` and the System view list the tools, which ones are consequential, and their availability.
+  - One token: `ME4_GITHUB_TOKEN` from the environment file, or a private `configs/github.local.env`. Unsafe file permissions are refused. Errors are redacted. Tests show the token absent from the job database, workspaces, `/api/status`, `/api/tools` and `/api/jobs`. The live page is fetched anonymously.
+- **Safety.**
+  - Nothing is written before a person approves the exact plan (account, visibility, repository, actions, file digest).
+  - Every write step reads back first, so a retry after an unknown outcome finds the repository or commit instead of repeating it, and verifies afterwards.
+  - An existing repository with a different visibility, or a Pages site with another source, is refused.
+  - Publishing is verified when the Pages build reports the pushed commit and the anonymously fetched live page equals the pushed `index.html`.
+  - Model files are path- and size-checked into a private per-task workspace and are never executed by the server. Previews are served with a sandbox CSP.
+- **Evidence (offline doubles only).** Tests run against a fake GitHub REST, Pages and public-site server, plus an MCP stdio double that exposes the official tool names. They cover:
+  - approval, MCP writes and verification;
+  - the REST fallback with 502-after-apply faults on repository creation and the ref update;
+  - a worker killed mid-push and then recovered;
+  - an edit that pushes one file;
+  - rejection, cancellation, visibility refusal and path escape;
+  - a repair after failed checks;
+  - truthful local-only behaviour without a credential;
+  - Chromium page-error detection;
+  - the agent route and API flow.
+  Four code mutations each fail tests: no readback, no approval gate, an authenticated public fetch, and always re-pushing. A real headless Chromium check showed the approval panel, Approve, the published result and the Actions card.
+  - **No real GitHub write, MCP server binary, Pages build or paid generation has been run.** Live validation needs approval, a scoped token and the official server.
+
 The professor's archive remains unknown. Rehearse boot through browser upload and citation using a representative demo-size archive and check whether the submission requires DOCX or XLSX support. Those formats are currently skipped. CSV is retained for separate calculations.
 
 [Pi setup](../deploy/pi/README-lan.md) · [ZIP intake](ZIP-INTAKE.md) · [Architecture decisions](DECISIONS.md)
