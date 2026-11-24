@@ -150,6 +150,26 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
   Four code mutations each fail tests: no readback, no approval gate, an authenticated public fetch, and always re-pushing. A real headless Chromium check showed the approval panel, Approve, the published result and the Actions card.
   - **No real GitHub write, MCP server binary, Pages build or paid generation has been run.** Live validation needs approval, a scoped token and the official server.
 
+## Device and everyday actions (ME3 parity)
+
+- **What came back.** ME3's accepted device functions are restored behind one owner (`me4_voice.devices`): light on/off, colour, brightness; TM1637 countdown/alarm display; timers, alarms, cancel and list; reminders; Open-Meteo weather; and Spotify Connect play, pause, next, previous and volume.
+  - ME3 accepted only fixed demo values (for example, timers of 10 s, 30 s or 1 min). ME4 accepts spoken durations and times.
+  - Retired Onit is not reproduced.
+- **How turns reach them.**
+  - Explicit commands use ME3's deterministic fast route, which makes no model call.
+  - Paraphrases go through a new `action` route: the router picks one action from an enum and supplies its value. Inconsistent replies clarify instead of acting.
+  - The dashboard (`/api/devices`, `/api/devices/action`) and voice turns share the same owner.
+- **Reliability.**
+  - Every action is a durable SQLite receipt keyed by the turn's request ID. A retried or interrupted turn never acts twice: the operation is checked and executed under one lock.
+  - Light state, timers, alarms and reminders survive a restart. A timer that came due while Swift was stopped is reported as missed.
+  - Hardware and service faults become failed receipts.
+  - With `ME4_DEVICE_BACKEND=pi`, gpiozero drives the RGB LED, and ME3's TM1637 protocol (unchanged pins) drives the display on lgpio pins. A Pi that cannot open is reported as unavailable, never simulated.
+- **Calls and messages.** ME3's Bluetooth telephony/MAP adapters required private configuration, and ME3's report lists physical effects as pending. They are classified experimental: Swift routes the request and says it won't contact anyone, the dashboard endpoint refuses it, and no receipt is written.
+- **Evidence (offline/simulated only).**
+  - 19 focused tests: parsing, idempotency, display countdown, restart, Pi unavailable, the fault path, Open-Meteo and Spotify against loopback doubles (one token refresh; tokens never exposed), agent tool selection, the boundary, and the API.
+  - Headless Chromium rendered the System view's Devices card after voice-path turns.
+  - Not verified: physical LED/TM1637 on the Pi, live Spotify, spoken announcement of finished timers (they show 0000 and appear on the dashboard).
+
 ## Official GitHub MCP interoperability and executed artifact checks
 
 - **The real server, not a stand-in.** `github/github-mcp-server` v2.1.0 (released 2026-11-03; SHA-256 checked; an ARM64 build exists) runs in this environment. Real `tools/list` results:

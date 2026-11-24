@@ -496,7 +496,7 @@ for (const chip of document.querySelectorAll(".chip[data-filter]")) {
 }
 
 /* ---------- Service status ---------- */
-let lastStatus = null, statusCurrent = false, socketState = "connecting";
+let lastStatus = null, statusCurrent = false, socketState = "connecting", lastDevices = null;
 
 function setDot(service, level, text) {
   const item = document.querySelector(`.service-dots [data-service="${service}"]`);
@@ -576,14 +576,33 @@ function renderStatus() {
         ["Browser check", s.actions.chromium ? "Headless Chromium, no network" : "Static checks only"],
         ["Tools", s.actions.tools.filter((t) => t.available).length + " of " + s.actions.tools.length + " available"]]
         : [["Actions", "Unavailable"]]),
+    devicesCard(lastDevices),
     serviceCard("Access", s.access.token_required ? "ok" : "", s.access.token_required ? "Token required" : "Local only",
       [["Clients", s.access.token_required ? "Every request needs the shared token" : "Bound to this computer"]]),
   );
 }
 
+function devicesCard(d) {
+  if (!d) return serviceCard("Devices", "", "Unknown", [["State", "Not reported by this server"]]);
+  const unavailable = d.backend.includes("unavailable");
+  const timers = d.schedules.map((t) => t.kind === "timer" ? `Timer, ${ago(t.left_s).replace(" ago", "")} left` : `Alarm ${t.label}`);
+  const last = d.recent[0];
+  return serviceCard("Devices", unavailable ? "bad" : d.backend === "pi" ? "ok" : "",
+    unavailable ? "Pi unavailable" : d.backend === "pi" ? "Pi GPIO" : "Simulated",
+    [["Light", d.light.on ? `${d.light.color} · ${d.light.brightness}%` : "Off"], ["Display", d.display === null ? "—" : d.display.trim() ? d.display.slice(0, 2) + ":" + d.display.slice(2) : "blank"],
+      ["Timers and alarms", timers.join("; ") || "None"],
+      ...(d.missed.length ? [["Missed while stopped", d.missed.map((m) => `${m.label} ${m.kind}`).join("; ")]] : []),
+      ...(d.fired.length ? [["Finished", d.fired.at(-1).text]] : []),
+      ["Reminders", d.reminders.length ? d.reminders.map((r) => r.text).join("; ") : "None"],
+      ["Music", d.media.configured ? "Spotify Connect" : "Not configured"],
+      ["Calls, messages", "Not set up"],
+      ["Last action", last ? (last.status === "done" ? last.summary : `Failed: ${last.summary}`) : "None yet"]]);
+}
+
 async function refreshStatus() {
   try {
     lastStatus = await api("/api/status");
+    lastDevices = await api("/api/devices").catch(() => null);
     statusCurrent = true;
     $("upload-panel").hidden = !lastStatus.documents.uploads_enabled;
     if (currentView === "documents" && !uploadTimer && !uploadPolling) pollUpload();

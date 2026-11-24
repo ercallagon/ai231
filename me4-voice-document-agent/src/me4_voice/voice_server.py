@@ -28,7 +28,7 @@ import aiohttp
 from aiohttp import web
 
 from . import deepgram as dg
-from . import agent, jobs, openrouter, pi_ptt, progressive, site_task
+from . import agent, devices as device_actions, jobs, openrouter, pi_ptt, progressive, site_task
 from .agent import ask_sync
 from .corpus_upload import CorpusUpload
 from . import research as web_research
@@ -267,10 +267,12 @@ class VoiceApp:
         history = self.conversations.history(conversation) if conversation else None
         jobs_db = getattr(self, "jobs_db", None)
         tasks = (lambda task: submit_site_task(jobs_db, conversation, task)) if jobs_db else None
+        request_id = request_id or uuid4().hex  # also the device action's idempotency key
         result = await asyncio.to_thread(agent.turn, self.document_db(), question, self.bge_model,
-                                         previous_question=previous, history=history, tasks=tasks)
+                                         previous_question=previous, history=history, tasks=tasks,
+                                         devices=getattr(self, "devices", None), operation_id=request_id)
         if conversation:
-            self.conversations.record(conversation, request_id or uuid4().hex, question, result)
+            self.conversations.record(conversation, request_id, question, result)
         return result
 
     async def agent_query(self, request):
@@ -923,7 +925,7 @@ def index_summary(db_path):
 
 
 def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None, token=None, pi_devices=None,
-              uploads=None, speech=None, wake=None):
+              uploads=None, speech=None, wake=None, devices=None):
     if jobs_db:
         jobs.initialize(jobs_db)
     conversations = Conversations(jobs_db)  # durable beside the jobs when configured
@@ -933,7 +935,33 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
         raise ValueError("Hands-free audio requires authenticated Pi HTTPS mode.")
     voice = VoiceApp(db_path, bge_model, log_path, keyterms, uploads, speech, wake, conversations)
     voice.jobs_db = jobs_db
+    voice.devices = devices = devices or device_actions.Devices()  # simulated, in memory, unless configured
     job_routes = JobRoutes(jobs_db)
+
+    async def device_clock(app):
+        ticking = asyncio.create_task(devices.run_clock())
+        yield
+        ticking.cancel()
+        await asyncio.gather(ticking, return_exceptions=True)
+        devices.close()
+
+    async def device_status(request):
+        return web.json_response(await asyncio.to_thread(devices.snapshot))
+
+    async def device_action(request):
+        """Dashboard controls: the same owner and receipts as voice; actions that leave the device are refused."""
+        try:
+            body = await request.json()
+        except (ValueError, UnicodeDecodeError):
+            body = None
+        if (not isinstance(body, dict) or body.get("action") not in device_actions.ACTIONS
+                or not isinstance(body.get("value") or "", str) or len(body.get("value") or "") > 200
+                or not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", str(body.get("operation_id", "")))):
+            return web.json_response({"error": "Send an action, an optional value and an operation_id."}, status=400)
+        if body["action"] in device_actions.CONSEQUENTIAL:
+            return web.json_response({"error": agent.PHONE_UNAVAILABLE}, status=409)
+        receipt = await asyncio.to_thread(devices.run, body["operation_id"], body["action"], body.get("value"))
+        return web.json_response(receipt, status=200 if receipt["status"] == "done" else 422)
 
     async def status(request):
         """Service indicators for the dashboard: configuration and liveness only, never key values."""
@@ -953,6 +981,8 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
                 "jobs": {"enabled": bool(jobs_db), "worker": worker, "counts": jobs.counts(jobs_db) if jobs_db else {}},
                 "context": conversations.stats() | {"durable": bool(jobs_db)},
                 "actions": site_task.tools_status() | {"enabled": bool(jobs_db)},
+                "devices": {"backend": devices.backend, "media": devices.media.configured,
+                            "active_schedules": len(devices.schedules())},
                 "access": {"token_required": token is not None},
             }
         snapshot, services = await asyncio.gather(asyncio.to_thread(collect), voice.speech.health())
@@ -979,6 +1009,7 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
 
     app = web.Application(middlewares=[guard(token, bool(pi_devices))])
     app.cleanup_ctx.append(voice.speech.lifecycle)
+    app.cleanup_ctx.append(device_clock)
     app.on_shutdown.append(voice.close_sockets)
     app.on_response_prepare.append(security_headers)
     app.add_routes([web.get("/", voice.index), web.get("/ws", socket),
@@ -993,6 +1024,7 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
                     web.post("/api/jobs/{job_id}/approval", job_routes.approval),
                     web.get("/api/jobs/{job_id}/files/{path:.+}", job_routes.file),
                     web.post("/api/tasks", job_routes.submit_task), web.get("/api/tools", job_routes.tools),
+                    web.get("/api/devices", device_status), web.post("/api/devices/action", device_action),
                     web.get("/api/conversations/{conversation_id}", voice.conversation_view),
                     web.delete("/api/conversations/{conversation_id}", voice.conversation_clear)])
     if uploads:
@@ -1013,6 +1045,9 @@ def main():
     parser.add_argument("--keyterm", action="append", default=[], help="extra Nova-3 keyterm prompt (repeatable)")
     parser.add_argument("--no-index-keyterms", action="store_true", help="do not prompt Nova-3 with indexed vocabulary")
     parser.add_argument("--jobs-db", type=Path, help="enable background web research jobs (run `me4_voice.jobs worker` on it)")
+    parser.add_argument("--device-db", type=Path, default=os.getenv("ME4_DEVICE_DB"),
+                        help="durable light, timer, alarm, reminder and action receipts (simulated output unless "
+                             "ME4_DEVICE_BACKEND=pi)")
     parser.add_argument("--uploads-dir", type=Path, help="private Pi directory for browser ZIP intake")
     parser.add_argument("--tessdata", type=Path, help="qualified OCR assets for browser ZIP intake")
     parser.add_argument("--pi-microphone", help="ALSA input, or pipewire:<node.name>, for Pi-local voice")
@@ -1075,8 +1110,11 @@ def main():
     print(f"Client token: {'required on every request' if token else 'off (loopback only)'}", flush=True)
     keyterms = list(dict.fromkeys(args.keyterm + ([] if args.no_index_keyterms else index_keyterms(args.db))))
     print(f"Nova-3 keyterms ({len(keyterms)}): {', '.join(keyterms)}", flush=True)
+    devices = device_actions.Devices(args.device_db)
+    print(f"Device actions: {devices.backend}" + (f", durable at {args.device_db}" if args.device_db else ", in memory"),
+          flush=True)
     web.run_app(build_app(args.db, args.bge_model, args.log, keyterms, args.jobs_db, token, pi_devices, uploads,
-                          wake=wake),
+                          wake=wake, devices=devices),
                 host=args.host, port=args.port, ssl_context=tls)
 
 
