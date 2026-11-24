@@ -18,6 +18,7 @@ from pathlib import Path, PurePosixPath
 import re
 import resource
 import shutil
+import signal
 import tempfile
 from time import sleep, time
 
@@ -211,7 +212,7 @@ async def drive(chromium, url, checks, profile, env):
         chromium, "--headless", "--no-sandbox", "--disable-gpu", "--no-first-run", "--disable-background-networking",
         "--host-resolver-rules=MAP * ~NOTFOUND", "--remote-debugging-port=0", f"--user-data-dir={profile}",
         "about:blank", cwd=profile, env=env, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
-        preexec_fn=limit_child)
+        preexec_fn=limit_child, start_new_session=True)  # its own group: helpers are stopped with it
     try:
         port_file = Path(profile) / "DevToolsActivePort"
         for _ in range(100):
@@ -261,8 +262,12 @@ async def drive(chromium, url, checks, profile, env):
                                    returnByValue=True))["result"].get("value", -1)
                 return errors, results, body
     finally:
-        if process.returncode is None:
-            process.kill()
+        # A full Chromium (Debian's /usr/bin/chromium on the Pi) leaves zygote and renderer helpers running when
+        # only the browser is killed; they keep writing into the profile. Stop the whole process group.
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
         await process.wait()
 
 
@@ -274,7 +279,7 @@ def browser_check(workspace, chromium=None, checks=()):
     if not chromium or not Path(chromium).exists():
         return {"ran": False, "failures": [], "checks": [], "note": "No headless Chromium configured (ME4_CHROMIUM)."}
     checks = [c for c in checks or () if isinstance(c, dict)][:MAX_CHECKS]
-    with tempfile.TemporaryDirectory(prefix="me4-browser-") as profile:
+    with tempfile.TemporaryDirectory(prefix="me4-browser-", ignore_cleanup_errors=True) as profile:
         env = {"HOME": profile, "PATH": "/usr/bin:/bin", "LANG": os.environ.get("LANG", "C.UTF-8")}
         try:
             errors, results, body = asyncio.run(asyncio.wait_for(

@@ -69,7 +69,9 @@ class SiteTaskTests(unittest.TestCase):
                 self.assertNotIn(TOKEN.encode(), path.read_bytes(), path.name)
 
     def test_publish_through_mcp_after_approval_with_verified_postconditions(self):
-        os.environ["ME4_GITHUB_MCP_COMMAND"] = f"{sys.executable} {DOUBLE}"
+        # Swift gives MCP children a minimal environment; this Python double needs to find the mcp package.
+        os.environ["ME4_GITHUB_MCP_COMMAND"] = (f"/usr/bin/env PYTHONPATH={os.pathsep.join(sys.path)} "
+                                                f"{sys.executable} {DOUBLE}")
         handler = site_task.Handler(generator=Generator(), chromium=str(CHROME) if CHROME.exists() else None,
                                     poll_s=0, polls=4)
         self.fake.pending_builds = 2
