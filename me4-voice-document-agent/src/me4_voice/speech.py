@@ -3,6 +3,7 @@
 import asyncio
 from base64 import b64decode, b64encode
 from contextlib import suppress
+import os
 from pathlib import Path
 import sys
 from time import perf_counter
@@ -102,7 +103,9 @@ class SpeechProcess:
 class SpeechPair:
     def __init__(self, *, parameters=None):
         if parameters is None:
-            env = {"PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+            # Children inherit the host's import path: a Pi deployment may supply dependencies there.
+            paths = [str(Path(__file__).resolve().parents[1]), *os.getenv("PYTHONPATH", "").split(os.pathsep)]
+            env = {"PYTHONPATH": os.pathsep.join(dict.fromkeys(path for path in paths if path))}
             with suppress(ValueError, OSError):
                 env["ME4_DEEPGRAM_API_KEY"] = dg.api_key()
 

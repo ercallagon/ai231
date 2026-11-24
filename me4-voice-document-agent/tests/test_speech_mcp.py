@@ -636,6 +636,14 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
         await s.idle_mcp()
         self.assertEqual(len(self.captured), 4)
 
+    async def test_default_children_inherit_the_host_import_path(self):
+        src = str(Path(voice_server.__file__).resolve().parents[1])
+        with patch.dict(os.environ, {"PYTHONPATH": os.pathsep.join(["/opt/deps", src, ""])}):
+            pair = SpeechPair()
+        for child in (pair.asr, pair.tts):
+            self.assertEqual(child.params.env["PYTHONPATH"], os.pathsep.join([src, "/opt/deps"]))
+            self.assertEqual(child.params.args[-2:], ["me4_voice.speech_service", child.role])
+
     async def test_sequence_cancel_failures_and_recovery(self):
         self.fail_asr = True
         session = uuid4().hex
