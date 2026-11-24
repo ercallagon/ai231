@@ -1,4 +1,5 @@
-# ARM64 qualification set run by setup.py install before switching (qualified at 5c8db61: 138 tests, 55 s, 348 MB).
+# ARM64 qualification set run by setup.py install before switching (qualified at 5c8db61: 138 tests, 55 s, 348 MB;
+# the last three modules were added after that run and are qualified on x86 only).
 test_research_time
 test_research
 test_contracts
@@ -15,3 +16,6 @@ test_jobs
 test_tables
 test_mixed_zip
 test_visual_answers
+test_agent_loop
+test_heading_retrieval
+test_conversation_spend
