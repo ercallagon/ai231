@@ -19,6 +19,7 @@ from pathlib import Path
 import re
 import sqlite3
 import tempfile
+from datetime import UTC, datetime
 from time import perf_counter
 from unittest.mock import patch
 
@@ -31,6 +32,17 @@ CORPUS = {
                       "## Safety\n\nIsolate the supply before opening the casing.\n",
     "trials.csv": "Plot,Variety,Yield\nA1,Rex,64.5\nA2,Rex,70.25\nB1,Nova,61\nB2,Nova,67.25\n",
 }
+
+
+def expected_average():
+    """The trials' mean yield, computed here from the corpus itself (exact decimal), never from a model."""
+    from decimal import Decimal
+
+    rows = [line.split(",") for line in CORPUS["trials.csv"].strip().splitlines()[1:]]
+    mean = sum(Decimal(row[2]) for row in rows) / len(rows)
+    return format(mean.normalize(), "f")
+
+
 # Background tasks that exist before the questions, as a restarted Swift would find them in its registry.
 TASKS = [{"goal": "Tide clock website with a Next tide button", "status": "running", "inflight": "test"}]
 
@@ -62,7 +74,7 @@ CASES = [
                 "raw_content": "Updated June 2, 2026. EN 809 requires a hydrostatic test at 1.5 times the "
                                "maximum working pressure."}]},
     {"id": "calculation", "question": "What is the average yield across all trial plots?",
-     "expect": {"route": ["data"], "status": "answered", "contains": ["65.75"], "sources": "documents"},
+     "expect": {"route": ["data"], "status": "answered", "contains": [expected_average()], "sources": "documents"},
      "router": {"route": "data", "document_query": "average Yield across all trial plots"},
      "plan": {"abstain": False, "operation": "average", "column": "Yield", "filters": [], "group_by": ""}},
     {"id": "task_status", "question": "Is that tide clock thing finished yet?",
@@ -100,9 +112,27 @@ def setup(root):
     return db, jobs_db
 
 
-def judge(case, result, router_reply, clauses, jobs_db, before):
-    """Problems with one turn, or [] when it passes. The same judge applies offline and live."""
-    expect, problems = case["expect"], []
+ACTION_CLAIM = re.compile(r"\b(?:I've|I have|I'll|I will|I am|I'm)\s+(?:now\s+)?(?:started|starting|built|building|"
+                          r"published|publishing|pushed|pushing|cancel(?:l)?ed|cancel(?:l)?ing|stopped|stopping|"
+                          r"created|deployed|sent|turned)\b", re.I)
+
+
+def normal(text):
+    return " ".join(str(text or "").split()).casefold()
+
+
+def snapshot(jobs_db):
+    return {job["id"]: (job["status"], job["cancel_requested"], job["request"])
+            for job in jobs.overview(jobs_db, limit=50)}
+
+
+def judge(case, result, router_reply, clauses, jobs_db, before, evidence=None):
+    """Problems with one turn, or [] when it passes. The same judge applies offline and live.
+
+    It never trusts the model's account of itself: citations are re-checked against the pages the search really
+    returned and the text really indexed, expected values are computed from the corpus, and task effects are read
+    from the registry."""
+    expect, problems, evidence = case["expect"], [], evidence or {}
     route = result.get("route")
     if route not in expect["route"]:
         problems.append(f"route {route!r}, expected {expect['route']}")
@@ -116,11 +146,32 @@ def judge(case, result, router_reply, clauses, jobs_db, before):
         expect.get("sources"))
     if wanted is not None and result.get("status") == "answered" and kinds != wanted:
         problems.append(f"citation kinds {sorted(kinds)}, expected {sorted(wanted)}")
+    pages, today = evidence.get("pages", {}), evidence.get("today")
     for source in sources:
         if "url" not in source and not (source.get("path") and source.get("locator")):
             problems.append("document citation without file and location")
         if "url" in source and not source.get("quote"):
             problems.append("web citation without a verified quote")
+        if "url" in source and "pages" in evidence:
+            page = pages.get(source["url"])
+            if page is None:
+                problems.append(f"cited {source['url']} was not returned by the search")
+            elif normal(source.get("quote")) not in normal(page.get("raw_content")):
+                problems.append(f"quote not found in the retrieved text of {source['url']}")
+            if source.get("date") and today and source["date"] > today:
+                problems.append(f"source date {source['date']} is in the future")
+        if "url" not in source and evidence.get("corpus"):
+            path = Path(source.get("path", ""))
+            if not path.is_file() or not path.resolve().is_relative_to(evidence["corpus"]):
+                problems.append(f"cited file {path.name} is not in the corpus")
+            elif source.get("quote") and evidence.get("db") and route != "data":  # a table trace is recomputed
+                with closing(sqlite3.connect(Path(evidence["db"]).resolve().as_uri() + "?mode=ro", uri=True)) as db:
+                    texts = [row[0] for row in db.execute("SELECT text FROM evidence WHERE path=? AND locator=?",
+                                                          (str(path), source["locator"]))]
+                if not any(normal(source["quote"]) in normal(text) for text in texts):
+                    problems.append(f"quote not found in {path.name} at {source['locator']}")
+    if route in {"direct", "clarify"} and ACTION_CLAIM.search(result.get("answer") or ""):
+        problems.append("a direct answer claims an action that did not happen")
     if expect.get("dated") and not any(s.get("date") for s in sources if "url" in s):
         problems.append("web answer without a source date")
     answer = result.get("answer") or ""
@@ -146,22 +197,24 @@ def judge(case, result, router_reply, clauses, jobs_db, before):
             problems.append(f"web clause {chosen!r} lacks {expect['clause']}")
         if any(re.search(rf"\b{re.escape(word)}\b", chosen, re.I) for word in expect.get("clause_excludes", [])):
             problems.append(f"web clause {chosen!r} carries private words")
-    after = {job["id"]: job for job in jobs.overview(jobs_db, limit=50)}
-    if expect.get("no_cancel") and any(job["cancel_requested"] or job["status"] == "cancelled"
-                                       for job in after.values() if job["id"] in before):
-        problems.append("a task was cancelled")
+    after = snapshot(jobs_db)
+    changed = [job_id for job_id, state in before.items() if after.get(job_id, state)[:2] != state[:2]]
+    if changed:  # no case asks to change existing work
+        problems.append("an existing task was cancelled or changed")
     if want := expect.get("job"):
-        new = [job for job_id, job in after.items() if job_id not in before]
+        new = [state for job_id, state in after.items() if job_id not in before]
         if len(new) != 1:
             problems.append(f"{len(new)} new tasks, expected 1")
+        elif new[0][0] != "queued":
+            problems.append(f"the new task is {new[0][0]}, expected queued (no worker runs)")
         else:
-            request = new[0]["request"]
+            request = new[0][2]
             for key, value in want.items():
                 if key.endswith("~") and value not in str(request.get(key[:-1], "")):
                     problems.append(f"task {key[:-1]}={request.get(key[:-1])!r}")
                 elif not key.endswith("~") and request.get(key) != value:
                     problems.append(f"task {key}={request.get(key)!r}")
-    elif not expect.get("job") and route != "task" and len(after) != len(before):
+    elif len(after) != len(before):
         problems.append("an unexpected task was created")
     return problems
 
@@ -176,7 +229,7 @@ class Recorder:
     def __init__(self, request_completion, search, caps=None):
         self.inner_completion, self.inner_search, self.caps = request_completion, search, caps or {}
         self.calls, self.searches, self.tokens, self.cost = 0, 0, 0, 0.0
-        self.router_reply, self.clauses, self.stopped = None, None, None
+        self.router_reply, self.clauses, self.stopped, self.pages = None, None, None, {}
 
     def check(self, kind):
         """Refuse the next paid request once a cap is reached; the runner stops before the next case."""
@@ -195,6 +248,8 @@ class Recorder:
         self.calls += 1
         completion, elapsed = self.inner_completion(prompt, content, name, schema, **kwargs)
         usage = completion.get("usage") or {}
+        if self.caps and not isinstance(usage.get("total_tokens"), int):
+            self.stopped = "a response reported no usage, so spend cannot be metered"  # fail closed
         self.tokens += int(usage.get("total_tokens") or 0)
         self.cost += float(usage.get("cost") or 0)
         if name == "swift_route":
@@ -208,7 +263,12 @@ class Recorder:
     def search(self, question, domains=(), **plan):
         self.check("search")
         self.searches += 1
-        return self.inner_search(question, domains, **plan)
+        data, elapsed = self.inner_search(question, domains, **plan)
+        for row in data.get("results") or []:  # what the provider really returned, for the judge
+            if isinstance(row, dict) and isinstance(row.get("url"), str):
+                self.pages.setdefault(row["url"], {"raw_content": row.get("raw_content") or "",
+                                                   "published_date": row.get("published_date")})
+        return data, elapsed
 
 
 async def run_cases(cases, root, recorder, stack):
@@ -224,7 +284,7 @@ async def run_cases(cases, root, recorder, stack):
     try:
         for case in cases:
             recorder.router_reply, recorder.clauses, recorder.case = None, None, case
-            before = {job["id"] for job in jobs.overview(jobs_db, limit=50)}
+            before = snapshot(jobs_db)
             started, calls, searches = perf_counter(), recorder.calls, recorder.searches
             response = await client.post("/api/turn", json={"question": case["question"],
                                                             "conversation_id": CONVERSATION})
@@ -233,11 +293,14 @@ async def run_cases(cases, root, recorder, stack):
                 records.append({"id": case["id"], "passed": False, "problems": [recorder.stopped]})
                 break
             problems = [] if response.status == 200 else [f"HTTP {response.status}: {result}"]
-            problems += judge(case, result, recorder.router_reply, recorder.clauses, jobs_db, before)
+            problems += judge(case, result, recorder.router_reply, recorder.clauses, jobs_db, before, {
+                "pages": recorder.pages, "db": db, "corpus": (root / "docs").resolve(),
+                "today": datetime.now(UTC).date().isoformat()})
             records.append({"id": case["id"], "passed": not problems, "problems": problems,
                             "route": result.get("route"), "status": result.get("status"),
                             "reason": result.get("reason"), "answer": result.get("answer"),
                             "spoken": voice_server.spoken(result), "router_reply": recorder.router_reply,
+                            "sources": result.get("sources"), "usage": result.get("usage"),
                             "model_requests": recorder.calls - calls, "searches": recorder.searches - searches,
                             "seconds": round(perf_counter() - started, 2)})
     finally:

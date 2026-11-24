@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import patch
 
 try:
-    from me4_voice import acceptance, agent
+    from me4_voice import acceptance, agent, jobs
 except ImportError:  # voice requirements (aiohttp) not installed
     acceptance = None
 
@@ -97,6 +97,54 @@ class AcceptanceTests(unittest.TestCase):
                         "rejected by the router validator, so the turn is not the expected combined answer")
         self.assertTrue(any("task_op='cancel'" in p for p in records[1]["problems"]))
         self.assertTrue(any("cancelled" in p or "task_op" in p for p in records[2]["problems"]))
+
+    def test_the_judge_rechecks_claims_against_what_really_happened(self):
+        """A reply that looks right but cites a page never retrieved, a quote not in it or not in the index, claims an
+        action, or silently changes an existing task fails; the model's account of itself is never trusted."""
+        cases = {case["id"]: case for case in acceptance.CASES}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            db, jobs_db = acceptance.setup(root)
+            before = acceptance.snapshot(jobs_db)
+            page = cases["fresh_web"]["pages"][0]
+            quote = next(s for s in re.split(r"(?<=\.)\s+", page["raw_content"]) if len(s) > 20)
+            evidence = {"pages": {page["url"]: page}, "db": db, "corpus": (root / "docs").resolve(),
+                        "today": "2026-11-24"}
+            web = {"route": "web", "status": "answered", "answer": quote, "reason": None,
+                   "sources": [{"url": page["url"], "quote": quote, "date": page.get("published_date", "")[:10]}]}
+            manual = root / "docs" / "pump-manual.md"
+            text = "Wear nitrile gloves when servicing the pump."
+            doc = {"route": "documents", "status": "answered", "answer": text, "reason": None,
+                   "sources": [{"path": str(manual), "locator": "x", "quote": text}]}
+
+            def problems(case, result, before=before):
+                return acceptance.judge(cases[case], result, None, None, jobs_db, before, evidence)
+
+            fake_url = web | {"sources": [web["sources"][0] | {"url": "https://example.invalid/made-up"}]}
+            self.assertIn("was not returned by the search", " ".join(problems("fresh_web", fake_url)))
+            altered = web | {"sources": [web["sources"][0] | {"quote": "Launch was moved to 2031."}]}
+            self.assertIn("quote not found in the retrieved text", " ".join(problems("fresh_web", altered)))
+            future = web | {"sources": [web["sources"][0] | {"date": "2027-01-01"}]}
+            self.assertIn("in the future", " ".join(problems("fresh_web", future)))
+            self.assertIn("quote not found in pump-manual.md", " ".join(problems("document", doc)))
+            outside = doc | {"sources": [doc["sources"][0] | {"path": "/etc/hostname"}]}
+            self.assertIn("is not in the corpus", " ".join(problems("document", outside)))
+            claim = {"route": "direct", "status": "answered", "answer": "Done. I've published the site.",
+                     "reason": None, "sources": []}
+            self.assertIn("claims an action", " ".join(problems("direct", claim)))
+            [job_id] = before
+            jobs.cancel(jobs_db, job_id)  # the turn said nothing about it, yet the registry changed
+            fine = {"route": "direct", "status": "answered", "answer": "I answer from your documents.",
+                    "reason": None, "sources": []}
+            self.assertIn("an existing task was cancelled or changed", problems("direct", fine))
+
+    def test_a_response_without_usage_stops_the_live_run(self):
+        frozen = Frozen()
+        recorder = acceptance.Recorder(lambda *a, **k: ({"choices": []}, 1.0), frozen.search, {"cost_usd": 0.3})
+        recorder.request_completion("p", "{}", "grounded_quotes", {})
+        with self.assertRaises(acceptance.CapReached):
+            recorder.request_completion("p", "{}", "grounded_quotes", {})  # nothing more is sent
+        self.assertEqual(recorder.stopped, "a response reported no usage, so spend cannot be metered")
 
     def test_caps_stop_the_run_before_the_next_paid_request(self):
         frozen = Frozen()
