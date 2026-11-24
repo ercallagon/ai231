@@ -2,7 +2,15 @@
 
 Use this procedure to move the running `me4-pi-lan` dashboard and its worker to a tested commit. Every step before **Switch** leaves the running services untouched. **Rollback** takes about a minute and restores the previous configuration, the service files and both databases exactly.
 
-Run it only with authorization and with no voice session in progress. Replace `REV` with the commit being deployed, for example `8b581d8`.
+Run it only with authorization and with no voice session in progress. Replace `REV` with the commit being deployed.
+
+**Qualified candidate: `5c8db61`.** On 2026-11-24 an isolated copy on the Pi, with the qualified dependency path below, gave:
+- preflight `Ready.` against the real `pi-lan.env` plus the two additions in step 2;
+- 138 ARM64 tests passing, with the real `/usr/bin/chromium` and Tesseract data;
+- 55 s wall time and 348 MB peak;
+- no leftover browser processes or profiles.
+
+The deployed services were not touched. The 13 skipped tests need the official GitHub MCP binary, which is not installed on the Pi.
 
 ## 1. Stage the release (services keep running)
 
@@ -35,9 +43,12 @@ In `pi-lan.env.REV`, change only these lines and keep every other value:
 
 - `ME4_PYTHON=/usr/bin/python3.13`
 - `PYTHONPATH=` the four path entries above, joined with `:`
-- `ME4_DEVICE_DB=$HOME/swift-me4/data/devices.sqlite`, written as an absolute path because systemd does not expand `$HOME`
+- `ME4_DEVICE_DB=$HOME/swift-me4/data/devices.sqlite`, written as an absolute path because systemd does not expand `$HOME`. Swift creates the missing directory on first start, and preflight checks that it can.
+- `ME4_CHROMIUM=/usr/bin/chromium`, so site tasks run their behaviour checks in the Pi's Chromium. Without it, sites get only the static checks, and the dashboard says so.
 - Optional: `ME4_DEVICE_BACKEND=pi`. Set it only when the LED and TM1637 display are wired as in ME3 (BCM 17/27/22 and 23/24). Leave it unset to keep the device actions simulated.
 - Optional: the hands-free and echo-cancel settings used in the room sessions (see `pi-lan.env.example`).
+- Fresh web research needs a Tavily key, and the Pi has none today: research answers then say "web research isn't configured". If authorized, put `ME4_TAVILY_API_KEY=…` in an owner-only file (`install -m 600`). Add it as one more `EnvironmentFile=` line in both drop-ins, `me4-pi-lan.service.d/` and `me4-pi-lan-jobs.service.d/`, beside the existing OpenRouter file. Never put it in `pi-lan.env` or in Git.
+- Leave `ME4_VISUAL_ANSWERS` unset. Only if the owner agrees to send photo pixels to the vision model, set `ME4_VISUAL_ANSWERS=1`.
 - Optional GitHub publishing: install the ARM64 `github-mcp-server` v2.1.0. Verify `github-mcp-server_Linux_arm64.tar.gz` with `sha256sum -c` against the release's `checksums.txt` (`34d5a268…3a22`). Then set `ME4_GITHUB_MCP_COMMAND` and a fine-grained `ME4_GITHUB_TOKEN`. Without a token, sites stay local.
 
 ## 3. Preflight (read-only)
@@ -95,20 +106,32 @@ systemctl --user daemon-reload && systemctl --user start me4-pi-lan.service me4-
 
 The previous code directories are never modified. The device database is new and the old code ignores it.
 
-## 6. Short integrated acceptance (about 10 minutes)
+## 6. Demo acceptance (about 15 minutes, reversible)
 
-Use the dashboard at `https://<pi>:8765/`. Record each result as PASS or FAIL with the time.
+Run this at `https://<pi>:8765/` in one browser conversation. Record PASS or FAIL with the time for each step. Any FAIL means rollback (step 5).
 
-1. **System view.** Documents, Voice, Background worker and Devices cards are green or show the expected state. The Devices card reads *Simulated* or *Pi GPIO* and must never read *Pi unavailable* when the Pi backend is set.
-2. **Typed document question.** Ask one question about the current index. The answer cites a file and location.
-3. **Mixed ZIP.** Upload a small mixed ZIP containing PDF, PPTX, DOCX, XLSX, CSV, one photo and one corrupt file.
-   - Each file shows its status, and the corrupt file fails alone.
-   - Ask one fact from the photo (cited `image`) and one table total (cited by sheet and rows).
-4. **Devices.** Type each command and check the result:
-   - "turn on the light": the light, or the Devices card, shows on.
-   - "set a timer for 1 minute": the display, or the card, counts down, then shows 00:00.
-   - "remind me to check the filters": the reminder appears.
-   - "call Mum": Swift declines, and no receipt is written.
-5. **Site task, local only.** "Build a one-page tide clock with a Next tide button." The task tests 1–5 behaviour checks in Chromium and completes without publishing.
-6. **Voice.** Only if a voice session is separately authorized: say "Hey Swift" once, ask one question, then interrupt the reply. Record the time to silence.
-7. **Restart durability.** Run `systemctl --user restart me4-pi-lan`. Reload the dashboard: the reminder and light state are still shown, and a timer that finished while stopped is listed as missed.
+The steps leave only these traces, all removed by rollback: new turns, one local site task, the restored device state, and an uploaded corpus (the previous index stays available).
+
+1. **System view.** The Documents, Voice, Background worker and Devices cards show their expected state.
+2. **Unfamiliar documents.** Upload a ZIP the agent has never seen: PDF, PPTX, DOCX, XLSX or CSV, one photo, and one corrupt file.
+   - Every file reports its status, and the corrupt one fails alone.
+   - Ask one fact. The answer cites a file and location.
+   - Ask a follow-up that uses "it" or "those" ("And what tools does it need?"). It resolves from the earlier turn and cites again.
+3. **Exact calculation.** "What is the total of <column> for <value>?" The answer gives the exact figure and cites the sheet, rows and column.
+4. **Fresh research** (only with the Tavily key and authorized paid calls). "What's the latest news on <current topic>?"
+   - The spoken and dashboard citations carry a date.
+   - If the newest source is old, Swift says how old.
+   - Ask "And what about <related item>?" as a follow-up.
+   - Without a key, Swift must say web research isn't configured, and must not answer from memory.
+5. **Mixed answer** (with the key). "Compare <fact from the documents> with the current <public standard>." The answer has one document citation and one dated web citation.
+6. **Natural conversation.** Say "never mind" in the middle: nothing is cancelled. Then "What can you do?": a short direct answer with no citations.
+7. **Task continuity.**
+   - "Build a one-page <topic> site with a <button> that <does something>." Swift starts it without claiming success.
+   - "Also make the heading bigger." The change waits behind the build.
+   - "What's running?" names both tasks truthfully.
+   - Run `systemctl --user restart me4-pi-lan-jobs` during the build, then reload the dashboard. The tasks show interrupted or resumed. "Continue the last task" resumes with finished steps reused.
+   - "What did you finish?" names the site with its behaviour-check count, and says it is not published.
+8. **Restart durability.** Run `systemctl --user restart me4-pi-lan` and reload. The conversation, the tasks, and any reminder or light state are still shown.
+9. **Voice** (only if a voice session is separately authorized). Say "Hey Swift" once, ask one document question, then interrupt the reply. Record the time to silence and check the task list is unchanged.
+
+**Pass:** steps 1–3 and 6–8 pass, plus 4–5 when the key is configured. Step 9 is separate hardware evidence. Mock and offline results never count toward this acceptance.

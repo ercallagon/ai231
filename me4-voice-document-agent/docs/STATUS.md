@@ -150,6 +150,22 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
   Four code mutations each fail tests: no readback, no approval gate, an authenticated public fetch, and always re-pushing. A real headless Chromium check showed the approval panel, Approve, the published result and the Actions card.
   - **No real GitHub write, MCP server binary, Pages build or paid generation has been run.** Live validation needs approval, a scoped token and the official server.
 
+## Pi release readiness (qualified in isolation, not deployed)
+
+- **Inspection (read-only).** Raspberry Pi 5, aarch64, Python 3.13.5, 4 GB (3.4 GB available), 95 GB free disk; `/tmp` is a 2 GB tmpfs.
+  - `me4-pi-lan` and `me4-pi-lan-jobs` are active and untouched since 2026-11-23 23:02.
+  - Credential drop-ins load Deepgram and OpenRouter keys only. There is no Tavily key.
+  - `/usr/bin/chromium` is installed. `~/swift-me4` does not exist yet.
+- **Blockers found and fixed.**
+  - **Device database (`57b3a61`).** The planned device database directory did not exist, and `Devices` did not create it, so the upgraded dashboard would have failed at startup. Swift now creates it, and preflight checks that new database locations can be created.
+  - **Browser checks (`4530fbe`, `5c8db61`).** With the Pi's full Chromium, killing only the browser left helpers writing into the profile: the site task's test step failed, then about 32 KB per check accumulated in RAM-backed `/tmp`. Chromium now runs in its own process group, the whole group is stopped and awaited before the profile is removed, and component updates are disabled.
+- **Qualification of `5c8db61` in an isolated Pi copy.**
+  - Preflight `Ready.` with the real `pi-lan.env` plus `ME4_DEVICE_DB` and `ME4_CHROMIUM`.
+  - 138 ARM64 tests pass, 13 skipped (the official MCP binary is absent), in 55 s with a 348 MB peak.
+  - Covered: research time rules, contracts, frozen acceptance, the end-to-end ZIP-to-site flow with real Chromium, tasks, sites, photos, multi-document, devices, tables and mixed ZIP OCR.
+  - No leftover processes or profiles; the services stayed active and untouched.
+- **Still needed before a demo release.** An authorized switch per `deploy/pi/UPGRADE.md` (reversible in about a minute). For fresh research, a Tavily key in a private drop-in. Then the demo acceptance in step 6. The capped live typed acceptance (`python -m me4_voice.acceptance --authorized`), with authorization. Voice only in a separately authorized session.
+
 ## End-to-end: unfamiliar ZIP to a published site across a restart
 
 `tests/test_end_to_end.py` runs one chained workflow on a mixed ZIP (PDF, PPTX, DOCX, CSV, XLSX, Markdown, 4 malformed files, a video and a hidden file).
