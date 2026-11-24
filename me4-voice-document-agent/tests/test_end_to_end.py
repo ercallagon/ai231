@@ -1,0 +1,212 @@
+"""One unfamiliar mixed ZIP through the whole agent: intake, indexing, cited answers, a follow-up, an exact
+calculation, a generated site with steering, a service restart, approval, publication and task status.
+
+Real: ZIP intake, extraction of every format, FTS retrieval, table calculation, citation verifiers, the HTTP
+coordinator, conversation store, durable task registry and worker, headless Chromium when present, and the
+official github-mcp-server binary when ME4_TEST_GITHUB_MCP is set (else the REST fallback), against a fake GitHub
+API. Doubles: the router, quote selector, table planner and site generator replies (mock model evidence).
+"""
+
+import asyncio
+from contextlib import closing
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+try:
+    from aiohttp.test_utils import TestClient, TestServer
+    from me4_voice import agent, jobs, site_task, voice_server, zip_intake
+    from me4_voice.index import ingest
+except ImportError:
+    voice_server = None
+from github_doubles import TOKEN, FakeGitHub  # noqa: E402
+
+CONVERSATION = "e2" * 16
+CHROME = Path(os.environ.get("ME4_TEST_CHROMIUM", "/home/ej/ai231/me4-voice-document-agent/scratch/voice-browser/"
+              "browsers/chromium_headless_shell-1248/chrome-headless-shell-linux64/chrome-headless-shell"))
+MCP = os.environ.get("ME4_TEST_GITHUB_MCP")
+DEFAULTS = {"route": "", "answer": "", "document_query": "", "web_clause": 0, "task_goal": "", "task_publish": False,
+            "task_edit": False, "action": "", "action_value": "", "task_op": "", "task_ref": "", "task_repository": ""}
+SCRIPT = {  # what a correct router returns for each question
+    "commissioning pressure": ({"route": "documents", "document_query": "Kestrel line commissioning pressure"},
+                               [r"4\.2 bar"]),
+    "gloves": ({"route": "documents", "document_query": "gloves near the Kestrel pumps"}, [r"gloves"]),
+    "average yield": ({"route": "data", "document_query": "average Yield of Harbour trials"}, None),
+    "Build a one-page site": ({"route": "task", "task_goal": "A one-page site showing the Harbour trial average "
+                               "yield of 65.75", "task_publish": True}, None),
+    "Also add": ({"route": "task", "task_goal": "Add a note that the Kestrel line is commissioned at 4.2 bar",
+                  "task_publish": True, "task_edit": True}, None),
+}
+
+
+def page(heading, note=""):
+    return (f'<!doctype html><html lang="en"><head><title>Harbour trials</title></head><body><h1 id="h">{heading}'
+            f'</h1><p id="n">{note}</p><button id="b">Show</button><p id="o"></p><script>document.getElementById("b")'
+            '.onclick = () => { document.getElementById("o").textContent = "65.75"; };</script></body></html>')
+
+
+class Models:
+    def __init__(self):
+        self.routes = []
+
+    def request_completion(self, prompt, content, name, schema, **kwargs):
+        body = json.loads(content)
+        if name == "swift_route":
+            self.routes.append(body)
+            reply, self.patterns = next(v for k, v in SCRIPT.items() if k in body["question"])
+            return self.reply(DEFAULTS | reply)
+        if name == "grounded_quotes":
+            quotes = [next({"id": row["id"], "quote": sentence} for row in body["evidence"]
+                           for sentence in re.split(r"(?<=\.)\s+", " ".join(row["text"].split()))
+                           if re.search(pattern, sentence)) for pattern in self.patterns]
+            return self.reply({"abstain": False, "quotes": quotes})
+        if name == "table_query":
+            table = next(t for t in body["tables"] if t["sheet"] == "Trials")
+            return self.reply({"abstain": False, "table": table["id"], "operation": "average", "column": "Yield",
+                               "filters": [{"column": "Site", "op": "eq", "value": "Harbour"}], "group_by": ""})
+        raise AssertionError(name)
+
+    @staticmethod
+    def reply(value):
+        return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(value)}}],
+                "usage": {"cost": 0.0001}}, 3.0
+
+
+def generator(goal, existing=None, failures=None):
+    note = "The Kestrel line is commissioned at 4.2 bar." if existing else ""
+    return {"summary": goal[:80], "files": site_task.checked_files([{"path": "index.html",
+                                                                      "content": page("Harbour average 65.75", note)}]),
+            "checks": [{"click": "#b", "expect": "#o", "contains": "65.75"}], "model_ms": 1.0, "usage": {}}
+
+
+@unittest.skipIf(voice_server is None, "voice requirements not installed")
+class EndToEndTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.fake = FakeGitHub()
+        self.addCleanup(self.fake.close)
+        api = self.fake.url + ("/api/v3" if MCP else "")
+        self.enterContext(patch.dict(os.environ, {
+            "ME4_GITHUB_TOKEN": TOKEN, "ME4_GITHUB_API": api, "ME4_GITHUB_MCP_COMMAND": f"{MCP} stdio" if MCP else "",
+            "ME4_TASK_WORKSPACES": str(self.tmp / "work")}))
+        self.models = Models()
+        self.enterContext(patch.object(agent, "web_available", return_value=False))
+        self.enterContext(patch.object(agent.openrouter, "request_completion", side_effect=self.models.request_completion))
+        self.db, self.jobs_db = self.tmp / "documents.sqlite", str(self.tmp / "jobs.sqlite")
+        self.handler = site_task.Handler(generator=generator, chromium=CHROME if CHROME.exists() else None,
+                                         poll_s=0, polls=3)
+
+    async def app(self):
+        client = TestClient(TestServer(voice_server.build_app(self.db, jobs_db=self.jobs_db)))
+        await client.start_server()
+        return client
+
+    async def turn(self, client, question):
+        response = await client.post("/api/turn", json={"question": question, "conversation_id": CONVERSATION})
+        self.assertEqual(response.status, 200)
+        result = await response.json()
+        if result["status"] != "answered":
+            self.assertEqual(result["sources"], [], "no partial citations")
+        return result
+
+    async def work(self):
+        """The worker is its own process in production: run it off the test's event loop."""
+        await asyncio.to_thread(jobs.Worker(self.jobs_db, handlers={site_task.KIND: self.handler}).serve, True)
+
+    async def test_unfamiliar_zip_to_published_site_across_a_restart(self):
+        from mixed_packet import packet
+
+        archive = self.tmp / "packet.zip"
+        archive.write_bytes(packet(images=False))
+        intake = zip_intake.extract_zip(archive, self.tmp / "docs")
+        with closing(sqlite3.connect(self.db)) as connection:
+            report = ingest(connection, self.tmp / "docs")
+        self.assertEqual(report["files_indexed"], 6, report)  # pdf, pptx, docx, csv, xlsx, md
+        self.assertEqual(sorted(Path(s["path"]).name for s in report["skipped"]),
+                         ["bad.png", "corrupt.pdf", "empty.pptx", "truncated.xlsx"], "each malformed file fails alone")
+        self.assertIn("unsupported_format", {f["status"] for f in intake["files"]})
+
+        client = await self.app()
+        pressure = await self.turn(client, "What is the commissioning pressure for the Kestrel line?")
+        self.assertEqual((pressure["route"], pressure["status"]), ("documents", "answered"))
+        [source] = pressure["sources"]
+        self.assertEqual((Path(source["path"]).name, source["locator"]), ("annual-review.pdf", "page 2"))
+        self.assertIn("4.2 bar", voice_server.spoken(pressure))
+
+        gloves = await self.turn(client, "And what gloves do I need near those pumps?")
+        self.assertEqual(Path(gloves["sources"][0]["path"]).name, "handbook.docx")
+        self.assertEqual(self.models.routes[-1]["recent_turns"][0]["user"],
+                         "What is the commissioning pressure for the Kestrel line?", "the follow-up saw the context")
+
+        average = await self.turn(client, "What is the average yield of the Harbour trials?")
+        self.assertEqual(average["route"], "data")
+        self.assertIn("65.75", average["answer"])
+        self.assertIn("trials.xlsx", voice_server.spoken(average))
+
+        build = await self.turn(client, "Build a one-page site showing that average and publish it")
+        self.assertEqual(build["route"], "task")
+        self.assertNotIn("published", build["answer"].replace("Publishing", ""), "no success claimed at start")
+        steer = await self.turn(client, "Also add the Kestrel line's pressure to the page")
+        self.assertIn("as soon as the current build finishes", steer["answer"])
+        first, second = build["task"]["id"], steer["task"]["id"]
+
+        await self.work()  # builds and tests the first site; the steered edit waits behind it
+        self.assertEqual(jobs.get(self.jobs_db, first)["status"], "awaiting_approval", jobs.get(self.jobs_db, first)["error"])
+        self.assertEqual(jobs.get(self.jobs_db, second)["status"], "queued")
+        approval = jobs.get(self.jobs_db, first)["approval"]
+        self.assertEqual(self.fake.writes(), [], "nothing is written to GitHub before approval")
+        await client.close()
+
+        # Service restart, then the dashboard reconnects: conversation, tasks and the pending approval are intact.
+        jobs.recover(self.jobs_db)
+        client = await self.app()
+        view = await (await client.get(f"/api/conversations/{CONVERSATION}")).json()
+        self.assertEqual([t["route"] for t in view["turns"]], ["documents", "documents", "data", "task", "task"])
+        listed = {job["id"]: job for job in (await (await client.get("/api/jobs")).json())["jobs"]}
+        self.assertEqual(listed[first]["approval"]["id"], approval["id"])
+        status = await self.turn(client, "What's running?")
+        self.assertIn("waiting for your approval", status["answer"])
+
+        # Cancelling unrelated work never touches these tasks.
+        other = jobs.submit_task(self.jobs_db, site_task.KIND, {"goal": "An unrelated recipe card"})
+        self.assertEqual((await client.post(f"/api/jobs/{other}/cancel")).status, 200)
+        self.assertEqual(jobs.get(self.jobs_db, other)["status"], "cancelled")
+        self.assertEqual((jobs.get(self.jobs_db, first)["status"], jobs.get(self.jobs_db, second)["status"]),
+                         ("awaiting_approval", "queued"))
+
+        approved = await client.post(f"/api/jobs/{first}/approval", json={"approval_id": approval["id"], "approve": True})
+        self.assertEqual((await approved.json())["status"], "queued")
+        await self.work()  # publishes the first, then the steered edit builds on it and waits for its own approval
+        done = jobs.get(self.jobs_db, first)
+        self.assertEqual(done["status"], "completed", done["error"])
+        self.assertTrue(done["result"]["receipts"]["verify"]["index_sha256"])
+        edit = jobs.get(self.jobs_db, second)
+        self.assertEqual(edit["status"], "awaiting_approval", edit["error"])
+        self.assertEqual(edit["approval"]["plan"]["actions"], ["Commit 1 changed file(s) to main: index.html"])
+        await client.post(f"/api/jobs/{second}/approval", json={"approval_id": edit["approval"]["id"], "approve": True})
+        await self.work()
+        edit = jobs.get(self.jobs_db, second)
+        self.assertEqual(edit["status"], "completed", edit["error"])
+        full = done["result"]["receipts"]["repository"]["full_name"]
+        self.assertIn(b"4.2 bar", self.fake.blobs[self.fake.files_at(full)["index.html"]])
+        writes = self.fake.writes()
+        self.assertEqual(sum(w == ("POST", "/user/repos") for w in writes), 1, "one repository, no duplicates")
+        self.assertEqual(sum(w[0] == "POST" and w[1].endswith("/git/commits") for w in writes), 2)
+        if MCP:
+            self.assertIn("mcp:push_files", edit["result"]["receipts"]["calls"])
+
+        finished = await self.turn(client, "What did you finish?")
+        self.assertIn("is finished and published at", finished["answer"])
+        self.assertIn("“An unrelated recipe card” was cancelled and is not finished", finished["answer"])
+        self.assertEqual(len(jobs.overview(self.jobs_db)), 3, "no duplicate jobs")
+        for text in (json.dumps(view), json.dumps(listed), finished["answer"]):
+            self.assertNotIn(TOKEN, text)
+        await client.close()

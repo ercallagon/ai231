@@ -150,6 +150,28 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
   Four code mutations each fail tests: no readback, no approval gate, an authenticated public fetch, and always re-pushing. A real headless Chromium check showed the approval panel, Approve, the published result and the Actions card.
   - **No real GitHub write, MCP server binary, Pages build or paid generation has been run.** Live validation needs approval, a scoped token and the official server.
 
+## End-to-end: unfamiliar ZIP to a published site across a restart
+
+`tests/test_end_to_end.py` runs one chained workflow on a mixed ZIP (PDF, PPTX, DOCX, CSV, XLSX, Markdown, 4 malformed files, a video and a hidden file).
+
+- **Steps.**
+  1. ZIP intake, then indexing: 6 files indexed; the 4 malformed files each fail alone.
+  2. A cited document answer (`annual-review.pdf`, page 2, "4.2 bar"), then a follow-up whose router payload carries the earlier turn (`handbook.docx`).
+  3. An exact table average: 65.75 for the Harbour trials, cited to `trials.xlsx`.
+  4. A build-and-publish task, then a steering change that waits behind it.
+  5. A worker run: the first site is built, checked in headless Chromium, and held for approval with no GitHub write. The steered edit stays queued.
+  6. A service restart: recovery, then a new app. The dashboard reconnects to the same five turns, the same pending approval ID, and "waiting for your approval" in status.
+  7. Cancelling unrelated work leaves both tasks untouched.
+  8. Approval: publication with Pages verification. The steered edit then builds on the published files, and its approval names "Commit 1 changed file(s) to main: index.html".
+  9. "What did you finish?" names the published site and the cancelled task.
+- **Checked throughout.** No partial citations; one repository; two commits; three jobs, so no duplicates; the token never appears in any response.
+- **What was real.**
+  - Passes with the REST fallback, and with the released `github-mcp-server` v2.1.0 performing reads and writes (`mcp:push_files` in the receipts).
+  - Real throughout: intake, extraction, FTS, calculations, verifiers, HTTP coordinator, conversation store, task registry, worker and Chromium.
+  - Doubles: router, selector, planner and generator replies.
+- **Findings.** No product defect found. The three failures during development were test mistakes: a scripted router match, a worker run inside the test's event loop (the worker is its own process in production), and the `/api/jobs` response shape.
+- **Not covered here.** The progressive OCR/BGE stage of the browser upload (FastEmbed is not installed in this environment; `test_mixed_zip` and the Pi document qualification cover it). Voice, AEC, VAD, barge-in and speech MCP were not retuned; their existing tests pass unchanged.
+
 ## Real-model readiness: frozen acceptance and contracts
 
 - **One case set, two runners.** `me4_voice.acceptance` holds nine cases over a small corpus (pump manual, trials CSV) and a registry with a running site task.
