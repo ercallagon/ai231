@@ -1,114 +1,115 @@
-# Reversible Pi upgrade and short acceptance
+# One-time Pi setup and upgrade (idempotent, reversible)
 
-Use this procedure to move the running `me4-pi-lan` dashboard and its worker to a tested commit. Every step before **Switch** leaves the running services untouched. **Rollback** takes about a minute and restores the previous configuration, the service files and both databases exactly.
+Swift runs on the Pi as two user services: `me4-pi-lan` (the dashboard and voice) and `me4-pi-lan-jobs` (the worker). `deploy/pi/setup.py` moves them to an approved commit in one command. It:
+- builds or reuses a pinned Python environment;
+- moves every credential to permanent owner-only files under `~/.config/me4-voice/`;
+- rewrites the systemd references;
+- runs preflight and the ARM64 qualification tests before anything is switched;
+- backs up the configuration and databases with the services stopped, then switches and checks health;
+- rolls back automatically if the health check fails.
 
-Run it only with authorization and with no voice session in progress. Replace `REV` with the commit being deployed.
+Running it again at the same commit changes nothing.
 
-**Qualified candidate: `5c8db61`.** On 2026-11-24 an isolated copy on the Pi, with the qualified dependency path below, gave:
-- preflight `Ready.` against the real `pi-lan.env` plus the two additions in step 2;
-- 138 ARM64 tests passing, with the real `/usr/bin/chromium` and Tesseract data;
-- 55 s wall time and 348 MB peak;
-- no leftover browser processes or profiles.
+**Needs:** deployment authorization and no voice session in progress. The script runs as `ej`, never root; `sudo` is used only to install missing Raspberry Pi OS packages. Nothing in this procedure pushes to Git or publishes anything.
 
-The deployed services were not touched. The 13 skipped tests need the official GitHub MCP binary, which is not installed on the Pi.
+## Layout after setup
 
-## 1. Stage the release (services keep running)
+| Path | Holds |
+|---|---|
+| `~/swift-me4/releases/REV/` | the approved code (`src`, `tests`, `deploy`, requirements) and a `RELEASE` marker |
+| `~/swift-me4/venvs/<hash>/` | the Python environment, keyed by the requirement files and Python version; `freeze.txt` records it |
+| `~/swift-me4/backups/<time>-before-REV/` | the previous `pi-lan.env`, unit files, drop-ins and consistent database copies (owner-only); `latest` points to the newest |
+| `~/swift-me4/bin/github-mcp-server-2.1.0` | the official GitHub MCP server, when installed |
+| `~/.config/me4-voice/pi-lan.env` | non-secret settings only |
+| `~/.config/me4-voice/credentials/*.env` | one owner-only file per provider: `voice` (dashboard token), `deepgram`, `openrouter`, optional `tavily` and `github`, and `other` for any other secret setting found in `pi-lan.env` |
+| `~/.config/me4-voice/tls/` | the dashboard's existing TLS certificate and key, copied unchanged, so browsers keep trusting them |
+| `~/.config/systemd/user/me4-pi-lan*.service.d/swift-credentials.conf` | the only drop-ins: each service loads just the credential files it uses (the worker gets no Deepgram key or dashboard token) |
 
-On the development machine:
+Databases, uploads, models and logs stay where `pi-lan.env` already points; `check` names any that are still in a scratch folder. Setup copies credentials from the places the services read them today, without printing them, and leaves the originals in place. That includes the dashboard token in the old code folder's `configs/voice.local.env`, which a plain move to `releases/REV` would have lost, so the dashboard would have refused to start.
 
-```bash
-git archive --format=tar REV me4-voice-document-agent/src me4-voice-document-agent/deploy \
-  me4-voice-document-agent/requirements*.txt \
-  | ssh PI 'set -eu; D=$HOME/swift-me4/releases/REV; test ! -e "$D"; mkdir -p "$D"; tar -x -C "$D" --strip-components=1'
-```
+## 1. Stage the approved release (services keep running)
 
-On the Pi, reuse the ARM64 dependency builds already qualified there. Keep their order: later entries supply only the packages the earlier ones lack.
-
-| Path entry | Supplies | Qualified by |
-|---|---|---|
-| `~/swift-me4/releases/REV/src` | Swift | this release |
-| `…/room-acceptance/room-20261124-124707/deps` | `mcp` 2.3.0, `sherpa-onnx` 2.0.1 | hands-free room sessions |
-| `…/pi-document-qualification/run.kJ1zvI5j/dashboard-deps` | `aiohttp` 3.14.5 | running dashboard |
-| `…/pi-document-qualification/run.kJ1zvI5j/.venv/lib/python3.13/site-packages` | PyMuPDF with Tesseract, python-pptx, FastEmbed, onnxruntime | document qualification |
-| `/usr/bin/python3.13` (system) | `gpiozero` 2.0.1, `lgpio` 0.2.2 from Raspberry Pi OS | preflight on 2026-11-24 |
-
-## 2. Prepare the new environment file (still nothing switched)
+On the laptop, with `REV` set to the approved commit:
 
 ```bash
-cd ~/.config/me4-voice
-install -m 600 pi-lan.env pi-lan.env.REV
+REV=$(git -C ~/ai231 rev-parse --short=12 <approved-commit>)
+git -C ~/ai231 archive --format=tar "$REV" me4-voice-document-agent/src me4-voice-document-agent/tests \
+    me4-voice-document-agent/deploy 'me4-voice-document-agent/requirements*.txt' \
+  | ssh ej@PI "set -eu; D=\$HOME/swift-me4/releases/$REV; test ! -e \"\$D\"; mkdir -p \"\$D\";
+      tar -x -C \"\$D\" --strip-components=1; echo $REV > \"\$D/RELEASE\""
 ```
 
-In `pi-lan.env.REV`, change only these lines and keep every other value:
-
-- `ME4_PYTHON=/usr/bin/python3.13`
-- `PYTHONPATH=` the four path entries above, joined with `:`
-- `ME4_DEVICE_DB=$HOME/swift-me4/data/devices.sqlite`, written as an absolute path because systemd does not expand `$HOME`. Swift creates the missing directory on first start, and preflight checks that it can.
-- `ME4_CHROMIUM=/usr/bin/chromium`, so site tasks run their behaviour checks in the Pi's Chromium. Without it, sites get only the static checks, and the dashboard says so.
-- Optional: `ME4_DEVICE_BACKEND=pi`. Set it only when the LED and TM1637 display are wired as in ME3 (BCM 17/27/22 and 23/24). Leave it unset to keep the device actions simulated.
-- Optional: the hands-free and echo-cancel settings used in the room sessions (see `pi-lan.env.example`).
-- Fresh web research needs a Tavily key, and the Pi has none today: research answers then say "web research isn't configured". If authorized, put `ME4_TAVILY_API_KEY=…` in an owner-only file (`install -m 600`). Add it as one more `EnvironmentFile=` line in both drop-ins, `me4-pi-lan.service.d/` and `me4-pi-lan-jobs.service.d/`, beside the existing OpenRouter file. Never put it in `pi-lan.env` or in Git.
-- Leave `ME4_VISUAL_ANSWERS` unset. Only if the owner agrees to send photo pixels to the vision model, set `ME4_VISUAL_ANSWERS=1`.
-- Optional GitHub publishing: install the ARM64 `github-mcp-server` v2.1.0. Verify `github-mcp-server_Linux_arm64.tar.gz` with `sha256sum -c` against the release's `checksums.txt` (`34d5a268…3a22`). Then set `ME4_GITHUB_MCP_COMMAND` and a fine-grained `ME4_GITHUB_TOKEN`. Without a token, sites stay local.
-
-## 3. Preflight (read-only)
+Optional, for GitHub publishing: download the official server archive on the laptop and check it against the v2.1.0 release checksum, then copy it to the Pi. Setup verifies the same checksum again before installing it.
 
 ```bash
-cd ~/swift-me4/releases/REV
-PYTHONPATH="…the same four entries…" /usr/bin/python3.13 -m me4_voice.preflight --env ~/.config/me4-voice/pi-lan.env.REV
+curl -fsSLO --proto =https https://github.com/github/github-mcp-server/releases/download/v2.1.0/github-mcp-server_Linux_arm64.tar.gz
+echo "34d5a268f65cd1e9b7107fa976f3571ccd575f9df00cec489fec79a039923a22  github-mcp-server_Linux_arm64.tar.gz" | sha256sum -c
+scp github-mcp-server_Linux_arm64.tar.gz ej@PI:swift-me4/
 ```
 
-Continue only when it prints `Ready.` Preflight starts nothing, opens no device and never prints values.
-
-## 4. Back up, then switch
+## 2. Check (read-only)
 
 ```bash
-B=~/swift-me4/backups/before-REV; mkdir -p -m 700 "$B"
-cp -p ~/.config/me4-voice/pi-lan.env "$B/"
-cp -p ~/.config/systemd/user/me4-pi-lan.service ~/.config/systemd/user/me4-pi-lan-jobs.service "$B/"
-setting() { grep -E "^$1=" ~/.config/me4-voice/pi-lan.env | tail -1 | cut -d= -f2-; }   # never source the file
-ME4_JOBS_DB=$(setting ME4_JOBS_DB); ME4_DB=$(setting ME4_DB)
-backup() { python3 -c 'import sqlite3, sys; sqlite3.connect(sys.argv[1]).backup(sqlite3.connect(sys.argv[2]))' "$1" "$2"; }
-backup "$ME4_JOBS_DB" "$B/jobs.sqlite"            # online, consistent copies (no sqlite3 CLI on the Pi)
-backup "$ME4_DB" "$B/documents.sqlite"
-install -m 600 ~/.config/me4-voice/pi-lan.env.REV ~/.config/me4-voice/pi-lan.env
-install -m 644 ~/swift-me4/releases/REV/deploy/pi/me4-pi-lan.service \
-  ~/swift-me4/releases/REV/deploy/pi/me4-pi-lan-jobs.service ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user restart me4-pi-lan.service me4-pi-lan-jobs.service
+python3 ~/swift-me4/releases/REV/deploy/pi/setup.py check
 ```
 
-The existing drop-ins in `me4-pi-lan*.service.d/` keep supplying the provider keys.
+This prints:
+- the missing system packages (`python3-venv`, `chromium`, `python3-gpiozero`, `python3-lgpio`);
+- whether the Python environment exists;
+- where each credential will be collected from, or that it is missing;
+- the TLS files and drop-ins that will be replaced.
 
-Health check, within 30 s:
+It changes nothing.
+
+## 3. Install
 
 ```bash
-systemctl --user is-active me4-pi-lan me4-pi-lan-jobs
-journalctl --user -u me4-pi-lan -n 20 --no-pager     # expect "Device actions: …" and no traceback
-curl -sk -o /dev/null -w '%{http_code}\n' https://localhost:8765/   # 401: up, and refusing unauthenticated use
+python3 ~/swift-me4/releases/REV/deploy/pi/setup.py install \
+  [--add-credential tavily github] [--github-mcp-archive ~/swift-me4/github-mcp-server_Linux_arm64.tar.gz]
 ```
 
-## 5. Rollback
+`--add-credential` asks, with input hidden, for any listed credential that isn't found. Press Enter to skip an optional one. Required credentials that can't be found stop the run before any change.
 
-Roll back if any health or acceptance step fails:
+The run, in order:
+1. Installs missing packages, then builds the environment from `requirements-pi.txt` and `requirements-handsfree.txt`. This needs network access on the first run, and is reused afterwards.
+2. Collects credentials, then writes `pi-lan.env.REV`, the new non-secret settings:
+   - `ME4_PYTHON` and `PYTHONPATH` point at the release;
+   - the TLS paths point at `~/.config/me4-voice/tls/`;
+   - `ME4_DEVICE_DB=~/swift-me4/data/devices.sqlite`, if unset;
+   - `ME4_CHROMIUM=/usr/bin/chromium`;
+   - `ME4_GITHUB_MCP_COMMAND`, if the MCP server is installed.
+3. **Gates on preflight and the qualification tests.** Preflight must print `Ready.`, and the `qualification-tests.txt` modules must pass under the worker's own limits, `TasksMax=256` and `MemoryMax=1536M`. On failure it prints `Not switched`; the running services are untouched.
+4. Stops both services and takes the backup.
+5. Installs the new env file, units and drop-ins. It runs `daemon-reload`, enables both services, then starts them.
+6. Checks health within 60 s: both services active, the dashboard answering `401` at `https://localhost:8765/` (up and refusing unauthenticated use), and no traceback in the journal. On failure it rolls back automatically.
+
+Then the run prints the rollback command.
+
+## 4. Rollback
 
 ```bash
-B=~/swift-me4/backups/before-REV
-systemctl --user stop me4-pi-lan.service me4-pi-lan-jobs.service
-install -m 600 "$B/pi-lan.env" ~/.config/me4-voice/pi-lan.env
-install -m 644 "$B/me4-pi-lan.service" "$B/me4-pi-lan-jobs.service" ~/.config/systemd/user/
-setting() { grep -E "^$1=" ~/.config/me4-voice/pi-lan.env | tail -1 | cut -d= -f2-; }   # never source the file
-ME4_JOBS_DB=$(setting ME4_JOBS_DB); ME4_DB=$(setting ME4_DB)
-cp -p "$B/jobs.sqlite" "$ME4_JOBS_DB"; rm -f "$ME4_JOBS_DB-wal" "$ME4_JOBS_DB-shm"
-cp -p "$B/documents.sqlite" "$ME4_DB"; rm -f "$ME4_DB-wal" "$ME4_DB-shm"
-systemctl --user daemon-reload && systemctl --user start me4-pi-lan.service me4-pi-lan-jobs.service
+python3 ~/swift-me4/releases/REV/deploy/pi/setup.py rollback [~/swift-me4/backups/<time>-before-REV]
 ```
 
-The previous code directories are never modified. The device database is new and the old code ignores it.
+Without an argument, the latest backup is used. Rollback:
+- stops the services;
+- restores the previous `pi-lan.env`, unit files and drop-ins exactly;
+- restores the databases, removing their `-wal`/`-shm` files;
+- reloads systemd, then restarts only the services that were running before.
 
-## 6. Demo acceptance (about 15 minutes, reversible)
+The collected credential files and the release stay in place, unused by the old configuration. Run rollback from the release you installed, or from any later one.
 
-Run this at `https://<pi>:8765/` in one browser conversation. Record PASS or FAIL with the time for each step. Any FAIL means rollback (step 5).
+## 5. After a passing acceptance
+
+Once step 6 passes, the owner can remove, at their discretion:
+- the original scratch copies of the credentials;
+- the superseded staging folders under `scratch/upgrade-preflight/`.
+
+Keep the backup until the next release is accepted.
+
+## 6. Demo acceptance (about 15 minutes)
+
+Run this at `https://<pi>:8765/` in one browser conversation. Record PASS or FAIL with the time for each step. Any FAIL means rollback (step 4).
 
 The steps leave only these traces, all removed by rollback: new turns, one local site task, the restored device state, and an uploaded corpus (the previous index stays available).
 
@@ -118,7 +119,7 @@ The steps leave only these traces, all removed by rollback: new turns, one local
    - Ask one fact. The answer cites a file and location.
    - Ask a follow-up that uses "it" or "those" ("And what tools does it need?"). It resolves from the earlier turn and cites again.
 3. **Exact calculation.** "What is the total of <column> for <value>?" The answer gives the exact figure and cites the sheet, rows and column.
-4. **Fresh research** (only with the Tavily key and authorized paid calls). "What's the latest news on <current topic>?"
+4. **Fresh research** (with the Tavily key). "What's the latest news on <current topic>?"
    - The spoken and dashboard citations carry a date.
    - If the newest source is old, Swift says how old.
    - Ask "And what about <related item>?" as a follow-up.

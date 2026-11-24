@@ -164,7 +164,45 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
   - 138 ARM64 tests pass, 13 skipped (the official MCP binary is absent), in 55 s with a 348 MB peak.
   - Covered: research time rules, contracts, frozen acceptance, the end-to-end ZIP-to-site flow with real Chromium, tasks, sites, photos, multi-document, devices, tables and mixed ZIP OCR.
   - No leftover processes or profiles; the services stayed active and untouched.
-- **Still needed before a demo release.** An authorized switch per `deploy/pi/UPGRADE.md` (reversible in about a minute). For fresh research, a Tavily key in a private drop-in. Then the demo acceptance in step 6. The capped live typed acceptance (`python -m me4_voice.acceptance --authorized`), with authorization. Voice only in a separately authorized session.
+- **Official GitHub MCP on ARM64.** The v2.1.0 arm64 archive passed its published checksum. In isolated Pi staging it passed 14 MCP and end-to-end tests against the fake GitHub API, with nothing left running. Nothing was written to real GitHub.
+- **Superseded by the one-time setup (below).** The manual env edit in the earlier UPGRADE.md would have lost the dashboard token, which lives in the old code folder's `configs/voice.local.env`. The dashboard would then have refused to start on `0.0.0.0`. The manual steps also never restored the drop-ins on rollback.
+
+## Laptop-first live qualification and one-time Pi setup (2026-11-24)
+
+Work returned to the laptop with laptop-side credentials and monitored budgets; the Pi was not accessed.
+
+- **Live typed acceptance.** `python -m me4_voice.acceptance --authorized` runs the 9 cases through the full coordinator with the real router, quote selector and Tavily.
+  - First run: 7/9. Two failures:
+    - never_mind answered "I've stopped that process." while nothing had stopped. This was a real defect.
+    - The mixed case cited EN 809, a paywalled standard, and Swift abstained truthfully. The case was poorly chosen and now uses the public IRS mileage rate.
+  - Final run: 9/9, with 16 model requests, 5 searches, 63k tokens, US$0.021 and 5 Tavily credits.
+  - The judge now re-checks every citation against what the search really returned and what was really indexed. It recomputes the expected figure from the corpus and reads task effects from the registry. It stops the run if a response reports no usage.
+- **Router A/B (dismissals right after a build request).** Original prompt versus one extra "direct answers only talk" rule, on identical inputs, 48 calls, US$0.025.
+  - Both variants cancelled the running task in 6 of 16 dismissals ("Okay, stop.", "Ignore what I just said.", "Actually, don't bother."). False action claims were 3 versus 2 of 16.
+  - The rule was not promoted. Deterministic checks were added instead:
+    - A router-chosen cancel needs a stop verb plus a task noun or topic. Otherwise Swift asks "Should I stop the site task …?", and only yes to that question stops it.
+    - A direct answer that reports an action becomes "Okay. I haven't changed anything."
+  - Live afterwards: 16/16 dismissals stopped nothing and claimed nothing.
+- **Live documents and research probe:** 7/7, US$0.018, 4 searches.
+  - Documents (mixed test ZIP): a PDF fact, a DOCX follow-up, an exact XLSX figure (65.75), and a missing fact abstained.
+  - Research: the 2018 World Cup winner; Python 3.13.0 (event-dated 7 October 2024); the latest Python (3.15.2, published 27 October 2026).
+- **Truthful missing-key status.** Without Tavily, research submission is refused with a plain reason and nothing is queued. Preflight takes every EnvironmentFile and prints INFO capability lines from key presence only. It fails when the LAN dashboard lacks its access token.
+- **One-time Pi setup.** `deploy/pi/setup.py` (check, install, rollback) is documented in `deploy/pi/UPGRADE.md`. It:
+  - moves every credential, including the dashboard token, to owner-only files in `~/.config/me4-voice/credentials/`, with one drop-in per service;
+  - copies TLS into `~/.config/me4-voice/tls/`;
+  - builds a pinned environment under `~/swift-me4/venvs/`;
+  - gates on preflight plus the ARM64 tests under the worker's own limits;
+  - backs up with the services stopped, then switches, and rolls back automatically if the health check fails.
+- **Setup evidence (mock).** 6 sandbox tests in a temporary HOME that mimics today's Pi, with stubbed systemctl, curl and journalctl:
+  - credential collection with no secret printed;
+  - an idempotent rerun;
+  - exact rollback of configuration, units, drop-ins and databases;
+  - a failing gate that switches nothing;
+  - automatic rollback when unhealthy;
+  - hidden entry of missing credentials.
+  
+  These tests caught three bugs before any Pi use. Two were in the test gate's use of systemd-run (the wrong binary, and the missing user-bus environment). The third would have left both services stopped after an automatic rollback.
+- **Not yet verified on the Pi.** The first real environment build (pip on aarch64) and a real `setup.py install`/`rollback` happen only at the authorized deployment, and are gated there by preflight and the qualification tests. Live vision quality, a real GitHub write and a room voice session remain separate authorizations.
 
 ## End-to-end: unfamiliar ZIP to a published site across a restart
 
