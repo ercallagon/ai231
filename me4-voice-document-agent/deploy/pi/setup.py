@@ -527,6 +527,8 @@ def main(argv=None):
     undo = sub.add_parser("rollback")
     undo.add_argument("backup", nargs="?", default=str(ROOT / "backups" / "latest"))
     args = parser.parse_args(argv)
+    if args.command != "rollback" and not args.venv and not Path(args.python).is_file():
+        raise SystemExit(f"Python interpreter {args.python} not found; install it or pass --python.")
     if os.geteuid() == 0:
         raise SystemExit("Run as the service user, not root (sudo is used only for missing system packages).")
     if args.command == "rollback":

@@ -279,6 +279,12 @@ class PiSetupTests(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertIn("matching RELEASE file", out)
 
+    def test_a_missing_interpreter_is_named_not_a_traceback(self):
+        code, out = self.setup("check", "--python", str(self.home / "no-python3.13"))
+        self.assertNotEqual(code, 0)
+        self.assertIn("no-python3.13 not found; install it or pass --python", out)
+        self.assertNotIn("Traceback", out)
+
 
 if __name__ == "__main__":
     unittest.main()
