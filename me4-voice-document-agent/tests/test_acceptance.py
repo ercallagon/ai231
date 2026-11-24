@@ -94,8 +94,8 @@ class AcceptanceTests(unittest.TestCase):
             records = asyncio.run(acceptance.run_cases(wrong, Path(tmp), recorder, stack))
         self.assertEqual([r["passed"] for r in records], [False, False, True],
                          [(r["id"], r["passed"], r["problems"]) for r in records])
-        self.assertTrue(any(p.startswith("route ") for p in records[0]["problems"]), "web with a document query is "
-                        "rejected by the router validator, so the turn is not the expected combined answer")
+        self.assertTrue(any(p.startswith("route ") for p in records[0]["problems"]), "a web route misses the "
+                        "documents, so the turn is not the expected combined answer")
         self.assertTrue(any("task_op='cancel'" in p for p in records[1]["problems"]))
         # A wrong cancel for "Never mind" no longer fails the turn: Swift asks first and nothing is stopped.
         self.assertEqual((records[2]["route"], records[2]["reason"]), ("clarify", "confirm_cancel"))
@@ -140,6 +140,20 @@ class AcceptanceTests(unittest.TestCase):
             fine = {"route": "direct", "status": "answered", "answer": "I answer from your documents.",
                     "reason": None, "sources": []}
             self.assertIn("an existing task was cancelled or changed", problems("direct", fine))
+            # The searched queries are judged, not the router's clause: Swift may join a follow-up with the
+            # earlier question, and a private word must never reach any query.
+            follow = web | {"sources": []}
+            for searched, lacks in ((["And when is the launch planned?"], True),
+                                    (["What's the latest news on NASA's Artemis II mission? And when is the launch "
+                                      "planned?"], False)):
+                evidence["queries"] = searched
+                self.assertEqual(any("lacks" in p for p in acceptance.judge(
+                    cases["follow_up"], follow, {"web_clause": 1}, {1: "Artemis launch"}, jobs_db,
+                    acceptance.snapshot(jobs_db), evidence)), lacks, searched)
+            evidence["queries"] = ["What does the IRS mileage rate give?", "our policy mileage rate IRS"]
+            self.assertIn("carries private words", " ".join(acceptance.judge(
+                cases["mixed"], follow, {"web_clause": 1}, {1: "IRS mileage"}, jobs_db, acceptance.snapshot(jobs_db),
+                evidence)))
 
     def test_a_response_without_usage_stops_the_live_run(self):
         frozen = Frozen()

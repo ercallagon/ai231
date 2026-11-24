@@ -197,12 +197,13 @@ def judge(case, result, router_reply, clauses, jobs_db, before, evidence=None):
                 problems.append(f"{field[:-1]}={value!r} lacks {allowed}")
         elif router_reply is not None and reply.get(field) not in allowed:
             problems.append(f"{field}={reply.get(field)!r}, expected {allowed}")
-    if expect.get("clause") and router_reply is not None:
-        chosen = clauses.get(reply.get("web_clause"), "") if clauses else ""
-        if not all(word.casefold() in chosen.casefold() for word in expect["clause"]):
-            problems.append(f"web clause {chosen!r} lacks {expect['clause']}")
-        if any(re.search(rf"\b{re.escape(word)}\b", chosen, re.I) for word in expect.get("clause_excludes", [])):
-            problems.append(f"web clause {chosen!r} carries private words")
+    searched = evidence.get("queries")  # what really reached the search provider in this turn, when recorded
+    if expect.get("clause") and (searched or router_reply is not None):
+        for chosen in searched or [clauses.get(reply.get("web_clause"), "") if clauses else ""]:
+            if not all(word.casefold() in chosen.casefold() for word in expect["clause"]):
+                problems.append(f"web query {chosen!r} lacks {expect['clause']}")
+            if any(re.search(rf"\b{re.escape(word)}\b", chosen, re.I) for word in expect.get("clause_excludes", [])):
+                problems.append(f"web query {chosen!r} carries private words")
     after = snapshot(jobs_db)
     changed = [job_id for job_id, state in before.items() if after.get(job_id, state)[:2] != state[:2]]
     if changed:  # no case asks to change existing work
@@ -237,7 +238,7 @@ class Recorder:
         self.inner_tools = request_tools or openrouter.request_tools
         self.calls, self.searches, self.tokens, self.cost = 0, 0, 0, 0.0
         self.router_reply, self.clauses, self.stopped, self.pages = None, None, None, {}
-        self.search_credits = 0
+        self.search_credits, self.queries = 0, []
 
     def check(self, kind):
         """Refuse the next paid request once a cap is reached; the runner stops before the next case."""
@@ -281,6 +282,7 @@ class Recorder:
     def search(self, question, domains=(), **plan):
         self.check("search")
         self.searches += 1
+        self.queries.append(question)  # sent, whether or not the provider then answers
         data, elapsed = self.inner_search(question, domains, **plan)
         self.search_credits += float((data.get("usage") or {}).get("credits") or 0)  # Tavily's own metering
         for row in data.get("results") or []:  # what the provider really returned, for the judge
@@ -303,7 +305,7 @@ async def run_cases(cases, root, recorder, stack):
     records = []
     try:
         for case in cases:
-            recorder.router_reply, recorder.clauses, recorder.case = None, None, case
+            recorder.router_reply, recorder.clauses, recorder.case, recorder.queries = None, None, case, []
             before = snapshot(jobs_db)
             started, calls, searches = perf_counter(), recorder.calls, recorder.searches
             response = await client.post("/api/turn", json={"question": case["question"],
@@ -314,7 +316,7 @@ async def run_cases(cases, root, recorder, stack):
                 break
             problems = [] if response.status == 200 else [f"HTTP {response.status}: {result}"]
             problems += judge(case, result, recorder.router_reply, recorder.clauses, jobs_db, before, {
-                "pages": recorder.pages, "db": db, "corpus": (root / "docs").resolve(),
+                "pages": recorder.pages, "db": db, "corpus": (root / "docs").resolve(), "queries": recorder.queries,
                 "today": datetime.now(UTC).date().isoformat()})
             records.append({"id": case["id"], "passed": not problems, "problems": problems,
                             "route": result.get("route"), "status": result.get("status"),

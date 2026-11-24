@@ -134,6 +134,15 @@ def local_answer(question):
     return None
 
 
+CONTINUES = re.compile(r"^\W*(?:and|but|also|so|then|or|what about|how about)\b|"
+                       r"\b(?:it|its|it's|they|them|their|that|those|these|there|he|she|his|her)\b", re.I)
+
+
+def continues(question):
+    """A follow-up that leans on the earlier question and names nothing of its own ("And when is it planned?")."""
+    return bool(CONTINUES.search(question)) and not any(word[:1].isupper() for word in question.split()[1:])
+
+
 def web_clauses(question):
     """Offer a small set of verbatim user-authored spans for public search."""
     parts = re.split(r"(?<=[.!?;:])\s+|\s+(?:and|versus|against|with(?: this:)?)\s+",
@@ -391,11 +400,12 @@ def turn(db_path, question, bge_model=None, *, previous_question="", history=Non
             answer := desk.run(*command, fast=True)) is not None:  # no model call; unknown references fall through
         route, result = "task_status", answer
     else:
-        clauses = web_clauses(question)
+        clauses, joined = web_clauses(question), None
         if history and history[-1].get("route") == "web" and history[-1].get("user"):
             # A research follow-up ("what about Georgia?") searches with the earlier public question it refines.
             # Both are the user's own words; the router still picks only a public-safe clause.
-            clauses[len(clauses) + 1] = f"{str(history[-1]['user']).strip()[:MAX_QUESTION]} {question}"
+            joined = len(clauses) + 1
+            clauses[joined] = f"{str(history[-1]['user']).strip()[:MAX_QUESTION]} {question}"
         probe = document_probe(db_path, question)
         indexed_tables = table_summary(db_path)
         completion, routing_ms = openrouter.request_completion(ROUTE_PROMPT, json.dumps({
@@ -406,6 +416,10 @@ def turn(db_path, question, bge_model=None, *, previous_question="", history=Non
         routing_usage = completion.get("usage")
         route, answer, doc, web_query, task = decision(completion, clauses) or (
             "clarify", "I could not choose a reliable source. Try naming the document or public topic.", "", "", None)
+        if (route == "web" and joined and web_query == question and continues(question)):
+            # Live 2026-11-24, router only: for "And when is the launch planned?" and "What about 2018?" after a
+            # web question, 9 of 12 replies chose the bare clause, which names no subject to search for.
+            web_query = clauses[joined]
         if route in {"direct", "clarify"} and ACTION_CLAIM.search(answer):
             answer = NO_ACTION if route == "direct" else "Which do you mean? I haven't changed anything."
         if route == "direct":

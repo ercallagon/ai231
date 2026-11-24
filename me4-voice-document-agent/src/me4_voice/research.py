@@ -35,11 +35,20 @@ def api_key():
 
 
 class SearchError(RuntimeError):
-    """A Tavily failure; recoverable ones (timeouts, 5xx) get one alternative search, others none."""
+    """A Tavily failure; recoverable ones (timeouts, 5xx, rate limits) are retried once, others end the search."""
 
-    def __init__(self, message, recoverable):
+    def __init__(self, message, recoverable, spoken=None):
         super().__init__(message)
         self.recoverable = recoverable
+        self.spoken = spoken or "Web search failed, so I couldn't verify a public answer."
+
+
+SEARCH_REFUSALS = {  # Tavily's documented error codes, said plainly instead of as a generic failure
+    401: "Web search rejected this Swift's key, so nothing was searched.",
+    403: "Web search rejected this Swift's key, so nothing was searched.",
+    432: "This Swift's web search credits are used up, so nothing was searched.",
+    433: "This Swift's web search spending limit is reached, so nothing was searched.",
+}
 
 
 def search(question, domains=(), *, topic="general", depth="basic", time_range=None, exclude=()):
@@ -58,7 +67,8 @@ def search(question, domains=(), *, topic="general", depth="basic", time_range=N
         with build_opener(NoRedirect()).open(request, timeout=20) as response:
             data = json.load(response)
     except HTTPError as error:
-        raise SearchError(f"Tavily returned HTTP {error.code}.", error.code >= 500) from None
+        raise SearchError(f"Tavily returned HTTP {error.code}.", error.code >= 500 or error.code == 429,
+                          SEARCH_REFUSALS.get(error.code)) from None
     except (URLError, TimeoutError, json.JSONDecodeError) as error:
         raise SearchError(f"Tavily request failed ({type(error).__name__}).", True) from None
     if not isinstance(data, dict) or not isinstance(data.get("results"), list):
@@ -261,10 +271,27 @@ def verify(completion, evidence):
         if row is None:
             return abstain("unknown_evidence_id")
         quote = " ".join(item["quote"].split())
-        if not 1 <= len(quote) <= 350 or not re.search(rf"(?<!\w){re.escape(quote)}(?!\w)", row["text"]):
-            return abstain("unsupported_quote")
-        sources.append({"id": row["id"], "url": row["url"], "quote": quote})
+        span = page_span(quote, row["text"]) if 1 <= len(quote) <= 350 else None
+        if span is None:
+            return abstain("unsupported_quote") | {"rejected_quote": quote[:120], "rejected_id": row["id"]}
+        sources.append({"id": row["id"], "url": row["url"], "quote": span})
     return {"status": "answered", "answer": "\n".join(row["quote"] for row in sources), "sources": sources}
+
+
+def page_span(quote, text):
+    """The page's own text for a quote, allowing only whitespace differences (never other characters).
+
+    Live 2026-11-24: extraction joined "2026" and "1:15 AM" on a results page; the model's quote restored the
+    space and was rejected. What is cited and spoken is always the page's span.
+    """
+    if (match := re.search(rf"(?<!\w){re.escape(quote)}(?!\w)", text)) is not None:
+        return match.group(0)
+    compact = re.sub(r"\s+", "", quote)
+    if not compact:
+        return None
+    pattern = r"\s*".join(re.escape(char) for char in compact)
+    match = re.search(rf"(?<!\w){pattern}(?!\w)", text)
+    return match.group(0) if match else None
 
 
 def gather(question, domains=(), **plan):
@@ -281,6 +308,42 @@ def select(question, evidence, today=None):
     usable = [row for row in evidence if in_window(row, need, today) and names_year(row, need)]
     if not usable:
         return period_failure(evidence, need, "no_source_text" if not evidence else None), None, None
+    if need["recent"]:  # the selector sees the newest sources first (undated last, search order otherwise kept)
+        usable.sort(key=lambda row: row["date"] or "", reverse=True)
+    result, model_ms, usage = select_once(question, usable, need, today)
+    requests = 1
+    if result.get("reason") in MODEL_FAILURES:  # the model's error, not missing evidence: one retry, no new search
+        feedback = (f"Your previous selection was rejected ({result['reason']}"
+                    + (f": {result['rejected_quote']!r} is not exact text of {result['rejected_id']}"
+                       if result.get("rejected_quote") else "") + "). Copy one contiguous passage exactly.")
+        result, more_ms, more_usage = select_once(question, usable, need, today, feedback)
+        model_ms, usage, requests = model_ms + more_ms, merged(usage, more_usage), requests + 1
+    newer = [row for row in usable if need["recent"] and result["status"] == "answered" and row["date"]
+             and row["date"] > (result["as_of"] or "") and row["id"] not in {s["id"] for s in result["sources"]}]
+    if newer:
+        # Live 2026-11-24: a 'latest' answer quoted an April page although an ESA page dated 1 November was in the
+        # same results. The newer sources get one selection of their own; the older answer stands if they don't
+        # establish one.
+        again, more_ms, more_usage = select_once(question, newer, need, today)
+        model_ms, usage, requests = model_ms + more_ms, merged(usage, more_usage), requests + 1
+        if again["status"] == "answered" and (again["as_of"] or "") > (result["as_of"] or ""):
+            result = again | {"superseded": result["as_of"]}
+    if requests > 1:
+        usage = dict(usage or {}, model_requests=requests)
+    return {k: v for k, v in result.items() if k not in ("rejected_quote", "rejected_id")}, model_ms, usage
+
+
+def merged(*usages):
+    """Provider usage of several calls as one record (numbers summed)."""
+    total = {}
+    for usage in usages:
+        for key, value in (usage or {}).items():
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                total[key] = total.get(key, 0) + value
+    return total
+
+
+def select_once(question, usable, need, today, feedback=""):
     urls = json.dumps({row["id"]: row["url"] for row in usable})
     dates = json.dumps({row["id"]: (f"{row['date_basis']} {row['date']}" if row["date"] else "undated")
                         for row in usable})
@@ -293,7 +356,7 @@ def select(question, evidence, today=None):
         "Respect any requested publisher or page. "
         "Choose a short contiguous quote and preserve any punctuation inside it. "
         f"Abstain if the evidence is insufficient. Source URLs by evidence ID: {urls}. "
-        f"Source dates by evidence ID: {dates}", usable)
+        f"Source dates by evidence ID: {dates}" + (f"\n{feedback}" if feedback else ""), usable)
     result = verify(completion, usable)
     if result["status"] == "answered":
         rows = {row["id"]: row for row in usable}
@@ -329,19 +392,30 @@ def spoken_date(iso):
 
 
 def needs_newer(result, need, today):
-    """A 'latest' answer whose evidence is undated or old earns one search for newer sources."""
+    """A 'latest' answer whose evidence is undated or old earns a search for newer sources."""
     return (need["recent"] and not need["window_days"] and result["status"] == "answered"
             and (result["as_of"] is None or age(result["as_of"], today) > OLD_FOR_LATEST_DAYS))
 
 
-def fallback_plan(need, first_evidence):
-    """One alternative, chosen by what failed: dated news for fresh questions, a deeper search elsewhere otherwise."""
+# Global safeguards for one question, instead of a fixed number of attempts. Searches stop earlier when an
+# answer is verified, when a search adds no new pages, or when the failure can't be fixed by searching again.
+MAX_SEARCHES, MAX_SELECTIONS, MAX_CREDITS, SEARCH_BUDGET_S = 4, 5, 5, 25.0  # advanced depth costs 2 credits
+MODEL_FAILURES = {"invalid_model_response", "incomplete_model_response", "unsupported_quote", "unknown_evidence_id"}
+
+
+def search_plans(need, seen_hosts):
+    """Alternatives in order, each aimed at what the earlier searches lacked (never the same plan twice)."""
     if need["window_days"]:
-        return {"topic": "news", "time_range": "day" if need["window_days"] <= 3 else
-                "week" if need["window_days"] <= 8 else "month"}
-    if need["recent"]:
-        return {"topic": "news", "time_range": "year"}
-    return {"depth": "advanced", "exclude": sorted({urlsplit(row["url"]).hostname for row in first_evidence})[:5]}
+        window = "day" if need["window_days"] <= 3 else "week" if need["window_days"] <= 8 else "month"
+        yield {"topic": "news", "time_range": window}
+        yield {"topic": "news", "time_range": window, "depth": "advanced"}
+    elif need["recent"]:
+        yield {"topic": "news", "time_range": "year"}
+        yield {"depth": "advanced", "time_range": "month"}
+        yield {"depth": "advanced", "exclude": sorted(seen_hosts)[:5]}
+    else:
+        yield {"depth": "advanced", "exclude": sorted(seen_hosts)[:5]}
+        yield {"topic": "news", "depth": "advanced"}
 
 
 def settle_recent(result, today):
@@ -354,41 +428,66 @@ def settle_recent(result, today):
 
 
 def research(question, domains=(), today=None):
-    """Search, read the pages, verify quotes and their period, and cite. At most two searches and two model calls."""
+    """Search, read the pages, verify quotes and their period, and cite; search again only while it can help."""
     question = question.strip()
     if not question:
         raise ValueError("Enter a web research question.")
     started, today = perf_counter(), today or datetime.now(UTC).date()
     need = period(question, today)
-    attempts, usage, plan, first, result, held = [], {"tavily": [], "openrouter": []}, {}, [], None, None
-    for attempt in range(2):
+    attempts, usage = [], {"tavily": [], "openrouter": []}
+    seen, hosts, result, held, plan, plans, retried, repeats = set(), set(), None, None, {}, None, False, 0
+    while len(attempts) < MAX_SEARCHES and len(usage["openrouter"]) < MAX_SELECTIONS:
         try:
             gathered = gather(question, domains, **plan)
         except SearchError as error:
             attempts.append({"plan": plan or {"topic": "general"}, "outcome": "search_failed", "error": str(error)})
-            result = abstain("search_failed") | {"answer": "Web search failed, so I couldn't verify a public answer."}
-            if not error.recoverable or attempt:
+            result = abstain("search_failed") | {"answer": error.spoken}
+            if not error.recoverable or retried:
                 break
-            continue  # retry the same search once after a timeout or server error
+            retried = True
+            continue  # the same search once more after a timeout, server error or rate limit
         usage["tavily"].append(gathered["usage"])
-        first = first or gathered["evidence"]
-        result, model_ms, model_usage = select(question, gathered["evidence"], today)
-        if model_usage is not None or model_ms is not None:
-            usage["openrouter"].append(model_usage)
-        attempts.append({"plan": plan or {"topic": "general"}, "sources": len(gathered["evidence"]),
-                         "search_ms": round(gathered["search_ms"], 1), "model_ms": model_ms and round(model_ms, 1),
-                         "outcome": result.get("reason") or "answered", "as_of": result.get("as_of")})
-        if result["status"] == "answered" and not needs_newer(result, need, today):
+        fresh = [row for row in gathered["evidence"] if row["url"] not in seen]
+        repeats = repeats + 1 if attempts and not fresh else 0
+        seen |= {row["url"] for row in gathered["evidence"]}
+        hosts |= {urlsplit(row["url"]).hostname for row in gathered["evidence"]}
+        record = {"plan": plan or {"topic": "general"}, "sources": len(gathered["evidence"]), "new": len(fresh),
+                  "search_ms": round(gathered["search_ms"], 1)}
+        if repeats:  # nothing new to read; model errors were already retried on the same pages in select
+            attempts.append(record | {"outcome": "no_new_sources"})
+            if repeats >= 2:  # two different plans added nothing: more searching is unlikely to help
+                break
+        else:
+            try:
+                result, model_ms, model_usage = select(question, gathered["evidence"], today)
+            except RuntimeError as error:  # the selector failed: keep what was already verified
+                attempts.append(record | {"outcome": "model_failed", "error": str(error)[:120]})
+                result = abstain("model_unavailable") | {
+                    "answer": "The language model was unavailable, so I couldn't verify a public answer."}
+                break
+            if model_usage is not None or model_ms is not None:
+                usage["openrouter"].append(model_usage)
+            attempts.append(record | {"model_ms": model_ms and round(model_ms, 1),
+                                      "outcome": result.get("reason") or "answered", "as_of": result.get("as_of")})
+            if result["status"] == "answered":
+                held = result if held is None or (result["as_of"] or "") > (held["as_of"] or "") else held
+                if not needs_newer(result, need, today):
+                    break
+        if perf_counter() - started > SEARCH_BUDGET_S:
             break
-        if result["status"] == "answered":
-            held = result if held is None or (result["as_of"] or "") > (held["as_of"] or "") else held
-        plan = fallback_plan(need, first)
+        plans = plans or search_plans(need, hosts)
+        if (plan := next(plans, None)) is None:
+            break
+        spent = sum(int((u or {}).get("credits") or 1) for u in usage["tavily"])
+        if spent + (2 if plan.get("depth") == "advanced" else 1) > MAX_CREDITS:
+            break
     if held is not None and (result["status"] != "answered" or (result["as_of"] or "") <= (held["as_of"] or "")):
         result = held
     if needs_newer(result, need, today):
         result = settle_recent(result, today)
     return {**result, "period": need, "attempts": attempts,
-            "provider_requests": {"tavily": len(attempts), "openrouter": len(usage["openrouter"])},
+            "provider_requests": {"tavily": len(attempts), "openrouter": sum(
+                (u or {}).get("model_requests", 1) for u in usage["openrouter"])},
             "timing_ms": {"total": (perf_counter() - started) * 1000},
             "usage": usage}
 

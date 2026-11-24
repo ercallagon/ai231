@@ -33,10 +33,10 @@ class FakeTavily:
 
     def __call__(self, question, domains=(), **plan):
         self.plans.append(plan)
-        reply = self.responses.pop(0)
+        reply = self.responses.pop(0) if self.responses else []  # an exhausted double returns no results
         if isinstance(reply, Exception):
             raise reply
-        return {"results": reply, "usage": {"credits": 1}}, 12.0
+        return {"results": reply, "usage": {"credits": 2 if plan.get("depth") == "advanced" else 1}}, 12.0
 
 
 def model_quoting(pattern):
@@ -88,8 +88,10 @@ class TimeAwareResearchTests(unittest.TestCase):
                  + "Background paragraph. " * 30 + "Elissa Slotkin won the 2024 Senate election in Michigan."}
         result = self.run_research("Who won the 2026 Senate election in Michigan?", FakeTavily([mixed], []),
                                    model_quoting(r"won the 2024"))
-        self.assertEqual(result["reason"], "no_source_text")
-        self.assertEqual([a["outcome"] for a in result["attempts"]], ["wrong_period_evidence", "no_source_text"])
+        self.assertEqual(result["reason"], "wrong_period_evidence", "an empty second search keeps the real reason")
+        self.assertEqual([a["outcome"] for a in result["attempts"]],
+                         ["wrong_period_evidence", "no_new_sources", "no_new_sources"],
+                         "two different plans that add nothing end the search")
 
     def test_latest_questions_skip_stale_pages_without_a_model_call_then_use_dated_news(self):
         tavily = FakeTavily([ARTEMIS_OLD], [ARTEMIS_NEW])
@@ -109,13 +111,13 @@ class TimeAwareResearchTests(unittest.TestCase):
         self.assertEqual((result["status"], result["as_of"], result["possibly_outdated"]), ("answered", "2025-03-02", True))
         self.assertTrue(result["answer"].startswith("The newest source I found is from 2 March 2025, so there may be "
                                                     "newer information. "), result["answer"])
-        self.assertEqual(result["provider_requests"], {"tavily": 2, "openrouter": 1})
+        self.assertEqual(result["provider_requests"], {"tavily": 3, "openrouter": 1})
 
     def test_hard_windows_drop_old_pages_before_the_model(self):
         old = {"url": "https://markets.example/a", "published_date": "2026-11-10", "raw_content": "Stocks rose 2%."}
         model = model_quoting(r"rose")
         result = self.run_research("What happened to stocks today?", FakeTavily([old], [old]), model)
-        self.assertEqual((result["reason"], result["provider_requests"]), ("stale_evidence", {"tavily": 2, "openrouter": 0}))
+        self.assertEqual((result["reason"], result["provider_requests"]), ("stale_evidence", {"tavily": 3, "openrouter": 0}))
         self.assertEqual(result["answer"], "I only found older sources; the newest is from 10 November 2026, so I "
                                            "can't confirm the current answer.")
         undated = {"url": "https://markets.example/live", "raw_content": "Live blog from the trading floor, all day. Stocks rose 1% on November 24, 2026."}
@@ -139,11 +141,122 @@ class TimeAwareResearchTests(unittest.TestCase):
                 "usage": {}}, 20.0
         tavily = FakeTavily([ELECTION_2026], [ELECTION_2026])
         result = self.run_research("Who won the 2026 Senate election in Michigan?", tavily, invents)
-        self.assertEqual((result["reason"], result["provider_requests"]), ("unsupported_quote", {"tavily": 2, "openrouter": 2}))
+        self.assertEqual((result["reason"], result["provider_requests"]), ("unsupported_quote", {"tavily": 3, "openrouter": 2}),
+                         "one same-evidence retry; then two searches that add nothing new end the search")
+        self.assertNotIn("rejected_quote", result, "diagnostics never reach the answer")
         result = self.run_research("Who won the 2026 Senate election in Michigan?", FakeTavily([ELECTION_2026], [ELECTION_2026]),
                                    model_quoting(r"^$"))
         self.assertEqual(result["reason"], "insufficient_evidence")
-        self.assertLessEqual(len(result["attempts"]), 2)
+        self.assertEqual([a["outcome"] for a in result["attempts"]],
+                         ["insufficient_evidence", "no_new_sources", "no_new_sources"], "bounded, and no re-reading")
+
+    def test_a_latest_answer_from_an_older_page_yields_to_a_newer_page_in_the_same_results(self):
+        # Live 2026-11-24: an April page was quoted for "latest Artemis news" while an ESA page dated 1 November
+        # was in the same results.
+        april = {"url": "https://nasa.example/splashdown", "published_date": "2026-04-22",
+                 "raw_content": "April 22, 2026. The Artemis II crew splashed down on April 10."}
+        esa = {"url": "https://esa.example/artemis", "published_date": "2026-11-01",
+               "raw_content": "1 November 2026. ESA delivered the second European Service Module for Artemis III."}
+        unrelated = {"url": "https://news.example/other", "published_date": "2026-11-20",
+                     "raw_content": "November 20, 2026. A new comet was named."}
+
+        def prefers_april(question, evidence):  # the bad choice when April is offered, otherwise the newest match
+            prefers_april.calls.append([row["id"] for row in evidence])
+            for row in sorted(evidence, key=lambda row: "splashed" not in row["text"]):
+                if "Artemis" in row["text"]:
+                    quote = re.split(r"(?<=\.)\s+", row["text"])[1]
+                    return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(
+                        {"abstain": False, "quotes": [{"id": row["id"], "quote": quote}]})}}],
+                        "usage": {"total_tokens": 10, "cost": 0.001}}, 30.0
+            return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(
+                {"abstain": True, "quotes": []})}}], "usage": {"total_tokens": 10, "cost": 0.001}}, 30.0
+        prefers_april.calls = []
+        tavily = FakeTavily([april, esa, unrelated])
+        result = self.run_research("What's the latest news on Artemis?", tavily, prefers_april)
+        self.assertEqual((result["status"], result["as_of"], result["superseded"]), ("answered", "2026-11-01",
+                                                                                     "2026-04-22"))
+        self.assertIn("European Service Module", result["answer"])
+        self.assertEqual(prefers_april.calls, [["W3", "W2", "W1"], ["W3", "W2"]], "newest first, then newer only")
+        self.assertEqual(result["provider_requests"], {"tavily": 1, "openrouter": 2})
+        self.assertEqual(result["usage"]["openrouter"][0]["cost"], 0.002, "both selections are metered")
+
+        tavily = FakeTavily([april, unrelated], [])
+        result = self.run_research("What's the latest news on Artemis?", tavily, prefers_april)
+        self.assertEqual(result["as_of"], "2026-04-22", "a newer page that doesn't answer leaves the older answer")
+        self.assertTrue(result["answer"].startswith("The newest source I found is from 22 April 2026"))
+
+    def test_searching_continues_while_it_can_help_and_stops_at_the_global_bounds(self):
+        stale = [{"url": f"https://old{n}.example/a", "published_date": "2025-01-0%d" % (n + 1),
+                  "raw_content": f"January {n + 1}, 2025. The Falcon {n} update shipped."} for n in range(6)]
+        tavily = FakeTavily(*[[page] for page in stale])
+        model = model_quoting(r"update shipped")
+        result = self.run_research("What's the latest Falcon update?", tavily, model)
+        self.assertEqual(len(tavily.plans), 3, "old answers earn more searches until the credit cap (1+1+2, then 2)")
+        self.assertEqual(tavily.plans[1:], [{"topic": "news", "time_range": "year"},
+                                            {"depth": "advanced", "time_range": "month"}])
+        self.assertEqual(len({json.dumps(plan, sort_keys=True) for plan in tavily.plans}), len(tavily.plans),
+                         "never the same plan twice")
+        self.assertTrue(result["possibly_outdated"])
+        self.assertEqual(result["as_of"], "2025-01-03", "the newest verified answer is kept")
+
+        def fails(question, evidence):
+            raise RuntimeError("OpenRouter returned HTTP 503.")
+        with patch.object(research, "search", FakeTavily([stale[0]], [ARTEMIS_NEW])), \
+                patch.object(research, "complete", side_effect=[model("q", research.retain_sources([stale[0]])),
+                                                                RuntimeError("OpenRouter returned HTTP 503.")]):
+            kept = research.research("What's the latest Falcon update?", today=TODAY)
+        self.assertEqual((kept["status"], kept["as_of"]), ("answered", "2025-01-01"),
+                         "a model failure keeps the answer already verified")
+        self.assertEqual(kept["attempts"][-1]["outcome"], "model_failed")
+        with patch.object(research, "search", FakeTavily([stale[0]])), patch.object(research, "complete", fails):
+            failed = research.research("What's the latest Falcon update?", today=TODAY)
+        self.assertEqual((failed["reason"], failed["answer"]), ("model_unavailable", "The language model was "
+                                                                "unavailable, so I couldn't verify a public answer."))
+
+    def test_tavily_refusals_are_named_and_a_rate_limit_is_retried_once(self):
+        for code, spoken in ((432, "This Swift's web search credits are used up, so nothing was searched."),
+                             (401, "Web search rejected this Swift's key, so nothing was searched.")):
+            error = research.HTTPError("https://api.tavily.com/search", code, "refused", {}, None)
+            with self.subTest(code=code), patch.object(research, "api_key", return_value="k"), \
+                    patch.object(research, "build_opener") as opener:
+                opener.return_value.open.side_effect = error
+                with self.assertRaises(research.SearchError) as raised:
+                    research.search("q")
+                self.assertEqual((raised.exception.recoverable, raised.exception.spoken), (False, spoken))
+                result = self.run_research("Who won the 2026 Senate election in Michigan?",
+                                           FakeTavily(raised.exception), model_quoting("won the"))
+                self.assertEqual((result["reason"], result["answer"]), ("search_failed", spoken))
+        limited = research.SearchError("Tavily returned HTTP 429.", True)
+        result = self.run_research("Who won the 2026 Senate election in Michigan?",
+                                   FakeTavily(limited, [ELECTION_2026]), model_quoting("won the"))
+        self.assertEqual((result["status"], len(result["attempts"])), ("answered", 2))
+
+    def test_quotes_tolerate_only_whitespace_and_a_rejected_quote_gets_one_retry_on_the_same_pages(self):
+        joined = {"url": "https://results.example/senate", "raw_content": "Updates. November 4, 20261:15 AM: Abdul "
+                  "El-Sayed (D) won the Michigan U.S. Senate election. More results follow."}
+        evidence = research.retain_sources([joined])
+
+        def quoting(text):
+            return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(
+                {"abstain": False, "quotes": [{"id": "W1", "quote": text}]})}}], "usage": {}}
+        spaced = research.verify(quoting("November 4, 2026 1:15 AM: Abdul El-Sayed (D) won the Michigan U.S. Senate "
+                                         "election."), evidence)
+        self.assertEqual(spaced["sources"][0]["quote"], "November 4, 20261:15 AM: Abdul El-Sayed (D) won the "
+                         "Michigan U.S. Senate election.", "the page's own span is cited, not the model's")
+        for altered in ("Abdul El-Sayed (D) won the Michigan Senate election.", "Abdul El Sayed (D) won the Michigan",
+                        "El-Sayed (D) won the Michigan U.S. Senate election. More results follow. Recount"):
+            with self.subTest(altered=altered):
+                self.assertEqual(research.verify(quoting(altered), evidence)["reason"], "unsupported_quote")
+        replies = iter([quoting("Abdul El-Sayed won the Michigan Senate seat."),
+                        quoting("Abdul El-Sayed (D) won the Michigan U.S. Senate election.")])
+        prompts = []
+
+        def corrects(question, rows):
+            prompts.append(question)
+            return next(replies), 20.0
+        result = self.run_research("Who won the 2026 U.S. Senate election in Michigan?", FakeTavily([joined]), corrects)
+        self.assertEqual((result["status"], result["provider_requests"]), ("answered", {"tavily": 1, "openrouter": 2}))
+        self.assertIn("is not exact text of W1", prompts[1])
 
     def test_dates_from_feeds_and_page_text(self):
         body = "Story text. " * 60
@@ -189,8 +302,8 @@ class TimeAwareResearchTests(unittest.TestCase):
         model = model_quoting(r"3\.75")
         result = self.run_research("What is the current ECB deposit rate?", FakeTavily([older, newer, BLOCKED]), model)
         self.assertEqual((result["status"], result["as_of"]), ("answered", "2026-11-20"))
-        self.assertIn('"W1": "published 2026-09-01", "W2": "published 2026-11-20"', model.calls[0]["question"])
-        self.assertEqual(model.calls[0]["ids"], ["W1", "W2"], "the blocked page never became evidence")
+        self.assertIn('"W2": "published 2026-11-20", "W1": "published 2026-09-01"', model.calls[0]["question"])
+        self.assertEqual(model.calls[0]["ids"], ["W2", "W1"], "newest first; the blocked page never became evidence")
 
 
 try:
@@ -242,6 +355,46 @@ class FollowUpTests(unittest.TestCase):
                 agent.turn(str(db), "What about Georgia?", history=history)
         self.assertEqual(search.call_args.args[0], "Who won the 2026 Senate election in Michigan? What about Georgia?")
         self.assertIn("What about Georgia?", seen["clauses"].values())
+
+    def test_a_follow_up_that_names_no_subject_searches_with_the_earlier_question(self):
+        import sqlite3
+        import tempfile
+        from contextlib import closing
+        from pathlib import Path
+
+        from me4_voice import agent
+        from me4_voice.index import EVIDENCE_SCHEMA
+
+        def bare(prompt, content, name, schema, **kwargs):  # live: 9 of 12 router replies chose the bare clause
+            return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps({
+                "route": "web", "answer": "", "document_query": "", "web_clause": 1, "task_goal": "",
+                "task_publish": False, "task_edit": False, "action": "", "action_value": "", "task_op": "",
+                "task_ref": ""})}}], "usage": {}}, 2.0
+
+        history = [{"user": "What's the latest news on NASA's Artemis II mission?", "swift": "Orion is home.",
+                    "status": "answered", "route": "web"}]
+        cases = {"And when is the launch planned?": True, "What about 2018?": True, "Is it still on schedule?": True,
+                 "Who won the 2022 FIFA World Cup?": False, "And who won the 2022 FIFA World Cup?": False,
+                 "When does the Paris marathon start?": False}
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "documents.sqlite"
+            with closing(sqlite3.connect(db)) as conn, conn:
+                conn.execute(EVIDENCE_SCHEMA)
+            for question, joined in cases.items():
+                with self.subTest(question=question), patch.object(agent, "web_available", return_value=True), \
+                        patch.object(agent.openrouter, "request_completion", side_effect=bare), \
+                        patch.object(agent.research, "research", return_value={
+                            "status": "abstained", "reason": "x", "answer": "", "sources": [], "timing_ms": {}}) as search:
+                    agent.turn(str(db), question, history=history)
+                    expected = f"{history[0]['user']} {question}" if joined else question
+                    self.assertEqual(search.call_args.args[0], expected)
+            with patch.object(agent, "web_available", return_value=True), \
+                    patch.object(agent.openrouter, "request_completion", side_effect=bare), \
+                    patch.object(agent.research, "research", return_value={
+                        "status": "abstained", "reason": "x", "answer": "", "sources": [], "timing_ms": {}}) as search:
+                agent.turn(str(db), "And when is the launch planned?", history=[dict(history[0], route="documents")])
+            self.assertEqual(search.call_args.args[0], "And when is the launch planned?",
+                             "only a web turn is joined; document text never reaches search")
 
 
 class CombinedPeriodTests(unittest.TestCase):
