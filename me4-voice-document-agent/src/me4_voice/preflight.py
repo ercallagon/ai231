@@ -69,6 +69,13 @@ def checks(env):
                 yield key.lower(), False, "not owner-only"
             else:
                 yield key.lower(), True, "present"
+    for key in ("ME4_DEVICE_DB", "ME4_JOBS_DB", "ME4_TASK_WORKSPACES"):
+        if value := env.get(key):  # created on first start: the nearest existing parent must be writable
+            parent = Path(value).expanduser().parent
+            while not parent.exists() and parent != parent.parent:
+                parent = parent.parent
+            yield f"{key.lower()} location", os.access(parent, os.W_OK | os.X_OK), "writable" if os.access(
+                parent, os.W_OK | os.X_OK) else f"cannot create under {parent}"
     if tessdata := env.get("ME4_TESSDATA"):
         yield "tessdata eng", (Path(tessdata).expanduser() / "eng.traineddata").is_file(), "eng.traineddata"
     if env.get("ME4_DEVICE_BACKEND") == "pi":

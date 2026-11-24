@@ -38,3 +38,18 @@ class PreflightTests(unittest.TestCase):
         self.assertIn("FAIL  me4_tls_key                        not owner-only", out)
         self.assertIn("import gpiozero", out)
         self.assertIn("import me4_voice.devices", out)
+
+    def test_new_database_locations_must_be_creatable(self):
+        _, out = self.run_preflight("ME4_DEVICE_DB={tmp}/swift-me4/data/devices.sqlite\n"
+                                    "ME4_JOBS_DB=/proc/swift-me4/jobs.sqlite\n")
+        self.assertIn("PASS  me4_device_db location             writable", out)
+        self.assertIn("FAIL  me4_jobs_db location", out)
+
+    def test_devices_create_a_missing_data_directory(self):
+        from me4_voice import devices
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "swift-me4" / "data" / "devices.sqlite"  # as on a fresh Pi upgrade
+            owner = devices.Devices(str(path))
+            owner.db.close()
+            self.assertTrue(path.is_file())

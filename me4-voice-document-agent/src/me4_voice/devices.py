@@ -18,6 +18,7 @@ import json
 import math
 import os
 import re
+from pathlib import Path
 import sqlite3
 from threading import RLock
 from time import time
@@ -308,6 +309,8 @@ class Spotify:
 # ---------- The owner ----------
 class Devices:
     def __init__(self, path=None, output=None, weather=None, media=None, clock=time):
+        if path:  # a new deployment's data directory may not exist yet (as jobs.initialize does)
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path or ":memory:", timeout=5, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.lock = RLock()  # one owner: an operation ID is checked and executed atomically
