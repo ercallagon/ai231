@@ -150,6 +150,20 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
   Four code mutations each fail tests: no readback, no approval gate, an authenticated public fetch, and always re-pushing. A real headless Chromium check showed the approval panel, Approve, the published result and the Actions card.
   - **No real GitHub write, MCP server binary, Pages build or paid generation has been run.** Live validation needs approval, a scoped token and the official server.
 
+## Pi integration readiness (not deployed)
+
+- **The deployed service is behind.** `me4-pi-lan` on the Pi (192.168.100.103, Python 3.13.5, aarch64, 4 GB) runs an unversioned dashboard copy from before the speech-MCP refactor. Its environment lacks `mcp`, gpiozero and lgpio, and neither unit has memory limits. Both services were left running and unrestarted.
+- **Every dependency already exists there as qualified ARM64 builds.** `mcp`/`sherpa-onnx` come from the room-session bundle, aiohttp from the dashboard deps, PyMuPDF (with Tesseract), python-pptx, FastEmbed and onnxruntime from the qualification venv, and gpiozero 2.0.1/lgpio 0.2.2 from Raspberry Pi OS system Python. Chromium is at `/usr/bin/chromium`. Not yet on the Pi: the official GitHub MCP ARM64 binary (release archive checksum recorded).
+- **Isolated check of `8b581d8`.** Source was copied to `scratch/upgrade-preflight/` on the Pi, with no service, configuration or deployed-code change:
+  - `python -m me4_voice.preflight` with the deployed environment file and the Pi GPIO backend printed **Ready** (24 checks, including GPIO access and owner-only TLS key and uploads).
+  - The mixed-ZIP, device and preflight tests passed on ARM64 (27 tests, real OCR).
+  - 12 MP photo OCR: 3.2 s, 202 MB peak.
+- **Prepared:**
+  - `deploy/pi/UPGRADE.md`: stage, preflight, backup (configuration, units, online SQLite copies), switch, health check, about one minute of rollback, and a 10-minute integrated acceptance.
+  - Service templates bounded with MemoryHigh/MemoryMax/TasksMax; the worker runs at Nice=5.
+  - The document index version is unchanged, so the deployed index stays compatible.
+  - Physical LED/TM1637 output and voice were not exercised.
+
 ## Mixed-ZIP readiness and photo OCR
 
 - **One unfamiliar ZIP, every format.** `tests/test_mixed_zip.py` builds a packet with PDF, PPTX (non-ASCII name), DOCX (heading, paragraph, table), XLSX, CSV, Markdown, PNG, JPEG and a scanned PDF page. It also includes four malformed files, an unsupported video and a hidden file. Results:
