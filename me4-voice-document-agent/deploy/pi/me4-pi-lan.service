@@ -15,6 +15,11 @@ Restart=on-failure
 RestartSec=3
 NoNewPrivileges=yes
 UMask=0077
+# Bounds on a 4 GB Pi: BGE retrieval, ZIP indexing and photo OCR (downscaled to 4000 px) stay well under these;
+# MemoryHigh throttles before MemoryMax stops the process. Voice keeps normal CPU priority.
+MemoryHigh=1536M
+MemoryMax=2G
+TasksMax=256
 
 [Install]
 WantedBy=default.target

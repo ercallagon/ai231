@@ -1,4 +1,4 @@
-# Optional existing ME4 worker for background web research submitted in the Pi dashboard.
+# ME4 worker for background research and site tasks (generation, headless Chromium checks, approved publishing).
 [Unit]
 Description=Swift ME4 Pi dashboard job worker
 StartLimitIntervalSec=120
@@ -13,6 +13,11 @@ Restart=on-failure
 RestartSec=3
 NoNewPrivileges=yes
 UMask=0077
+# Site tasks run headless Chromium: cap the worker so a heavy page cannot starve voice or the dashboard.
+MemoryHigh=1G
+MemoryMax=1536M
+TasksMax=256
+Nice=5
 
 [Install]
 WantedBy=default.target
