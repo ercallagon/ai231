@@ -93,6 +93,15 @@ ROUTE_PROMPT = (
     "Set answer only for direct or clarify, and leave unused text fields empty; for other routes set "
     "task_goal empty and task_publish and task_edit false."
 )
+# Direct and clarify routes perform nothing, so their text may never report an action (live: "Never mind" was
+# answered "I've stopped that process." while nothing was stopped).
+ACTION_CLAIM = re.compile(r"\b(?:I've|I have|I'll|I will|I'm|I am)\s+(?:now\s+|just\s+|already\s+)?(?:"
+                          r"stopped|stopping|cancel(?:l)?ed|cancel(?:l)?ing|started|starting|built|building|"
+                          r"published|publishing|pushed|pushing|sent|sending|saved|saving|deleted|deleting|"
+                          r"turned|changed|changing|created|creating|set|setting|forgotten|cleared|"
+                          r"stop|cancel|start|build|publish|push|send|save|delete|turn|change|create|forget|clear"
+                          r")\b", re.I)
+NO_ACTION = "Okay. I haven't changed anything."
 OPERATIONS = {"+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv}
 
 
@@ -144,6 +153,8 @@ def decision(completion, clauses):
             or any(type(value[key]) is not bool for key in ("task_publish", "task_edit"))):
         return None
     route, answer, doc = (value[field].strip() for field in ("route", "answer", "document_query"))
+    if route == "task_status":  # Swift words task replies from the registry; the model's text is never spoken
+        answer = ""  # (live: cancels for dismissals arrived with "Understood, I've stopped the task.")
     goal = value["task_goal"].strip()
     if bool(goal) != (route == "task") or len(goal) > 2000 or (
             route != "task" and (value["task_publish"] or value["task_edit"])):
@@ -343,6 +354,8 @@ def turn(db_path, question, bge_model=None, *, previous_question="", history=Non
     elif devices is not None and (command := fast_command(question)):  # ME3's no-model fast route
         route = "action"
         result = run_action(devices, operation_id, *command)
+    elif desk is not None and (answer := desk.confirmed_cancel(question, history)) is not None:
+        route, result = "task_status", answer  # "yes" to Swift's own "Should I stop …?"
     elif desk is not None and (command := task_status.command(question)) and (
             answer := desk.run(*command, fast=True)) is not None:  # no model call; unknown references fall through
         route, result = "task_status", answer
@@ -362,6 +375,8 @@ def turn(db_path, question, bge_model=None, *, previous_question="", history=Non
         routing_usage = completion.get("usage")
         route, answer, doc, web_query, task = decision(completion, clauses) or (
             "clarify", "I could not choose a reliable source. Try naming the document or public topic.", "", "", None)
+        if route in {"direct", "clarify"} and ACTION_CLAIM.search(answer):
+            answer = NO_ACTION if route == "direct" else "Which do you mean? I haven't changed anything."
         if route == "direct":
             result = outcome("answered", answer)
         elif route == "documents":
@@ -391,6 +406,12 @@ def turn(db_path, question, bge_model=None, *, previous_question="", history=Non
             result = start_task(task, tasks)
         elif route == "action":
             result = run_action(devices, operation_id, task["action"], task["value"])
+        elif route == "task_status" and desk is not None and task["op"] == "cancel" and not desk.explicit_cancel(
+                question):
+            # Live A/B (2026-11-24): with a build just requested, the router cancelled it for "Okay, stop.",
+            # "Never mind, forget that." and "Ignore what I just said.". Work is never thrown away on such words:
+            # Swift asks, and only a yes or an explicit request stops it.
+            route, result = "clarify", desk.ask_to_cancel(task["ref"])
         elif route == "task_status":
             result = desk.run(task["op"], task["ref"]) if desk is not None else outcome(
                 "abstained", TASKS_UNAVAILABLE, "tasks_unavailable")

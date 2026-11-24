@@ -21,6 +21,12 @@ KIND_WORDS = {"site_task": {"website", "site", "page", "app", "game", "build", "
 GENERIC = {"task", "tasks", "job", "jobs", "the", "that", "this", "my", "last", "latest", "current", "one", "it",
            "background", "work", "thing"}
 RECENT_S = 7 * 24 * 3600
+CANCEL_VERB = re.compile(r"\b(?:stop|cancel|abort|kill|halt|terminate|scrap)\b", re.I)
+TASK_NOUN = re.compile(r"\b(?:task|job|build|building|website|site|page|app|game|research|search|repo|repository)s?\b",
+                       re.I)
+AFFIRM = re.compile(r"(?:yes|yeah|yep|yup|sure|ok(?:ay)?|please|do it|go ahead|confirm(?:ed)?|stop it|cancel it)"
+                    r"(?:[\s,]+(?:yes|please|stop it|cancel it|do it|go ahead|thanks))*", re.I)
+CONFIRM = "Should I stop the "
 FAST = [
     (r"^(?:what'?s|what is|what are you)\s+(?:running|in progress|working on|doing in the background)"
      r"|^(?:any|are there any)\s+(?:tasks?|jobs?)\s+running|^(?:show|list)\s+(?:my\s+)?(?:tasks|jobs)", "status", None),
@@ -182,6 +188,37 @@ class Desk:
         text = (f"I've asked the {noun(job)} “{label(job)}” to stop; it stops at its next step." if job["status"] == "running"
                 else f"Cancelled the {noun(job)} “{label(job)}”. Nothing more will run for it.")
         return self.answer(text, None, [job])
+
+    def live(self, reference=""):
+        candidates = [job for job in self.matching(reference, self.jobs()) if tokens(reference)] or self.jobs()
+        return [job for job in candidates if job["status"] in ("queued", "running", "awaiting_approval")
+                and not job["cancel_requested"]]
+
+    def explicit_cancel(self, question):
+        """True only when the words ask to stop a task: a stop verb plus a task noun or a live task's topic."""
+        if not CANCEL_VERB.search(question):
+            return False
+        return bool(TASK_NOUN.search(question) or any(tokens(question) & tokens(label(job)) for job in self.live()))
+
+    def ask_to_cancel(self, reference=""):
+        """Ask before throwing work away; nothing changes until the user confirms."""
+        candidates = self.live(reference)
+        if not candidates:
+            return self.answer("Okay. Nothing is running, so there's nothing to stop.", None)
+        job = candidates[0]
+        return self.answer(f"{CONFIRM}{noun(job)} “{label(job)}”? Say yes to stop it; otherwise it keeps running.",
+                           "confirm_cancel", [job])
+
+    def confirmed_cancel(self, question, history):
+        """The cancel the user just confirmed, or None. Only Swift's own question, answered yes, counts."""
+        last = str((history or [{}])[-1].get("swift") or "") if history else ""
+        if not last.startswith(CONFIRM) or not AFFIRM.fullmatch(question.strip(" .!?")):
+            return None
+        about = re.search(r"“(.+?)”", last)
+        found = [job for job in self.live() if about and label(job) == about[1]]
+        if not found:
+            return self.answer("That task isn't running any more, so there's nothing to stop.", None)
+        return self.cancel(found[:1])
 
     def resume(self, found):
         # Work that stopped by accident comes before work the user deliberately cancelled.

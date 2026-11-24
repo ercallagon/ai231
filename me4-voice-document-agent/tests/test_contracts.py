@@ -67,6 +67,8 @@ class ContractTests(unittest.TestCase):
         for completion in good:
             with self.subTest(json.loads(completion["choices"][0]["message"]["content"])["route"]):
                 self.assertIsNotNone(agent.decision(completion, clauses))
+        stray = agent.decision(routed(route="task_status", task_op="cancel", answer="I've stopped the task."), clauses)
+        self.assertEqual(stray[1], "", "a task reply is worded from the registry, never from the model's text")
         bad = {"repository on a non-task route": routed(answer="Hi", task_repository="notes-site"),
                "repository that is a path": routed(route="task", task_goal="x", task_repository="../etc/passwd"),
                "task op on a non-status route": routed(answer="Hi", task_op="cancel"),

@@ -171,6 +171,52 @@ except ImportError:
 
 
 @unittest.skipIf(voice_server is None, "voice requirements not installed")
+class CancelConfirmationTests(AgentTaskTests):
+    """Live A/B regression (2026-11-24): with a build just requested, the real router chose cancel for dismissals.
+    Swift now stops work only on an explicit request, or on yes to its own question."""
+
+    def routed(self, question, history=None, **fields):
+        with patch.object(agent.openrouter, "request_completion", return_value=self.reply(**fields)) as model:
+            result = agent.turn(str(self.docs), question, desk=self.desk, history=history or [])
+        return result, model.call_count
+
+    def test_dismissals_routed_as_cancel_only_ask_and_nothing_stops(self):
+        for question in ("Okay, stop.", "Never mind, forget that.", "Ignore what I just said.", "Actually, don't bother.",
+                         "No, leave it."):
+            with self.subTest(question=question):
+                result, _ = self.routed(question, task_op="cancel", task_ref="")
+                self.assertEqual((result["route"], result["reason"]), ("clarify", "confirm_cancel"))
+                self.assertTrue(result["answer"].startswith("Should I stop the site task “Tide clock website"))
+                self.assertEqual(jobs.get(self.db, self.tide)["cancel_requested"], 0, "nothing was stopped")
+
+    def test_yes_to_swifts_own_question_stops_exactly_that_task(self):
+        asked, _ = self.routed("Okay, stop.", task_op="cancel", task_ref="")
+        history = [{"user": "Okay, stop.", "swift": asked["answer"], "status": asked["status"]}]
+        for no in ("No.", "No, keep going."):
+            with self.subTest(no=no):
+                kept, _ = self.routed(no, history, route="direct", answer="Okay.")
+                self.assertEqual(jobs.get(self.db, self.tide)["cancel_requested"], 0)
+        with patch.object(agent.openrouter, "request_completion", side_effect=AssertionError("model called")):
+            done = agent.turn(str(self.docs), "Yes, please.", desk=self.desk, history=history)
+        self.assertEqual(done["route"], "task_status")
+        self.assertIn("Tide clock website", done["answer"])
+        self.assertEqual(jobs.get(self.db, self.tide)["cancel_requested"], 1)
+        again = agent.turn(str(self.docs), "Yes.", desk=self.desk, history=history)
+        self.assertEqual(again["answer"], "That task isn't running any more, so there's nothing to stop.")
+
+    def test_explicit_requests_still_stop_and_yes_alone_never_does(self):
+        result, calls = self.routed("Please scrap the tide clock thing I asked for", task_op="cancel",
+                                    task_ref="tide clock")
+        self.assertEqual((result["route"], calls), ("task_status", 1))
+        self.assertEqual(jobs.get(self.db, self.tide)["cancel_requested"], 1)
+
+    def test_yes_without_swifts_question_is_routed_normally(self):
+        history = [{"user": "Is it raining?", "swift": "I can't check that.", "status": "answered"}]
+        result, calls = self.routed("Yes.", history, route="direct", answer="Okay.")
+        self.assertEqual((result["route"], calls), ("direct", 1))
+        self.assertEqual(jobs.get(self.db, self.tide)["cancel_requested"], 0)
+
+
 class InterruptedTurnTests(unittest.IsolatedAsyncioTestCase):
     async def test_interrupting_the_reply_never_cancels_the_task_it_started(self):
         tmp = self.enterContext(tempfile.TemporaryDirectory())

@@ -104,6 +104,22 @@ class AgentTurnTests(unittest.TestCase):
                         self.assertEqual(source["quote"], self.original.read_text().splitlines()[2])
                 self.assertEqual(kinds, citation_types)
 
+    def test_a_direct_answer_never_reports_an_action_that_did_not_happen(self):
+        """Live regression (2026-11-24): "Never mind, forget that." was answered "I've stopped that process."."""
+        for text in ("Understood. I've stopped that process.", "Done, I have cancelled it.", "I'll now send it.",
+                     "I've forgotten that."):
+            with self.subTest(text=text), patch.object(agent.openrouter, "request_completion",
+                                                       return_value=(route("direct", answer=text), 1.0)):
+                result = agent.turn(self.db, "Never mind, forget that.")
+                self.assertEqual((result["route"], result["status"], result["answer"]),
+                                 ("direct", "answered", agent.NO_ACTION))
+        for text in ("I can help you set timers and build small sites.", "Okay.", "Sure, I'll explain: a pump moves "
+                     "fluid.", "Python 3.14 is a set of language changes."):
+            with self.subTest(text=text), patch.object(agent.openrouter, "request_completion",
+                                                       return_value=(route("direct", answer=text), 1.0)):
+                self.assertEqual(agent.turn(self.db, "Hello")["answer"], text, "talk is left alone")
+        self.search.assert_not_called()
+
     def test_combined_rejects_full_question_unknown_and_model_authored_clauses(self):
         for web in (1, 99, "secret serial number from a previous turn"):
             with self.subTest(web=web), patch.object(
