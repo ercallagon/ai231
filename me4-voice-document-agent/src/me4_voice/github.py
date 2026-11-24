@@ -27,7 +27,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 TOKEN_NAMES = ("ME4_GITHUB_TOKEN",)
 LOCAL_ENV = Path(__file__).resolve().parents[2] / "configs" / "github.local.env"
 API = "https://api.github.com"
-MCP_TOOLS = "get_me,create_repository,push_files"  # least privilege: only the tools Swift calls
+MCP_TOOLS = "get_me,get_file_contents,create_repository,push_files"  # least privilege: only the tools Swift calls
 OWNER_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
 TOKEN_SHAPES = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")
@@ -146,6 +146,22 @@ class GitHub:
             text = " ".join(getattr(part, "text", "") for part in reply.content)
             return reply.is_error, text
 
+    async def _mcp_reads(self, owner, repo, ref, paths):
+        """Read several files in one MCP session: {path: text or None}. The server returns file text as an
+        embedded resource."""
+        from mcp import Client, StdioServerParameters
+
+        params = StdioServerParameters(command=self.mcp_command[0], args=self.mcp_command[1:], env=self.mcp_env())
+        found = {}
+        async with Client(params, mode="legacy", cache=None, read_timeout_seconds=self.timeout) as client:
+            for path in paths:
+                reply = await client.call_tool("get_file_contents", {"owner": owner, "repo": repo, "path": path,
+                                                                     "ref": ref}, read_timeout_seconds=self.timeout)
+                texts = [part.resource.text for part in reply.content
+                         if isinstance(getattr(getattr(part, "resource", None), "text", None), str)]
+                found[path] = None if reply.is_error or len(texts) != 1 else texts[0]
+        return found
+
     def mcp_tools(self):
         """Discover the MCP server's tools once; an unavailable server means REST for everything."""
         if self._mcp_tools is None:
@@ -176,6 +192,43 @@ class GitHub:
         return text
 
     # ---------- Operations ----------
+    def tree(self, owner, repo, ref):
+        """Every file on a branch: [{path, sha, size}]. A truncated listing is refused, never silently partial."""
+        _, value = self.rest("GET", f"/repos/{quote(owner)}/{quote(repo)}/git/trees/{quote(ref)}?recursive=1")
+        if value.get("truncated"):
+            raise GitHubError("repository_too_large", "The repository has too many files for Swift to edit.")
+        return [{"path": e["path"], "sha": e["sha"], "size": e.get("size", 0)}
+                for e in value.get("tree", []) if e.get("type") == "blob"]
+
+    def read_files(self, owner, repo, ref, entries):
+        """Text of the given tree entries, each verified against its git blob SHA (MCP get_file_contents, else
+        the REST contents API). A file that does not read back exactly is an error, not a guess."""
+        paths = [e["path"] for e in entries]
+        if self.backend("get_file_contents") == "mcp":
+            self.calls.append(("mcp", f"get_file_contents×{len(paths)}"))
+            try:
+                found = asyncio.run(asyncio.wait_for(self._mcp_reads(owner, repo, ref, paths),
+                                                     self.timeout * (len(paths) + 1)))
+            except Exception as error:
+                raise GitHubError("github_mcp_unavailable", self.redact(
+                    f"GitHub MCP get_file_contents failed ({type(error).__name__}).")) from None
+        else:
+            found = {}
+            for path in paths:
+                _, value = self.rest("GET", f"/repos/{quote(owner)}/{quote(repo)}/contents/{quote(path)}"
+                                     f"?ref={quote(ref)}", missing_ok=True)
+                try:
+                    found[path] = base64.b64decode(value["content"]).decode() if isinstance(value, dict) else None
+                except (KeyError, ValueError, UnicodeDecodeError):
+                    found[path] = None
+        files = []
+        for entry in entries:
+            text = found.get(entry["path"])
+            if text is None or blob_sha(text) != entry["sha"]:
+                raise GitHubError("read_unverified", f"{entry['path']} did not read back intact.")
+            files.append({"path": entry["path"], "content": text})
+        return files
+
     def me(self):
         return self.rest("GET", "/user")[1]["login"]
 

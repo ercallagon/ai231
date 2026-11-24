@@ -134,7 +134,7 @@ class SiteTaskTests(unittest.TestCase):
         # that would not occur is requested beyond the commit check.
         again = self.submit()
         self.run_worker(handler)
-        self.assertEqual(jobs.get(self.db, again)["approval"]["plan"]["actions"], ["Commit 2 file(s) to the default branch"])
+        self.assertEqual(jobs.get(self.db, again)["approval"]["plan"]["actions"], ["Commit nothing: every file is already current"])
         self.approve(again)
         before = len(self.fake.writes())
         self.run_worker(handler)
@@ -183,6 +183,69 @@ class SiteTaskTests(unittest.TestCase):
         self.assertEqual(job["result"]["receipts"]["push"]["changed"], ["index.html"])
         page = self.fake.blobs[self.fake.files_at("swift-test/tide-clock")["index.html"]]
         self.assertIn(b"07:15", page)
+
+    def seed(self, name, files, message="seed"):
+        """Someone else's commit, made directly through the REST API (not through Swift's task)."""
+        if self.fake.repos.get(f"swift-test/{name}") is None:
+            self.fake.route("POST", "/user/repos", None, {"name": name, "auto_init": True})
+        gh.GitHub(TOKEN, api=os.environ["ME4_GITHUB_API"], mcp_command="").push_files(
+            "swift-test", name, "main", files, message)
+
+    def test_existing_repository_is_read_edited_and_pushed_only_where_changed(self):
+        notes = ('<!doctype html><html lang="en"><head><title>Notes</title><link rel="stylesheet" href="css/site.css">'
+                 '</head><body><h1>Notes</h1><img src="img/logo.png" alt="logo"><script src="js/app.js"></script>'
+                 '</body></html>')
+        original = [{"path": "index.html", "content": notes}, {"path": "css/site.css", "content": "h1{color:navy}"},
+                    {"path": "js/app.js", "content": "document.title += '!';"}]
+        self.seed("notes-site", original + [{"path": "img/logo.png", "content": "PNG-bytes"},
+                                            {"path": "LICENSE", "content": "MIT"}])
+        edited = [{"path": "index.html", "content": notes.replace("<h1>Notes</h1>", "<h1>Notes</h1><p id='m'>Dark</p>")},
+                  *original[1:]]
+        generator = Generator(edited, checks=[{"click": "", "expect": "#m", "contains": "Dark"}])
+        handler = site_task.Handler(generator=generator, poll_s=0, polls=2)
+
+        # Someone commits between Swift's read and the approved push: Swift refuses to overwrite it.
+        raced = self.submit(goal="Add a dark mode note", source_repository="swift-test/notes-site")
+        self.run_worker(handler)
+        job = jobs.get(self.db, raced)
+        self.assertEqual(sorted(f["path"] for f in generator.calls[0]["existing"]),
+                         ["README.md", "css/site.css", "index.html", "js/app.js"], "text files, verified by blob SHA")
+        plan = job["approval"]["plan"]
+        self.assertEqual(plan["actions"][0], "Commit 1 changed file(s) to main: index.html")
+        self.assertEqual(plan["repository"], "notes-site")
+        self.seed("notes-site", [{"path": "NEWS.md", "content": "A colleague's change"}], "colleague")
+        writes = len(self.fake.writes())
+        self.approve(raced)
+        self.run_worker(handler)
+        job = jobs.get(self.db, raced)
+        self.assertEqual((job["status"], job["error"]["code"], job["error"]["retryable"]),
+                         ("failed", "repository_changed", False))
+        self.assertEqual(len(self.fake.writes()), writes, "nothing written over the colleague's commit")
+
+        # Asked again, Swift reads the new head and pushes only its change; other files stay untouched.
+        generator = Generator(edited, checks=[{"click": "", "expect": "#m", "contains": "Dark"}])
+        again = self.submit(goal="Add a dark mode note", source_repository="notes-site")
+        handler = site_task.Handler(generator=generator, poll_s=0, polls=2)
+        self.run_worker(handler)
+        self.approve(again)
+        self.run_worker(handler)
+        job = jobs.get(self.db, again)
+        self.assertEqual(job["status"], "completed", job["error"])
+        self.assertEqual(job["result"]["receipts"]["push"]["changed"], ["index.html"])
+        self.assertEqual(sorted(job["result"]["source"]["kept"]), ["LICENSE", "img/logo.png"],
+                         "binary and unknown files are kept as they are; NEWS.md was read as text")
+        self.assertEqual(sorted(self.fake.files_at("swift-test/notes-site")),
+                         ["LICENSE", "NEWS.md", "README.md", "css/site.css", "img/logo.png", "index.html", "js/app.js"])
+        self.assertIn(b"Dark", self.fake.blobs[self.fake.files_at("swift-test/notes-site")["index.html"]])
+        self.assertTrue(job["result"]["url"])
+        self.assertEqual(job["result"]["source"]["backend"], "mcp" if os.environ["ME4_GITHUB_MCP_COMMAND"] else "rest")
+        self.assert_secret_free()
+
+        # Repositories of other accounts, or missing ones, are refused before any generation.
+        for source, code in (("octo-org/notes-site", "repository_not_owned"), ("no-such-repo", "repository_missing")):
+            refused = self.submit(source_repository=source)
+            self.run_worker(handler)
+            self.assertEqual(jobs.get(self.db, refused)["error"]["code"], code)
 
     def test_rejection_cancellation_and_refusals_write_nothing(self):
         handler = site_task.Handler(generator=Generator(), poll_s=0, polls=2)
@@ -382,11 +445,43 @@ class SiteTaskAgentTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(TOKEN, text)
         self.assertTrue(json.loads(tools)["github"]["configured"])
 
+    async def test_steering_mid_build_waits_and_named_repositories_are_edited_in_place(self):
+        self.replies = [{"task_goal": "A one-page tide clock", "task_publish": False, "task_edit": False}]
+        first = (await self.turn("Make me a tide clock web page"))["task"]["id"]
+        self.replies = [{"task_goal": "Make the tide time text larger", "task_publish": False, "task_edit": True}]
+        steer = await self.turn("Oh, and make the time bigger")
+        self.assertIn("as soon as the current build finishes", steer["answer"])
+        second = steer["task"]["id"]
+        self.assertEqual(jobs.get(self.jobs_db, second)["request"]["base_task"], first)
+        with jobs.connect(self.jobs_db) as db:
+            jobs.update(db, first, status="running")
+        self.assertIsNone(jobs.Worker(self.jobs_db, handlers={}).claim(), "the change waits for the build it steers")
+        with jobs.connect(self.jobs_db) as db:
+            jobs.update(db, first, status="queued")
+        bigger = [{"path": "index.html", "content": INDEX.replace("<p id", "<p style='font-size:2em' id")}, FILES[1]]
+        generator = Generator(FILES, bigger)
+        jobs.Worker(self.jobs_db, handlers={site_task.KIND: site_task.Handler(generator=generator)}).serve(once=True)
+        self.assertEqual([c["goal"] for c in generator.calls], ["A one-page tide clock", "Make the tide time text larger"])
+        self.assertEqual(generator.calls[1]["existing"], site_task.checked_files(FILES), "built on the steered result")
+        self.assertEqual(jobs.get(self.jobs_db, second)["status"], "completed")
+
+        self.replies = [{"task_goal": "Add a footer with the year", "task_publish": True, "task_edit": False,
+                         "task_repository": "swift-test/notes-site"}]
+        named = await self.turn("Add a footer to my notes-site repo and push it")
+        self.assertIn("read swift-test/notes-site on GitHub", named["answer"])
+        self.assertIn("Nothing is pushed until you approve", named["answer"])
+        request = jobs.get(self.jobs_db, named["task"]["id"])["request"]
+        self.assertEqual((request["source_repository"], request["repository"]), ("swift-test/notes-site", "notes-site"))
+        for bad in ("../../etc", "notes site", "https://evil.example/x"):
+            self.replies = [{"task_goal": "Add a footer", "task_publish": True, "task_edit": False,
+                             "task_repository": bad}]
+            self.assertEqual((await self.turn("Add a footer to that repo"))["route"], "clarify", bad)
+
     async def test_edit_without_an_earlier_site_and_no_worker_are_reported_truthfully(self):
         self.replies = [{"task_goal": "Make the title bigger", "task_publish": False, "task_edit": True}]
         result = await self.turn("Make the title bigger")
         self.assertEqual((result["status"], result["reason"]), ("abstained", "task_refused"))
-        self.assertIn("couldn't find a finished site", result["answer"])
+        self.assertIn("couldn't find a site", result["answer"])
         self.assertEqual(agent.start_task({"goal": "x", "publish": False, "edit": False}, None)["reason"],
                          "tasks_unavailable")
 
@@ -412,7 +507,7 @@ class OfficialGitHubMcpTests(SiteTaskTests):
 
     def test_real_discovery_is_least_privilege_and_has_no_pages_tool(self):
         client = gh.GitHub(TOKEN)
-        self.assertEqual(client.mcp_tools(), {"get_me", "create_repository", "push_files"})
+        self.assertEqual(client.mcp_tools(), {"get_me", "get_file_contents", "create_repository", "push_files"})
         self.assertEqual((client.backend("push_files"), client.backend("enable_pages")), ("mcp", "rest"))
 
     def test_official_server_publishes_and_retries_safely_after_unknown_outcomes(self):
@@ -449,7 +544,7 @@ class OfficialGitHubMcpTests(SiteTaskTests):
         handler = site_task.Handler(generator=edited, poll_s=0, polls=3)
         self.run_worker(handler)
         self.assertEqual(jobs.get(self.db, second)["approval"]["plan"]["actions"],
-                         ["Commit 2 file(s) to the default branch"])
+                         ["Commit 1 changed file(s) to main: index.html"])
         self.approve(second)
         self.run_worker(handler)
         job = jobs.get(self.db, second)

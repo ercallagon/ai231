@@ -33,6 +33,7 @@ from . import research
 KIND = "web_research"
 ACTIVE = ("queued", "running")
 RETRYABLE = ("interrupted", "failed", "cancelled")
+LIVE = ("queued", "running", "awaiting_approval")
 CANCELLABLE = ("queued", "interrupted", "failed", "awaiting_approval")
 POLL_SECONDS = 0.25
 HEARTBEAT_SECONDS = 5
@@ -191,12 +192,12 @@ def overview(path, limit=20):
     return [view(row, steps=steps.get(row["id"], ())) for row in rows]
 
 
-def latest(path, kind, conversation_id):
-    """The newest completed task of a kind started from one conversation (for "change it" follow-ups)."""
+def latest(path, kind, conversation_id, statuses=("completed",)):
+    """The newest task of a kind started from one conversation (for "change it" follow-ups)."""
     with connect(path) as db:
-        row = db.execute("SELECT id, request FROM jobs WHERE kind=? AND status='completed' AND "
-                         "json_extract(request, '$.conversation_id')=? ORDER BY created_at DESC LIMIT 1",
-                         (kind, conversation_id)).fetchone()
+        row = db.execute(f"SELECT id, request FROM jobs WHERE kind=? AND status IN ({','.join('?' * len(statuses))}) "
+                         "AND json_extract(request, '$.conversation_id')=? ORDER BY created_at DESC LIMIT 1",
+                         (kind, *statuses, conversation_id)).fetchone()
     return (row["id"], json.loads(row["request"])) if row else None
 
 
@@ -414,8 +415,11 @@ class Worker:
     def claim(self):
         """Atomically move the oldest queued job to running: two workers can never both claim one job."""
         with connect(self.path) as db:
-            row = db.execute("UPDATE jobs SET status='running', runs=runs+1, updated_at=? WHERE id=(SELECT id FROM jobs "
-                             "WHERE status='queued' ORDER BY created_at LIMIT 1) AND status='queued' RETURNING *",
+            # A follow-up edit waits while the task it builds on is still live (steering mid-build).
+            row = db.execute("UPDATE jobs SET status='running', runs=runs+1, updated_at=? WHERE id=(SELECT j.id FROM "
+                             "jobs j WHERE j.status='queued' AND NOT EXISTS (SELECT 1 FROM jobs b WHERE "
+                             "b.id=json_extract(j.request, '$.base_task') AND b.status IN ('queued','running',"
+                             "'awaiting_approval')) ORDER BY j.created_at LIMIT 1) AND status='queued' RETURNING *",
                              (time(),)).fetchone()
             if row:
                 event(db, row["id"], "claimed")

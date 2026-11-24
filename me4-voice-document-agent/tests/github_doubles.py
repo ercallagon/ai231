@@ -74,6 +74,11 @@ class FakeGitHub:
                 authorized = self.headers.get("Authorization") == f"Bearer {TOKEN}"
                 with fake.lock:
                     fake.log.append((method, path, authorized, self.headers.get("Authorization") is not None))
+                    if path.startswith("/raw/"):
+                        owner, name, *rest_path = path[len("/raw/"):].split("/")
+                        sha = fake.files_at(f"{owner}/{name}").get("/".join(rest_path)) \
+                            if f"{owner}/{name}" in fake.repos else None
+                        return self.reply(200, raw=fake.blobs[sha]) if sha else self.reply(404, {"message": "Not Found"})
                     if path.startswith("/site/"):
                         _, _, owner, name = path.rstrip("/").split("/")[:4]
                         repo = fake.repos.get(f"{owner}/{name}")
@@ -134,9 +139,13 @@ class FakeGitHub:
             return 404, {"message": "Not Found"}
         if rest == "" and method == "GET":
             return 200, self.repo_json(full)
-        if rest.startswith("/contents/") and method == "GET":
-            sha = self.files_at(full).get(rest[len("/contents/"):])
-            return (200, {"sha": sha, "path": rest[10:]}) if sha else (404, {"message": "Not Found"})
+        if (rest.startswith("/contents/") or rest == "/contents") and method == "GET":
+            return self.contents(full, rest[len("/contents/"):].strip("/"))
+        if rest.startswith("/git/trees/") and method == "GET":
+            files = self.files_at(full)
+            return 200, {"sha": self.commits[repo["refs"][repo["default_branch"]]]["tree"], "truncated": False,
+                         "tree": [{"path": k, "mode": "100644", "type": "blob", "sha": v, "size": len(self.blobs[v])}
+                                  for k, v in sorted(files.items())]}
         if rest.startswith("/git/ref/heads/") and method == "GET":
             branch = rest[len("/git/ref/heads/"):]
             if branch not in repo["refs"]:
@@ -187,6 +196,30 @@ class FakeGitHub:
                 return 200, {"status": "building", "commit": repo["refs"][repo["default_branch"]]}
             return 200, {"status": "built", "commit": repo["refs"][repo["default_branch"]]}
         return 404, {"message": "Not Found"}
+
+    def contents(self, full, path):
+        """GitHub's contents API: a file object with base64 content, or a directory listing."""
+        files = self.files_at(full)
+        if path in files:
+            sha = files[path]
+            return 200, {"type": "file", "name": path.rsplit("/", 1)[-1], "path": path, "sha": sha,
+                         "size": len(self.blobs[sha]), "encoding": "base64",
+                         "content": base64.b64encode(self.blobs[sha]).decode(),
+                         "url": f"{self.url}/c/{path}", "html_url": f"{self.url}/h/{path}",
+                         "download_url": f"{self.url}/raw/{full}/{path}"}
+        prefix = path + "/" if path else ""
+        children = {}
+        for name in files:
+            if name.startswith(prefix):
+                head, _, tail = name[len(prefix):].partition("/")
+                children[head] = "dir" if tail else "file"
+        if not children:
+            return 404, {"message": "Not Found"}
+        return 200, [{"type": kind, "name": head, "path": prefix + head,
+                      "sha": files.get(prefix + head, "0" * 40), "size": len(self.blobs.get(files.get(prefix + head), b"")),
+                      "url": f"{self.url}/c/{prefix + head}", "html_url": f"{self.url}/h/{prefix + head}",
+                      "download_url": f"{self.url}/raw/{full}/{prefix + head}" if kind == "file" else None}
+                     for head, kind in sorted(children.items())]
 
     def ref_json(self, branch, sha):
         return {"ref": f"refs/heads/{branch}", "node_id": "REF_x", "url": f"{self.url}/ref",

@@ -26,7 +26,8 @@ CORE_FIELDS = ("route", "answer", "document_query", "web_clause")
 TASK_FIELDS = ("task_goal", "task_publish", "task_edit")
 ACTION_FIELDS = ("action", "action_value")
 STATUS_FIELDS = ("task_op", "task_ref")
-ROUTE_FIELDS = CORE_FIELDS + TASK_FIELDS + ACTION_FIELDS + STATUS_FIELDS
+ROUTE_FIELDS = CORE_FIELDS + TASK_FIELDS + ACTION_FIELDS + STATUS_FIELDS + ("task_repository",)
+REPOSITORY_RE = re.compile(r"^(?:https://github\.com/)?(?:[A-Za-z0-9][A-Za-z0-9-]{0,38}/)?[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
 ACTIONS = tuple(devices.ACTIONS)
 PHONE_UNAVAILABLE = ("Calls and messages aren't set up on this Swift. They were experimental in ME3 and never "
                      "verified, so I won't contact anyone.")
@@ -45,6 +46,7 @@ ROUTE_SCHEMA = {
         "action_value": {"type": "string"},
         "task_op": {"type": "string", "enum": ["", *task_status.OPS]},
         "task_ref": {"type": "string"},
+        "task_repository": {"type": "string"},
     },
     "required": list(ROUTE_FIELDS),
     "additionalProperties": False,
@@ -73,7 +75,9 @@ ROUTE_PROMPT = (
     "browser app or game (not for questions). Set task_goal to a standalone description of what to build or "
     "change, resolving references from recent_turns; set task_edit true when it changes the site Swift "
     "built earlier in this conversation; set task_publish true only when the user asks to publish it "
-    "(GitHub, GitHub Pages, online, live). Publishing always waits for the user's approval. "
+    "(GitHub, GitHub Pages, online, live, push, commit). Publishing always waits for the user's approval. "
+    "Set task_repository only when the user asks to change an existing GitHub repository they name: the "
+    "repository as owner/name or name, exactly as said; otherwise leave it empty. "
     "Use action when the user asks Swift to control its light (on, off, colour, brightness), set, list or cancel "
     "timers and alarms, save or list reminders, check the weather for a place, control music (play, pause, "
     "next, previous, volume), or call or message a contact. Set action to the one matching action name and "
@@ -127,17 +131,15 @@ def decision(completion, clauses):
         value = json.loads(choice["message"]["content"])
     except (IndexError, KeyError, TypeError, ValueError):
         return None
-    if isinstance(value, dict) and set(value) == set(CORE_FIELDS):  # an older router reply without task fields
-        value |= {"task_goal": "", "task_publish": False, "task_edit": False}
-    if isinstance(value, dict) and set(value) == set(CORE_FIELDS + TASK_FIELDS):  # ... or without action fields
-        value |= {"action": "", "action_value": ""}
-    if isinstance(value, dict) and set(value) == set(CORE_FIELDS + TASK_FIELDS + ACTION_FIELDS):
-        value |= {"task_op": "", "task_ref": ""}
+    if isinstance(value, dict) and set(CORE_FIELDS) <= set(value) <= set(ROUTE_FIELDS):
+        # An older router reply lacks later optional fields: each one defaults to "not used".
+        value = {"task_goal": "", "task_publish": False, "task_edit": False, "action": "", "action_value": "",
+                 "task_op": "", "task_ref": "", "task_repository": ""} | value
     if (not isinstance(value, dict) or set(value) != set(ROUTE_FIELDS)
             or type(value["web_clause"]) is not int
             or any(not isinstance(value[key], str)
                    for key in ("route", "answer", "document_query", "task_goal", "action", "action_value",
-                               "task_op", "task_ref"))
+                               "task_op", "task_ref", "task_repository"))
             or any(type(value[key]) is not bool for key in ("task_publish", "task_edit"))):
         return None
     route, answer, doc = (value[field].strip() for field in ("route", "answer", "document_query"))
@@ -157,7 +159,12 @@ def decision(completion, clauses):
             or (needs_web and number not in clauses)
             or (not needs_web and number != 0) or (route == "combined" and number == 1)):
         return None
+    repository = value["task_repository"].strip().removesuffix(".git")
+    if repository and (route != "task" or not REPOSITORY_RE.fullmatch(repository)):
+        return None
     task = {"goal": goal, "publish": value["task_publish"], "edit": value["task_edit"]} if goal else None
+    if task and repository:
+        task["repository"] = repository
     op, ref = value["task_op"].strip(), value["task_ref"].strip()
     if (bool(op) != (route == "task_status") or (op and op not in task_status.OPS) or len(ref) > 200
             or (route != "task_status" and ref)):
@@ -280,8 +287,17 @@ def start_task(task, submit):
         return outcome("abstained", str(error), "task_refused")
     then = (" Publishing to GitHub waits for your approval in Tasks." if task["publish"]
             else " I'll keep it local; ask me to publish it when you're ready.")
-    return outcome("answered", "I've started building that in the background. I'll test it before anything "
-                   f"else; ask me how it's going any time.{then}") | {"task": {"id": job["id"], "kind": job["kind"], "status": job["status"]}}
+    if task.get("repository"):
+        start = (f"I'll read {task['repository']} on GitHub, make that change in the background and test it. "
+                 "Nothing is pushed until you approve the exact changed files in Tasks.")
+        then = ""
+    elif job.get("waits_for_base"):
+        start = ("I'll make that change as soon as the current build finishes, building on its result, and "
+                 "test it before anything else.")
+    else:
+        start = "I've started building that in the background. I'll test it before anything else; ask me how " \
+                "it's going any time."
+    return outcome("answered", f"{start}{then}") | {"task": {"id": job["id"], "kind": job["kind"], "status": job["status"]}}
 
 
 def run_action(owner, operation_id, action, value):

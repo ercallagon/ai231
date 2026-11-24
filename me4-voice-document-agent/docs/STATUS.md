@@ -150,6 +150,27 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
   Four code mutations each fail tests: no readback, no approval gate, an authenticated public fetch, and always re-pushing. A real headless Chromium check showed the approval panel, Approve, the published result and the Actions card.
   - **No real GitHub write, MCP server binary, Pages build or paid generation has been run.** Live validation needs approval, a scoped token and the official server.
 
+## Existing repositories, steering and observable site tasks
+
+- **Edit an existing repository.** "Add a footer to my notes-site repo and push it" routes to a site task with `task_repository`.
+  - A read-only `read` step lists the branch tree, then reads every editable text file through the official MCP `get_file_contents` (REST contents as fallback) in one session.
+  - Each file is verified against its git blob SHA; a file that does not read back intact fails the step.
+  - Binary and unknown files (images, LICENSE) are left as they are, and links to them count as present in the static check.
+  - Swift then generates, tests (static links plus headless-Chromium behaviour checks), and plans.
+  - The approval names the exact changed files ("Commit 1 changed file(s) to main: index.html").
+  - After approval it pushes only those files. Nothing is deleted.
+- **Concurrent change guard.** If the branch head moved after Swift read it, the push is refused (`repository_changed`, not retryable), so a colleague's commit is never overwritten. Asking again rebuilds from the new head. A retry after an unknown push still reads back first.
+- **Refusals before any generation.** Swift refuses repositories of other accounts, missing repositories, truncated trees, and repositories with more than 12 text files or 400 KB. Router values that are not a repository name are refused (route clarify).
+- **Steering.** A change asked for while a site is still building becomes a follow-up edit whose `base_task` is the live build. The worker never claims it until that build stops, and it then builds on that result. Swift says "I'll make that change as soon as the current build finishes"; status says it "builds on the earlier version once that stops running". If the base fails or is cancelled, the edit fails truthfully (`base_task_unavailable`).
+- **Observability.** Tasks show their steps: read, generate, test, repair, plan, repository, push, pages, verify.
+  - Each step shows its running state, attempts, errors and budgets (model cost per step), plus files and behaviour-check counts.
+  - The source repository, commit and read backend are shown, with how many files were left as they are.
+  - The write backends, commit hash, changed files and verified Pages URL are shown.
+- **Evidence.**
+  - **Offline:** fake GitHub API, REST, and the released `github-mcp-server` v2.1.0 binary performing the reads and writes; generator doubles; real headless Chromium. The tests cover edit-in-place, the race refusal, unchanged files, refusals, steering wait-and-build, and router validation.
+  - **Mutation checks:** removing the head guard or the steering wait each fails a test.
+  - **Not verified:** real GitHub (no authorised write).
+
 ## Time-aware, bounded web research
 
 - **Flow.** Tavily search returns page text, which is dated. Stale or wrong-year pages are dropped before any model call. The model selects a quote, which is verified verbatim, then checked for period, and cited with its date.

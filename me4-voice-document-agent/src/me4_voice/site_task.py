@@ -22,7 +22,7 @@ import tempfile
 from time import sleep, time
 
 from . import jobs, openrouter
-from .github import GitHub, GitHubError, REPO_RE, blob_sha
+from .github import OWNER_RE, GitHub, GitHubError, REPO_RE, blob_sha
 
 KIND = "site_task"
 MAX_FILES, MAX_BYTES, MAX_GOAL = 12, 400_000, 2_000
@@ -74,9 +74,17 @@ def validate_request(request):
     base = request.get("base_task")
     if base is not None and not re.fullmatch(r"st-[0-9a-f]{16}", str(base)):
         raise ValueError("base_task must be a site task ID.")
+    source = request.get("source_repository")
+    if source is not None:  # change an existing repository: read it, rebuild, test, then push only the changes
+        source = str(source).strip().removeprefix("https://github.com/").removesuffix(".git").strip("/")
+        owner, _, name = source.rpartition("/")
+        if base or not REPO_RE.fullmatch(name) or (owner and not OWNER_RE.fullmatch(owner)):
+            raise ValueError("Name one existing repository as owner/name or name.")
+        repository = name
     conversation = request.get("conversation_id")
     return {"goal": goal, "repository": repository, "visibility": visibility, "publish": bool(request.get("publish")),
-            "base_task": base, **({"conversation_id": conversation} if conversation else {})}
+            "base_task": base, **({"source_repository": source} if source else {}),
+            **({"conversation_id": conversation} if conversation else {})}
 
 
 jobs.KINDS[KIND] = ("st", validate_request)
@@ -151,11 +159,12 @@ class References(HTMLParser):
                 self.refs.append(value.split("#")[0].split("?")[0])
 
 
-def static_check(files):
-    by_path = {f["path"]: f["content"] for f in files}
+def static_check(files, present=()):
+    """Static faults; present names other files already in the repository (images, fonts) that links may use."""
+    by_path = {f["path"]: f["content"] for f in files} | {path: "" for path in present}
     failures = []
     for path, content in by_path.items():
-        if not path.endswith(".html"):
+        if not path.endswith(".html") or path in present:
             continue
         parser = References()
         parser.feed(content)
@@ -280,9 +289,9 @@ def browser_check(workspace, chromium=None, checks=()):
     return {"ran": True, "failures": failures, "checks": results}
 
 
-def run_tests(job_id, files, chromium=None, checks=()):
+def run_tests(job_id, files, chromium=None, checks=(), present=()):
     workspace = materialize(job_id, files)
-    failures = static_check(files)
+    failures = static_check(files, present)
     browser = browser_check(workspace, chromium, checks)
     failures += browser["failures"]
     return {"passed": not failures, "failures": failures[:12], "browser": browser["ran"],
@@ -337,18 +346,58 @@ class Handler:
             raise jobs.TaskError("base_task_unavailable", "The site to edit has no stored files.", retryable=False)
         return files
 
+    def read_repository(self, request):
+        """Read an existing repository's editable files at its branch head (read-only; no approval needed)."""
+        github = self.github_factory()
+        if github is None:
+            raise jobs.TaskError("github_not_configured", "No GitHub credential is configured, so Swift cannot "
+                                 "read that repository.", retryable=True)
+        try:
+            owner, _, name = request["source_repository"].rpartition("/")
+            me = github.me()
+            if owner and owner.lower() != me.lower():
+                raise GitHubError("repository_not_owned", "Swift only changes repositories of the connected account.")
+            repo = github.repository(me, name)
+            if repo is None:
+                raise GitHubError("repository_missing", f"I couldn't find a repository named {name} on {me}.")
+            branch = repo["default_branch"]
+            commit = github.head(me, name, branch)
+            entries = github.tree(me, name, commit)
+            editable = [e for e in entries if PurePosixPath(e["path"]).suffix in ALLOWED
+                        and len(PurePosixPath(e["path"]).parts) <= 3
+                        and all(SEGMENT.fullmatch(part) for part in PurePosixPath(e["path"]).parts)]
+            if len(editable) > MAX_FILES or sum(e["size"] for e in editable) > MAX_BYTES:
+                raise GitHubError("repository_too_large", f"{name} has more text files than Swift edits at once "
+                                  f"({MAX_FILES} files, {MAX_BYTES // 1000} KB).")
+            files = github.read_files(me, name, commit, editable)
+        except GitHubError as error:
+            raise jobs.TaskError(error.code, github.redact(error), retryable=error.code in {
+                "github_unreachable", "github_mcp_unavailable", "read_unverified"}) from None
+        return {"repository": f"{me}/{name}", "private": bool(repo["private"]), "branch": branch, "commit": commit,
+                "files": files, "kept": [e["path"] for e in entries if e not in editable],
+                "backend": github.backend("get_file_contents")}
+
     def __call__(self, steps, request):
-        existing = self.base_files(steps, request.get("base_task"))
+        existing, source = self.base_files(steps, request.get("base_task")), None
+        if request.get("source_repository"):
+            source = steps.run("read", lambda: self.read_repository(request), done_event="repository_read",
+                               detail=lambda v: {"files": len(v["files"]), "kept": len(v["kept"]),
+                                                 "commit": v["commit"][:12], "backend": v["backend"]})
+            existing = source["files"]
+            request = request | {"visibility": "private" if source["private"] else "public", "base_commit":
+                                 source["commit"]}
+        present = source["kept"] if source else ()
         built = steps.run("generate", lambda: self.generator(request["goal"], existing), done_event="generated",
                           detail=lambda v: {"files": len(v["files"])})
         report = steps.run("test", lambda: run_tests(steps.job_id, built["files"], self.chromium,
-                                                     built.get("checks")),
+                                                     built.get("checks"), present),
                            done_event="tested", detail=lambda v: {"passed": v["passed"]})
         if not report["passed"]:  # one bounded repair with the concrete failures
             report_checks = built.get("checks")
             built = steps.run("repair", lambda: self.generator(request["goal"], built["files"], report["failures"]))
             # The repair is judged by the original checks: a model must not relax the tests it failed.
-            report = steps.run("retest", lambda: run_tests(steps.job_id, built["files"], self.chromium, report_checks))
+            report = steps.run("retest", lambda: run_tests(steps.job_id, built["files"], self.chromium, report_checks,
+                                                           present))
             if not report["passed"]:
                 raise jobs.TaskError("artifact_test_failed", "; ".join(report["failures"][:3]), retryable=True)
         materialize(steps.job_id, built["files"])
@@ -356,7 +405,9 @@ class Handler:
                   "manifest": manifest(built["files"]), "tests": report,
                   "artifacts": [{"name": f["path"], "url": f"/api/jobs/{steps.job_id}/files/{f['path']}"}
                                 for f in built["files"]],
-                  "answer": f"Built and tested {len(built['files'])} file(s): {built['summary']}"}
+                  "answer": f"Built and tested {len(built['files'])} file(s): {built['summary']}",
+                  **({"source": {k: source[k] for k in ("repository", "branch", "commit", "kept", "backend")}}
+                     if source else {})}
         if not request["publish"]:
             return result
         github = self.github_factory()
@@ -367,7 +418,8 @@ class Handler:
             return result | self.publish(steps, request, built["files"], github)
         except GitHubError as error:
             raise jobs.TaskError(error.code, github.redact(error), retryable=error.code not in {
-                "pages_source_conflict", "repository_visibility_mismatch", "repository_not_owned"}) from None
+                "pages_source_conflict", "repository_visibility_mismatch", "repository_not_owned",
+                "repository_changed"}) from None
 
     def publish(self, steps, request, files, github):
         name, private = request["repository"], request["visibility"] == "private"
@@ -377,12 +429,18 @@ class Handler:
             owner = github.me()
             repo = github.repository(owner, name)
             pages = github.pages(owner, name) if repo else None
+            changed = [f["path"] for f in files if not repo or github.file_sha(
+                owner, name, f["path"], repo["default_branch"]) != blob_sha(f["content"])]
+            commit = (f"Commit {len(files)} file(s) to the default branch" if not repo else
+                      f"Commit {len(changed)} changed file(s) to {repo['default_branch']}: {', '.join(changed[:6])}"
+                      + ("…" if len(changed) > 6 else "") if changed else "Commit nothing: every file is already current")
             return {"owner": owner, "repository": name, "visibility": request["visibility"],
                     "repository_exists": repo is not None, "pages_configured": pages is not None,
-                    "files": [m["path"] for m in manifest(files)], "files_digest": digest,
+                    "files": [m["path"] for m in manifest(files)], "files_digest": digest, "changed": changed,
+                    "base_commit": request.get("base_commit"),
                     "actions": [a for a in (
                         None if repo else f"Create {request['visibility']} repository {owner}/{name}",
-                        f"Commit {len(files)} file(s) to the default branch",
+                        commit,
                         None if pages else "Turn on GitHub Pages from the default branch root") if a]}
 
         planned = steps.run("plan", plan, done_event="planned")
@@ -414,6 +472,10 @@ class Handler:
 
         def push():
             stale = [f for f in files if github.file_sha(owner, name, f["path"], branch) != blob_sha(f["content"])]
+            if stale and request.get("base_commit") and github.head(owner, name, branch) != request["base_commit"]:
+                # Someone else committed after Swift read the files: pushing would overwrite their work.
+                raise GitHubError("repository_changed", f"{owner}/{name} changed after Swift read it; ask again "
+                                  "to rebuild from the new version.")
             if stale:
                 github.push_files(owner, name, branch, stale, f"Swift: {request['goal'][:60]}")
                 still = [f["path"] for f in files if github.file_sha(owner, name, f["path"], branch)

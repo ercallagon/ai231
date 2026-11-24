@@ -373,7 +373,9 @@ function jobCard(job) {
       el("div", { class: "ids", text: [r.tests ? `${r.tests.files} file(s) · checks ${r.tests.passed ? "passed" : "failed"}`
         + (r.tests.checks_run ? ` · ${r.tests.checks_passed}/${r.tests.checks_run} behaviour checks` : "")
         + (r.tests.browser ? " · loaded in headless Chromium" : " · browser check not configured") : "",
-        r.receipts ? `writes via ${[r.receipts.repository.backend, r.receipts.push.backend].join(" / ")} · commit ${String(r.receipts.push.commit).slice(0, 7)}` : ""]
+        r.source ? `edited ${r.source.repository} from ${String(r.source.commit).slice(0, 7)} (read via ${r.source.backend}; ${r.source.kept.length} other file(s) left as they are)` : "",
+        r.receipts ? `writes via ${[r.receipts.repository.backend, r.receipts.push.backend].join(" / ")} · commit ${String(r.receipts.push.commit).slice(0, 7)}`
+          + (r.receipts.push.changed ? ` · changed ${r.receipts.push.changed.join(", ") || "nothing"}` : "") : ""]
         .filter(Boolean).join(" · ") }));
     if (Array.isArray(r.artifacts) && r.artifacts.length) result.append(artifactList(r.artifacts));
     card.append(result);

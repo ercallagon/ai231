@@ -15,7 +15,7 @@ OPS = ("status", "continue", "cancel", "finished")
 STEP_WORDS = {"generate": "writing the code", "test": "testing it in a browser", "repair": "fixing a failed check",
               "retest": "re-testing the fix", "plan": "preparing the publish plan", "repository": "creating the repository",
               "push": "pushing the commit", "pages": "turning on GitHub Pages", "verify": "checking the live site",
-              "search": "searching", "select": "choosing sources", "answer": "writing the answer"}
+              "read": "reading the repository", "search": "searching", "select": "choosing sources", "answer": "writing the answer"}
 KIND_WORDS = {"site_task": {"website", "site", "page", "app", "game", "build", "repo", "repository"},
               "web_research": {"research", "search", "question", "lookup"}}
 GENERIC = {"task", "tasks", "job", "jobs", "the", "that", "this", "my", "last", "latest", "current", "one", "it",
@@ -76,6 +76,8 @@ def describe(job):
         step = STEP_WORDS.get(job["progress"]["current"] or "", "working")
         return f"{what} is running: {step}" + (f", {done} step{'s' * (done != 1)} done." if done else ".")
     if status == "queued":
+        if job["request"].get("base_task"):
+            return f"{what} is queued; it builds on the earlier version once that stops running."
         return f"{what} is queued and will start shortly."
     if status == "awaiting_approval":
         return f"{what} is built and waiting for your approval in Tasks before anything is written to GitHub."

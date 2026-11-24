@@ -807,12 +807,19 @@ def submit_site_task(jobs_db, conversation, task):
     request = {"goal": task["goal"], "publish": task["publish"]}
     if conversation:
         request["conversation_id"] = conversation
-    if task["edit"]:
-        base = jobs.latest(jobs_db, site_task.KIND, conversation) if conversation else None
+    if task.get("repository"):  # an existing GitHub repository: read, rebuild, test, then push only the changes
+        request["source_repository"] = task["repository"]
+    elif task["edit"]:
+        # Steering: a change asked for while the site is still being built waits for that build and then
+        # builds on its result (the worker never claims it before its base task stops).
+        base = jobs.latest(jobs_db, site_task.KIND, conversation, jobs.LIVE + ("completed",)) if conversation else None
         if base is None:
-            raise ValueError("I couldn't find a finished site from this conversation to change.")
+            raise ValueError("I couldn't find a site from this conversation to change.")
         request |= {"base_task": base[0], "repository": base[1]["repository"], "visibility": base[1]["visibility"]}
-    return jobs.get(jobs_db, jobs.submit_task(jobs_db, site_task.KIND, request))
+    job = jobs.get(jobs_db, jobs.submit_task(jobs_db, site_task.KIND, request))
+    if request.get("base_task") and jobs.get(jobs_db, request["base_task"])["status"] in jobs.LIVE:
+        job["waits_for_base"] = True
+    return job
 
 
 PREVIEW_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".json": "application/json",
