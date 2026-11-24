@@ -1,6 +1,7 @@
 """HTTPS dashboard login and Pi voice control without providers or audio hardware."""
 
 import asyncio
+import json
 from pathlib import Path
 import ssl
 import subprocess
@@ -56,7 +57,14 @@ class PiLanDashboardTest(unittest.IsolatedAsyncioTestCase):
         self.audio = bytearray()
         self.enterContext(patch.object(voice_server.dg, "api_key", return_value="test-only"))
         self.enterContext(patch.object(voice_server.dg, "Transcriber", FakeTranscriber))
-        self.ask = self.enterContext(patch.object(voice_server, "ask_sync", return_value=ANSWER))
+        self.ask = self.enterContext(patch.object(voice_server.agent, "ask_sync", return_value=ANSWER))
+        self.route = self.enterContext(patch.object(
+            voice_server.openrouter, "request_completion", return_value=({"choices": [{
+                "finish_reason": "stop", "message": {"content": json.dumps({
+                    "route": "documents", "document_query": "How long should the relay wait?",
+                    "web_clause": 0, "answer": "",
+                })},
+            }]}, 2.0)))
         async def speak(*args):
             yield PCM
             yield {"audio_bytes": len(PCM)}
@@ -104,6 +112,8 @@ class PiLanDashboardTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await client.get("/")).status, 401)
         self.assertEqual((await client.get("/?token=" + TOKEN)).status, 401)
         self.assertEqual((await client.get("/api/status")).status, 401)
+        self.assertEqual((await client.post("/api/turn", json={"question": "Ask"},
+                                           headers={"Origin": self.origin})).status, 401)
         self.assertEqual((await client.post("/login", data={"token": TOKEN},
                                            headers={"Origin": "https://outside.test"})).status, 403)
         await self.login()
@@ -112,6 +122,8 @@ class PiLanDashboardTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("microphone=()", page.headers["Permissions-Policy"])
         self.assertEqual((await client.get("/api/status")).status, 200)
         self.assertEqual((await client.post("/api/ask", json={"question": "Ask"},
+                                           headers={"Origin": "https://outside.test"})).status, 403)
+        self.assertEqual((await client.post("/api/turn", json={"question": "Ask"},
                                            headers={"Origin": "https://outside.test"})).status, 403)
         with self.assertRaises(aiohttp.WSServerHandshakeError) as refused:
             await client.ws_connect("/ws", headers={"Origin": "https://outside.test"})
@@ -132,6 +144,37 @@ class PiLanDashboardTest(unittest.IsolatedAsyncioTestCase):
             self.ask.assert_called_once()
             await other.send_bytes(b"rejected browser audio")
             self.assertEqual((await other.receive(timeout=2)).data, 1008)
+
+    async def test_typed_and_pi_transcript_share_route_with_same_context(self):
+        await self.login()
+        previous = "Which relay is covered by the Harbor handbook?"
+        response = await self.client.post("/api/turn", headers={"Origin": self.origin}, json={
+            "question": "How long should the relay wait?", "previous_question": previous})
+        self.assertEqual(response.status, 200)
+        typed = await response.json()
+        async with self.client.ws_connect("/ws", headers={"Origin": self.origin}) as socket:
+            await socket.send_json({"type": "start", "previous_question": previous})
+            self.assertEqual((await self.recv(socket))["type"], "pi_listening")
+            await socket.send_json({"type": "stop"})
+            received = [await self.recv(socket) for _ in range(5)]
+        voice = received[2]["result"]
+        self.assertEqual((voice["route"], voice["answer"], voice["sources"]),
+                         (typed["route"], typed["answer"], typed["sources"]))
+        self.assertIn("Harbor handbook.pdf, page 2", received[2]["spoken_text"])
+        self.assertEqual(self.route.call_count, 2)
+        payloads = [json.loads(call.args[1]) for call in self.route.call_args_list]
+        self.assertEqual(payloads[0], payloads[1])
+        self.assertEqual(payloads[1]["previous_user_question"], previous)
+
+    async def test_invalid_context_never_starts_capture_or_routing(self):
+        await self.login()
+        response = await self.client.post("/api/turn", headers={"Origin": self.origin}, json={
+            "question": "How long should the relay wait?", "previous_question": 1})
+        self.assertEqual(response.status, 400)
+        async with self.client.ws_connect("/ws", headers={"Origin": self.origin}) as socket:
+            await socket.send_json({"type": "start", "previous_question": "a" * 401})
+            self.assertEqual((await socket.receive(timeout=2)).data, 1008)
+        self.route.assert_not_called()
 
     async def test_disconnect_releases_microphone_without_answer_replay(self):
         await self.login()

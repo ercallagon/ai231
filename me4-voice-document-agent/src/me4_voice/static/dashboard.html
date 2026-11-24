@@ -49,21 +49,21 @@
         <div class="welcome" id="welcome">
           <div class="welcome-mark" aria-hidden="true"><span></span></div>
           <h2>What would you like to ask?</h2>
-          <p>Ask about your indexed documents by text or voice, or turn on web research in the composer.</p>
+          <p>Ask Swift by text or voice. Swift can use your documents, the web, or both.</p>
         </div>
         <ol id="log" class="log" role="log" aria-live="polite" aria-label="Conversation"></ol>
 
         <div class="dock">
           <form id="composer" class="composer" novalidate>
             <label class="sr-only" for="question">Question</label>
-            <textarea id="question" rows="2" maxlength="400" placeholder="Ask about your documents…"></textarea>
+            <textarea id="question" rows="2" maxlength="400" placeholder="Ask Swift…"></textarea>
             <div class="web-options" id="web-options" hidden>
               <label class="sr-only" for="domain">Limit to a domain</label>
               <input id="domain" maxlength="253" spellcheck="false" autocomplete="off" placeholder="Limit to a domain (optional)">
               <button class="button" id="ask-background" type="button">Run in background</button>
             </div>
             <div class="composer-actions">
-              <button class="button tool-button" id="web-mode" type="button" aria-pressed="false" aria-controls="web-options"><span class="nav-icon icon-web" aria-hidden="true"></span>Web research</button>
+              <button class="button tool-button" id="web-mode" type="button" aria-pressed="false" aria-controls="web-options"><span class="nav-icon icon-web" aria-hidden="true"></span>Web options</button>
               <div class="submit-actions">
                 <button id="talk" class="talk" type="button" disabled aria-pressed="false" aria-describedby="voice-hint">
                   <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="2" width="8" height="13" rx="4"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></svg>
@@ -75,7 +75,7 @@
           </form>
           <div class="voice-copy">
             <strong id="voice-state">Voice connecting</strong>
-            <span id="voice-hint">Voice searches indexed documents.</span>
+            <span id="voice-hint">Voice uses the same tools as typed questions.</span>
           </div>
           <p id="err" class="error" role="alert"></p>
         </div>

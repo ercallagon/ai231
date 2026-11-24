@@ -11,6 +11,12 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 | Polished dashboard | Chromium verified desktop and mobile layout, source citations, tasks, and Pi Start/Stop. A simulated service restart reconnected without replaying the interrupted turn. |
 | Web research | Prior live Tavily qualification returned verified quotes on two scoped questions and abstained on a missing fact. The Pi worker uses the same SQLite job state and retry rules. |
 
-The professor's archive remains unknown. Next, rehearse boot through browser upload and citation using a representative demo-size archive and check whether the submission requires DOCX or XLSX support. Those formats are currently skipped. CSV is retained for separate calculations. Automatic source routing, contextual follow-ups, and the “Hey Swift” wakeword are outside this checkpoint.
+## Shared agent turn
+
+- The browser composer and finalized Pi transcripts share automatic dispatch. Eight frozen offline cases verified routing, provider dispatch, known answers, a missing fact, and a document follow-up. The tests used real FTS5 and citation verification with simulated providers and audio. Fifty focused regressions passed. Local Chromium displayed both citation types and carried follow-up context in the composer.
+- One live synthetic combined turn returned the beacon's 41-second delay from `Lumen handbook.md` line 3 and Python 3.14.0's October 7, 2025 release date from the cited web page. Total time was 6.90 s, including 1.92 s routing, 2.78 s Tavily, and 2.17 s quote selection. Two earlier routes chose the correct source types but failed the copied-query validation. Numbered user-text clauses resolved that failure. Total usage was four OpenRouter calls ($0.004433) and one Tavily credit.
+- Follow-ups carry one prior question in the open dashboard. Persistent context, broader live routing accuracy, and Pi performance with the coordinator remain unqualified. The deployed Pi checkpoint was outside this test.
+
+The professor's archive remains unknown. Rehearse boot through browser upload and citation using a representative demo-size archive and check whether the submission requires DOCX or XLSX support. Those formats are currently skipped. CSV is retained for separate calculations. The “Hey Swift” wakeword remains open.
 
 [Pi setup](../deploy/pi/README-lan.md) · [ZIP intake](ZIP-INTAKE.md) · [Architecture decisions](DECISIONS.md)

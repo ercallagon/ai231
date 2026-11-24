@@ -1,6 +1,6 @@
 "use strict";
 // Swift ME4 dashboard: one conversation (typed + voice), background tasks, and service status.
-// Talks only to its own server: /api/ask, /api/research, /api/jobs*, /api/status and the /ws voice socket.
+// Talks only to its own server: /api/turn, /api/research, /api/jobs*, /api/status and /ws.
 
 const $ = (id) => document.getElementById(id);
 const VIEWS = ["conversation", "documents", "tasks", "system"];
@@ -92,20 +92,23 @@ function userTurn(text, via) {
   return { li, set(textValue, interim) { body.textContent = textValue; body.classList.toggle("interim", Boolean(interim)); } };
 }
 
+const SOURCE_LABELS = { auto: "Swift", direct: "Swift", utility: "Local utility", documents: "Documents",
+  web: "Web", combined: "Documents + web", clarify: "Swift", background: "Background · Web" };
+
 function assistantTurn(source) {
   showLog();
   const status = el("span", { class: "status pending", text: "Working…" });
   const answer = el("p", { class: "answer" });
   const sources = el("div", { class: "sources" });
   const meta = el("div", { class: "meta" });
-  const label = { documents: "Documents", web: "Web", background: "Background · Web" }[source];
+  const pill = el("span", { class: "pill", text: SOURCE_LABELS[source] });
   const li = el("li", { class: "turn assistant", "data-source": source },
-    el("div", { class: "card" }, el("div", { class: "turn-head" }, el("span", { class: "pill", text: label }), status),
+    el("div", { class: "card" }, el("div", { class: "turn-head" }, pill, status),
       answer, sources, meta));
   log.append(li);
   scrollToLatest(li);
   return {
-    li, status, answer, sources, meta,
+    li, pill, status, answer, sources, meta,
     pending(text) { status.className = "status pending"; status.textContent = text; },
     error(text) { status.className = "status error"; status.textContent = "Unavailable"; answer.textContent = text; },
     done() { scrollToLatest(li); },
@@ -113,7 +116,10 @@ function assistantTurn(source) {
 }
 
 function statusText(kind, status) {
-  if (status === "answered") return kind === "web" ? "Verified web answer" : "Verified answer";
+  if (status === "answered") {
+    if (kind === "web") return "Verified web answer";
+    return kind === "direct" || kind === "utility" ? "Answered" : "Verified answer";
+  }
   if (status === "abstained") return kind === "web" ? "No verified web answer" : "No verified answer";
   if (status === "no_speech") return "No speech recognised";
   return status === "error" ? "Unavailable" : status;
@@ -134,13 +140,24 @@ function webCitation(source) {
 }
 
 function renderAnswer(turn, kind, result) {
+  kind = result.route || kind;
+  turn.li.dataset.source = kind;
+  turn.pill.textContent = SOURCE_LABELS[kind] || "Swift";
   turn.status.className = `status ${result.status}`;
   turn.status.textContent = statusText(kind, result.status);
   turn.answer.textContent = result.answer || "";
-  turn.sources.replaceChildren(...(result.sources || []).map(kind === "web" ? webCitation : docCitation).filter(Boolean));
+  turn.sources.replaceChildren(...(result.sources || []).map((source) =>
+    source.url ? webCitation(source) : docCitation(source)).filter(Boolean));
+}
+
+let previousQuestion = "";
+
+function rememberQuestion(turn, result, text) {
+  if (turn.li.isConnected && result.status === "answered" && text && text.length <= 400) previousQuestion = text;
 }
 
 $("clear-log").addEventListener("click", () => {
+  previousQuestion = "";
   log.replaceChildren();
   jobTurns.clear();
   $("welcome").hidden = false;
@@ -155,7 +172,7 @@ webButton.addEventListener("click", () => {
   webResearch = !webResearch;
   webButton.setAttribute("aria-pressed", String(webResearch));
   $("web-options").hidden = !webResearch;
-  question.placeholder = webResearch ? "Ask a public web question…" : "Ask about your documents…";
+  question.placeholder = webResearch ? "Ask a public web question…" : "Ask Swift…";
   question.focus();
 });
 
@@ -189,21 +206,18 @@ $("composer").addEventListener("submit", async (event) => {
   if (text === null || $("ask").disabled) return;
   const web = webResearch;
   userTurn(text, "typed");
-  const turn = assistantTurn(web ? "web" : "documents");
-  turn.pending(web ? "Searching the web…" : "Searching the documents…");
+  const turn = assistantTurn(web ? "web" : "auto");
+  turn.pending(web ? "Searching the web…" : "Answering…");
   question.value = "";
   setBusy(true);
   const started = performance.now();
   try {
-    if (web) {
-      const result = await api("/api/research", { question: text, domain: domain.value.trim() });
-      renderAnswer(turn, "web", result);
-      turn.meta.textContent = `Typed · ${ms(performance.now() - started)} in browser`;
-    } else {
-      const result = await api("/api/ask", { question: text });
-      renderAnswer(turn, "documents", result);
-      turn.meta.textContent = `Typed · answered in ${ms(result.timings && result.timings.answer_ms)} on the server`;
-    }
+    const result = web
+      ? await api("/api/research", { question: text, domain: domain.value.trim() })
+      : await api("/api/turn", { question: text, previous_question: previousQuestion });
+    renderAnswer(turn, web ? "web" : "auto", result);
+    rememberQuestion(turn, result, text);
+    turn.meta.textContent = `Typed · ${ms(performance.now() - started)} in browser`;
   } catch (error) {
     turn.error(error.message);
   } finally {
@@ -445,8 +459,8 @@ async function refreshStatus() {
     if (voiceMode === null) {
       voiceMode = mode;
       $("voice-hint").textContent = mode === "pi"
-        ? "Voice searches documents. Wait for Listening, then speak near the Pi."
-        : "Hold to ask your documents. Release when finished.";
+        ? "Wait for Listening, then speak near the Pi."
+        : "Hold to ask Swift. Release when finished.";
       connect();
     } else if (voiceMode !== mode) {
       location.reload();
@@ -624,6 +638,12 @@ const talk = $("talk");
 let voiceMode = null;
 let ws, micCtx, micNode, micStream, playCtx, playAt = 0, holding = false, releasedAt = 0, voiceTurn = null;
 
+function startVoice() {
+  const command = { type: "start" };
+  if (previousQuestion) command.previous_question = previousQuestion;
+  ws.send(JSON.stringify(command));
+}
+
 function setSocket(stateName) {
   socketState = stateName;
   $("voice-state").textContent = stateName === "connected" ? "Voice connected" : stateName === "connecting" ? "Voice connecting" : "Voice reconnecting…";
@@ -667,9 +687,9 @@ talk.addEventListener("click", () => {
     $("err").textContent = "";
     talk.disabled = true;
     $("talk-label").textContent = "Starting…";
-    voiceTurn = { user: userTurn("Starting Pi microphone…", "voice"), assistant: assistantTurn("documents") };
+    voiceTurn = { user: userTurn("Starting Pi microphone…", "voice"), assistant: assistantTurn("auto") };
     voiceTurn.assistant.pending("Opening Pi microphone…");
-    ws.send(JSON.stringify({ type: "start" }));
+    startVoice();
   }
 });
 
@@ -694,8 +714,10 @@ function onPiVoice(message) {
     turn.assistant.pending("Answering…");
   } else if (turn && (message.type === "interim" || message.type === "transcript")) {
     turn.user.set(message.text || "(no speech recognised)", message.type === "interim");
+    if (message.type === "transcript") turn.transcript = message.text;
   } else if (turn && message.type === "answer") {
-    renderAnswer(turn.assistant, "documents", message.result);
+    renderAnswer(turn.assistant, "auto", message.result);
+    rememberQuestion(turn.assistant, message.result, turn.transcript);
   } else if (turn && message.type === "done") {
     renderTimings(message.timings, {});
     if (message.errors?.length) $("err").textContent = `Voice errors: ${message.errors.map((error) => error.stage).join(", ")}`;
@@ -720,9 +742,11 @@ function onVoiceJson(m) {
   if (m.type === "interim") t.user.set(m.text, true);
   else if (m.type === "transcript") {
     t.user.set(m.text || "(no speech recognised)", false);
+    t.transcript = m.text;
     t.browser["Release → transcript (browser)"] = performance.now() - releasedAt;
   } else if (m.type === "answer") {
-    renderAnswer(t.assistant, "documents", m.result);
+    renderAnswer(t.assistant, "auto", m.result);
+    rememberQuestion(t.assistant, m.result, t.transcript);
   } else if (m.type === "done") {
     renderTimings(m.timings, t.browser);
     const first = t.browser["Release → playback scheduled (browser)"];
@@ -783,7 +807,7 @@ async function startTalk() {
     playAt = 0;
     voiceTurn = { user: userTurn("Listening…", "voice"), assistant: null, browser: {}, audioBytes: 0 };
     voiceTurn.user.set("Listening…", true);
-    ws.send(JSON.stringify({ type: "start" }));
+    startVoice();
     talk.setAttribute("aria-pressed", "true");
     $("talk-label").textContent = "Listening… release to ask";
   } catch (error) {
@@ -800,7 +824,7 @@ function stopTalk() {
   releasedAt = performance.now();
   talk.disabled = true;
   $("talk-label").textContent = "Answering…";
-  voiceTurn.assistant = assistantTurn("documents");
+  voiceTurn.assistant = assistantTurn("auto");
   voiceTurn.assistant.pending("Answering…");
   setTimeout(() => ws.send(JSON.stringify({ type: "stop" })), 120); // let the last microphone frames flush
 }

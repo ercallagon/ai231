@@ -6,13 +6,13 @@ Swift is a Pi-hosted document and web research agent. The laptop opens the dashb
 
 1. Bring up the Pi and open the authenticated HTTPS dashboard. [Pi setup](deploy/pi/README-lan.md)
 2. Open **Documents**, select the professor's ZIP, and choose **Upload and index**. Switch to Conversation when Swift reports searchable evidence. The Pi can continue OCR and semantic embedding in the background. [ZIP workflow and limits](docs/ZIP-INTAKE.md)
-3. Ask a document question or use **Start voice** and **Stop voice**. Check the quoted evidence and original file with its page, slide, or section. Enable **Web research** explicitly for web questions. **Run in background** sends a web question to the supervised worker and exposes status in **Tasks**.
+3. Ask Swift by typing or use **Start voice** and **Stop voice**. Swift chooses an answer, local utility, document search, public web research, or both sources. Check the original file locator or publisher link beside each quote. Open **Web options** to force web research, limit the domain, or send a question to the worker with **Run in background**.
 
-PDF, PPTX, Markdown and TXT are indexed. CSV files are retained for separate calculations. DOCX and XLSX are reported and skipped. Automatic source routing, contextual follow-ups, and the “Hey Swift” wakeword remain open.
+PDF, PPTX, Markdown and TXT are indexed. CSV files are retained for separate calculations. DOCX and XLSX are reported and skipped. Follow-ups can use the previous answered question within the open dashboard. Conversation persistence and the “Hey Swift” wakeword remain open.
 
 ## Data and services
 
-Archives, extracted originals, OCR, and the SQLite index stay on the Pi. The configured OpenRouter model receives a question and the retrieved evidence needed to answer it. Deepgram handles speech recognition and synthesis. Web research sends the question to Tavily and uses OpenRouter to select quotes. Use approved documents and provider accounts for the demo. Keep API credentials and TLS private keys in owner-only local files.
+Archives, extracted originals, OCR, and the SQLite index stay on the Pi. OpenRouter receives the current question and, when present, the previous question for routing. Grounded answers send retrieved evidence for quote selection. Deepgram handles speech recognition and synthesis. Automatic web research sends a selected phrase from the current question to Tavily. Use approved documents and provider accounts for the demo. Keep API credentials and TLS private keys in owner-only local files.
 
 The document QA CLI also runs without the dashboard. It supports native-first indexing and can reuse committed OCR and embedding work after interruption. [CLI and ZIP commands](docs/ZIP-INTAKE.md)
 
@@ -28,7 +28,7 @@ PYTHONPATH=src .venv/bin/python -m pytest -q \
   tests/test_visual_hints.py tests/test_visual_answers.py \
   tests/test_zip_intake.py tests/test_corpus_upload.py \
   tests/test_dashboard_api.py tests/test_pi_lan_dashboard.py tests/test_voice_auth.py \
-  tests/test_pi_ptt.py tests/test_research.py tests/test_jobs.py
+  tests/test_agent_turn.py tests/test_pi_ptt.py tests/test_research.py tests/test_jobs.py
 ```
 
 These tests use synthetic fixtures and local sockets. They do not require downloads of model weights or live calls to AI providers. [Submission status](docs/STATUS.md) · [Architecture decisions](docs/DECISIONS.md)

@@ -1,4 +1,4 @@
-"""Laptop browser voice slice: push-to-talk -> Nova-3 -> ME4 ask -> Aura-2.
+"""Swift dashboard and push-to-talk: Nova-3 -> shared agent turn -> Aura-2.
 
 Run:  PYTHONPATH=src python -m me4_voice.voice_server --db data/documents.sqlite
 Then open http://localhost:8765 on the laptop.
@@ -27,10 +27,10 @@ import aiohttp
 from aiohttp import web
 
 from . import deepgram as dg
-from . import jobs, openrouter, pi_ptt, progressive
+from . import agent, jobs, openrouter, pi_ptt, progressive
+from .agent import ask_sync
 from .corpus_upload import CorpusUpload
 from . import research as web_research
-from .__main__ import ask
 from .research import research
 
 
@@ -47,6 +47,7 @@ SECURITY_HEADERS = {
 }
 MAX_UTTERANCE_S = 30
 ANSWER_FIELDS = ("status", "answer", "reason", "sources", "timings", "model", "usage")
+TURN_FIELDS = ANSWER_FIELDS + ("route", "routing_usage")
 TOKEN_NAME = "ME4_VOICE_TOKEN"
 COOKIE = "me4_voice_token"
 PI_COOKIE = "__Host-me4_voice"
@@ -153,8 +154,14 @@ def spoken_locator(locator):
 def spoken(result):
     if result.get("status") != "answered":
         return result.get("answer") or "I could not verify an answer from the indexed evidence."
-    source = result["sources"][0]
-    return f"{result['answer']} That is from {Path(source['path']).name}, {spoken_locator(source['locator'])}."
+    citations = []
+    for source in result["sources"][:2]:
+        if "url" in source:
+            citations.append(urlsplit(source["url"]).hostname)
+        else:
+            citations.append(f"{Path(source['path']).name}, {spoken_locator(source['locator'])}")
+    suffix = f" That is from {' and '.join(citations)}." if citations else ""
+    return result["answer"] + suffix
 
 
 def index_keyterms(db_path, limit=50):
@@ -173,9 +180,16 @@ def index_keyterms(db_path, limit=50):
     return [w for w, _ in sorted(counts.items(), key=lambda item: (-item[1], item[0]))][:limit]
 
 
-def ask_sync(db_path, question, bge_model):
-    with closing(sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        return ask(db, question, bge_model)
+def previous_question(body):
+    value = body.get("previous_question", "")
+    return value.strip() if isinstance(value, str) and len(value) <= agent.MAX_QUESTION else None
+
+
+def start_context(command):
+    if (isinstance(command, dict) and command.get("type") == "start"
+            and command.keys() <= {"type", "previous_question"}):
+        return previous_question(command)
+    return None
 
 
 class VoiceApp:
@@ -215,6 +229,24 @@ class VoiceApp:
                                      status=502)
         return web.json_response({k: result.get(k) for k in ANSWER_FIELDS})
 
+    async def agent_turn(self, question, previous=""):
+        return await asyncio.to_thread(agent.turn, self.document_db(), question, self.bge_model,
+                                       previous_question=previous)
+
+    async def agent_query(self, request):
+        parsed = await question_request(request)
+        if isinstance(parsed, web.Response):
+            return parsed
+        body, question = parsed
+        previous = previous_question(body)
+        if previous is None:
+            return web.json_response({"error": "Invalid previous question."}, status=400)
+        try:
+            result = await self.agent_turn(question, previous)
+        except (OSError, sqlite3.Error, ValueError, RuntimeError):
+            return web.json_response({"error": "Swift could not answer. Check the index and providers."}, status=502)
+        return web.json_response({key: result.get(key) for key in TURN_FIELDS})
+
     async def socket(self, request):
         ws = web.WebSocketResponse(max_msg_size=2**22, heartbeat=20)
         await ws.prepare(request)
@@ -231,14 +263,17 @@ class VoiceApp:
 
         async with aiohttp.ClientSession() as session:
             pending, transcriber = asyncio.create_task(opened()), None
+            previous = ""
             try:
                 async for message in ws:
                     if message.type == aiohttp.WSMsgType.BINARY and transcriber:
                         if transcriber.audio_bytes < MAX_UTTERANCE_S * dg.STT_RATE * 2:
                             await transcriber.send(message.data)
                     elif message.type == aiohttp.WSMsgType.TEXT:
-                        kind = json.loads(message.data).get("type")
-                        if kind == "start" and transcriber is None:
+                        command = json.loads(message.data)
+                        context = start_context(command)
+                        if context is not None and transcriber is None:
+                            previous = context
                             try:
                                 transcriber = await pending
                                 if not transcriber.usable:  # expired while idle: reopen
@@ -248,8 +283,8 @@ class VoiceApp:
                                 await ws.send_json({"type": "error", "stage": "stt_connect", "error": type(error).__name__})
                                 transcriber = None
                             pending = asyncio.create_task(opened()) if transcriber is None else None
-                        elif kind == "stop" and transcriber:
-                            await self.turn(ws, session, transcriber)
+                        elif command == {"type": "stop"} and transcriber:
+                            await self.turn(ws, session, transcriber, previous=previous)
                             transcriber, pending = None, asyncio.create_task(opened())
             finally:
                 self.sockets.discard(ws)
@@ -264,7 +299,7 @@ class VoiceApp:
 
     async def pi_socket(self, request, devices):
         """Use browser text controls and keep all audio on the Pi."""
-        ws = web.WebSocketResponse(max_msg_size=1024, heartbeat=10)
+        ws = web.WebSocketResponse(max_msg_size=4096, heartbeat=10)
         await ws.prepare(request)
         self.sockets.add(ws)
         task = None
@@ -275,19 +310,20 @@ class VoiceApp:
                     command = message.json() if message.type == aiohttp.WSMsgType.TEXT else None
                 except ValueError:
                     command = None
-                if command not in ({"type": "start"}, {"type": "stop"}):
-                    await ws.close(code=1008, message=b"Pi voice accepts start/stop controls only")
-                    break
-                if command["type"] == "stop":
+                if command == {"type": "stop"}:
                     if self.pi_owner is ws:
                         stop.set()
                     continue
+                previous = start_context(command)
+                if previous is None:
+                    await ws.close(code=1008, message=b"Pi voice accepts start/stop controls only")
+                    break
                 if self.pi_owner is not None:
                     await ws.send_json({"type": "error", "stage": "pi_busy"})
                     continue
                 stop.clear()
                 self.pi_owner = ws
-                task = asyncio.create_task(self.pi_turn(ws, stop, devices))
+                task = asyncio.create_task(self.pi_turn(ws, stop, devices, previous=previous))
         finally:
             self.sockets.discard(ws)
             if task is not None and not task.done():
@@ -298,7 +334,7 @@ class VoiceApp:
                 self.pi_owner = None
         return ws
 
-    async def pi_turn(self, ws, stop, devices):
+    async def pi_turn(self, ws, stop, devices, *, previous=""):
         async def show_interim(text):
             if not ws.closed:
                 await ws.send_json({"type": "interim", "text": text})
@@ -315,7 +351,7 @@ class VoiceApp:
                     stopped, _ = await pi_ptt.capture(transcriber.send, stop.wait, devices[0], listening)
                     await ws.send_json({"type": "pi_answering"})
                     async with pi_ptt.Speaker(devices[1]) as speaker:
-                        await self.turn(ws, session, transcriber, speaker=speaker, stop=stopped)
+                        await self.turn(ws, session, transcriber, speaker=speaker, stop=stopped, previous=previous)
                 finally:
                     await transcriber.close()
         except (aiohttp.ClientError, OSError, TimeoutError, RuntimeError) as error:
@@ -327,7 +363,7 @@ class VoiceApp:
             if not ws.closed:
                 await ws.send_json({"type": "pi_idle"})
 
-    async def turn(self, ws, session, transcriber, *, speaker=None, stop=None):
+    async def turn(self, ws, session, transcriber, *, speaker=None, stop=None, previous=""):
         if stop is None:
             stop = perf_counter()
         record = {"at": time(), "errors": []}
@@ -340,16 +376,16 @@ class VoiceApp:
         if transcript:
             qa_start = perf_counter()
             try:
-                result = await asyncio.to_thread(ask_sync, self.document_db(), transcript, self.bge_model)
+                result = await self.agent_turn(transcript, previous)
             except (OSError, sqlite3.Error, ValueError, RuntimeError) as error:
-                result = {"status": "error", "answer": "The document service is unavailable.", "sources": [],
-                          "reason": f"{type(error).__name__}: {error}"}
+                result = {"status": "error", "answer": "Swift could not answer. Check the index and providers.",
+                          "sources": [], "reason": type(error).__name__}
                 record["errors"].append({"stage": "qa", "error": result["reason"]})
             timings["qa_ms"] = dg.ms(qa_start)
         else:
             result = {"status": "no_speech", "answer": "I did not catch a question.", "sources": []}
         text = spoken(result)
-        answer = {k: result.get(k) for k in ANSWER_FIELDS}
+        answer = {k: result.get(k) for k in TURN_FIELDS}
         await ws.send_json({"type": "answer", "result": answer, "spoken_text": text, "qa_ms": timings.get("qa_ms")})
         tts_start = perf_counter()
         tts_usage = None
@@ -386,7 +422,7 @@ async def question_request(request):
     except (ValueError, UnicodeError):
         return web.json_response({"error": "Invalid JSON request."}, status=400)
     question = body.get("question") if isinstance(body, dict) else None
-    if not isinstance(question, str) or not 1 <= len(question.strip()) <= 400:
+    if not isinstance(question, str) or not 1 <= len(question.strip()) <= agent.MAX_QUESTION:
         return web.json_response({"error": "Enter a question of 1–400 characters."}, status=400)
     return body, question
 
@@ -523,6 +559,7 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
     app.add_routes([web.get("/", voice.index), web.get("/ws", socket),
                     web.static("/static", STATIC),
                     web.get("/api/status", status), web.post("/api/ask", voice.document_query),
+                    web.post("/api/turn", voice.agent_query),
                     web.post("/api/research", research_query),
                     web.post("/api/jobs", job_routes.submit), web.get("/api/jobs", job_routes.recent),
                     web.get("/api/jobs/{job_id}", job_routes.one),

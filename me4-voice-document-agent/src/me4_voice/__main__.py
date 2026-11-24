@@ -22,7 +22,7 @@ def abstain(reason):
     }
 
 
-def verify(data, evidence):
+def verify(data, evidence, *, web_evidence=None):
     choices = data.get("choices")
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
         return abstain("invalid_model_response")
@@ -42,7 +42,9 @@ def verify(data, evidence):
     if not 1 <= len(quotes) <= 2:
         return abstain("invalid_model_response")
 
-    by_id = {row["id"]: row for row in evidence}
+    documents = {row["id"]: row for row in evidence}
+    web = {row["id"]: row for row in web_evidence or ()}
+    by_id = documents | web
     sources = []
     for selection in quotes:
         if not isinstance(selection, dict) or set(selection) != {"id", "quote"}:
@@ -58,11 +60,16 @@ def verify(data, evidence):
             rf"(?<!\w){re.escape(quote)}(?!\w)", row["text"]
         ):
             return abstain("unsupported_quote")
-        if not source_current(row):
-            return abstain("source_changed_reingest")
-        sources.append({
-            "id": evidence_id, "path": row["path"], "locator": row["locator"], "quote": quote,
-        })
+        if evidence_id in web:
+            sources.append({"id": evidence_id, "url": row["url"], "quote": quote})
+        else:
+            if not source_current(row):
+                return abstain("source_changed_reingest")
+            sources.append({
+                "id": evidence_id, "path": row["path"], "locator": row["locator"], "quote": quote,
+            })
+    if web_evidence is not None and {"url" in row for row in sources} != {True, False}:
+        return abstain("missing_requested_source_type")
     return {"status": "answered", "answer": "\n".join(row["quote"] for row in sources),
             "sources": sources}
 
@@ -94,8 +101,7 @@ def verify_visual(data, images):
             "sources": [{key: row[key] for key in ("id", "path", "locator")} | {"evidence_kind": "pixels"}]}
 
 
-def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False):
-    started = perf_counter()
+def retrieve_evidence(db, question, bge_model=None, *, visual_hints=True, visual_answers=False):
     index = None
     visual_rows = []
     if progressive.enabled(db):
@@ -113,8 +119,14 @@ def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False
         raise ValueError("BGE questions require a progressive index.")
     else:
         evidence = retrieve(db, question)
+    return [row for row in evidence if row["text"]], index, visual_rows
+
+
+def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False):
+    started = perf_counter()
+    evidence, index, visual_rows = retrieve_evidence(
+        db, question, bge_model, visual_hints=visual_hints, visual_answers=visual_answers)
     retrieval_ms = (perf_counter() - started) * 1_000
-    evidence = [row for row in evidence if row["text"]]
     model_ms = None
     metadata = {}
     if visual_rows:
