@@ -12,7 +12,9 @@ import csv
 from . import tables
 
 
-SUFFIXES = {".txt", ".md", ".pdf", ".pptx", ".docx", ".csv", ".xlsx"}
+IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg"}  # text comes from the progressive OCR stage
+SUFFIXES = {".txt", ".md", ".pdf", ".pptx", ".docx", ".csv", ".xlsx", *IMAGE_SUFFIXES}
+MAX_IMAGE_PIXELS = 50_000_000
 STOP_WORDS = set("a an and are as at be by can did do does for from how i in is it "
                  "of on or should that the to was were what when where which who with".split())
 MAX_EXCERPT = 3_000
@@ -116,8 +118,30 @@ def extract(path, data, tables_out=None):
         yield from pdf_chunks(data)
     elif suffix == ".pptx":
         yield from slide_chunks(data)
+    elif suffix in IMAGE_SUFFIXES:
+        image_size(data)  # validate now; OCR adds the text later
     else:
         yield from text_chunks(data.decode("utf-8-sig"), suffix == ".md")
+
+
+def image_size(data):
+    """(width, height) from a PNG or JPEG header, without decoding pixels; rejects malformed or huge images."""
+    size = None
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR":
+        size = int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+    elif data[:3] == b"\xff\xd8\xff":
+        at = 2
+        while at + 9 < len(data) and data[at] == 0xFF:
+            marker, length = data[at + 1], int.from_bytes(data[at + 2:at + 4], "big")
+            if 0xC0 <= marker <= 0xCF and marker not in {0xC4, 0xC8, 0xCC}:
+                size = int.from_bytes(data[at + 7:at + 9], "big"), int.from_bytes(data[at + 5:at + 7], "big")
+                break
+            at += 2 + length
+    if not size or not all(size):
+        raise ValueError("not a readable PNG or JPEG image")
+    if size[0] * size[1] > MAX_IMAGE_PIXELS:
+        raise ValueError("image larger than 50 megapixels")
+    return size
 
 
 def ingest(db, root):
@@ -140,7 +164,7 @@ def ingest(db, root):
                 found = []
                 chunks = list(extract(path, data, found))
             except (OSError, ValueError, RuntimeError, BadZipFile, PackageNotFoundError, ParseError,
-                    UnicodeDecodeError, csv.Error) as error:
+                    UnicodeDecodeError, csv.Error, KeyError) as error:
                 skipped.append({"path": str(relative), "reason": type(error).__name__})
                 continue
             if not chunks:

@@ -13,14 +13,16 @@ import csv
 
 from . import tables
 
-from .index import EVIDENCE_SCHEMA, evidence_id, excerpt, extract, index_root, input_files, retrieve, table_exists
+from .index import (EVIDENCE_SCHEMA, IMAGE_SUFFIXES, evidence_id, excerpt, extract, image_size, index_root,
+                    input_files, retrieve, table_exists)
 
 
 MODEL = "BAAI/bge-small-en-v1.5"
 MODEL_FILES = ("config.json", "model_optimized.onnx", "special_tokens_map.json",
                "tokenizer.json", "tokenizer_config.json")
 VERSION = "1"
-VISION_SUFFIXES = {".pdf", ".pptx"}
+VISION_SUFFIXES = {".pdf", ".pptx", *IMAGE_SUFFIXES}
+OCR_LONG_SIDE = 4000  # larger photos are halved until they fit: bounded Pi memory and OCR time
 IMAGE_COVERAGE = 0.15
 OCR_DPI = 180
 BATCH_SIZE = 16
@@ -72,7 +74,7 @@ def publish_native(db, root, settings):
     from pptx.exc import PackageNotFoundError
 
     errors = (OSError, ValueError, RuntimeError, BadZipFile, PackageNotFoundError, ParseError, UnicodeDecodeError,
-              csv.Error)
+              csv.Error, KeyError)  # python-pptx raises KeyError for a ZIP without OOXML parts
     reused = indexed = 0
     with db:
         db.execute("BEGIN IMMEDIATE")
@@ -132,7 +134,20 @@ def visual_pages(path, data):
     import pymupdf
     from pptx import Presentation
 
-    if path.suffix.lower() == ".pdf":
+    if path.suffix.lower() in IMAGE_SUFFIXES:
+        width, height = image_size(data)
+        pixmap = pymupdf.Pixmap(data)
+        if pixmap.alpha:
+            pixmap = pymupdf.Pixmap(pixmap, 0)
+        if pixmap.colorspace is None or pixmap.colorspace.n not in {1, 3}:
+            pixmap = pymupdf.Pixmap(pymupdf.csRGB, pixmap)
+        steps = 0
+        while max(width, height) >> steps > OCR_LONG_SIDE:
+            steps += 1
+        if steps:
+            pixmap.shrink(steps)
+        yield "image", pixmap
+    elif path.suffix.lower() == ".pdf":
         with pymupdf.open(stream=data, filetype="pdf") as document:
             for number, page in enumerate(document, 1):
                 coverage = max((abs(pymupdf.Rect(item["bbox"]) & page.rect) / abs(page.rect)
@@ -151,7 +166,7 @@ def enrich_ocr(db, root, tessdata):
     import pymupdf
     from pptx.exc import PackageNotFoundError
 
-    errors = (OSError, ValueError, RuntimeError, BadZipFile, PackageNotFoundError)
+    errors = (OSError, ValueError, RuntimeError, BadZipFile, PackageNotFoundError, KeyError)
     pending = db.execute("SELECT path, digest FROM progressive_sources WHERE ocr_done=0 ORDER BY path").fetchall()
     completed = pages = 0
     for name, digest in pending:

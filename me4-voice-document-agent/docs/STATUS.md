@@ -150,6 +150,18 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
   Four code mutations each fail tests: no readback, no approval gate, an authenticated public fetch, and always re-pushing. A real headless Chromium check showed the approval panel, Approve, the published result and the Actions card.
   - **No real GitHub write, MCP server binary, Pages build or paid generation has been run.** Live validation needs approval, a scoped token and the official server.
 
+## Mixed-ZIP readiness and photo OCR
+
+- **One unfamiliar ZIP, every format.** `tests/test_mixed_zip.py` builds a packet with PDF, PPTX (non-ASCII name), DOCX (heading, paragraph, table), XLSX, CSV, Markdown, PNG, JPEG and a scanned PDF page. It also includes four malformed files, an unsupported video and a hidden file. Results:
+  - Exact citations for every format: `page 2`, `slide 2`, `Safety (paragraph 2)`, `Safety (table 1, rows 1–2)`, `Notes (lines 3–3)`, CSV `rows 2–4`.
+  - Exact calculations with a planner double: average yield 65.75 cited `sheet Trials, rows 2, 4, column Yield`; 2680 litres cited `rows 2, 4, column litres`.
+  - A power loss mid-publish leaves nothing half-written. The rerun indexes the nine good files, and each malformed file fails alone with its reason.
+- **Bug found and fixed.** python-pptx raises `KeyError` for a ZIP that lacks OOXML parts. That exception was uncaught, so one malformed `.pptx` aborted the whole ZIP's index transaction. It is now a per-file error in native, default and OCR ingestion; a mutation check confirms the test catches it.
+- **Photos and scans (highest-impact visual gap).** PNG and JPEG were rejected as unsupported. They now go through the existing Tesseract-in-PyMuPDF OCR stage, cited as `image`. There is no new component and no model call.
+  - Headers are validated before decoding (malformed images fail natively; over 50 MP is rejected).
+  - Alpha and CMYK are normalised, and long sides above 4000 px are halved.
+  - Real OCR read both photos and the scanned page exactly. A restart does not redo OCR, and a changed photo is re-read.
+
 ## Device and everyday actions (ME3 parity)
 
 - **What came back.** ME3's accepted device functions are restored behind one owner (`me4_voice.devices`): light on/off, colour, brightness; TM1637 countdown/alarm display; timers, alarms, cancel and list; reminders; Open-Meteo weather; and Spotify Connect play, pause, next, previous and volume.
