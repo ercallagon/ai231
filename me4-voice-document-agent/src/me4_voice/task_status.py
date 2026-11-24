@@ -1,0 +1,198 @@
+"""Natural task awareness: "What's running?", "How's the website?", "Continue the last task", "Stop that task",
+"What did you finish?" — resolved by the server from durable job state, without task IDs.
+
+Speech never claims more than the job record proves: only a completed job is "finished", a running job with a
+cancel request is "stopping", and interrupted, failed or cancelled work is named as such. Interrupting Swift's
+speech never reaches this module; only an explicit request to stop a task cancels one.
+"""
+
+import re
+from time import time
+
+from . import jobs
+
+OPS = ("status", "continue", "cancel", "finished")
+STEP_WORDS = {"generate": "writing the code", "test": "testing it in a browser", "repair": "fixing a failed check",
+              "retest": "re-testing the fix", "plan": "preparing the publish plan", "repository": "creating the repository",
+              "push": "pushing the commit", "pages": "turning on GitHub Pages", "verify": "checking the live site",
+              "search": "searching", "select": "choosing sources", "answer": "writing the answer"}
+KIND_WORDS = {"site_task": {"website", "site", "page", "app", "game", "build", "repo", "repository"},
+              "web_research": {"research", "search", "question", "lookup"}}
+GENERIC = {"task", "tasks", "job", "jobs", "the", "that", "this", "my", "last", "latest", "current", "one", "it",
+           "background", "work", "thing"}
+RECENT_S = 7 * 24 * 3600
+FAST = [
+    (r"^(?:what'?s|what is|what are you)\s+(?:running|in progress|working on|doing in the background)"
+     r"|^(?:any|are there any)\s+(?:tasks?|jobs?)\s+running|^(?:show|list)\s+(?:my\s+)?(?:tasks|jobs)", "status", None),
+    (r"^(?:how'?s|how is|how are)\s+(?:the|my|that)\s+(.+?)(?:\s+(?:going|coming along|doing|getting on))?", "status", 1),
+    (r"^(?:what|which)\s+(?:did|have)\s+you\s+(?:finish|finished|complete|completed|done)(?:\s+.*)?"
+     r"|^what'?s\s+(?:finished|done)|^what\s+is\s+(?:finished|done)", "finished", None),
+    (r"^(?:please\s+)?(?:stop|cancel|abort|kill)\s+(?:the|that|this|my)\s+((?:last\s+|current\s+)?"
+     r"(?:[\w-]+\s+){0,3}(?:task|job|build|website|site|research))", "cancel", 1),
+    (r"^(?:please\s+)?(?:continue|resume|retry|restart|finish)\s+(?:the|that|this|my)\s+((?:last\s+)?"
+     r"(?:[\w-]+\s+){0,3}(?:task|job|build|website|site|research))", "continue", 1),
+]
+
+
+def command(text):
+    """(op, reference) for explicit task phrasings, else None. 'Stop' alone is never a task command."""
+    clean = re.sub(r"^(?:hey\s+swift[,!.]?\s*)", "", " ".join(text.split()), flags=re.IGNORECASE).rstrip(" .!?")
+    for pattern, op, group in FAST:
+        if match := re.fullmatch(f"(?:{pattern})", clean, re.IGNORECASE):
+            return op, (match[group] or "").strip() if group else ""
+    return None
+
+
+def label(job):
+    request = job["request"]
+    text = request.get("goal") or request.get("question") or job["kind"].replace("_", " ")
+    text = " ".join(str(text).split())
+    return text if len(text) <= 80 else text[:77].rsplit(" ", 1)[0] + "…"
+
+
+def noun(job):
+    return {"site_task": "site task", "web_research": "research task"}.get(job["kind"], "task")
+
+
+def describe(job):
+    """One truthful spoken sentence for a job."""
+    what, status, result = f"The {noun(job)} “{label(job)}”", job["status"], job.get("result") or {}
+    done = job["progress"]["done"]
+    if status == "completed":
+        tests = result.get("tests") or {}
+        checks = (f", {tests['checks_passed']} of {tests['checks_run']} behaviour checks passed"
+                  if tests.get("checks_run") else "")
+        if result.get("url"):
+            commit = ((result.get("receipts") or {}).get("push") or {}).get("commit", "")
+            return f"{what} is finished and published at {result['url']}" + (
+                f" (commit {commit[:7]})" if commit else "") + f"{checks}."
+        if job["kind"] == "site_task":
+            return f"{what} is finished: {len(result.get('manifest') or [])} files built and tested{checks}. " \
+                   "It is not published."
+        return f"{what} is finished; the answer is in Tasks."
+    if status == "running":
+        if job["cancel_requested"]:
+            return f"{what} is stopping at its next step."
+        step = STEP_WORDS.get(job["progress"]["current"] or "", "working")
+        return f"{what} is running: {step}" + (f", {done} step{'s' * (done != 1)} done." if done else ".")
+    if status == "queued":
+        return f"{what} is queued and will start shortly."
+    if status == "awaiting_approval":
+        return f"{what} is built and waiting for your approval in Tasks before anything is written to GitHub."
+    if status == "interrupted":
+        step = (job.get("error") or {}).get("step") or job.get("reason", "").removesuffix("_outcome_unknown")
+        return (f"{what} was interrupted while {STEP_WORDS.get(step, step or 'working')}. It is not finished; "
+                "say “continue the last task” to resume it.")
+    if status == "failed":
+        message = (job.get("error") or {}).get("message", "")
+        return f"{what} failed and is not finished" + (f": {message.rstrip('.')}." if message else ".")
+    if status == "cancelled":
+        return f"{what} was cancelled and is not finished."
+    return f"{what} is {status.replace('_', ' ')}."
+
+
+def tokens(text):
+    return {t for t in re.findall(r"[a-z0-9]+", text.casefold()) if len(t) > 2 and t not in GENERIC}
+
+
+class Desk:
+    def __init__(self, jobs_db, conversation=None, clock=time):
+        self.jobs_db, self.conversation, self.clock = jobs_db, conversation, clock
+
+    def jobs(self):
+        cutoff = self.clock() - RECENT_S
+        return [job for job in jobs.overview(self.jobs_db) if job["updated_at"] >= cutoff]
+
+    def context(self):
+        """A small, ID-free summary for the router."""
+        return [{"kind": job["kind"], "status": job["status"], "about": label(job)} for job in self.jobs()[:5]]
+
+    def matching(self, reference, candidates):
+        words = tokens(reference)
+        kinds = {kind for kind, names in KIND_WORDS.items() if words & names}
+        topic = words - set().union(*KIND_WORDS.values())
+        if kinds:
+            candidates = [job for job in candidates if job["kind"] in kinds]
+        if topic:
+            scored = [(len(topic & tokens(label(job))), job) for job in candidates]
+            best = max((score for score, _ in scored), default=0)
+            candidates = [job for score, job in scored if score == best and score > 0]
+        mine = [job for job in candidates if self.conversation
+                and job["request"].get("conversation_id") == self.conversation]
+        return mine or candidates
+
+    def run(self, op, reference="", fast=False):
+        """An agent outcome for one task request, or None when a fast phrase names no known task."""
+        everything = self.jobs()
+        named = bool(tokens(reference))
+        found = self.matching(reference, everything) if named else everything
+        if fast and named and not found:
+            return None  # "how is the economy" is not about a task: let the router decide
+        if op == "status":
+            return self.status(found if named else everything)
+        if op == "finished":
+            return self.finished(found)
+        if op == "cancel":
+            return self.cancel([job for job in found if job["status"] in (*jobs.CANCELLABLE, "running")
+                                and not job["cancel_requested"]])
+        return self.resume(found)
+
+    def answer(self, text, reason=None, jobs_seen=()):
+        return {"status": "answered" if reason is None else "abstained", "answer": text, "reason": reason,
+                "sources": [], "tasks": [{"id": job["id"], "kind": job["kind"], "status": job["status"]}
+                                         for job in jobs_seen]}
+
+    def status(self, found):
+        live = [job for job in found if job["status"] in ("queued", "running", "awaiting_approval")]
+        attention = [job for job in found if job["status"] in ("interrupted", "failed")]
+        shown = (live + attention)[:4]
+        if not shown:
+            last = next((job for job in found if job["status"] == "completed"), None)
+            if last is None:
+                return self.answer("Nothing is running, and there are no recent tasks.", None)
+            return self.answer("Nothing is running. " + describe(last), None, [last])
+        intro = "" if len(shown) == 1 else f"{len(live)} running or waiting" + (
+            f", {len(attention)} not finished" if attention else "") + ". "
+        return self.answer(intro + " ".join(describe(job) for job in shown), None, shown)
+
+    def finished(self, found):
+        completed = [job for job in found if job["status"] == "completed"][:3]
+        unfinished = [job for job in found if job["status"] in ("interrupted", "failed", "cancelled")][:2]
+        if not completed:
+            text = "I haven't finished any tasks recently."
+        else:
+            text = " ".join(describe(job) for job in completed)
+        if unfinished:
+            text += " Not finished: " + " ".join(describe(job) for job in unfinished)
+        return self.answer(text, None, completed + unfinished)
+
+    def cancel(self, candidates):
+        live = [job for job in candidates if job["status"] in ("queued", "running", "awaiting_approval")]
+        candidates = live or candidates  # "stop the website" means the one still working
+        if not candidates:
+            return self.answer("There's no running task to stop.", "no_task")
+        if len(candidates) > 1:  # never guess which work to throw away
+            names = "; ".join(f"the {noun(job)} “{label(job)}”" for job in candidates[:3])
+            return self.answer(f"Which one should I stop? {names}.", "ambiguous_task", candidates[:3])
+        job = jobs.cancel(self.jobs_db, candidates[0]["id"])
+        if job is None:
+            return self.answer(describe(candidates[0]), "not_cancellable", candidates)
+        text = (f"I've asked the {noun(job)} “{label(job)}” to stop; it stops at its next step." if job["status"] == "running"
+                else f"Cancelled the {noun(job)} “{label(job)}”. Nothing more will run for it.")
+        return self.answer(text, None, [job])
+
+    def resume(self, found):
+        # Work that stopped by accident comes before work the user deliberately cancelled.
+        unfinished = sorted((job for job in found if job["status"] in jobs.RETRYABLE),
+                            key=lambda job: job["status"] == "cancelled")
+        if not unfinished:
+            busy = next((job for job in found if job["status"] in ("queued", "running", "awaiting_approval")), None)
+            if busy:
+                return self.answer(describe(busy), None, [busy])
+            return self.answer("There's no unfinished task to continue.", "no_task")
+        job = jobs.retry(self.jobs_db, unfinished[0]["id"])
+        if job is None:
+            return self.answer(describe(unfinished[0]), "not_retryable", unfinished[:1])
+        note = (" Anything it may already have written is read back before any step is repeated."
+                if unfinished[0]["status"] == "interrupted" else "")
+        return self.answer(f"Continuing the {noun(job)} “{label(job)}”. Completed steps are reused.{note}", None, [job])

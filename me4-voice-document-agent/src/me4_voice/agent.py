@@ -11,7 +11,7 @@ import sqlite3
 from time import perf_counter
 from uuid import uuid4
 
-from . import devices, openrouter, research, tables
+from . import devices, openrouter, research, tables, task_status
 from .__main__ import ask, retrieve_evidence, verify
 from .devices import fast_command
 from .index import STOP_WORDS, retrieve, source_current
@@ -21,11 +21,12 @@ CONTEXT_TURNS, CONTEXT_ANSWER_CHARS = 3, 200  # bounded conversation context sen
 PROBE_FILES = 3
 WEB_UNAVAILABLE = ("I can't check public sources because web research isn't configured on this Swift. "
                    "I can answer from your indexed documents or general knowledge.")
-ROUTES = ("direct", "documents", "data", "web", "combined", "clarify", "task", "action")
+ROUTES = ("direct", "documents", "data", "web", "combined", "clarify", "task", "action", "task_status")
 CORE_FIELDS = ("route", "answer", "document_query", "web_clause")
 TASK_FIELDS = ("task_goal", "task_publish", "task_edit")
 ACTION_FIELDS = ("action", "action_value")
-ROUTE_FIELDS = CORE_FIELDS + TASK_FIELDS + ACTION_FIELDS
+STATUS_FIELDS = ("task_op", "task_ref")
+ROUTE_FIELDS = CORE_FIELDS + TASK_FIELDS + ACTION_FIELDS + STATUS_FIELDS
 ACTIONS = tuple(devices.ACTIONS)
 PHONE_UNAVAILABLE = ("Calls and messages aren't set up on this Swift. They were experimental in ME3 and never "
                      "verified, so I won't contact anyone.")
@@ -42,6 +43,8 @@ ROUTE_SCHEMA = {
         "task_edit": {"type": "boolean"},
         "action": {"type": "string", "enum": ["", *ACTIONS]},
         "action_value": {"type": "string"},
+        "task_op": {"type": "string", "enum": ["", *task_status.OPS]},
+        "task_ref": {"type": "string"},
     },
     "required": list(ROUTE_FIELDS),
     "additionalProperties": False,
@@ -77,6 +80,11 @@ ROUTE_PROMPT = (
     "action_value to the spoken value it needs (colour, brightness percent, duration, alarm time, which timer "
     "or alarm, reminder text, place, volume percent, contact name) or empty. For other routes set action and "
     "action_value empty. "
+    "recent_tasks lists Swift's background tasks, newest first. Use task_status when the user asks how a task is "
+    "going or what is running (task_op status), what Swift finished (finished), to continue, resume or retry "
+    "unfinished work (continue), or explicitly to stop or cancel a task (cancel). Set task_ref to words naming the "
+    "task (for example website or its topic), or empty for the latest. Never cancel for a bare stop, stop talking "
+    "or never mind: those interrupt speech only. For other routes set task_op and task_ref empty. "
     "Set answer only for direct or clarify, and leave unused text fields empty; for other routes set "
     "task_goal empty and task_publish and task_edit false."
 )
@@ -123,10 +131,13 @@ def decision(completion, clauses):
         value |= {"task_goal": "", "task_publish": False, "task_edit": False}
     if isinstance(value, dict) and set(value) == set(CORE_FIELDS + TASK_FIELDS):  # ... or without action fields
         value |= {"action": "", "action_value": ""}
+    if isinstance(value, dict) and set(value) == set(CORE_FIELDS + TASK_FIELDS + ACTION_FIELDS):
+        value |= {"task_op": "", "task_ref": ""}
     if (not isinstance(value, dict) or set(value) != set(ROUTE_FIELDS)
             or type(value["web_clause"]) is not int
             or any(not isinstance(value[key], str)
-                   for key in ("route", "answer", "document_query", "task_goal", "action", "action_value"))
+                   for key in ("route", "answer", "document_query", "task_goal", "action", "action_value",
+                               "task_op", "task_ref"))
             or any(type(value[key]) is not bool for key in ("task_publish", "task_edit"))):
         return None
     route, answer, doc = (value[field].strip() for field in ("route", "answer", "document_query"))
@@ -147,8 +158,14 @@ def decision(completion, clauses):
             or (not needs_web and number != 0) or (route == "combined" and number == 1)):
         return None
     task = {"goal": goal, "publish": value["task_publish"], "edit": value["task_edit"]} if goal else None
+    op, ref = value["task_op"].strip(), value["task_ref"].strip()
+    if (bool(op) != (route == "task_status") or (op and op not in task_status.OPS) or len(ref) > 200
+            or (route != "task_status" and ref)):
+        return None
     if route == "action":
         task = {"action": action, "value": action_value}
+    elif route == "task_status":
+        task = {"op": op, "ref": ref}
     return route, answer, doc, clauses.get(number, ""), task
 
 
@@ -259,8 +276,8 @@ def start_task(task, submit):
         return outcome("abstained", str(error), "task_refused")
     then = (" Publishing to GitHub waits for your approval in Tasks." if task["publish"]
             else " I'll keep it local; ask me to publish it when you're ready.")
-    return outcome("answered", f"I've started building that as task {job['id']}. I'll test it before anything "
-                   f"else.{then}") | {"task": {"id": job["id"], "kind": job["kind"], "status": job["status"]}}
+    return outcome("answered", "I've started building that in the background. I'll test it before anything "
+                   f"else; ask me how it's going any time.{then}") | {"task": {"id": job["id"], "kind": job["kind"], "status": job["status"]}}
 
 
 def run_action(owner, operation_id, action, value):
@@ -275,7 +292,7 @@ def run_action(owner, operation_id, action, value):
 
 
 def turn(db_path, question, bge_model=None, *, previous_question="", history=None, web=None, tasks=None,
-         devices=None, operation_id=None):
+         devices=None, operation_id=None, desk=None):
     started = perf_counter()
     question = question.strip()
     if history is None:
@@ -291,6 +308,9 @@ def turn(db_path, question, bge_model=None, *, previous_question="", history=Non
     elif devices is not None and (command := fast_command(question)):  # ME3's no-model fast route
         route = "action"
         result = run_action(devices, operation_id, *command)
+    elif desk is not None and (command := task_status.command(question)) and (
+            answer := desk.run(*command, fast=True)) is not None:  # no model call; unknown references fall through
+        route, result = "task_status", answer
     else:
         clauses = web_clauses(question)
         probe = document_probe(db_path, question)
@@ -298,6 +318,7 @@ def turn(db_path, question, bge_model=None, *, previous_question="", history=Non
         completion, routing_ms = openrouter.request_completion(ROUTE_PROMPT, json.dumps({
             "question": question, "recent_turns": recent_context(history), "document_matches": probe,
             "web_research_available": web, "web_clauses": clauses, "indexed_tables": indexed_tables,
+            "recent_tasks": desk.context() if desk is not None else [],
         }, ensure_ascii=False), "swift_route", ROUTE_SCHEMA)
         routing_usage = completion.get("usage")
         route, answer, doc, web_query, task = decision(completion, clauses) or (
@@ -331,6 +352,9 @@ def turn(db_path, question, bge_model=None, *, previous_question="", history=Non
             result = start_task(task, tasks)
         elif route == "action":
             result = run_action(devices, operation_id, task["action"], task["value"])
+        elif route == "task_status":
+            result = desk.run(task["op"], task["ref"]) if desk is not None else outcome(
+                "abstained", TASKS_UNAVAILABLE, "tasks_unavailable")
         else:
             result = outcome("abstained", answer, "route_uncertain")
     timings = result.get("timings", {}) | {"routing_ms": routing_ms,

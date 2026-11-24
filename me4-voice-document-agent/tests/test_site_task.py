@@ -341,7 +341,8 @@ class SiteTaskAgentTests(unittest.IsolatedAsyncioTestCase):
         self.replies = [{"task_goal": "A one-page tide clock", "task_publish": False, "task_edit": False}]
         first = await self.turn("Make me a tide clock web page")
         self.assertEqual((first["route"], first["status"], first["task"]["kind"]), ("task", "answered", "site_task"))
-        self.assertIn(first["task"]["id"], first["answer"])
+        self.assertNotIn(first["task"]["id"], first["answer"], "task IDs stay in the result, not in speech")
+        self.assertIn("ask me how it's going", first["answer"])
         handler = site_task.Handler(generator=Generator(), poll_s=0, polls=2)
         jobs.Worker(self.jobs_db, handlers={site_task.KIND: handler}).serve(once=True)
         job = await (await self.client.get(f"/api/jobs/{first['task']['id']}")).json()

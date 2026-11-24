@@ -150,6 +150,29 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
   Four code mutations each fail tests: no readback, no approval gate, an authenticated public fetch, and always re-pushing. A real headless Chromium check showed the approval panel, Approve, the published result and the Actions card.
   - **No real GitHub write, MCP server binary, Pages build or paid generation has been run.** Live validation needs approval, a scoped token and the official server.
 
+## Task lifecycle and natural task awareness
+
+- **Asking about tasks without IDs.** "What's running?", "How's the website?", "Continue the last task", "Stop that task", "What did you finish?" and paraphrases are answered by the server from durable job state (`task_status.Desk`).
+  - Explicit phrases take a no-model fast route.
+  - Other wordings use a new router `task_status` route, which sees an ID-free list of recent tasks.
+  - A fast phrase that names no known task ("how is the economy") falls through to normal routing.
+- **What Swift says is never optimistic.**
+  - Only completed jobs are called finished, with files, behaviour checks, and the URL and commit when published.
+  - A running job with a stop request is "stopping". Interrupted, failed and cancelled work is named as not finished.
+  - Spoken replies no longer contain task IDs.
+- **Scoping.**
+  - A bare "stop", "stop talking" or "never mind" interrupts speech only.
+  - "Stop that task" with two tasks still working asks which; "stop the website" targets the running site, not an older interrupted one.
+  - "Continue" resumes accidental interruptions before deliberate cancellations; finished steps are reused, and unknown writes are read back first.
+  - Tasks stay visible after a session timeout, reconnect or restart, because the job database holds them and each task records its conversation.
+- **Interruption never cancels work.** Only the Tasks cancel endpoint and an explicit voice request cancel a job. A test cancels a voice turn while the router is still thinking: the site task it started stays queued, and a later turn in a new conversation reports it.
+- **Duplicate-dispatch defect fixed.** The worker claimed a job with a select followed by a separate update, so two workers could run the same job. The claim is now one atomic `UPDATE … RETURNING`. Four threads claiming 13 jobs got each exactly once; the old code failed this test.
+- **Voice replay of the Pi room recording.**
+  - All nine recorded endpoints, the five recorded barge-ins and complete streaming payloads were replayed, with no turns started by echo alone.
+  - At the 0.9 barge threshold, a short double-talk "okay bye" was missed in 3 of 4 replay alignments. 0.85 missed it in 1 of 4, also with no echo-only starts.
+  - In the earlier echo-margin sweep, 0.85 had no false triggers with residual echo raised up to +40 dB, while 0.8 had them at +2 dB. 0.85 is now the threshold.
+  - Very short words under double-talk remain borderline.
+
 ## Pi integration readiness (not deployed)
 
 - **The deployed service is behind.** `me4-pi-lan` on the Pi (192.168.100.103, Python 3.13.5, aarch64, 4 GB) runs an unversioned dashboard copy from before the speech-MCP refactor. Its environment lacks `mcp`, gpiozero and lgpio, and neither unit has memory limits. Both services were left running and unrestarted.

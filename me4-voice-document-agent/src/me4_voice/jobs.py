@@ -183,6 +183,14 @@ def stored_files(path, job_id):
     return {"kind": row["kind"], "status": row["status"], "files": json.loads(row["result"]).get("files")}
 
 
+def overview(path, limit=20):
+    """The most recently updated tasks, for natural status questions (newest first)."""
+    with connect(path) as db:
+        rows = db.execute("SELECT * FROM jobs ORDER BY updated_at DESC LIMIT ?", (limit,)).fetchall()
+        steps = steps_of(db, [row["id"] for row in rows])
+    return [view(row, steps=steps.get(row["id"], ())) for row in rows]
+
+
 def latest(path, kind, conversation_id):
     """The newest completed task of a kind started from one conversation (for "change it" follow-ups)."""
     with connect(path) as db:
@@ -404,10 +412,12 @@ class Worker:
         self.last_beat = time()
 
     def claim(self):
+        """Atomically move the oldest queued job to running: two workers can never both claim one job."""
         with connect(self.path) as db:
-            row = db.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY created_at LIMIT 1").fetchone()
+            row = db.execute("UPDATE jobs SET status='running', runs=runs+1, updated_at=? WHERE id=(SELECT id FROM jobs "
+                             "WHERE status='queued' ORDER BY created_at LIMIT 1) AND status='queued' RETURNING *",
+                             (time(),)).fetchone()
             if row:
-                update(db, row["id"], status="running", runs=row["runs"] + 1)
                 event(db, row["id"], "claimed")
         return row
 

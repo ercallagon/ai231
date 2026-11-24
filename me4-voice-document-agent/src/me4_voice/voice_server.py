@@ -28,7 +28,7 @@ import aiohttp
 from aiohttp import web
 
 from . import deepgram as dg
-from . import agent, devices as device_actions, jobs, openrouter, pi_ptt, progressive, site_task
+from . import agent, devices as device_actions, jobs, openrouter, pi_ptt, progressive, site_task, task_status
 from .agent import ask_sync
 from .corpus_upload import CorpusUpload
 from . import research as web_research
@@ -270,7 +270,8 @@ class VoiceApp:
         request_id = request_id or uuid4().hex  # also the device action's idempotency key
         result = await asyncio.to_thread(agent.turn, self.document_db(), question, self.bge_model,
                                          previous_question=previous, history=history, tasks=tasks,
-                                         devices=getattr(self, "devices", None), operation_id=request_id)
+                                         devices=getattr(self, "devices", None), operation_id=request_id,
+                                         desk=task_status.Desk(jobs_db, conversation) if jobs_db else None)
         if conversation:
             self.conversations.record(conversation, request_id, question, result)
         return result

@@ -14,10 +14,12 @@ ONSET_S = 0.64
 BARGE_ONSET_S = 1.0
 SESSION_IDLE_S = 60  # ME3 voice-session inactivity default; replies count as activity
 MAX_SPEECH_S = 20
-# While Swift speaks, a confirmed onset needs Silero >= 0.9 for 0.16 s on the echo-cancelled input.
-# In the Pi WebRTC replay, ME3's 0.7 admitted a residual-echo burst and 0.8 was borderline; 0.9
-# admitted no echo with the residual raised by up to 40 dB and still caught every near-end onset.
-BARGE_THRESHOLD = 0.9
+# While Swift speaks, a confirmed onset needs Silero >= 0.85 for 0.16 s on the echo-cancelled input.
+# In the Pi WebRTC replay, ME3's 0.7 admitted a residual-echo burst and 0.8 admitted echo raised by
+# 2 dB; 0.85 and 0.9 admitted none with the residual raised by up to 40 dB. On the real Pi room
+# recording, 0.9 missed a short double-talk "okay bye" in 3 of 4 alignments and 0.85 in 1 of 4,
+# with no echo-only starts at either: 0.85 keeps the echo margin and catches more short words.
+BARGE_THRESHOLD = 0.85
 MODEL_SUFFIX = "-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
 
 
