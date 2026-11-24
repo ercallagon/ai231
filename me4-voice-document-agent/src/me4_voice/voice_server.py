@@ -20,6 +20,7 @@ from pathlib import Path
 import re
 import sqlite3
 import ssl
+import threading
 from time import perf_counter, time
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -276,10 +277,16 @@ class VoiceApp:
         jobs_db = getattr(self, "jobs_db", None)
         tasks = (lambda task: submit_site_task(jobs_db, conversation, task)) if jobs_db else None
         request_id = request_id or uuid4().hex  # also the device action's idempotency key
-        result = await asyncio.to_thread(agent.turn, self.document_db(), question, self.bge_model,
-                                         previous_question=previous, history=history, tasks=tasks,
-                                         devices=getattr(self, "devices", None), operation_id=request_id,
-                                         desk=task_status.Desk(jobs_db, conversation) if jobs_db else None)
+        cancelled = threading.Event()  # a cancelled await leaves the thread running; this stops the agent loop
+        try:
+            result = await asyncio.to_thread(agent.turn, self.document_db(), question, self.bge_model,
+                                             previous_question=previous, history=history, tasks=tasks,
+                                             devices=getattr(self, "devices", None), operation_id=request_id,
+                                             desk=task_status.Desk(jobs_db, conversation) if jobs_db else None,
+                                             cancelled=cancelled)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
         if conversation:
             self.conversations.record(conversation, request_id, question, result)
         return result

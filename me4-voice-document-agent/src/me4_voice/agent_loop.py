@@ -116,8 +116,9 @@ def with_conversions(numbers):
 
 class Loop:
     def __init__(self, db_path, bge_model=None, *, history=(), web=True, submit=None, devices=None, desk=None,
-                 operation_id=None, request_tools=None):
+                 operation_id=None, request_tools=None, cancelled=None):
         self.db_path, self.bge_model, self.web, self.submit = db_path, bge_model, web, submit
+        self.cancelled = cancelled  # a threading.Event the server sets when the turn is interrupted
         self.devices, self.desk, self.operation_id = devices, desk, operation_id
         self.history = agent.recent_context(history)
         self.request_tools = request_tools or openrouter.request_tools
@@ -213,6 +214,15 @@ class Loop:
                 "sources": [{k: s[k] for k in ("path", "locator", "url", "quote", "date") if s.get(k)}
                             for s in result.get("sources") or []]}
 
+    def stopped(self):
+        return self.cancelled is not None and self.cancelled.is_set()
+
+    def interrupted(self, started, usage, model_ms, rounds):
+        """The turn was interrupted: report only what already happened, in Swift's own receipts."""
+        done = " ".join(self.receipts)
+        return self.finish("abstained", f"Stopped. {done}".strip() if done else "Stopped. Nothing was changed.",
+                           "interrupted", started, usage, model_ms, rounds)
+
     def messages(self, question):
         out = [{"role": "system", "content": PROMPT.format(today=self.today)}]
         for turn in self.history:
@@ -221,7 +231,9 @@ class Loop:
 
     def finish(self, status, answer, reason, started, usage, model_ms, rounds):
         info = [c for c in self.calls if c["name"] not in STATE_TOOLS]
-        if not info and self.receipts:  # devices and tasks only: Swift's own receipts, never a paraphrase
+        if reason == "interrupted":
+            pass  # interrupted() already said what happened, in the receipts
+        elif not info and self.receipts:  # devices and tasks only: Swift's own receipts, never a paraphrase
             answer, status, reason = " ".join(self.receipts), "answered", None
         elif self.receipts:
             answer = f"{answer} {' '.join(self.receipts)}".strip()
@@ -242,6 +254,8 @@ class Loop:
         started, usage, model_ms, tokens, rounds = perf_counter(), [], 0.0, 0, 0
         messages, tools, corrected = self.messages(question), tool_schemas(), False
         for rounds in range(1, MAX_ROUNDS + 1):
+            if self.stopped():
+                return self.interrupted(started, usage, model_ms, rounds)
             if perf_counter() - started > MAX_SECONDS or tokens > MAX_TOKENS:
                 break
             try:
@@ -272,6 +286,8 @@ class Loop:
                 return self.finish("answered", answer, None, started, usage, model_ms, rounds)
             messages.append({"role": "assistant", "content": message.get("content") or "", "tool_calls": calls})
             for call in calls:
+                if self.stopped():  # nothing more runs once the user interrupts, least of all a device or task
+                    return self.interrupted(started, usage, model_ms, rounds)
                 name = (call.get("function") or {}).get("name", "")
                 if len(self.calls) >= MAX_TOOL_CALLS or perf_counter() - started > MAX_SECONDS:
                     output = {"error": "The tool budget for this request is used up; answer with what is verified."}

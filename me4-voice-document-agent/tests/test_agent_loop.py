@@ -270,6 +270,80 @@ class LoopTests(unittest.TestCase):
         self.assertEqual((result["route"], result["reason"]), ("web", "web_unavailable"))
         self.assertEqual(unused.seen, [], "a missing capability is reported, not retried through the loop")
 
+    def test_an_interruption_stops_the_loop_before_any_further_tool_runs(self):
+        import threading
+
+        cancelled = threading.Event()
+        script = Script([call("search_documents", query="pump commissioning test pressure")],
+                        [call("device_action", action="set_color", value="red"),
+                         call("start_site_task", goal="A pump page", publish=True, edit=False, repository="")],
+                        "Done.")
+        real = agent.ask_sync
+
+        def ask_then_interrupt(*args, **kwargs):  # the user barges in while the first tool runs
+            result = real(*args, **kwargs)
+            cancelled.set()
+            return result
+
+        before = len(jobs.overview(self.jobs_db))
+        with patch.object(agent, "ask_sync", side_effect=ask_then_interrupt):
+            result = self.loop(script, cancelled=cancelled).run("Find the test pressure, turn the light red and "
+                                                                "build a pump page.")
+        self.assertEqual((result["status"], result["reason"], result["answer"]),
+                         ("abstained", "interrupted", "Stopped. Nothing was changed."))
+        self.assertEqual(len(script.seen), 1, "no model step after the interruption")
+        self.assertNotEqual(self.owner.snapshot()["light"].get("color"), "red")
+        self.assertEqual(len(jobs.overview(self.jobs_db)), before, "no task started")
+
+        done = threading.Event()
+        script = Script([call("device_action", action="set_color", value="blue")],
+                        [call("start_site_task", goal="A pump page", publish=True, edit=False, repository="")])
+        original = self.owner.run
+
+        def run_then_interrupt(*args):
+            receipt = original(*args)
+            done.set()
+            return receipt
+
+        with patch.object(self.owner, "run", side_effect=run_then_interrupt):
+            result = self.loop(script, cancelled=done).run("Turn the light blue and build a pump page.")
+        self.assertEqual(result["reason"], "interrupted")
+        self.assertTrue(result["answer"].startswith("Stopped. The light is on, blue"), "what already happened is said")
+        self.assertEqual(len(jobs.overview(self.jobs_db)), before)
+
+    def test_a_cancelled_server_turn_signals_its_thread(self):
+        import asyncio
+        import threading
+
+        from me4_voice import voice_server
+
+        entered, seen = threading.Event(), {}
+
+        def slow_turn(*args, cancelled=None, **kwargs):
+            seen["event"] = cancelled
+            entered.set()
+            cancelled.wait(5)
+            return {"status": "abstained", "answer": "", "reason": "interrupted", "route": "agent"}
+
+        class Holder:
+            conversations = None
+            agent_turn = voice_server.VoiceApp.agent_turn
+
+            def document_db(self):
+                return "unused"
+            bge_model = None
+
+        async def scenario():
+            task = asyncio.create_task(Holder().agent_turn("Do several things"))
+            await asyncio.to_thread(entered.wait, 5)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+
+        with patch.object(agent, "turn", side_effect=slow_turn):
+            asyncio.run(scenario())
+        self.assertTrue(seen["event"].is_set(), "the interrupted thread is told to stop")
+
 
 if __name__ == "__main__":
     unittest.main()
