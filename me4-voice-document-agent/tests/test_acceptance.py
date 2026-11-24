@@ -92,11 +92,14 @@ class AcceptanceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
             stack.enter_context(patch.object(agent, "web_available", return_value=True))
             records = asyncio.run(acceptance.run_cases(wrong, Path(tmp), recorder, stack))
-        self.assertTrue(all(not r["passed"] for r in records), [(r["id"], r["passed"], r["problems"]) for r in records])
+        self.assertEqual([r["passed"] for r in records], [False, False, True],
+                         [(r["id"], r["passed"], r["problems"]) for r in records])
         self.assertTrue(any(p.startswith("route ") for p in records[0]["problems"]), "web with a document query is "
                         "rejected by the router validator, so the turn is not the expected combined answer")
         self.assertTrue(any("task_op='cancel'" in p for p in records[1]["problems"]))
-        self.assertTrue(any("cancelled" in p or "task_op" in p for p in records[2]["problems"]))
+        # A wrong cancel for "Never mind" no longer fails the turn: Swift asks first and nothing is stopped.
+        self.assertEqual((records[2]["route"], records[2]["reason"]), ("clarify", "confirm_cancel"))
+        self.assertTrue(records[2]["answer"].startswith("Should I stop the site task"))
 
     def test_the_judge_rechecks_claims_against_what_really_happened(self):
         """A reply that looks right but cites a page never retrieved, a quote not in it or not in the index, claims an

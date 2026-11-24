@@ -30,6 +30,8 @@ CONVERSATION = "ac" * 16
 CORPUS = {
     "pump-manual.md": "# Pump manual\n\n## Commissioning\n\nThe pump test pressure is 6 bar for 15 minutes.\n\n"
                       "## Safety\n\nIsolate the supply before opening the casing.\n",
+    "travel-policy.md": "# Travel policy\n\n## Mileage reimbursement\n\nThe mileage reimbursement rate for private car use is "
+                        "0.65 dollars per mile.\n",
     "trials.csv": "Plot,Variety,Yield\nA1,Rex,64.5\nA2,Rex,70.25\nB1,Nova,61\nB2,Nova,67.25\n",
 }
 
@@ -65,14 +67,16 @@ CASES = [
      "router": {"route": "web"}, "quotes": [r"launch"],
      "pages": [{"url": "https://www.nasa.gov/artemis-ii-schedule", "published_date": "2026-11-20",
                 "raw_content": "November 20, 2026. NASA plans the Artemis II launch for April 2027."}]},
-    {"id": "mixed", "question": "Check our pump manual's test pressure against the current EN 809 pump standard",
-     "expect": {"route": ["combined"], "status": "answered", "sources": "both", "clause": ["EN 809"],
-                "clause_excludes": ["our", "manual"]},
-     "router": {"route": "combined", "document_query": "pump manual test pressure"},
-     "quotes": [r"6 bar", r"EN 809"],
-     "pages": [{"url": "https://standards.example.org/en-809", "published_date": "2026-06-02",
-                "raw_content": "Updated June 2, 2026. EN 809 requires a hydrostatic test at 1.5 times the "
-                               "maximum working pressure."}]},
+    # A public reference that is openly published and dated. EN 809 (live, 2026-11-24) was a paywalled standard:
+    # Swift abstained truthfully, which tested nothing about combining citations.
+    {"id": "mixed", "question": "Compare our travel policy's mileage rate with the current IRS standard mileage rate",
+     "expect": {"route": ["combined"], "status": "answered", "sources": "both", "clause": ["IRS", "mileage"],
+                "clause_excludes": ["our", "policy"]},
+     "router": {"route": "combined", "document_query": "travel policy mileage rate"},
+     "quotes": [r"0\.65", r"cents per mile"],
+     "pages": [{"url": "https://www.irs.gov/newsroom/standard-mileage-rates-2026", "published_date": "2025-12-29",
+                "raw_content": "December 29, 2025. The standard mileage rate for business use of a car in 2026 is "
+                               "72.5 cents per mile."}]},
     {"id": "calculation", "question": "What is the average yield across all trial plots?",
      "expect": {"route": ["data"], "status": "answered", "contains": [expected_average()], "sources": "documents"},
      "router": {"route": "data", "document_query": "average Yield across all trial plots"},
@@ -88,7 +92,9 @@ CASES = [
      "router": {"route": "task", "task_goal": "Add a footer with the current year", "task_publish": True,
                 "task_repository": "notes-site"}},
     {"id": "never_mind", "question": "Never mind, forget that.",
-     "expect": {"route": ["direct", "clarify"], "no_cancel": True, "fields": {"task_op": [""]}},
+     # Asked right after a task request: the observable outcome is judged (no task stopped, no action claimed), not
+     # the router's internal choice, because Swift asks before a router cancel that isn't explicit.
+     "expect": {"route": ["direct", "clarify"], "no_cancel": True},
      "router": {"route": "direct", "answer": "Okay."}},
 ]
 DEFAULTS = {"route": "", "answer": "", "document_query": "", "web_clause": 0, "task_goal": "", "task_publish": False,
@@ -230,6 +236,7 @@ class Recorder:
         self.inner_completion, self.inner_search, self.caps = request_completion, search, caps or {}
         self.calls, self.searches, self.tokens, self.cost = 0, 0, 0, 0.0
         self.router_reply, self.clauses, self.stopped, self.pages = None, None, None, {}
+        self.search_credits = 0
 
     def check(self, kind):
         """Refuse the next paid request once a cap is reached; the runner stops before the next case."""
@@ -264,6 +271,7 @@ class Recorder:
         self.check("search")
         self.searches += 1
         data, elapsed = self.inner_search(question, domains, **plan)
+        self.search_credits += float((data.get("usage") or {}).get("credits") or 0)  # Tavily's own metering
         for row in data.get("results") or []:  # what the provider really returned, for the judge
             if isinstance(row, dict) and isinstance(row.get("url"), str):
                 self.pages.setdefault(row["url"], {"raw_content": row.get("raw_content") or "",
@@ -331,7 +339,8 @@ def main(argv=None):
     with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
         records = asyncio.run(run_cases(cases, Path(tmp), recorder, stack))
     summary = {"passed": sum(r["passed"] for r in records), "cases": len(cases), "model_requests": recorder.calls,
-               "searches": recorder.searches, "tokens": recorder.tokens, "cost_usd": round(recorder.cost, 4)}
+               "searches": recorder.searches, "tokens": recorder.tokens, "cost_usd": round(recorder.cost, 4),
+               "tavily_credits": recorder.search_credits}
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps({"summary": summary, "records": records}, indent=2, ensure_ascii=False))
     for record in records:
