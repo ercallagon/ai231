@@ -435,6 +435,91 @@ class VoiceApp:
         detector.reset()
         previous = ""
         active_turn = active_trace = interrupted = None
+        # Within a session the next turn's stream is opened ahead (the browser path does the same), so
+        # follow-ups and barge-ins never wait for a provider open. None is held while waiting for the wake.
+        warm = listening = None  # the pre-opened next stream; the turn streaming now (queue, feeder)
+
+        def drop_warm():
+            nonlocal warm
+            if warm is not None:
+                discard(warm)
+            warm = None
+
+        def prewarm(for_session):
+            """Open the next turn's ASR stream off the critical path."""
+            nonlocal warm
+            drop_warm()
+
+            async def opened():
+                stream = self.transcriber(ws, for_session)
+                try:
+                    await stream.start()
+                except BaseException:
+                    await asyncio.shield(stream.close())
+                    raise
+                return stream
+
+            warm = asyncio.create_task(opened())
+
+        def discard(task):
+            """Cancel a feeder or open and close whatever stream it holds, without waiting."""
+            async def closed():
+                task.cancel()
+                result, = await asyncio.gather(task, return_exceptions=True)
+                if hasattr(result, "close"):
+                    await result.close()
+            pending.add(closing := asyncio.ensure_future(closed()))
+            closing.add_done_callback(pending.discard)
+
+        pending = set()
+
+        async def take(opening, for_session):
+            """This turn's stream: the pre-opened one when it is still usable, otherwise a new one."""
+            stream = None
+            if opening is not None:
+                try:
+                    stream = await opening
+                    if stream.trace["session_id"] != for_session or not await stream.usable():
+                        await stream.close()
+                        stream = None
+                except SpeechError:
+                    stream = None
+            if stream is None:
+                stream = self.transcriber(ws, for_session)
+                try:
+                    await stream.start()
+                except BaseException:
+                    await asyncio.shield(stream.close())
+                    raise
+            return stream
+
+        def begin(onset):
+            """Stream a user turn live from its onset; the capture path never waits on MCP (ME3)."""
+            nonlocal listening, warm
+            if listening is not None:
+                discard(listening[1])
+            queue = asyncio.Queue()
+            queue.put_nowait(onset)
+            opening, warm = warm, None  # claimed now: a later prewarm must not discard it
+
+            async def feed():
+                stream = await take(opening, session_id)
+                try:
+                    while True:
+                        chunks, end = [await queue.get()], False
+                        while not queue.empty():
+                            chunks.append(queue.get_nowait())
+                        if None in chunks:
+                            chunks, end = chunks[:chunks.index(None)], True
+                        if audio := b"".join(chunks):
+                            await stream.send(audio)
+                        if end:
+                            return stream
+                except BaseException:
+                    await asyncio.shield(stream.close())
+                    raise
+
+            listening = (queue, asyncio.create_task(feed()))
 
         async def event(state, *, reason=None, sample=None, trace=None):
             self.wake_state = state
@@ -444,15 +529,25 @@ class VoiceApp:
             if not ws.closed:
                 await ws.send_json(payload)
 
-        async def answer(pcm, transcriber, stopped, superseded):
-            nonlocal previous
+        async def answer(feeder, sample, stopped, superseded):
+            nonlocal previous, active_trace
             if superseded is not None:  # never overlap an interrupted reply's cleanup with the next turn
                 await asyncio.gather(superseded, return_exceptions=True)
             context = {}
             try:
+                transcriber = await feeder  # the streamed turn, all of its audio sent
+            except asyncio.CancelledError:
+                discard(feeder)
+                raise
+            except SpeechError as error:
+                await self.speech_error(ws, error, {"session_id": session_id})
+                detector.resume()
+                await event("speech", reason="turn_finished")
+                return
+            active_trace = transcriber.trace
+            await event("answering", reason="vad_endpoint", sample=sample, trace=transcriber.trace)
+            try:
                 async with asyncio.timeout(120):
-                    await transcriber.start()
-                    await transcriber.send(pcm)
                     text = await self.pi_answer(ws, transcriber, devices[1], stopped,
                                                 previous=previous, handsfree=True, context=context)
                     if text:
@@ -482,6 +577,7 @@ class VoiceApp:
             if context.get("control") == "end":
                 previous = ""
                 detector.seek_wake()
+                drop_warm()
                 await event("wake", reason="session_ended")
             else:
                 detector.resume()
@@ -503,22 +599,34 @@ class VoiceApp:
                         trace={"interrupted_request_id": trace.get("request_id"), "speaker_stop_ms": speaker_stop_ms})
 
         async def on_pcm(pcm):
-            nonlocal previous, active_turn, active_trace, session_id
+            nonlocal previous, active_turn, active_trace, session_id, listening
             for kind, sample, segment in detector.feed(pcm):
-                if kind == "wake":
+                if kind == "audio":
+                    if listening is not None:
+                        listening[0].put_nowait(segment)
+                elif kind == "speech_start":
+                    if not stop.is_set():
+                        begin(segment)
+                        await event("speech", reason="speech_started", sample=sample)
+                elif kind == "wake":
                     session_id = uuid4().hex
+                    prewarm(session_id)  # an immediate command streams into the queue while this opens
                     await event("speech", reason="wake_detected", sample=sample)
                 elif kind == "barge_in":
                     await barge_in(sample)
                 elif kind in {"idle_timeout", "speech_timeout"}:
                     previous = ""
+                    if listening is not None:
+                        discard(listening[1])
+                        listening = None
+                    drop_warm()
                     await event("wake", reason=kind, sample=sample)
-                elif not stop.is_set():
-                    transcriber = self.transcriber(ws, session_id)
-                    stopped = perf_counter()
-                    active_trace = transcriber.trace
-                    await event("answering", reason="vad_endpoint", sample=sample, trace=transcriber.trace)
-                    active_turn = asyncio.create_task(answer(segment, transcriber, stopped, interrupted))
+                elif not stop.is_set() and listening is not None:
+                    queue, feeder = listening
+                    queue.put_nowait(None)
+                    listening, active_trace = None, None
+                    prewarm(session_id)  # ready before a follow-up or a barge-in
+                    active_turn = asyncio.create_task(answer(feeder, sample, perf_counter(), interrupted))
 
         try:
             await pi_ptt.capture(on_pcm, stop.wait, devices[0],
@@ -533,6 +641,10 @@ class VoiceApp:
                 if task:
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
+            for task in (warm, listening and listening[1]):
+                if task:
+                    discard(task)
+            await asyncio.gather(*pending, return_exceptions=True)
             detector.reset()
             self.pi_owner = self.pi_mode = None
             await event("idle", reason="capture_released")

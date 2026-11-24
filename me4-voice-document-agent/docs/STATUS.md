@@ -50,6 +50,42 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
   Disabling the cancel or the context rule made the tests fail. The suite passed 94 tests and 52 subtests with replay assets, and 86 tests with 8 asset-gated skips without them.
 - Remaining Pi gate: one short room trial with the real speaker. Measure the real speaker level and nonlinearity, false interruptions during a full reply, speech-onset-to-silence latency, and a live provider turn on the echo-cancel nodes. Enabling echo control moves both USB devices under PipeWire, so the ALSA standalone F8 recorder cannot run at the same time.
 
+## Streaming hands-free ASR (ME3 parity)
+
+- **Room trials on the Pi (2026-11-24, `c0ffee8`, real microphone and speaker on the echo-cancel nodes).** One trial had six genuine barge-ins and no self-interruptions. Speech onset to audible speaker stop took 0.5–0.7 s, and Swift-only echo-cancelled input stayed near −76 dBFS. The trials also showed the weaknesses this change targets:
+  - first words were dropped ("Long must the Kestrel -64…");
+  - stream opens on the critical path took 0.5–2.2 s, and about 1 in 12 stalled for 10–31 s and lost the turn;
+  - transcripts appeared only after the endpoint;
+  - one missed first "Hey Swift" and the routing cue ("In my documents…") remain open.
+- **Change.** As in ME3's `McpSTTService`, a turn now streams from speech onset:
+  - a 0.64 s onset ring (1 s after a barge-in), then each 20 ms frame as it is heard, through a queue so capture never waits on MCP;
+  - into an ASR stream opened at the wake and again after each endpoint, with Finalize at the VAD endpoint;
+  - interims reach the dashboard while the user speaks.
+  The Deepgram open has a 4 s bound with one retry. No stream is held while waiting for the wake.
+- **Recorded live A/B: Deepgram Nova-3, same deployed keyterms, 13 recorded room turns. No microphone, speaker, or Pi in the loop.** References are the scripted questions; four turns without a script use the agreed transcript. Usage: 150 s of audio, about $0.02.
+
+  | Send pattern | Word errors | Exact turns | Lost turns | Endpoint → transcript p50 / max | Finalize p50 |
+  | --- | --- | --- | --- | --- | --- |
+  | `c0ffee8`: open after endpoint, 48 kB bursts | 14.6% | 7 | 1 (8 s open stall) | 2.81 / 5.12 s | 977 ms |
+  | Pre-roll fix: + 0.3 s lead-in, bursts | 9.8% | 9 | 0 | 3.16 / 5.15 s | 786 ms |
+  | **Streamed from onset into a pre-opened stream** | **3.7%** | **11** | **0** | **0.51 / 2.02 s** | **270 ms** |
+
+  The first streamed partial arrived 1.19 s (median) after the onset audio began, including the 0.64 s ring.
+- **Offline replay of both room taps through the streaming gate.** Results:
+  - every server endpoint and all five barge-ins matched `c0ffee8`;
+  - streamed bytes equalled each endpoint segment;
+  - the onset ring began at least 0.19 s before Silero's first speech frame;
+  - no stream started on Swift-only audio.
+  One session 2 segment differs from the server log identically for both gates; this is a replay timing artefact.
+- **Provider-double tests (software timing, not provider performance).** These use real MCP children and the real agent. They verified:
+  - the whole turn and live interims arrive before the endpoint, with no open between onset and audio;
+  - a provider-dropped stream is replaced at onset, and a 0.8 s replacement open loses no audio and never blocks capture;
+  - speech timeout closes the stream;
+  - barge-in, stale-audio fencing, controls, context and idle reset are unchanged.
+  Removing the onset ring, the pre-opened stream, or the capture/feeder decoupling each failed a test. The suite passed 98 tests and 52 subtests with assets, and 90 tests with 8 asset-gated skips without them.
+- **Cost on the Pi 5 (loopback provider double).** 40 ms appends through the MCP child used 6.4% of one core, against 0.4% for post-endpoint bursts; batching at 160 ms would use 2.0%. RSS was unchanged at 159 MiB. Append p95 was 2.2 ms.
+- **Remaining qualification.** One documented room session on the Pi with this build. Measure the first partial and the endpoint-to-transcript latency on the device, connect stalls with the pre-opened stream, and check that the dashboard bubble fills live.
+
 The professor's archive remains unknown. Rehearse boot through browser upload and citation using a representative demo-size archive and check whether the submission requires DOCX or XLSX support. Those formats are currently skipped. CSV is retained for separate calculations.
 
 [Pi setup](../deploy/pi/README-lan.md) · [ZIP intake](ZIP-INTAKE.md) · [Architecture decisions](DECISIONS.md)

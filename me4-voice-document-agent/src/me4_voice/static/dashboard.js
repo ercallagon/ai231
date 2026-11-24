@@ -736,7 +736,10 @@ function onPiVoice(message) {
   if (message.type === "pi_handsfree") {
     if (handsfreeState === "disarming" && message.state !== "idle") return;
     showHandsfree(message.state);
-    if (message.reason === "speech_timeout") $("err").textContent = "Voice turn timed out. Say “Hey Swift” to try again.";
+    if (message.reason === "speech_timeout") {
+      $("err").textContent = "Voice turn timed out. Say “Hey Swift” to try again.";
+      if (voiceTurn) { voiceTurn.assistant.error("Voice turn timed out."); voiceTurn = null; }
+    }
     if (message.reason === "idle_timeout" || message.reason === "session_ended") {
       $("voice-hint").textContent = message.reason === "session_ended"
         ? "Session ended. Say “Hey Swift” to start again."
@@ -749,8 +752,13 @@ function onPiVoice(message) {
       voiceTurn.assistant.done();
       voiceTurn = null;
     }
+    if (message.reason === "speech_started" && !voiceTurn) {
+      // Speech streams from its onset: live transcripts fill this bubble while the user talks.
+      voiceTurn = { user: userTurn("Listening…", "voice"), assistant: assistantTurn("auto") };
+      voiceTurn.user.set("Listening…", true);
+    }
     if (message.state === "answering") {
-      voiceTurn = { user: userTurn("Transcribing Pi speech…", "voice"), assistant: assistantTurn("auto") };
+      if (!voiceTurn) voiceTurn = { user: userTurn("Transcribing Pi speech…", "voice"), assistant: assistantTurn("auto") };
     } else if (message.state === "idle" && voiceTurn) {
       voiceTurn.assistant.error("Hands-free turn stopped.");
       voiceTurn = null;

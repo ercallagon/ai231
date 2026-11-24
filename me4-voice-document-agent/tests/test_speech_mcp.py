@@ -37,6 +37,7 @@ import asyncio
 import sys
 from me4_voice import deepgram, speech_service
 deepgram.STT_URL, deepgram.TTS_URL = sys.argv[2:]
+deepgram.STT_CONNECT_S = 1.0
 asyncio.run(speech_service.serve(sys.argv[1]))
 """
 
@@ -61,7 +62,8 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.pcm = fixture_pcm(self.root)
         self.captured, self.spoken = [], []
-        self.asr_attempts = 0
+        self.asr_attempts, self.stalled_opens, self.asr_audio = 0, 0, 0
+        self.handshake_delay, self.close_idle, self.send_interims = 0, 0, False
         self.transcripts = []
         self.fail_asr, self.fail_tts = False, False
         self.tts_hold = None  # (first chunk sent, release) events for a reply still streaming at barge-in
@@ -86,16 +88,29 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
 
     async def listen(self, request):
         self.asr_attempts += 1
+        if self.handshake_delay:
+            await asyncio.sleep(self.handshake_delay)
+        if self.stalled_opens:
+            self.stalled_opens -= 1
+            await asyncio.sleep(2)  # never completes the handshake within the client's connect bound
         if self.fail_asr:
             return web.Response(status=503, text="private provider detail")
         self.assertEqual(request.query["sample_rate"], "16000")
         ws = web.WebSocketResponse()
         ws.headers["dg-request-id"] = "stub-asr"
         await ws.prepare(request)
+        if self.close_idle:  # the provider drops a stream that waited without audio
+            self.close_idle -= 1
+            await ws.close()
+            return ws
         pcm = bytearray()
         async for message in ws:
             if message.type == aiohttp.WSMsgType.BINARY:
                 pcm.extend(message.data)
+                self.asr_audio += len(message.data)
+                if self.send_interims:
+                    await ws.send_json({"type": "Results", "is_final": False,
+                                        "channel": {"alternatives": [{"transcript": f"heard {len(pcm)} bytes"}]}})
             elif message.type == aiohttp.WSMsgType.TEXT:
                 command = message.json()["type"]
                 if command == "Finalize":
@@ -306,6 +321,8 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
         async with client.ws_connect("/ws", headers=headers) as ws, client.ws_connect("/ws", headers=headers) as other:
             async def receive(kind):
                 message = await ws.receive_json(timeout=8)
+                while message["type"] == "interim" or message.get("reason") == "speech_started":
+                    message = await ws.receive_json(timeout=8)
                 self.assertEqual(message["type"], kind, message)
                 return message
 
@@ -317,16 +334,21 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(captures, 1)
             await feed(silence + read_pcm(recordings / "negative.wav") + silence)
             self.assertEqual(gate.state, "wake")
-            self.assertEqual(self.captured, [])
-            self.assertEqual(self.asr_attempts, 0)
+            self.assertEqual((self.captured, self.asr_audio, self.asr_attempts), ([], 0, 0), "no stream before the wake")
 
             await feed(read_pcm(recordings / "wake.wav") + silence)
             self.assertEqual((await receive("pi_handsfree"))["reason"], "wake_detected")
             self.assertEqual(self.captured, [])
             await feed(16 * silence)
             self.assertEqual((await receive("pi_handsfree"))["reason"], "idle_timeout")
-            self.assertEqual(self.captured, [])
-            self.assertEqual(self.asr_attempts, 0)
+            self.assertEqual((self.captured, self.asr_audio), ([], 0))
+            self.assertLessEqual(self.asr_attempts, 1, "the wake opens at most one stream; idling closes it unused")
+            for _ in range(100):
+                if (await self.speech.asr.health())["active"] == 0:
+                    break
+                await asyncio.sleep(.02)
+            self.assertEqual((await self.speech.asr.health())["active"], 0)
+            opened_before = self.asr_attempts
 
             await feed(read_pcm(recordings / "immediate.wav") + silence)
             wake = await receive("pi_handsfree")
@@ -350,10 +372,12 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
                     await feed(silence + read_pcm(recordings / "followup.wav") + silence)
 
             self.assertEqual(len(self.captured), 2)
-            self.assertEqual(self.asr_attempts, 2)
+            self.assertEqual(self.asr_audio, sum(map(len, self.captured)))
+            self.assertEqual(self.asr_attempts - opened_before, 3, "the wake, the follow-up, and the next spare")
             self.assertTrue(all(len(segment) >= 32000 for segment in self.captured))
             for name, segment in zip(("immediate", "followup"), self.captured):
-                original_pcm = read_pcm(recordings / (name + ".wav")) + silence
+                # The followup is fed after silence; its onset audio may come from that silence.
+                original_pcm = (silence if name == "followup" else b"") + read_pcm(recordings / (name + ".wav")) + silence
                 start = original_pcm.find(segment)
                 self.assertGreaterEqual(start, 0, "ASR must receive unchanged source PCM from the command")
                 print(f"ASR {name}: start={start / 32000:.3f}s, duration={len(segment) / 32000:.3f}s")
@@ -393,7 +417,9 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
         """Duplex hands-free with scripted gate events, real MCP children, and the real agent turn.
 
         Markers: W wake phrase, U endpointed utterance, B confirmed speech onset (barge-in only
-        while answering, like the echo-cancelled WakeVad), I session inactivity.
+        while answering, like the echo-cancelled WakeVad), I session inactivity. A turn can also
+        stream in parts: S speech start with the first half, A audio with the rest, E endpoint,
+        T speech timeout.
         """
         db, original = await self.grounded_fixture()
         packets, released = asyncio.Queue(), asyncio.Event()
@@ -412,11 +438,21 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
                 self.state = "speech"
 
             def feed(self, pcm):
-                kind = {b"W": "wake", b"U": "utterance", b"B": "barge_in", b"I": "idle_timeout"}[pcm[:1]]
+                half = len(command) // 2
+                kind = {b"W": "wake", b"U": "utterance", b"B": "barge_in", b"I": "idle_timeout", b"S": "speech_start",
+                        b"A": "audio", b"Z": "audio", b"E": "utterance", b"T": "speech_timeout"}[pcm[:1]]
                 if (kind == "barge_in" and self.state != "answering") or (kind != "wake" and self.state == "wake"):
                     return []
+                if pcm[:1] in b"SAZE":
+                    self.state = "answering" if pcm[:1] == b"E" else "speech"
+                    return [(kind, 0, {b"S": command[:half], b"A": command[half:], b"Z": bytes(1280),
+                                       b"E": command}[pcm[:1]])]
+                if kind == "speech_timeout":
+                    self.state = "wake"
                 self.state = {"utterance": "answering", "idle_timeout": "wake"}.get(kind, "speech")
-                return [(kind, 0, command if kind == "utterance" else b"")]
+                if kind == "utterance":  # a whole turn streams in one block here
+                    return [("speech_start", 0, command), ("utterance", 0, command)]
+                return [(kind, 0, b"")]
 
         async def capture(send, stop, microphone, listening, *, continuous=False):
             self.assertTrue(continuous)
@@ -476,17 +512,24 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
         ws = await client.ws_connect("/ws", headers=headers)
         self.addAsyncCleanup(ws.close)
 
+        async def receive_any():
+            return await ws.receive_json(timeout=8)
+
         async def receive(kind, **expected):
             message = await ws.receive_json(timeout=8)
+            # Live interims and turn starts interleave; tests that check them ask for them.
+            while ((message["type"] == "interim" and kind != "interim")
+                   or (message.get("reason") == "speech_started" and expected.get("reason") != "speech_started")):
+                message = await ws.receive_json(timeout=8)
             self.assertEqual(message["type"], kind, message)
             for key, value in expected.items():
                 self.assertEqual(message[key], value, message)
             return message
 
-        async def idle_mcp():
-            for _ in range(100):
+        async def idle_mcp(spare=1):
+            for _ in range(100):  # in a session, only the pre-opened stream for the next turn stays open
                 health = [(await service.health())["active"] for service in (self.speech.asr, self.speech.tts)]
-                if health == [0, 0]:
+                if health == [spare, 0]:
                     return
                 await asyncio.sleep(.02)
             self.fail(f"speech MCP operations still active: {health}")
@@ -503,6 +546,7 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
 
         session.update = lambda **values: session.__dict__.update(values)
         session.__dict__.update(client=client, ws=ws, feed=feed, receive=receive, idle_mcp=idle_mcp,
+                                receive_any=receive_any, command=command,
                                 finished_turn=finished_turn)
         await ws.send_json({"type": "arm"})
         await receive("pi_handsfree", state="wake")
@@ -633,8 +677,74 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(s.previous, ["", ""], "a new session starts without follow-up context")
         await s.feed(b"I")
         await s.receive("pi_handsfree", state="wake", reason="idle_timeout")
-        await s.idle_mcp()
+        await s.idle_mcp(spare=0)  # no provider stream is held while waiting for the wake
         self.assertEqual(len(self.captured), 4)
+
+    async def test_handsfree_streams_live_into_the_pre_opened_stream(self):
+        s = await self.scripted_session()
+        self.transcripts, self.send_interims = [DOCUMENT_QUESTION], True
+        await s.feed(b"W")
+        await s.receive("pi_handsfree", reason="wake_detected")
+        await s.idle_mcp()  # the stream opened when armed is ready before the user speaks
+        opened = self.asr_attempts
+        await s.feed(b"S")
+        await s.receive("pi_handsfree", reason="speech_started")
+        await s.feed(b"A")
+        for _ in range(5):  # the user's trailing silence keeps streaming, as 40 ms capture blocks do
+            await asyncio.sleep(.05)
+            await s.feed(b"Z")
+        interim = await s.receive("interim")  # live text before the endpoint
+        self.assertTrue(interim["text"].startswith("heard "))
+        streamed = len(s.command) + 5 * 1280
+        for _ in range(100):
+            if self.asr_audio == streamed:
+                break
+            await asyncio.sleep(.02)
+        self.assertEqual(self.asr_audio, streamed, "the whole turn streamed before its endpoint")
+        self.assertEqual(self.asr_attempts, opened, "no stream opened between onset and audio")
+        await s.feed(b"E")
+        while (endpoint := await s.receive_any())["type"] == "interim":
+            pass
+        self.assertEqual((endpoint["type"], endpoint["reason"]), ("pi_handsfree", "vad_endpoint"))
+        await s.receive("pi_answering")
+        await s.receive("transcript", text=DOCUMENT_QUESTION)
+        await s.receive("answer")
+        done = await s.receive("done", request_id=endpoint["request_id"])
+        self.assertEqual(done["errors"], [])
+        self.assertEqual(self.captured, [s.command + bytes(5 * 1280)])
+        print(f"Streamed turn timings {done['timings']}")
+
+    async def test_a_slow_or_dropped_pre_opened_stream_loses_no_audio(self):
+        s = await self.scripted_session()
+        self.transcripts = [DOCUMENT_QUESTION] * 2
+        # The provider drops the stream opened at the wake before the user speaks: it is replaced at
+        # onset, the replacement is slow to open, and the turn still arrives whole and in order.
+        self.close_idle = 1
+        await s.feed(b"W")
+        await s.receive("pi_handsfree", reason="wake_detected")
+        for _ in range(100):
+            if self.asr_attempts and not self.close_idle:
+                break
+            await asyncio.sleep(.02)
+        await asyncio.sleep(.2)
+        self.handshake_delay = 0.8  # the replacement stream is slow to open (within the connect bound)
+        await s.feed(b"S")
+        began = asyncio.get_running_loop().time()
+        await s.feed(b"A")
+        self.assertLess(asyncio.get_running_loop().time() - began, 0.4, "capture never waits for a stream open")
+        await s.feed(b"E")
+        endpoint, _, done = await s.finished_turn(DOCUMENT_QUESTION)
+        self.assertEqual(self.captured, [s.command], "audio queued during the open reaches the provider in order")
+        self.handshake_delay = 0
+        # A speech timeout closes the turn's stream without a transcript.
+        await s.feed(b"W")
+        await s.receive("pi_handsfree", reason="wake_detected")
+        await s.feed(b"S")
+        await s.receive("pi_handsfree", reason="speech_started")
+        await s.feed(b"T")
+        await s.receive("pi_handsfree", state="wake", reason="speech_timeout")
+        await s.idle_mcp(spare=0)
+        self.assertEqual(len(self.captured), 1)
 
     async def test_default_children_inherit_the_host_import_path(self):
         src = str(Path(voice_server.__file__).resolve().parents[1])
@@ -643,6 +753,19 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
         for child in (pair.asr, pair.tts):
             self.assertEqual(child.params.env["PYTHONPATH"], os.pathsep.join([src, "/opt/deps"]))
             self.assertEqual(child.params.args[-2:], ["me4_voice.speech_service", child.role])
+
+    async def test_a_stalled_provider_open_is_retried_once(self):
+        self.stalled_opens = 1
+        stream = self.speech.transcriber(uuid4().hex, None, [])
+        await stream.start()
+        self.assertEqual((self.asr_attempts, stream.timings["stt_connect_attempts"]), (2, 2))
+        await stream.close()
+        self.stalled_opens = 2
+        stream = self.speech.transcriber(uuid4().hex, None, [])
+        with self.assertRaises(SpeechError) as stalled:
+            await stream.start()
+        self.assertEqual((stalled.exception.step, stalled.exception.code), ("asr_open", "provider_timeout"))
+        self.assertEqual(self.asr_attempts, 4)
 
     async def test_sequence_cancel_failures_and_recovery(self):
         self.fail_asr = True

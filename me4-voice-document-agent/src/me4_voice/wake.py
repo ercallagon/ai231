@@ -7,6 +7,11 @@ from .deepgram import STT_RATE
 
 FRAME = 320  # ME3 Sherpa frame size, 20 ms
 PREROLL = 16  # 320 ms around the wake decision to retain an immediate command
+# A turn streams from audio heard before its detection: ME3's 640 ms onset ring before Silero's
+# confirmed start. A barge-in is confirmed later (0.26-0.56 s after onset on the Pi room recording),
+# so it keeps 1 s. On that recording, Deepgram dropped a first word that began at the first sample.
+ONSET_S = 0.64
+BARGE_ONSET_S = 1.0
 SESSION_IDLE_S = 60  # ME3 voice-session inactivity default; replies count as activity
 MAX_SPEECH_S = 20
 # While Swift speaks, a confirmed onset needs Silero >= 0.9 for 0.16 s on the echo-cancelled input.
@@ -18,6 +23,10 @@ MODEL_SUFFIX = "-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
 
 class WakeVad:
     """One detector pair for the Pi microphone owner, independent of provider transport.
+
+    A user turn streams as ``speech_start`` (the onset audio heard just before detection), one
+    ``audio`` event per later frame, and ``utterance`` at the endpoint, whose payload is the same
+    audio in one piece.
 
     "Hey Swift" opens a session; later questions need no wake phrase until the session idles out
     or is ended. With ``duplex`` set, the input is echo-cancelled against Swift's own reply, so
@@ -67,12 +76,29 @@ class WakeVad:
         self.stream = self.kws.create_stream()
         self.preroll = deque(maxlen=PREROLL)
 
+    def restart_vad(self):
+        self.vad.reset()
+        self.history = deque(maxlen=round(BARGE_ONSET_S * STT_RATE / FRAME))
+        self.turn = None  # the streamed audio of the user turn in progress
+
+    def listen(self, samples):
+        self.vad.accept_waveform(samples)
+        frame = (samples * 32768).astype("<i2").tobytes()
+        self.history.append(frame)
+        return frame
+
+    def start_turn(self, onset_s):
+        self.speech_started = self.position
+        self.turn = bytearray(b"".join(list(self.history)[-round(onset_s * STT_RATE / FRAME):]))
+        return ("speech_start", self.position, bytes(self.turn))
+
     def seek_wake(self):
         self.state = "wake"
         self.speech_started = None
+        self.turn = None
         self.resume_at = self.last_activity = self.position
         self.spotter()
-        self.vad.reset()
+        self.restart_vad()
         self.barge.reset()
 
     def resume(self):
@@ -84,7 +110,7 @@ class WakeVad:
         self.speech_started = None
         # Discard the immediate playback tail of a half-duplex reply.
         self.resume_at = self.position + STT_RATE // 5
-        self.vad.reset()
+        self.restart_vad()
 
     def spotted(self, samples):
         self.preroll.append(samples)
@@ -115,14 +141,17 @@ class WakeVad:
                     self.state = "speech"
                     self.speech_started = None
                     self.resume_at = self.last_activity = self.position
-                    self.vad.reset()
+                    self.restart_vad()
                     for frame in self.preroll:
-                        self.vad.accept_waveform(frame)
+                        self.listen(frame)
                     self.preroll.clear()
                     events.append(("wake", self.position, b""))
                 continue
 
-            self.vad.accept_waveform(samples)
+            frame = self.listen(samples)
+            if self.turn is not None:
+                self.turn += frame
+                events.append(("audio", self.position, frame))
             if self.state == "answering":  # duplex only: half-duplex replies never reach Silero
                 self.last_activity = self.position  # Swift's reply keeps the session open
                 self.barge.accept_waveform(samples)
@@ -133,23 +162,23 @@ class WakeVad:
                         self.vad.pop()  # echo-only segments never become turns
                     continue
                 self.state = "speech"
-                self.speech_started = self.position
                 events.append(("barge_in", self.position, b""))
+                events.append(self.start_turn(BARGE_ONSET_S))
             if self.vad.is_speech_detected():
                 self.last_activity = self.position
                 if self.speech_started is None:
-                    self.speech_started = self.position
+                    events.append(self.start_turn(ONSET_S))
             if not self.vad.empty():
-                segment = self.np.asarray(self.vad.front.samples)
+                length, question = len(self.vad.front.samples), bytes(self.turn or b"")
                 self.vad.pop()
-                if len(segment) > MAX_SPEECH_S * STT_RATE:
+                if length > MAX_SPEECH_S * STT_RATE:
                     self.seek_wake()
                     events.append(("speech_timeout", self.position, b""))
                 else:
                     self.state = "answering"
-                    self.speech_started = None
+                    self.speech_started = self.turn = None
                     self.barge.reset()
-                    events.append(("utterance", self.position, (segment * 32768).astype("<i2").tobytes()))
+                    events.append(("utterance", self.position, question))
             elif self.speech_started is not None and self.position - self.speech_started >= MAX_SPEECH_S * STT_RATE:
                 self.seek_wake()
                 events.append(("speech_timeout", self.position, b""))

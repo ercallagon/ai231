@@ -11,6 +11,8 @@ import aiohttp
 
 
 STT_URL = "wss://api.deepgram.com/v1/listen"
+# Pi opens normally took 0.5-2.2 s, but about one in twelve stalled for 10-31 s and lost the turn.
+STT_CONNECT_S = 4.0
 TTS_URL = "https://api.deepgram.com/v1/speak"
 STT_MODEL = "nova-3"
 TTS_MODEL = "aura-2-thalia-en"
@@ -60,10 +62,17 @@ class Transcriber:
                   ("punctuate", "true"), ("endpointing", 300)]
         params += [("keyterm", term) for term in self.keyterms]
         started = perf_counter()
-        self.ws = await self.session.ws_connect(
-            f"{STT_URL}?{urlencode(params)}", headers={"Authorization": f"Token {self.key}"},
-            timeout=aiohttp.ClientWSTimeout(ws_close=5), max_msg_size=2**22)
-        self.timings["stt_connect_ms"] = ms(started)
+        for attempt in (1, 2):  # one bounded retry inside the 10 s open deadline
+            try:
+                async with asyncio.timeout(STT_CONNECT_S):
+                    self.ws = await self.session.ws_connect(
+                        f"{STT_URL}?{urlencode(params)}", headers={"Authorization": f"Token {self.key}"},
+                        timeout=aiohttp.ClientWSTimeout(ws_close=5), max_msg_size=2**22)
+                break
+            except TimeoutError:
+                if attempt == 2:
+                    raise
+        self.timings.update(stt_connect_ms=ms(started), stt_connect_attempts=attempt)
         self.request_id = self.ws._response.headers.get("dg-request-id")
         self._reader = asyncio.create_task(self._read())
         self._keepalive = asyncio.create_task(self._keep_alive())
