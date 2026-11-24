@@ -5,9 +5,9 @@
 const $ = (id) => document.getElementById(id);
 const VIEWS = ["conversation", "documents", "tasks", "system"];
 const ACTIVE = new Set(["queued", "running"]);
-const ATTENTION = new Set(["interrupted", "failed"]);
+const ATTENTION = new Set(["interrupted", "failed", "cancelled"]);
 const JOB_LABELS = { queued: "Queued", running: "Running", completed: "Completed", failed: "Failed",
-  interrupted: "Interrupted: provider outcome unknown" };
+  interrupted: "Interrupted: provider outcome unknown", cancelled: "Cancelled" };
 const KIND_LABELS = { web_research: "Web research", coding: "Coding task" };
 
 function el(tag, props = {}, ...children) {
@@ -86,7 +86,7 @@ function userTurn(text, via) {
   showLog();
   const body = el("p", { class: "text", text });
   const li = el("li", { class: "turn user", "data-via": via },
-    el("div", { class: "bubble" }, el("span", { class: "via", text: via === "voice" ? "Voice" : "Typed" }), body));
+    el("div", { class: "bubble" }, el("span", { class: "via", text: { voice: "Voice", earlier: "Earlier" }[via] || "Typed" }), body));
   log.append(li);
   scrollToLatest(li);
   return { li, set(textValue, interim) { body.textContent = textValue; body.classList.toggle("interim", Boolean(interim)); } };
@@ -151,14 +151,57 @@ function renderAnswer(turn, kind, result) {
     source.url ? webCitation(source) : docCitation(source)).filter(Boolean));
 }
 
-let previousQuestion = "";
+/* ---------- Server-held conversation context ---------- */
+// The server keeps the last turns per conversation; this page only remembers the ID, so a reload or a
+// reconnect resumes the same follow-up context, including corrected and interrupted turns.
+function newConversationId() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+let conversationId = store((s) => s.getItem("me4-conversation"));
+if (!/^[0-9a-f]{32}$/.test(conversationId || "")) {
+  conversationId = newConversationId();
+  store((s) => s.setItem("me4-conversation", conversationId));
+}
 
-function rememberQuestion(turn, result, text) {
-  if (turn.li.isConnected && result.status === "answered" && text && text.length <= 400) previousQuestion = text;
+function usageCost(result) {
+  const costs = [result.routing_usage?.cost, result.usage?.cost, result.usage?.openrouter?.cost];
+  const total = costs.filter((c) => typeof c === "number").reduce((a, b) => a + b, 0);
+  return total ? `$${total.toFixed(5)}` : "";
+}
+
+// Route, server latency, local evidence and provider usage for one answer.
+function turnMeta(result, prefix) {
+  const t = result.timings || {};
+  return [prefix, result.route ? `route ${result.route}` : "",
+    t.answer_ms != null ? `${ms(t.answer_ms)} on the server` : "",
+    t.routing_ms != null ? `routing ${ms(t.routing_ms)}` : "",
+    result.document_matches ? `${result.document_matches} matching file${result.document_matches === 1 ? "" : "s"}` : "",
+    result.fallback ? "answered from documents (web unavailable)" : "",
+    result.web_available === false && (result.route === "web" || result.route === "combined")
+      ? "web research not configured" : "",
+    usageCost(result)].filter(Boolean).join(" · ");
+}
+
+async function restoreConversation() {
+  try {
+    const view = await api(`/api/conversations/${conversationId}`);
+    for (const turn of view.turns) {
+      userTurn(turn.user, "earlier");
+      const reply = assistantTurn(turn.route || "auto");
+      reply.status.className = `status ${turn.status === "answered" ? "answered" : "abstained"}`;
+      reply.status.textContent = turn.status === "interrupted" ? "Interrupted" : statusText(turn.route, turn.status);
+      reply.answer.textContent = turn.swift || (turn.status === "interrupted" ? "Interrupted before the reply was heard." : "");
+      reply.meta.textContent = "Restored from the server · follow-ups use this context";
+    }
+  } catch { /* the conversation starts fresh */ }
 }
 
 $("clear-log").addEventListener("click", () => {
-  previousQuestion = "";
+  fetch(`/api/conversations/${conversationId}`, { method: "DELETE" }).catch(() => {});
+  conversationId = newConversationId();
+  store((s) => s.setItem("me4-conversation", conversationId));
   log.replaceChildren();
   jobTurns.clear();
   $("welcome").hidden = false;
@@ -215,10 +258,9 @@ $("composer").addEventListener("submit", async (event) => {
   try {
     const result = web
       ? await api("/api/research", { question: text, domain: domain.value.trim() })
-      : await api("/api/turn", { question: text, previous_question: previousQuestion });
+      : await api("/api/turn", { question: text, conversation_id: conversationId });
     renderAnswer(turn, web ? "web" : "auto", result);
-    rememberQuestion(turn, result, text);
-    turn.meta.textContent = `Typed · ${ms(performance.now() - started)} in browser`;
+    turn.meta.textContent = turnMeta(result, `Typed · ${ms(performance.now() - started)} in browser`);
   } catch (error) {
     turn.error(error.message);
   } finally {
@@ -274,6 +316,15 @@ function jobCard(job) {
     el("div", { class: "turn-head" }, el("span", { class: "small-label", text: (KIND_LABELS[job.kind] || job.kind).toUpperCase() }), status),
     el("p", { class: "question", text: job.request.question || "" }),
     el("div", { class: "ids", text: ids }));
+  if (job.steps && job.steps.length) {
+    card.append(el("ol", { class: "steps" }, ...job.steps.map((step) =>
+      el("li", { "data-status": step.status, text: [step.step.replaceAll("_", " "), step.status,
+        step.elapsed_ms != null ? ms(step.elapsed_ms) : "", step.attempts > 1 ? `${step.attempts} attempts` : ""]
+        .filter(Boolean).join(" · ") }))));
+  }
+  if (job.error && job.status !== "completed") {
+    card.append(el("p", { class: "job-error", text: `${job.error.code.replaceAll("_", " ")}${job.error.step ? ` at ${job.error.step}` : ""}: ${job.error.message}` }));
+  }
   if (job.result) {
     const result = el("div", { class: "result" },
       el("div", { class: `status ${job.result.status}`, text: statusText("web", job.result.status) }),
@@ -292,6 +343,18 @@ function jobCard(job) {
       refreshJobs();
     });
     actions.append(retry);
+  }
+  if (ACTIVE.has(job.status)) {
+    const cancel = el("button", { class: "button", type: "button",
+      text: job.cancel_requested ? "Cancelling at the next step…" : "Cancel" });
+    cancel.disabled = job.cancel_requested;
+    cancel.addEventListener("click", async () => {
+      cancel.disabled = true;
+      try { await api(`/api/jobs/${encodeURIComponent(job.id)}/cancel`, {}); $("jobs-err").textContent = ""; }
+      catch (error) { $("jobs-err").textContent = error.message; }
+      refreshJobs();
+    });
+    actions.append(cancel);
   }
   if (actions.childElementCount) card.append(actions);
   const events = el("details", { class: "events" }, el("summary", { text: "Event log" }), el("ol"));
@@ -442,12 +505,17 @@ function renderStatus() {
     serviceCard("Document answers", s.answers.configured ? "ok" : "bad", s.answers.configured ? "Configured" : "Missing key",
       [["Model", s.answers.model], ["Route", "OpenRouter"]]),
     serviceCard("Web research", s.web.configured ? "ok" : "bad", s.web.configured ? "Configured" : "Missing key",
-      [["Search", s.web.provider], ["Quotes", "Verified against retrieved text"]]),
+      [["Search", s.web.provider], ["Quotes", "Verified against retrieved text"],
+        ["Without a key", "Swift says so, or answers from cited documents"]]),
+    serviceCard("Conversation context", s.context ? "ok" : "", s.context?.durable ? "Durable" : "This server run",
+      s.context ? [["Conversations", s.context.conversations], ["Turns held", s.context.turns],
+        ["Kept per conversation", s.context.keep_turns], ["Expires after", `${Math.round(s.context.ttl_s / 3600)} h`]]
+        : [["Context", "Unavailable"]]),
     serviceCard("Background worker", !s.jobs.enabled ? "" : worker && worker.running ? "ok" : "warn",
       !s.jobs.enabled ? "Disabled" : worker && worker.running ? "Running" : "Not running",
       s.jobs.enabled ? [["Last heartbeat", worker && worker.last_heartbeat_s !== null ? ago(worker.last_heartbeat_s) : "never"],
         ["Active", (counts.queued || 0) + (counts.running || 0)], ["Completed", counts.completed || 0],
-        ["Needs attention", (counts.interrupted || 0) + (counts.failed || 0)]]
+        ["Needs attention", (counts.interrupted || 0) + (counts.failed || 0)], ["Cancelled", counts.cancelled || 0]]
         : [["Enable", "Start the server with --jobs-db and run the worker"]]),
     serviceCard("Access", s.access.token_required ? "ok" : "", s.access.token_required ? "Token required" : "Local only",
       [["Clients", s.access.token_required ? "Every request needs the shared token" : "Bound to this computer"]]),
@@ -646,8 +714,7 @@ const handsfreeButton = $("handsfree");
 let ws, micCtx, micNode, micStream, playCtx, playAt = 0, holding = false, releasedAt = 0, voiceTurn = null;
 
 function startVoice() {
-  const command = { type: "start" };
-  if (previousQuestion) command.previous_question = previousQuestion;
+  const command = { type: "start", conversation_id: conversationId };
   ws.send(JSON.stringify(command));
 }
 
@@ -795,7 +862,7 @@ function onPiVoice(message) {
     if (message.type === "transcript") turn.transcript = message.text;
   } else if (turn && message.type === "answer") {
     renderAnswer(turn.assistant, "auto", message.result);
-    rememberQuestion(turn.assistant, message.result, turn.transcript);
+    turn.assistant.meta.textContent = turnMeta(message.result, "Voice");
   } else if (turn && message.type === "done") {
     renderTimings(message.timings, {}, message.request_id);
     if (message.errors?.length) $("err").textContent = `Voice errors: ${message.errors.map(voiceError).join(", ")}`;
@@ -824,7 +891,7 @@ function onVoiceJson(m) {
     t.browser["Release → transcript (browser)"] = performance.now() - releasedAt;
   } else if (m.type === "answer") {
     renderAnswer(t.assistant, "auto", m.result);
-    rememberQuestion(t.assistant, m.result, t.transcript);
+    t.assistant.meta.textContent = turnMeta(m.result, "Voice");
   } else if (m.type === "done") {
     renderTimings(m.timings, t.browser, m.request_id);
     const first = t.browser["Release → playback scheduled (browser)"];
@@ -932,6 +999,7 @@ window.addEventListener("keyup", (event) => {
 const dock = document.querySelector(".dock");
 new ResizeObserver(() => document.documentElement.style.setProperty("--dock-height", `${dock.offsetHeight}px`)).observe(dock);
 route(false);
+restoreConversation();
 // Status says whether this server runs background jobs; only then poll /api/jobs.
 refreshStatus().then(() => {
   if (lastStatus && !lastStatus.jobs.enabled) disableJobs("Background tasks are not enabled. Start the server with --jobs-db and run the worker.");

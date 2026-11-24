@@ -232,6 +232,10 @@ main:focus { outline: none; }
 .job .question { font-weight: 620; margin: 8px 0 3px; overflow-wrap: anywhere; }
 .job .ids { color: var(--muted); font-size: .75rem; overflow-wrap: anywhere; }
 .job .result, .job .actions { margin-top: 12px; }
+.job .steps { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 8px 0 0; padding: 0; }
+.job .steps li { border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: .72rem; padding: 2px 8px; }
+.job .steps li[data-status="failed"], .job .steps li[data-status="unknown"] { border-color: currentColor; color: #b42318; }
+.job .job-error { color: #b42318; font-size: .8rem; margin: 8px 0 0; overflow-wrap: anywhere; }
 .events { margin-top: 10px; font-size: .82rem; }
 .events summary { cursor: pointer; color: var(--accent); font-weight: 620; }
 .events ol { margin: 6px 0 0; padding-left: 20px; color: var(--muted); }

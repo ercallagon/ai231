@@ -160,7 +160,7 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
             body = json.loads(content)
             if schema == "swift_route":
                 if body["question"] == FOLLOWUP:
-                    self.assertEqual(body["previous_user_question"], DOCUMENT_QUESTION)
+                    self.assertEqual(body["recent_turns"][-1]["user"], DOCUMENT_QUESTION)
                 else:
                     self.assertEqual(body["question"], DOCUMENT_QUESTION)
                 return route("documents", doc=DOCUMENT_QUESTION), 0
@@ -423,7 +423,8 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
         """
         db, original = await self.grounded_fixture()
         packets, released = asyncio.Queue(), asyncio.Event()
-        session = SimpleNamespace(sinks=[], previous=[], original=original, released=released, agent_gate=None)
+        session = SimpleNamespace(sinks=[], previous=[], statuses=[], original=original, released=released,
+                                  agent_gate=None)
         command = self.pcm
 
         class ScriptedGate:
@@ -492,13 +493,16 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
 
         original_turn = voice_server.VoiceApp.agent_turn
 
-        async def agent_turn(app, question, previous=""):
-            session.previous.append(previous)
+        async def agent_turn(app, question, previous="", conversation="", request_id=None):
+            # The server-held context the agent receives: the latest earlier question, if any.
+            history = app.conversations.history(conversation)
+            session.previous.append(history[-1]["user"] if history else previous)
+            session.statuses.append([turn["status"] for turn in history])
             if session.agent_gate is not None:  # hold the agent so a barge-in lands before reply audio
                 gate, session.agent_gate = session.agent_gate, None
                 gate[0].set()
                 await gate[1].wait()
-            return await original_turn(app, question, previous)
+            return await original_turn(app, question, previous, conversation, request_id)
 
         async def feed(marker):
             consumed = asyncio.Event()
@@ -594,6 +598,7 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bytes(s.sinks[1].played), OUTPUT)
         # The interrupted reply is dropped, but the user's finalized question stays follow-up context.
         self.assertEqual(s.previous, ["", DOCUMENT_QUESTION])
+        self.assertEqual(s.statuses, [[], ["interrupted"]], "the unheard reply is dropped from context")
         self.assertEqual(len(self.captured), 2)
         print(f"Barge-in speaker stop {barge['speaker_stop_ms']} ms; recovered turn timings {done['timings']}")
         await s.ws.send_json({"type": "disarm"})

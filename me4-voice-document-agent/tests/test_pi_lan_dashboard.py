@@ -168,7 +168,36 @@ class PiLanDashboardTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.route.call_count, 2)
         payloads = [json.loads(call.args[1]) for call in self.route.call_args_list]
         self.assertEqual(payloads[0], payloads[1])
-        self.assertEqual(payloads[1]["previous_user_question"], previous)
+        self.assertEqual(payloads[1]["recent_turns"], [{"user": previous, "swift": "", "status": "answered"}])
+
+    async def test_server_context_survives_reconnects_and_is_shared_by_typed_and_pi_turns(self):
+        await self.login()
+        conversation, headers = uuid4().hex, {"Origin": self.origin}
+        first = "Which relay is covered by the Harbor handbook?"
+        response = await self.client.post("/api/turn", headers=headers,
+                                          json={"question": first, "conversation_id": conversation})
+        self.assertEqual(response.status, 200)
+        # A new socket (a reconnect) carries only the ID; the server supplies the earlier question.
+        async with self.client.ws_connect("/ws", headers=headers) as socket:
+            await socket.send_json({"type": "start", "conversation_id": conversation})
+            self.assertEqual((await self.recv(socket))["type"], "pi_listening")
+            await socket.send_json({"type": "stop"})
+            [await self.recv(socket) for _ in range(5)]
+        payloads = [json.loads(call.args[1]) for call in self.route.call_args_list]
+        self.assertEqual(payloads[0]["recent_turns"], [])
+        self.assertEqual([t["user"] for t in payloads[1]["recent_turns"]], [first])
+        view = await (await self.client.get(f"/api/conversations/{conversation}", headers=headers)).json()
+        self.assertEqual([t["user"] for t in view["turns"]], [first, "How long should the relay wait?"])
+        self.assertEqual([t["status"] for t in view["turns"]], ["answered", "answered"])
+        status = await (await self.client.get("/api/status", headers=headers)).json()
+        self.assertEqual(status["context"]["turns"], 2)
+        self.assertEqual((await self.client.delete(f"/api/conversations/{conversation}", headers=headers)).status, 200)
+        view = await (await self.client.get(f"/api/conversations/{conversation}", headers=headers)).json()
+        self.assertEqual(view["turns"], [])
+        for bad in ("not-hex", "A" * 32):
+            response = await self.client.post("/api/turn", headers=headers, json={"question": first, "conversation_id": bad})
+            self.assertEqual(response.status, 400)
+        self.assertEqual((await self.client.get("/api/conversations/not-hex", headers=headers)).status, 400)
 
     async def test_invalid_context_never_starts_capture_or_routing(self):
         await self.login()

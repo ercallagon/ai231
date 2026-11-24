@@ -44,6 +44,7 @@ class AgentTurnTests(unittest.TestCase):
         self.search = self.enterContext(patch.object(agent.research, "search", return_value=(
             {"results": [{"url": URL, "raw_content": PUBLIC}], "usage": {"credits": 1}}, 4.0,
         )))
+        self.web = self.enterContext(patch.object(agent, "web_available", return_value=True))
 
     def test_frozen_routing_and_grounding(self):
         cases = [
@@ -69,7 +70,9 @@ class AgentTurnTests(unittest.TestCase):
                     payload = json.loads(content)
                     if schema == "swift_route":
                         self.assertEqual(payload["question"], question)
-                        self.assertEqual(payload["previous_user_question"], prior)
+                        self.assertEqual(payload["recent_turns"], [{"user": prior, "swift": "", "status": "answered"}]
+                                         if prior else [])
+                        self.assertIs(payload["web_research_available"], True)
                         self.assertEqual(payload["web_clauses"]["1"], question)
                         return choice, 5.0
                     self.assertEqual(schema, "grounded_quotes")
@@ -147,3 +150,70 @@ class AgentTurnTests(unittest.TestCase):
         self.assertEqual(result["reason"], "source_changed_reingest")
         self.search.assert_not_called()
         model.assert_called_once()
+
+
+class RoutingContextAndCapabilityTests(unittest.TestCase):
+    setUp = AgentTurnTests.setUp
+    """The router sees which indexed files match the user's words, the web capability, and bounded context."""
+
+    def run_turn(self, question, *responses, **options):
+        payloads = []
+
+        def provider(_, content, schema, __):
+            payloads.append((schema, json.loads(content), content))
+            return responses[len(payloads) - 1], 1.0
+
+        with patch.object(agent.openrouter, "request_completion", side_effect=provider):
+            return agent.turn(self.db, question, **options), payloads
+
+    def cited(self):
+        with closing(sqlite3.connect(self.db)) as db:
+            return completion({"abstain": False, "quotes": [{"id": db.execute("SELECT id FROM evidence").fetchone()[0],
+                                                             "quote": WAIT}]})
+
+    def test_document_subjects_route_without_a_document_cue_and_no_text_reaches_the_router(self):
+        question = "How long must the beacon wait before restart?"
+        result, payloads = self.run_turn(question, route("documents", doc=question), self.cited())
+        schema, routing, content = payloads[0]
+        self.assertEqual(schema, "swift_route")
+        self.assertEqual(routing["document_matches"], [{"file": "Lumen handbook.md", "locator": "Restart (lines 3–3)",
+                                                        "matched_words": ["must", "beacon", "wait", "before", "restart"]}])
+        self.assertNotIn("41", content, "routing sees file names, locators and the user's words, not document text")
+        self.assertEqual((result["route"], result["status"], result["answer"]), ("documents", "answered", WAIT))
+        self.assertEqual(result["document_matches"], 1)
+        _, routing, _ = self.run_turn("Hello, how are you?", route("direct", answer="I'm well, thanks."))[1][0]
+        self.assertEqual(routing["document_matches"], [])
+
+    def test_without_web_credentials_swift_reports_the_limit_or_answers_from_cited_documents(self):
+        self.web.return_value = False
+        result, payloads = self.run_turn("Who won the 2026 World Cup?", route("web", web=1))
+        self.assertIs(payloads[0][1]["web_research_available"], False)
+        self.assertEqual((result["route"], result["status"], result["reason"], result["answer"]),
+                         ("web", "abstained", "web_unavailable", agent.WEB_UNAVAILABLE))
+        # The room failure: a document question routed to the web on a Pi without Tavily.
+        question = "How long must the Lumen beacon wait before restart?"
+        result, payloads = self.run_turn(question, route("web", web=1), self.cited())
+        self.assertEqual((result["route"], result["status"], result["fallback"]), ("documents", "answered", "web_unavailable"))
+        self.assertEqual(result["sources"][0]["quote"], WAIT)
+        result, _ = self.run_turn(COMBINED_QUESTION, route("combined", doc=DOCUMENT_QUESTION, web=3))
+        self.assertEqual(result["reason"], "web_unavailable")
+        self.search.assert_not_called()
+
+    def test_a_web_provider_failure_is_an_abstention_not_an_error(self):
+        self.search.side_effect = RuntimeError("Tavily returned HTTP 503.")
+        result, _ = self.run_turn("Who won the 2026 World Cup?", route("web", web=1))
+        self.assertEqual((result["status"], result["reason"]), ("abstained", "web_failed"))
+        result, _ = self.run_turn("How long must the Lumen beacon wait before restart?", route("web", web=1), self.cited())
+        self.assertEqual((result["route"], result["fallback"], result["answer"]), ("documents", "web_web_failed", WAIT))
+
+    def test_context_is_bounded_and_carries_corrections_and_interruptions(self):
+        history = [{"user": f"Question {n}", "swift": "x" * 500, "status": "answered"} for n in range(5)]
+        history.append({"user": DOCUMENT_QUESTION, "swift": "", "status": "interrupted"})
+        correction = "No, I meant the restart wait for the beacon."
+        result, payloads = self.run_turn(correction, route("documents", doc=DOCUMENT_QUESTION), self.cited(),
+                                         history=history)
+        turns = payloads[0][1]["recent_turns"]
+        self.assertEqual([t["user"] for t in turns], ["Question 3", "Question 4", DOCUMENT_QUESTION])
+        self.assertEqual([len(t["swift"]) for t in turns], [agent.CONTEXT_ANSWER_CHARS, agent.CONTEXT_ANSWER_CHARS, 0])
+        self.assertEqual(turns[-1]["status"], "interrupted")
+        self.assertEqual(result["answer"], WAIT)

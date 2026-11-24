@@ -33,6 +33,7 @@ from .agent import ask_sync
 from .corpus_upload import CorpusUpload
 from . import research as web_research
 from .research import research
+from .conversation import Conversations, valid as valid_conversation
 from .speech import SpeechError, SpeechPair
 from .speech_service import MAX_UTTERANCE_S
 from .wake import WakeVad
@@ -50,7 +51,7 @@ SECURITY_HEADERS = {
     "Permissions-Policy": "microphone=(self), camera=(), geolocation=()",
 }
 ANSWER_FIELDS = ("status", "answer", "reason", "sources", "timings", "model", "usage")
-TURN_FIELDS = ANSWER_FIELDS + ("route", "routing_usage")
+TURN_FIELDS = ANSWER_FIELDS + ("route", "routing_usage", "fallback", "document_matches", "web_available")
 # ME3's spoken session controls, matched on the whole finalized hands-free transcript.
 SESSION_CONTROLS = {
     "end": ({"end session", "goodbye", "end conversation", "that's all", "stop listening"},
@@ -199,15 +200,26 @@ def previous_question(body):
     return value.strip() if isinstance(value, str) and len(value) <= agent.MAX_QUESTION else None
 
 
+def conversation_id(body):
+    """A dashboard conversation ID, "" when absent, or None when invalid."""
+    value = body.get("conversation_id", "")
+    return value if value == "" or valid_conversation(value) else None
+
+
 def start_context(command):
+    """(previous question, conversation ID) for a voice start command, or None if invalid."""
     if (isinstance(command, dict) and command.get("type") == "start"
-            and command.keys() <= {"type", "previous_question"}):
-        return previous_question(command)
+            and command.keys() <= {"type", "previous_question", "conversation_id"}):
+        previous, conversation = previous_question(command), conversation_id(command)
+        if previous is not None and conversation is not None:
+            return previous, conversation
     return None
 
 
 class VoiceApp:
-    def __init__(self, db_path, bge_model=None, log_path=None, keyterms=(), uploads=None, speech=None, wake=None):
+    def __init__(self, db_path, bge_model=None, log_path=None, keyterms=(), uploads=None, speech=None, wake=None,
+                 conversations=None):
+        self.conversations = conversations if conversations is not None else Conversations()
         self.db_path, self.bge_model, self.keyterms = db_path, bge_model, keyterms
         self.uploads = uploads
         self.log_path = Path(log_path) if log_path else None
@@ -250,23 +262,45 @@ class VoiceApp:
                                      status=502)
         return web.json_response({k: result.get(k) for k in ANSWER_FIELDS})
 
-    async def agent_turn(self, question, previous=""):
-        return await asyncio.to_thread(agent.turn, self.document_db(), question, self.bge_model,
-                                       previous_question=previous)
+    async def agent_turn(self, question, previous="", conversation="", request_id=None):
+        """One shared agent turn. A conversation ID supplies server-held context and records the turn."""
+        history = self.conversations.history(conversation) if conversation else None
+        result = await asyncio.to_thread(agent.turn, self.document_db(), question, self.bge_model,
+                                         previous_question=previous, history=history)
+        if conversation:
+            self.conversations.record(conversation, request_id or uuid4().hex, question, result)
+        return result
 
     async def agent_query(self, request):
         parsed = await question_request(request)
         if isinstance(parsed, web.Response):
             return parsed
         body, question = parsed
-        previous = previous_question(body)
-        if previous is None:
-            return web.json_response({"error": "Invalid previous question."}, status=400)
+        previous, conversation = previous_question(body), conversation_id(body)
+        if previous is None or conversation is None:
+            return web.json_response({"error": "Invalid conversation context."}, status=400)
         try:
-            result = await self.agent_turn(question, previous)
+            result = await self.agent_turn(question, previous, conversation)
         except (OSError, sqlite3.Error, ValueError, RuntimeError):
             return web.json_response({"error": "Swift could not answer. Check the index and providers."}, status=502)
         return web.json_response({key: result.get(key) for key in TURN_FIELDS})
+
+    async def conversation_view(self, request):
+        """Server-held context for a reconnecting dashboard: questions, answer status and short answers."""
+        conversation = request.match_info["conversation_id"]
+        if not valid_conversation(conversation):
+            return web.json_response({"error": "Invalid conversation."}, status=400)
+        turns = [{k: turn[k] for k in ("user", "swift", "status", "route", "at")}
+                 for turn in self.conversations.history(conversation)]
+        return web.json_response({"conversation_id": conversation, "turns": turns,
+                                  "context_turns": agent.CONTEXT_TURNS})
+
+    async def conversation_clear(self, request):
+        conversation = request.match_info["conversation_id"]
+        if not valid_conversation(conversation):
+            return web.json_response({"error": "Invalid conversation."}, status=400)
+        self.conversations.clear(conversation)
+        return web.json_response({"conversation_id": conversation, "turns": []})
 
     def transcriber(self, ws, session_id):
         async def interim(text):
@@ -301,7 +335,7 @@ class VoiceApp:
                 raise
 
         pending, transcriber = asyncio.create_task(opened()), None
-        previous = ""
+        previous, conversation = "", ""
         try:
             async for message in ws:
                 try:
@@ -312,7 +346,7 @@ class VoiceApp:
                         command = message.json()
                         context = start_context(command)
                         if context is not None and transcriber is None:
-                            previous = context
+                            previous, conversation = context
                             prewarmed = pending is not None
                             transcriber = await pending if prewarmed else await opened()
                             pending = None
@@ -323,7 +357,7 @@ class VoiceApp:
                             await ws.send_json({"type": "ready", "prewarmed": prewarmed,
                                                 **transcriber.trace, **transcriber.timings})
                         elif command == {"type": "stop"} and transcriber:
-                            await self.turn(ws, transcriber, previous=previous)
+                            await self.turn(ws, transcriber, previous=previous, conversation=conversation)
                             await transcriber.close()
                             transcriber, pending = None, asyncio.create_task(opened())
                 except SpeechError as error:
@@ -375,8 +409,8 @@ class VoiceApp:
                         self.pi_owner, self.pi_mode = ws, "handsfree"
                         task = asyncio.create_task(self.pi_handsfree(ws, stop, devices, session_id))
                     continue
-                previous = start_context(command)
-                if previous is None:
+                context = start_context(command)
+                if context is None:
                     await ws.close(code=1008, message=b"Invalid Pi voice control")
                     break
                 if self.pi_owner is not None:
@@ -384,7 +418,8 @@ class VoiceApp:
                     continue
                 stop.clear()
                 self.pi_owner, self.pi_mode = ws, "ptt"
-                task = asyncio.create_task(self.pi_turn(ws, stop, devices, session_id, previous=previous))
+                task = asyncio.create_task(self.pi_turn(ws, stop, devices, session_id, previous=context[0],
+                                                        conversation=context[1]))
         finally:
             self.sockets.discard(ws)
             if task is not None and not task.done():
@@ -395,7 +430,7 @@ class VoiceApp:
                 self.pi_owner = self.pi_mode = None
         return ws
 
-    async def pi_turn(self, ws, stop, devices, session_id, *, previous=""):
+    async def pi_turn(self, ws, stop, devices, session_id, *, previous="", conversation=""):
         transcriber = self.transcriber(ws, session_id)
         try:
             await transcriber.start()
@@ -404,7 +439,7 @@ class VoiceApp:
                 await ws.send_json({"type": "pi_listening", **transcriber.trace})
 
             stopped, _ = await pi_ptt.capture(transcriber.send, stop.wait, devices[0], listening)
-            await self.pi_answer(ws, transcriber, devices[1], stopped, previous=previous)
+            await self.pi_answer(ws, transcriber, devices[1], stopped, previous=previous, conversation=conversation)
         except SpeechError as error:
             await self.speech_error(ws, error, transcriber.trace)
         except (aiohttp.ClientError, OSError, TimeoutError, RuntimeError) as error:
@@ -433,7 +468,6 @@ class VoiceApp:
         """Own the same ALSA capture once while the local gate admits successive turns."""
         detector = self.wake
         detector.reset()
-        previous = ""
         active_turn = active_trace = interrupted = None
         # Within a session the next turn's stream is opened ahead (the browser path does the same), so
         # follow-ups and barge-ins never wait for a provider open. None is held while waiting for the wake.
@@ -530,7 +564,7 @@ class VoiceApp:
                 await ws.send_json(payload)
 
         async def answer(feeder, sample, stopped, superseded):
-            nonlocal previous, active_trace
+            nonlocal active_trace
             if superseded is not None:  # never overlap an interrupted reply's cleanup with the next turn
                 await asyncio.gather(superseded, return_exceptions=True)
             context = {}
@@ -548,14 +582,11 @@ class VoiceApp:
             await event("answering", reason="vad_endpoint", sample=sample, trace=transcriber.trace)
             try:
                 async with asyncio.timeout(120):
-                    text = await self.pi_answer(ws, transcriber, devices[1], stopped,
-                                                previous=previous, handsfree=True, context=context)
-                    if text:
-                        previous = text
+                    await self.pi_answer(ws, transcriber, devices[1], stopped, conversation=session_id,
+                                         handsfree=True, context=context)
             except asyncio.CancelledError:
                 # ME3 keeps the user's finalized question as context; the interrupted reply is dropped.
-                if context.get("question"):
-                    previous = context["question"]
+                self.conversations.interrupted(session_id, transcriber.trace["request_id"], context.get("question"))
                 raise
             except SpeechError as error:
                 await self.speech_error(ws, error, transcriber.trace)
@@ -575,7 +606,6 @@ class VoiceApp:
             if stop.is_set():
                 return
             if context.get("control") == "end":
-                previous = ""
                 detector.seek_wake()
                 drop_warm()
                 await event("wake", reason="session_ended")
@@ -599,7 +629,7 @@ class VoiceApp:
                         trace={"interrupted_request_id": trace.get("request_id"), "speaker_stop_ms": speaker_stop_ms})
 
         async def on_pcm(pcm):
-            nonlocal previous, active_turn, active_trace, session_id, listening
+            nonlocal active_turn, active_trace, session_id, listening
             for kind, sample, segment in detector.feed(pcm):
                 if kind == "audio":
                     if listening is not None:
@@ -615,7 +645,6 @@ class VoiceApp:
                 elif kind == "barge_in":
                     await barge_in(sample)
                 elif kind in {"idle_timeout", "speech_timeout"}:
-                    previous = ""
                     if listening is not None:
                         discard(listening[1])
                         listening = None
@@ -649,7 +678,8 @@ class VoiceApp:
             self.pi_owner = self.pi_mode = None
             await event("idle", reason="capture_released")
 
-    async def turn(self, ws, transcriber, *, speaker=None, stop=None, previous="", handsfree=False, context=None):
+    async def turn(self, ws, transcriber, *, speaker=None, stop=None, previous="", conversation="", handsfree=False,
+                   context=None):
         if stop is None:
             stop = perf_counter()
         trace = transcriber.trace
@@ -679,7 +709,7 @@ class VoiceApp:
         if transcript:
             qa_start = perf_counter()
             try:
-                result = await self.agent_turn(transcript, previous)
+                result = await self.agent_turn(transcript, previous, conversation, trace["request_id"])
             except (OSError, sqlite3.Error, ValueError, RuntimeError) as error:
                 result = {"status": "error", "answer": "Swift could not answer. Check the index and providers.",
                           "sources": [], "reason": type(error).__name__}
@@ -804,6 +834,13 @@ class JobRoutes:
         return web.json_response(job) if job else web.json_response(
             {"error": "Only interrupted or failed jobs can be retried."}, status=409)
 
+    async def cancel(self, request):
+        if not self.jobs_db:
+            return self.disabled()
+        job = await asyncio.to_thread(jobs.cancel, self.jobs_db, request.match_info["job_id"])
+        return web.json_response(job) if job else web.json_response(
+            {"error": "This task has already finished or does not exist."}, status=409)
+
 
 def configured(key_loader):
     try:
@@ -826,11 +863,14 @@ def index_summary(db_path):
 
 def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None, token=None, pi_devices=None,
               uploads=None, speech=None, wake=None):
+    if jobs_db:
+        jobs.initialize(jobs_db)
+    conversations = Conversations(jobs_db)  # durable beside the jobs when configured
     if uploads and (not token or not pi_devices):
         raise ValueError("Browser ZIP intake requires authenticated Pi HTTPS mode.")
     if wake is not None and (not token or not pi_devices):
         raise ValueError("Hands-free audio requires authenticated Pi HTTPS mode.")
-    voice = VoiceApp(db_path, bge_model, log_path, keyterms, uploads, speech, wake)
+    voice = VoiceApp(db_path, bge_model, log_path, keyterms, uploads, speech, wake, conversations)
     job_routes = JobRoutes(jobs_db)
 
     async def status(request):
@@ -849,6 +889,7 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
                 "answers": {"configured": configured(openrouter.api_key), "model": openrouter.MODEL},
                 "web": {"configured": configured(web_research.api_key), "provider": "Tavily"},
                 "jobs": {"enabled": bool(jobs_db), "worker": worker, "counts": jobs.counts(jobs_db) if jobs_db else {}},
+                "context": conversations.stats() | {"durable": bool(jobs_db)},
                 "coding": {"enabled": False, "note": "Coding tasks are the next milestone."},
                 "access": {"token_required": token is not None},
             }
@@ -885,7 +926,10 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
                     web.post("/api/research", research_query),
                     web.post("/api/jobs", job_routes.submit), web.get("/api/jobs", job_routes.recent),
                     web.get("/api/jobs/{job_id}", job_routes.one),
-                    web.post("/api/jobs/{job_id}/retry", job_routes.retry)])
+                    web.post("/api/jobs/{job_id}/retry", job_routes.retry),
+                    web.post("/api/jobs/{job_id}/cancel", job_routes.cancel),
+                    web.get("/api/conversations/{conversation_id}", voice.conversation_view),
+                    web.delete("/api/conversations/{conversation_id}", voice.conversation_clear)])
     if uploads:
         app.cleanup_ctx.append(uploads.lifecycle)
         app.add_routes([web.get("/api/documents/upload", uploads.status),

@@ -107,6 +107,19 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 - **Decision.** Keep the full-response path. On the recorded tasks the gain is under the jitter of a single live routing call. The only material gains are on synthetic long outputs, and the safe form that waits for the full check reduces to today's path for cited answers.
 - **Next qualification.** The larger levers are the reasoning tokens (about 317 per document turn) and the two sequential model calls. They need a bounded live accuracy and latency A/B: routing reasoning effort, or a direct route without reasoning, on the frozen routing and grounding cases.
 
+## Agent routing, context and tasks (checkpoint 1)
+
+- **Routing without a document cue.** The room failure was "How long must the Kestrel-64 relay cool before reset?": routed to the web, it failed without Tavily on the Pi. The router now receives `document_matches`: a local FTS probe listing the matching file names, locators and the user's own matched words. No document text reaches the router. It also receives `web_research_available`.
+  - A web-routed question that matches indexed files gets a citation-verified document answer, or the truthful limitation "web research isn't configured". A Tavily failure is an abstention, not an error.
+  - Offline tests with router doubles cover routing to documents without the cue, both outcomes without credentials, and the provider failure. Live routing accuracy on the new inputs is unmeasured.
+- **Server-owned context.** The dashboard keeps only a conversation ID. The server holds the last 12 turns per conversation (24 h, 500 conversations) in the jobs database, or in memory when there is none, and sends the last 3 to the router, with answers cut to 200 characters. Typed turns and browser and Pi push-to-talk share a conversation; each hands-free wake session is its own.
+  - A barged-in turn keeps the question and drops the unheard reply (`interrupted`). Corrections reach the router as context.
+  - Tests cover context surviving a new socket, the conversation view and clear APIs, invalid IDs, bounds, and an interrupted turn becoming context.
+- **One durable task interface.** Job kinds register a validator and a step handler. Each step is checkpointed in `job_steps` and reused after a stop. A step that was running when the worker died is never repeated without an explicit retry.
+  - Tasks can be cancelled when queued or stopped (immediately) and when running (at the next step boundary). Errors are structured (`code`, `step`, `message`, `retryable`), and older job databases migrate in place.
+  - The original kill and restart tests still pass, alongside new cancellation, error and registered-kind tests.
+- **Observable in the dashboard (real headless Chromium with provider doubles).** After a reload, the earlier turn was restored from the server and the follow-up was routed with it. Answer lines show the route, server time, routing time, matching files and provider cost. Task cards show steps, errors, Retry and Cancel (the cancel request reached the database). The System view shows a conversation-context card and the web-unavailable behaviour. Suites: 106 tests with assets; 98 plus 8 asset-gated skips without.
+
 The professor's archive remains unknown. Rehearse boot through browser upload and citation using a representative demo-size archive and check whether the submission requires DOCX or XLSX support. Those formats are currently skipped. CSV is retained for separate calculations.
 
 [Pi setup](../deploy/pi/README-lan.md) · [ZIP intake](ZIP-INTAKE.md) · [Architecture decisions](DECISIONS.md)

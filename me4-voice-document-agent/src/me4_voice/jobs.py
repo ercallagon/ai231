@@ -1,4 +1,4 @@
-"""Durable background jobs: one supervised SQLite worker, one task type (web research).
+"""Durable agent tasks: one supervised SQLite worker running registered task kinds step by step.
 
 Run the worker beside the voice server, against the same --jobs-db:
   PYTHONPATH=src python -m me4_voice.jobs --db data/jobs.sqlite worker
@@ -8,7 +8,11 @@ the worker records its intent (``inflight``) before calling, and stores the step
 in the same transaction that clears the intent. On restart, a job with no call in flight
 resumes from its last checkpoint. A job whose call was in flight when the worker died has
 an unknown provider outcome, so it becomes ``interrupted`` and is not called again until
-someone explicitly retries it. A retry reuses any search already stored.
+someone explicitly retries it. A retry reuses any step output already stored.
+
+Every kind uses the same interface: a task ID, status, per-step progress (``job_steps``), structured
+errors, and cancellation. Cancelling a queued or stopped task ends it at once; a running task stops
+before its next step (a provider call already in flight is never cut off mid-request).
 """
 
 import argparse
@@ -27,7 +31,8 @@ from . import research
 
 KIND = "web_research"
 ACTIVE = ("queued", "running")
-RETRYABLE = ("interrupted", "failed")
+RETRYABLE = ("interrupted", "failed", "cancelled")
+CANCELLABLE = ("queued", "interrupted", "failed")
 POLL_SECONDS = 0.25
 HEARTBEAT_SECONDS = 5
 STALE_SECONDS = 90  # longer than one run (Tavily 20 s + OpenRouter 30 s timeouts), so a busy worker is not "stopped"
@@ -41,7 +46,27 @@ CREATE TABLE IF NOT EXISTS job_events (
 CREATE INDEX IF NOT EXISTS jobs_by_status ON jobs (status, created_at);
 CREATE TABLE IF NOT EXISTS worker_heartbeat (
   id INTEGER PRIMARY KEY CHECK (id = 1), pid INTEGER NOT NULL, started_at REAL NOT NULL, beat_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS job_steps (
+  job_id TEXT NOT NULL, step TEXT NOT NULL, status TEXT NOT NULL, output TEXT, error TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0, started_at REAL, finished_at REAL, PRIMARY KEY (job_id, step));
 """
+COLUMNS = {"cancel_requested": "INTEGER NOT NULL DEFAULT 0", "error": "TEXT"}  # added to older databases
+
+
+class Cancelled(Exception):
+    pass
+
+
+class TaskError(Exception):
+    """A known task failure with a stable code; message is safe to show."""
+
+    def __init__(self, code, message, *, retryable=True):
+        super().__init__(message)
+        self.code, self.retryable = code, retryable
+
+
+def error_detail(code, message, step=None, retryable=True):
+    return {"code": code, "message": str(message)[:300], "step": step, "retryable": retryable}
 
 
 @contextmanager
@@ -58,6 +83,11 @@ def initialize(path):
     with closing(sqlite3.connect(path, timeout=5)) as db:
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
+        present = {row[1] for row in db.execute("PRAGMA table_info(jobs)")}
+        for name, kind in COLUMNS.items():
+            if name not in present:
+                db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {kind}")
+        db.commit()
 
 
 def event(db, job_id, name, detail=None):
@@ -71,28 +101,64 @@ def update(db, job_id, **fields):
     db.execute(f"UPDATE jobs SET {names} WHERE id=?", (*fields.values(), job_id))
 
 
-def submit(path, question, domains=()):
-    question = question.strip()
+def web_research_request(request):
+    question = str(request.get("question", "")).strip()
     if not question:
         raise ValueError("Enter a web research question.")
-    job_id = f"wr-{uuid.uuid4().hex[:16]}"
+    return {"question": question, "domains": list(request.get("domains", ()))}
+
+
+# kind -> (ID prefix, request validator). Workers bind each kind to a step handler.
+KINDS = {KIND: ("wr", web_research_request)}
+
+
+def submit_task(path, kind, request):
+    if kind not in KINDS:
+        raise ValueError(f"Unknown task kind: {kind}")
+    prefix, validate = KINDS[kind]
+    request = validate(request)
+    job_id = f"{prefix}-{uuid.uuid4().hex[:16]}"
     now = time()
     with connect(path) as db:
         db.execute("INSERT INTO jobs (id, kind, status, request, created_at, updated_at) VALUES (?,?,?,?,?,?)",
-                   (job_id, KIND, "queued", json.dumps({"question": question, "domains": list(domains)}), now, now))
+                   (job_id, kind, "queued", json.dumps(request, ensure_ascii=False), now, now))
         event(db, job_id, "submitted")
     return job_id
 
 
-def view(row, events=None):
+def submit(path, question, domains=()):
+    return submit_task(path, KIND, {"question": question, "domains": list(domains)})
+
+
+def step_view(row):
+    elapsed = (row["finished_at"] - row["started_at"]) * 1000 if row["finished_at"] and row["started_at"] else None
+    return {"step": row["step"], "status": row["status"], "attempts": row["attempts"],
+            "elapsed_ms": round(elapsed, 1) if elapsed is not None else None,
+            "error": json.loads(row["error"]) if row["error"] else None}
+
+
+def view(row, events=None, steps=()):
     job = {"id": row["id"], "kind": row["kind"], "status": row["status"],
            "request": json.loads(row["request"]), "inflight": row["inflight"], "reason": row["reason"],
+           "error": json.loads(row["error"]) if row["error"] else None,
+           "cancel_requested": bool(row["cancel_requested"]),
            "runs": row["runs"], "created_at": row["created_at"], "updated_at": row["updated_at"],
            "finished_at": row["finished_at"], "search_stored": row["gathered"] is not None,
+           "steps": [step_view(step) for step in steps],
            "result": json.loads(row["result"]) if row["result"] else None}
+    job["progress"] = {"done": sum(s["status"] == "done" for s in job["steps"]), "current": row["inflight"]}
     if events is not None:
         job["events"] = [{"at": e["at"], "event": e["event"]} for e in events]
     return job
+
+
+def steps_of(db, job_ids):
+    rows = db.execute(f"SELECT * FROM job_steps WHERE job_id IN ({','.join('?' * len(job_ids))}) "
+                      "ORDER BY started_at, rowid", job_ids).fetchall() if job_ids else []
+    grouped = {}
+    for row in rows:
+        grouped.setdefault(row["job_id"], []).append(row)
+    return grouped
 
 
 def get(path, job_id, events=False):
@@ -100,13 +166,15 @@ def get(path, job_id, events=False):
         row = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
         rows = db.execute("SELECT at, event FROM job_events WHERE job_id=? ORDER BY rowid",
                           (job_id,)).fetchall() if row and events else None
-    return view(row, rows) if row else None
+        steps = steps_of(db, [job_id]).get(job_id, ()) if row else ()
+    return view(row, rows, steps) if row else None
 
 
 def recent(path, limit=10):
     with connect(path) as db:
         rows = db.execute("SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
-    return [view(row) for row in rows]
+        steps = steps_of(db, [row["id"] for row in rows])
+    return [view(row, steps=steps.get(row["id"], ())) for row in rows]
 
 
 def counts(path):
@@ -125,35 +193,128 @@ def worker_status(path):
 
 
 def retry(path, job_id):
-    """Explicitly requeue an interrupted or failed job. Returns the job, or None if not retryable."""
+    """Explicitly requeue an interrupted, failed or cancelled job. Returns the job, or None if not retryable."""
     with connect(path) as db:
         row = db.execute("SELECT status, inflight FROM jobs WHERE id=?", (job_id,)).fetchone()
         if not row or row["status"] not in RETRYABLE:
             return None
-        update(db, job_id, status="queued", inflight=None, reason=None, finished_at=None)
+        update(db, job_id, status="queued", inflight=None, reason=None, error=None, finished_at=None,
+               cancel_requested=0)
+        # A step whose outcome was unknown is attempted again; completed steps are reused.
+        db.execute("DELETE FROM job_steps WHERE job_id=? AND status!='done'", (job_id,))
         event(db, job_id, "retry_requested", {"after": row["status"], "unknown_step": row["inflight"]})
+    return get(path, job_id)
+
+
+def cancel(path, job_id):
+    """Cancel a task. Returns the job, or None if it has already finished or does not exist."""
+    with connect(path) as db:
+        row = db.execute("SELECT status FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if not row:
+            return None
+        if row["status"] in CANCELLABLE:
+            update(db, job_id, status="cancelled", inflight=None, reason="cancelled", finished_at=time(),
+                   error=json.dumps(error_detail("cancelled", "Cancelled before it finished.", retryable=True)))
+            event(db, job_id, "cancelled")
+        elif row["status"] == "running":
+            update(db, job_id, cancel_requested=1)
+            event(db, job_id, "cancel_requested")
+        else:
+            return None
     return get(path, job_id)
 
 
 def recover(path):
     """Run once at worker start, before claiming work. Only one worker runs at a time."""
     with connect(path) as db:
-        rows = db.execute("SELECT id, inflight FROM jobs WHERE status='running'").fetchall()
+        rows = db.execute("SELECT id, inflight, cancel_requested FROM jobs WHERE status='running'").fetchall()
         for row in rows:
-            if row["inflight"]:
-                update(db, row["id"], status="interrupted", reason=f"{row['inflight']}_outcome_unknown")
-                event(db, row["id"], "interrupted", {"unknown_step": row["inflight"]})
+            if row["cancel_requested"]:
+                update(db, row["id"], status="cancelled", reason="cancelled", inflight=None, finished_at=time(),
+                       error=json.dumps(error_detail("cancelled", "Cancelled while the worker was stopped.",
+                                                     row["inflight"])))
+                event(db, row["id"], "cancelled")
+            elif row["inflight"]:
+                step = row["inflight"]
+                update(db, row["id"], status="interrupted", reason=f"{step}_outcome_unknown",
+                       error=json.dumps(error_detail("outcome_unknown", f"The worker stopped during {step}; "
+                                                     "retry explicitly to run it again.", step)))
+                db.execute("UPDATE job_steps SET status='unknown' WHERE job_id=? AND step=?", (row["id"], step))
+                event(db, row["id"], "interrupted", {"unknown_step": step})
             else:
                 update(db, row["id"], status="queued")
                 event(db, row["id"], "resumed")
     return len(rows)
 
 
+class Steps:
+    """Checkpointed steps of one running task. A stored step is reused; an unfinished one is never
+    silently repeated (its intent is durable before the call)."""
+
+    def __init__(self, worker, row):
+        self.worker, self.job_id, self.row = worker, row["id"], row
+
+    def check(self):
+        with connect(self.worker.path) as db:
+            if db.execute("SELECT cancel_requested FROM jobs WHERE id=?", (self.job_id,)).fetchone()[0]:
+                raise Cancelled()
+
+    def stored(self, name):
+        with connect(self.worker.path) as db:
+            row = db.execute("SELECT output FROM job_steps WHERE job_id=? AND step=? AND status='done'",
+                             (self.job_id, name)).fetchone()
+        return None if row is None else json.loads(row["output"])
+
+    def save(self, name, output, event_name=None, detail=None):
+        """Record a step completed elsewhere (or migrated) without running it."""
+        now = time()
+        with connect(self.worker.path) as db:
+            db.execute("INSERT OR REPLACE INTO job_steps (job_id, step, status, output, attempts, started_at, "
+                       "finished_at) VALUES (?,?,?,?,1,?,?)", (self.job_id, name, "done",
+                                                               json.dumps(output, ensure_ascii=False), now, now))
+            if event_name:
+                event(db, self.job_id, event_name, detail)
+
+    def run(self, name, call, *, done_event=None, detail=None, reused_event=None):
+        self.check()
+        stored = self.stored(name)
+        if stored is not None:
+            with connect(self.worker.path) as db:
+                event(db, self.job_id, reused_event or f"{name}_reused")
+            return stored
+        started = time()
+        with connect(self.worker.path) as db:  # intent is durable before the provider sees the request
+            db.execute("INSERT INTO job_steps (job_id, step, status, attempts, started_at) VALUES (?,?,?,1,?) "
+                       "ON CONFLICT (job_id, step) DO UPDATE SET status='running', attempts=attempts+1, "
+                       "started_at=excluded.started_at, finished_at=NULL, error=NULL",
+                       (self.job_id, name, "running", started))
+            update(db, self.job_id, inflight=name)
+            event(db, self.job_id, f"dispatch_{name}")
+        try:
+            output = call()
+        except BaseException as error:
+            code = error.code if isinstance(error, TaskError) else "provider_error"
+            with connect(self.worker.path) as db:
+                db.execute("UPDATE job_steps SET status='failed', finished_at=?, error=? WHERE job_id=? AND step=?",
+                           (time(), json.dumps(error_detail(code, f"{type(error).__name__}: {error}", name)),
+                            self.job_id, name))
+            raise
+        with connect(self.worker.path) as db:
+            db.execute("UPDATE job_steps SET status='done', output=?, finished_at=? WHERE job_id=? AND step=?",
+                       (json.dumps(output, ensure_ascii=False), time(), self.job_id, name))
+            update(db, self.job_id, inflight=None)
+            if done_event:
+                event(db, self.job_id, done_event, detail(output) if callable(detail) else detail)
+        self.check()
+        return output
+
+
 class Worker:
-    def __init__(self, path, gather=None, select=None):
+    def __init__(self, path, gather=None, select=None, handlers=None):
         self.path = path
         self.gather = gather or research.gather
         self.select = select or research.select
+        self.handlers = {KIND: self.web_research, **(handlers or {})}
         self.started_at, self.last_beat = time(), 0.0
 
     def beat(self):
@@ -172,44 +333,61 @@ class Worker:
                 event(db, row["id"], "claimed")
         return row
 
-    def dispatch(self, job_id, step):
-        # Intent is durable before the provider sees the request.
-        with connect(self.path) as db:
-            update(db, job_id, inflight=step)
-            event(db, job_id, f"dispatch_{step}")
-
-    def finish(self, job_id, status, result=None, reason=None):
+    def finish(self, job_id, status, result=None, reason=None, error=None):
         with connect(self.path) as db:
             update(db, job_id, status=status, inflight=None, reason=reason, finished_at=time(),
+                   error=None if error is None else json.dumps(error, ensure_ascii=False),
                    result=None if result is None else json.dumps(result, ensure_ascii=False))
             event(db, job_id, status, {"reason": reason} if reason else None)
 
     def run(self, row):
-        job_id, request = row["id"], json.loads(row["request"])
-        question, domains = request["question"], tuple(request["domains"])
-        started = perf_counter()
+        handler = self.handlers.get(row["kind"])
+        steps = Steps(self, row)
         try:
-            gathered = json.loads(row["gathered"]) if row["gathered"] else None
-            if gathered is None:
-                self.dispatch(job_id, "search")
-                gathered = self.gather(question, domains)
-                with connect(self.path) as db:
-                    update(db, job_id, gathered=json.dumps(gathered, ensure_ascii=False), inflight=None)
-                    event(db, job_id, "search_stored", {"sources": len(gathered["evidence"])})
-            else:
-                with connect(self.path) as db:
-                    event(db, job_id, "search_reused")
-            if gathered["evidence"]:
-                self.dispatch(job_id, "select")
-            result, model_ms, model_usage = self.select(question, gathered["evidence"])
+            if handler is None:
+                raise TaskError("unknown_task_kind", f"No worker handler for {row['kind']}.", retryable=False)
+            result = handler(steps, json.loads(row["request"]))
+        except Cancelled:
+            self.finish(row["id"], "cancelled", reason="cancelled",
+                        error=error_detail("cancelled", "Cancelled at a step boundary.", retryable=True))
+            return
+        except TaskError as error:
+            self.finish(row["id"], "failed", reason=f"{error.code}: {error}"[:300],
+                        error=error_detail(error.code, error, self.current(row["id"]), error.retryable))
+            return
         except (OSError, RuntimeError, ValueError) as error:
             # The provider answered with an error or the request failed: the outcome is known.
-            self.finish(job_id, "failed", reason=f"{type(error).__name__}: {error}"[:300])
+            self.finish(row["id"], "failed", reason=f"{type(error).__name__}: {error}"[:300],
+                        error=error_detail("provider_error", f"{type(error).__name__}: {error}",
+                                           self.current(row["id"])))
             return
-        result = {**result, "timing_ms": {"search": gathered["search_ms"], "model": model_ms,
-                                          "worker_run": (perf_counter() - started) * 1000},
-                  "usage": {"tavily": gathered["usage"], "openrouter": model_usage}}
-        self.finish(job_id, "completed", result)
+        self.finish(row["id"], "completed", result)
+
+    def current(self, job_id):
+        with connect(self.path) as db:
+            row = db.execute("SELECT step FROM job_steps WHERE job_id=? AND status='failed' "
+                             "ORDER BY finished_at DESC LIMIT 1", (job_id,)).fetchone()
+        return row["step"] if row else None
+
+    def web_research(self, steps, request):
+        question, domains = request["question"], tuple(request["domains"])
+        started = perf_counter()
+        legacy = steps.row["gathered"]
+        if legacy and steps.stored("search") is None:  # stored by an older worker
+            steps.save("search", json.loads(legacy))
+        gathered = steps.run("search", lambda: self.gather(question, domains), done_event="search_stored",
+                             detail=lambda value: {"sources": len(value["evidence"])})
+        if not legacy:
+            with connect(self.path) as db:
+                update(db, steps.job_id, gathered=json.dumps(gathered, ensure_ascii=False))
+        if gathered["evidence"]:
+            result, model_ms, model_usage = steps.run(
+                "select", lambda: list(self.select(question, gathered["evidence"])))
+        else:  # no provider call: the selector abstains locally
+            result, model_ms, model_usage = self.select(question, gathered["evidence"])
+        return {**result, "timing_ms": {"search": gathered["search_ms"], "model": model_ms,
+                                        "worker_run": (perf_counter() - started) * 1000},
+                "usage": {"tavily": gathered["usage"], "openrouter": model_usage}}
 
     def serve(self, once=False):
         recover(self.path)

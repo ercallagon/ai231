@@ -159,6 +159,82 @@ class JobTests(unittest.TestCase):
                          ("failed", None, "RuntimeError: Tavily returned HTTP 432."))
 
 
+    def test_cancel_queued_running_and_stopped_tasks_with_structured_errors(self):
+        queued = jobs.submit(self.db, "When?")
+        job = jobs.cancel(self.db, queued)
+        self.assertEqual((job["status"], job["error"]["code"]), ("cancelled", "cancelled"))
+        self.assertIsNone(jobs.cancel(self.db, queued), "a finished task cannot be cancelled again")
+        self.assertIsNone(jobs.cancel(self.db, "wr-missing"))
+        fakes = Fakes()
+        jobs.Worker(self.db, fakes.gather, fakes.select).serve(once=True)
+        self.assertEqual(fakes.calls, [], "a cancelled task never reaches a provider")
+
+        # Cancelled while running: the search in flight finishes, the select step never starts.
+        running = jobs.submit(self.db, "When was Python 3.14.0 released?")
+        def gather(question, domains):
+            jobs.cancel(self.db, running)
+            self.assertTrue(jobs.get(self.db, running)["cancel_requested"])
+            return fakes.gather(question, domains)
+        jobs.Worker(self.db, gather, fakes.select).serve(once=True)
+        job = jobs.get(self.db, running)
+        self.assertEqual((job["status"], job["error"]["code"]), ("cancelled", "cancelled"))
+        self.assertEqual([c[0] for c in fakes.calls], ["search"])
+        self.assertEqual([(s["step"], s["status"]) for s in job["steps"]], [("search", "done")])
+        # A retry resumes from the stored search.
+        self.assertEqual(jobs.retry(self.db, running)["status"], "queued")
+        jobs.Worker(self.db, fakes.gather, fakes.select).serve(once=True)
+        job = jobs.get(self.db, running)
+        self.assertEqual((job["status"], [c[0] for c in fakes.calls]), ("completed", ["search", "select"]))
+        self.assertEqual((job["progress"]["done"], job["error"]), (2, None))
+
+        # Cancel requested while the worker was down.
+        stopped = jobs.submit(self.db, "When?")
+        with jobs.connect(self.db) as db:
+            jobs.update(db, stopped, status="running", inflight="search", cancel_requested=1)
+        jobs.recover(self.db)
+        self.assertEqual(jobs.get(self.db, stopped)["status"], "cancelled")
+
+    def test_interruption_and_provider_failure_report_structured_errors(self):
+        job_id = jobs.submit(self.db, "When was Python 3.14.0 released?")
+        self.crash_worker_during("select")
+        jobs.recover(self.db)
+        job = jobs.get(self.db, job_id)
+        self.assertEqual(job["error"], {"code": "outcome_unknown", "step": "select", "retryable": True,
+                                        "message": "The worker stopped during select; retry explicitly to run it again."})
+        self.assertEqual([(s["step"], s["status"]) for s in job["steps"]], [("search", "done"), ("select", "unknown")])
+        failed = jobs.submit(self.db, "When?")
+        def broken(question, domains):
+            raise RuntimeError("Tavily returned HTTP 432.")
+        jobs.Worker(self.db, broken, Fakes().select).serve(once=True)
+        job = jobs.get(self.db, failed)
+        self.assertEqual((job["error"]["code"], job["error"]["step"]), ("provider_error", "search"))
+        self.assertEqual(job["steps"][0]["error"]["code"], "provider_error")
+
+    def test_registered_task_kinds_share_the_step_interface_and_restart_recovery(self):
+        calls = []
+        with patch.dict(jobs.KINDS, {"demo": ("dm", lambda request: {"n": int(request["n"])})}):
+            def handler(steps, request):
+                first = steps.run("prepare", lambda: calls.append("prepare") or {"value": request["n"] * 2})
+                second = steps.run("finish", lambda: calls.append("finish") or first["value"] + 1, done_event="finished")
+                return {"status": "answered", "value": second}
+
+            job_id = jobs.submit_task(self.db, "demo", {"n": "4"})
+            self.assertTrue(job_id.startswith("dm-"))
+            with jobs.connect(self.db) as db:  # a stop after the first step was stored
+                jobs.update(db, job_id, status="running", runs=1)
+                db.execute("INSERT INTO job_steps VALUES (?,?,?,?,?,?,?,?)",
+                           (job_id, "prepare", "done", json.dumps({"value": 8}), None, 1, 1.0, 1.5))
+            jobs.Worker(self.db, handlers={"demo": handler}).serve(once=True)
+            job = jobs.get(self.db, job_id, events=True)
+            self.assertEqual((job["status"], job["result"]["value"], calls), ("completed", 9, ["finish"]))
+            self.assertEqual([s["step"] for s in job["steps"]], ["prepare", "finish"])
+            self.assertIn("prepare_reused", [e["event"] for e in job["events"]])
+            with self.assertRaises(ValueError):
+                jobs.submit_task(self.db, "unknown", {})
+            orphan = jobs.submit_task(self.db, "demo", {"n": 1})
+        jobs.Worker(self.db).serve(once=True)
+        self.assertEqual(jobs.get(self.db, orphan)["error"]["code"], "unknown_task_kind")
+
 def request(body, **match):
     return SimpleNamespace(content_type="application/json", json=AsyncMock(return_value=body), match_info=match)
 
