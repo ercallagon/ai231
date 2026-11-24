@@ -17,6 +17,12 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 - One live synthetic combined turn returned the beacon's 41-second delay from `Lumen handbook.md` line 3 and Python 3.14.0's October 7, 2025 release date from the cited web page. Total time was 6.90 s, including 1.92 s routing, 2.78 s Tavily, and 2.17 s quote selection. Two earlier routes chose the correct source types but failed the copied-query validation. Numbered user-text clauses resolved that failure. Total usage was four OpenRouter calls ($0.004433) and one Tavily credit.
 - Follow-ups carry one prior question in the open dashboard. Persistent context, broader live routing accuracy, and Pi performance with the coordinator remain unqualified. The deployed Pi checkpoint was outside this test.
 
-The professor's archive remains unknown. Rehearse boot through browser upload and citation using a representative demo-size archive and check whether the submission requires DOCX or XLSX support. Those formats are currently skipped. CSV is retained for separate calculations. The “Hey Swift” wakeword remains open.
+## Speech MCP
+
+- Offline x86-64 integration replayed a 3.54 s synthetic WAV through the two real stdio children and the existing Deepgram adapters against loopback provider doubles. Both browser PCM and authenticated Pi controls reached the real document coordinator, verified the Lumen handbook line 3 quote, and delivered matching reply PCM to the selected sink. Captured audio was byte-identical at the ASR double. The focused suite passed 38 tests and 27 subtests, including provider HTTP failure, out-of-order append, cancellation, and reconnect.
+- Local cold service checks took 0.82–1.03 s per child with parallel startup. Warm MCP ASR finalization took 5.3–5.6 ms. Stop to first reply PCM took 19.2–20.1 ms with local provider doubles and an immediate model fixture. These measurements cover the local transport, application, and fixture processing. New cloud, ARM64, and acoustic measurements are pending.
+- Wakeword, local VAD, Pi AEC, continuous follow-ups, and acoustic barge-in remain open. The speech tools expose bounded operations and cancellation while the host retains ownership of turn policy and playback.
+
+The professor's archive remains unknown. Rehearse boot through browser upload and citation using a representative demo-size archive and check whether the submission requires DOCX or XLSX support. Those formats are currently skipped. CSV is retained for separate calculations.
 
 [Pi setup](../deploy/pi/README-lan.md) · [ZIP intake](ZIP-INTAKE.md) · [Architecture decisions](DECISIONS.md)

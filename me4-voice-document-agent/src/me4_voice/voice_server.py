@@ -1,4 +1,4 @@
-"""Swift dashboard and push-to-talk: Nova-3 -> shared agent turn -> Aura-2.
+"""Swift dashboard and push-to-talk: ASR MCP -> shared agent turn -> TTS MCP.
 
 Run:  PYTHONPATH=src python -m me4_voice.voice_server --db data/documents.sqlite
 Then open http://localhost:8765 on the laptop.
@@ -11,7 +11,7 @@ WebSocket /ws protocol (one utterance at a time):
 
 import argparse
 import asyncio
-from contextlib import closing, suppress
+from contextlib import aclosing, closing, suppress
 import hmac
 import ipaddress
 import os
@@ -22,6 +22,7 @@ import sqlite3
 import ssl
 from time import perf_counter, time
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import aiohttp
 from aiohttp import web
@@ -32,6 +33,8 @@ from .agent import ask_sync
 from .corpus_upload import CorpusUpload
 from . import research as web_research
 from .research import research
+from .speech import SpeechError, SpeechPair
+from .speech_service import MAX_UTTERANCE_S
 
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -45,7 +48,6 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "Permissions-Policy": "microphone=(self), camera=(), geolocation=()",
 }
-MAX_UTTERANCE_S = 30
 ANSWER_FIELDS = ("status", "answer", "reason", "sources", "timings", "model", "usage")
 TURN_FIELDS = ANSWER_FIELDS + ("route", "routing_usage")
 TOKEN_NAME = "ME4_VOICE_TOKEN"
@@ -193,11 +195,11 @@ def start_context(command):
 
 
 class VoiceApp:
-    def __init__(self, db_path, bge_model=None, log_path=None, keyterms=(), uploads=None):
+    def __init__(self, db_path, bge_model=None, log_path=None, keyterms=(), uploads=None, speech=None):
         self.db_path, self.bge_model, self.keyterms = db_path, bge_model, keyterms
         self.uploads = uploads
         self.log_path = Path(log_path) if log_path else None
-        self.key = dg.api_key()
+        self.speech = speech if speech is not None else SpeechPair()
         self.sockets = set()
         self.pi_owner = None
 
@@ -247,54 +249,82 @@ class VoiceApp:
             return web.json_response({"error": "Swift could not answer. Check the index and providers."}, status=502)
         return web.json_response({key: result.get(key) for key in TURN_FIELDS})
 
+    def transcriber(self, ws, session_id):
+        async def interim(text):
+            if not ws.closed:
+                await ws.send_json({"type": "interim", "text": text, **stream.trace})
+
+        stream = self.speech.transcriber(session_id, interim, self.keyterms)
+        return stream
+
+    async def speech_error(self, ws, error, trace):
+        stage = {"asr_open": "stt_connect", "asr_status": "stt_connect",
+                 "asr_append": "stt_send", "asr_finish": "stt_finalize"}.get(error.step, "tts")
+        fields = error.fields(stage)
+        self.log({"at": time(), **trace, "errors": [fields]})
+        if not ws.closed:
+            await ws.send_json({"type": "error", **trace, **fields})
+
     async def socket(self, request):
         ws = web.WebSocketResponse(max_msg_size=2**22, heartbeat=20)
         await ws.prepare(request)
         self.sockets.add(ws)
-        async def interim(text):
-            if not ws.closed:
-                await ws.send_json({"type": "interim", "text": text})
+        session_id = uuid4().hex
 
         async def opened():
             # Pre-open the next STT stream so speech streams live from the first frame.
-            t = dg.Transcriber(session, self.key, interim, self.keyterms)
-            await t.start()
-            return t
-
-        async with aiohttp.ClientSession() as session:
-            pending, transcriber = asyncio.create_task(opened()), None
-            previous = ""
+            stream = self.transcriber(ws, session_id)
             try:
-                async for message in ws:
+                await stream.start()
+                return stream
+            except (SpeechError, asyncio.CancelledError):
+                await stream.close()
+                raise
+
+        pending, transcriber = asyncio.create_task(opened()), None
+        previous = ""
+        try:
+            async for message in ws:
+                try:
                     if message.type == aiohttp.WSMsgType.BINARY and transcriber:
-                        if transcriber.audio_bytes < MAX_UTTERANCE_S * dg.STT_RATE * 2:
-                            await transcriber.send(message.data)
+                        remaining = MAX_UTTERANCE_S * dg.STT_RATE * 2 - transcriber.audio_bytes
+                        await transcriber.send(message.data[:remaining])
                     elif message.type == aiohttp.WSMsgType.TEXT:
-                        command = json.loads(message.data)
+                        command = message.json()
                         context = start_context(command)
                         if context is not None and transcriber is None:
                             previous = context
-                            try:
-                                transcriber = await pending
-                                if not transcriber.usable:  # expired while idle: reopen
-                                    transcriber = await opened()
-                                await ws.send_json({"type": "ready", "prewarmed": True, **transcriber.timings})
-                            except (aiohttp.ClientError, asyncio.TimeoutError) as error:
-                                await ws.send_json({"type": "error", "stage": "stt_connect", "error": type(error).__name__})
-                                transcriber = None
-                            pending = asyncio.create_task(opened()) if transcriber is None else None
+                            prewarmed = pending is not None
+                            transcriber = await pending if prewarmed else await opened()
+                            pending = None
+                            if prewarmed and not await transcriber.usable():
+                                await transcriber.close()
+                                transcriber = await opened()
+                                prewarmed = False
+                            await ws.send_json({"type": "ready", "prewarmed": prewarmed,
+                                                **transcriber.trace, **transcriber.timings})
                         elif command == {"type": "stop"} and transcriber:
-                            await self.turn(ws, session, transcriber, previous=previous)
+                            await self.turn(ws, transcriber, previous=previous)
+                            await transcriber.close()
                             transcriber, pending = None, asyncio.create_task(opened())
-            finally:
-                self.sockets.discard(ws)
-                if pending:
-                    pending.cancel()
-                    try:
-                        t = await pending
-                        await t.ws.close()
-                    except (asyncio.CancelledError, aiohttp.ClientError, asyncio.TimeoutError):
-                        pass
+                except SpeechError as error:
+                    await self.speech_error(ws, error, {"session_id": session_id})
+                    if transcriber:
+                        await transcriber.close()
+                    # Wait for a new user Start on failure. Never retry a dispatched turn.
+                    transcriber, pending = None, None
+                except ValueError:
+                    await ws.close(code=1008, message=b"Invalid voice control")
+                    break
+        finally:
+            self.sockets.discard(ws)
+            if transcriber:
+                await transcriber.close()
+            if pending:
+                pending.cancel()
+                with suppress(asyncio.CancelledError, SpeechError):
+                    t = await pending
+                    await t.close()
         return ws
 
     async def pi_socket(self, request, devices):
@@ -304,6 +334,7 @@ class VoiceApp:
         self.sockets.add(ws)
         task = None
         stop = asyncio.Event()
+        session_id = uuid4().hex
         try:
             async for message in ws:
                 try:
@@ -323,7 +354,7 @@ class VoiceApp:
                     continue
                 stop.clear()
                 self.pi_owner = ws
-                task = asyncio.create_task(self.pi_turn(ws, stop, devices, previous=previous))
+                task = asyncio.create_task(self.pi_turn(ws, stop, devices, session_id, previous=previous))
         finally:
             self.sockets.discard(ws)
             if task is not None and not task.done():
@@ -334,45 +365,44 @@ class VoiceApp:
                 self.pi_owner = None
         return ws
 
-    async def pi_turn(self, ws, stop, devices, *, previous=""):
-        async def show_interim(text):
-            if not ws.closed:
-                await ws.send_json({"type": "interim", "text": text})
-
+    async def pi_turn(self, ws, stop, devices, session_id, *, previous=""):
+        transcriber = self.transcriber(ws, session_id)
         try:
-            async with aiohttp.ClientSession() as session:
-                transcriber = dg.Transcriber(session, self.key, show_interim, self.keyterms)
-                async with asyncio.timeout(10):
-                    await transcriber.start()
-                try:
-                    async def listening():
-                        await ws.send_json({"type": "pi_listening"})
+            await transcriber.start()
 
-                    stopped, _ = await pi_ptt.capture(transcriber.send, stop.wait, devices[0], listening)
-                    await ws.send_json({"type": "pi_answering"})
-                    async with pi_ptt.Speaker(devices[1]) as speaker:
-                        await self.turn(ws, session, transcriber, speaker=speaker, stop=stopped, previous=previous)
-                finally:
-                    await transcriber.close()
+            async def listening():
+                await ws.send_json({"type": "pi_listening", **transcriber.trace})
+
+            stopped, _ = await pi_ptt.capture(transcriber.send, stop.wait, devices[0], listening)
+            await ws.send_json({"type": "pi_answering", **transcriber.trace})
+            async with pi_ptt.Speaker(devices[1]) as speaker:
+                await self.turn(ws, transcriber, speaker=speaker, stop=stopped, previous=previous)
+        except SpeechError as error:
+            await self.speech_error(ws, error, transcriber.trace)
         except (aiohttp.ClientError, OSError, TimeoutError, RuntimeError) as error:
-            self.log({"at": time(), "errors": [{"stage": "pi_audio", "error": type(error).__name__}]})
+            self.log({"at": time(), **transcriber.trace, "errors": [{"stage": "pi_audio", "error": type(error).__name__}]})
             if not ws.closed:
-                await ws.send_json({"type": "error", "stage": "pi_audio"})
+                await ws.send_json({"type": "error", "stage": "pi_audio", **transcriber.trace})
         finally:
-            self.pi_owner = None
-            if not ws.closed:
-                await ws.send_json({"type": "pi_idle"})
+            try:
+                await transcriber.close()
+            finally:
+                self.pi_owner = None
+                if not ws.closed:
+                    await ws.send_json({"type": "pi_idle"})
 
-    async def turn(self, ws, session, transcriber, *, speaker=None, stop=None, previous=""):
+    async def turn(self, ws, transcriber, *, speaker=None, stop=None, previous=""):
         if stop is None:
             stop = perf_counter()
-        record = {"at": time(), "errors": []}
+        trace = transcriber.trace
+        record = {"at": time(), "errors": [], **trace}
         timings = {}
         transcript = await transcriber.finish()
         timings.update(transcriber.timings)
         record.update(transcript=transcript, stt_usage=transcriber.usage())
         record["errors"] += [{"stage": "stt", **e} for e in transcriber.errors]
-        await ws.send_json({"type": "transcript", "text": transcript, "stt_finalize_ms": timings["stt_finalize_ms"]})
+        await ws.send_json({"type": "transcript", "text": transcript, "stt_finalize_ms": timings["stt_finalize_ms"],
+                            **trace})
         if transcript:
             qa_start = perf_counter()
             try:
@@ -386,14 +416,16 @@ class VoiceApp:
             result = {"status": "no_speech", "answer": "I did not catch a question.", "sources": []}
         text = spoken(result)
         answer = {k: result.get(k) for k in TURN_FIELDS}
-        await ws.send_json({"type": "answer", "result": answer, "spoken_text": text, "qa_ms": timings.get("qa_ms")})
+        await ws.send_json({"type": "answer", "result": answer, "spoken_text": text,
+                            "qa_ms": timings.get("qa_ms"), **trace})
         tts_start = perf_counter()
         tts_usage = None
         try:
-            async for item in dg.synthesize(session, self.key, text):
-                if isinstance(item, dict):
-                    tts_usage = item
-                else:
+            async with aclosing(self.speech.synthesize(text, trace)) as audio:
+                async for item in audio:
+                    if isinstance(item, dict):
+                        tts_usage = item
+                        continue
                     if "first_audio_sent_ms" not in timings:
                         timings["tts_first_byte_ms"] = dg.ms(tts_start)
                         timings["first_audio_sent_ms"] = dg.ms(stop)
@@ -404,13 +436,18 @@ class VoiceApp:
             if speaker is not None:
                 await speaker.finish()
                 timings["playback_drain_ms"] = dg.ms(stop)
+        except SpeechError as error:
+            record["errors"].append(error.fields("tts"))
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError, RuntimeError) as error:
-            record["errors"].append({"stage": "tts", "error": f"{type(error).__name__}: {error}"[:300]})
+            record["errors"].append({"stage": "playback", "error": type(error).__name__})
+        if tts_usage:
+            timings["tts_provider_first_byte_ms"] = tts_usage.get("first_byte_ms")
+            timings["mcp_tts_open_ms"] = tts_usage.get("mcp_tts_open_ms")
         timings["total_ms"] = dg.ms(stop)
         record.update(result=answer, spoken_text=text, tts_usage=tts_usage, timings=timings)
         self.log(record)
         await ws.send_json({"type": "done", "timings": timings, "errors": record["errors"],
-                            "usage": {"stt": record["stt_usage"], "tts": tts_usage}})
+                            "usage": {"stt": record["stt_usage"], "tts": tts_usage}, **trace})
 
 
 async def question_request(request):
@@ -513,10 +550,10 @@ def index_summary(db_path):
 
 
 def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None, token=None, pi_devices=None,
-              uploads=None):
+              uploads=None, speech=None):
     if uploads and (not token or not pi_devices):
         raise ValueError("Browser ZIP intake requires authenticated Pi HTTPS mode.")
-    voice = VoiceApp(db_path, bge_model, log_path, keyterms, uploads)
+    voice = VoiceApp(db_path, bge_model, log_path, keyterms, uploads, speech)
     job_routes = JobRoutes(jobs_db)
 
     async def status(request):
@@ -529,7 +566,7 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
                 "documents": {**documents,
                               "retrieval": "bge" if bge_model and documents.get("state") == "ready" else "fts5",
                               "uploads_enabled": uploads is not None, "archive": active["name"] if active else None},
-                "speech": {"configured": True, "provider": "Deepgram", "stt": dg.STT_MODEL, "tts": dg.TTS_MODEL,
+                "speech": {"provider": "Deepgram", "stt": dg.STT_MODEL, "tts": dg.TTS_MODEL,
                            "keyterms": len(keyterms), "voice_clients": len(voice.sockets),
                            "mode": "pi" if pi_devices else "browser"},
                 "answers": {"configured": configured(openrouter.api_key), "model": openrouter.MODEL},
@@ -538,7 +575,9 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
                 "coding": {"enabled": False, "note": "Coding tasks are the next milestone."},
                 "access": {"token_required": token is not None},
             }
-        return web.json_response(await asyncio.to_thread(collect))
+        snapshot, services = await asyncio.gather(asyncio.to_thread(collect), voice.speech.health())
+        snapshot["speech"].update(mcp=services, configured=all(s["state"] == "ready" for s in services.values()))
+        return web.json_response(snapshot)
 
     async def security_headers(request, response):
         for name, value in SECURITY_HEADERS.items():
@@ -554,6 +593,7 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
         return await voice.pi_socket(request, pi_devices) if pi_devices else await voice.socket(request)
 
     app = web.Application(middlewares=[guard(token, bool(pi_devices))])
+    app.cleanup_ctx.append(voice.speech.lifecycle)
     app.on_shutdown.append(voice.close_sockets)
     app.on_response_prepare.append(security_headers)
     app.add_routes([web.get("/", voice.index), web.get("/ws", socket),

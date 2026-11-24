@@ -30,7 +30,7 @@ class FakeTranscriber:
 class VoiceAuthTests(unittest.IsolatedAsyncioTestCase):
     async def client(self, token):
         self.enterContext(patch.object(voice_server.dg, "api_key", return_value="unused"))
-        self.enterContext(patch.object(voice_server.dg, "Transcriber", FakeTranscriber))
+        self.enterContext(patch.object(voice_server.SpeechPair, "transcriber", side_effect=FakeTranscriber))
         self.research = self.enterContext(patch.object(voice_server, "research"))
         client = TestClient(TestServer(voice_server.build_app("unused.sqlite", token=token)))
         await client.start_server()

@@ -1,0 +1,250 @@
+"""Exercise real MCP children and Deepgram adapters against loopback providers."""
+
+from base64 import b64encode
+from contextlib import closing
+import json
+import os
+from pathlib import Path
+import sqlite3
+import ssl
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+import wave
+
+import aiohttp
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+from mcp import StdioServerParameters
+
+from me4_voice import agent, voice_server
+from me4_voice.index import ingest
+from me4_voice.speech import SpeechError, SpeechPair
+from tests.test_agent_turn import DOCUMENT_QUESTION, WAIT, completion, route
+
+OUTPUT = b"\x12\x00\x34\x00"
+TEST_CHILD = """
+import asyncio
+
+import sys
+from me4_voice import deepgram, speech_service
+deepgram.STT_URL, deepgram.TTS_URL = sys.argv[2:]
+asyncio.run(speech_service.serve(sys.argv[1]))
+"""
+
+
+def fixture_pcm(root):
+    if not (path := os.getenv("ME4_TEST_SPEECH_WAV")):
+        path = str(root / "synthetic.wav")
+        with wave.open(path, "wb") as clip:
+            clip.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+            clip.writeframes(b"\x10\x00" * 1600)
+    with wave.open(path, "rb") as clip:
+        assert (clip.getnchannels(), clip.getsampwidth(), clip.getframerate()) == (1, 2, 16000)
+        return clip.readframes(clip.getnframes())
+
+
+class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.pcm = fixture_pcm(self.root)
+        self.captured, self.spoken = [], []
+        self.fail_asr, self.fail_tts = False, False
+        provider = web.Application()
+        provider.add_routes([web.get("/listen", self.listen), web.post("/speak", self.speak)])
+        stub = TestServer(provider)
+        await stub.start_server()
+        self.addAsyncCleanup(stub.close)
+
+        def parameters(role):
+            return StdioServerParameters(
+                command=sys.executable,
+                args=["-B", "-c", TEST_CHILD, role, str(stub.make_url("/listen").with_scheme("ws")),
+                      str(stub.make_url("/speak"))],
+                env={"PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src"),
+                     "ME4_DEEPGRAM_API_KEY": "loopback-only"},
+            )
+
+        self.speech = SpeechPair(parameters=parameters)
+        self.addAsyncCleanup(self.speech.asr.close)
+        self.addAsyncCleanup(self.speech.tts.close)
+
+    async def listen(self, request):
+        if self.fail_asr:
+            return web.Response(status=503, text="private provider detail")
+        self.assertEqual(request.query["sample_rate"], "16000")
+        ws = web.WebSocketResponse()
+        ws.headers["dg-request-id"] = "stub-asr"
+        await ws.prepare(request)
+        pcm = bytearray()
+        async for message in ws:
+            if message.type == aiohttp.WSMsgType.BINARY:
+                pcm.extend(message.data)
+            elif message.type == aiohttp.WSMsgType.TEXT:
+                command = message.json()["type"]
+                if command == "Finalize":
+                    self.captured.append(bytes(pcm))
+                    await ws.send_json({"type": "Results", "is_final": True, "from_finalize": True,
+                                        "channel": {"alternatives": [{"transcript": DOCUMENT_QUESTION}]}})
+                elif command == "CloseStream":
+                    await ws.send_json({"type": "Metadata", "duration": len(pcm) / 32000})
+                    break
+        await ws.close()
+        return ws
+
+    async def speak(self, request):
+        self.spoken.append((await request.json())["text"])
+        if self.fail_tts:
+            return web.Response(status=503, text="private provider detail")
+        self.assertEqual(request.query["sample_rate"], "24000")
+        return web.Response(body=OUTPUT, headers={"dg-request-id": "stub-tts"})
+
+    async def test_recorded_audio_through_mcp_and_real_grounded_agent(self):
+        await self.replay()
+
+    async def test_recorded_audio_through_authenticated_pi_controls(self):
+        await self.replay(pi=True)
+
+    async def replay(self, pi=False):
+        docs = self.root / "docs"
+        docs.mkdir()
+        original = docs / "Lumen handbook.md"
+        original.write_text(f"# Restart\n\n{WAIT}\n", encoding="utf-8")
+        db = self.root / "documents.sqlite"
+        with closing(sqlite3.connect(db)) as connection:
+            ingest(connection, docs)
+
+        def model(_, content, schema, __):
+            body = json.loads(content)
+            if schema == "swift_route":
+                self.assertEqual(body["question"], DOCUMENT_QUESTION)
+                return route("documents", doc=DOCUMENT_QUESTION), 0
+            self.assertEqual(schema, "grounded_quotes")
+            return completion({"abstain": False, "quotes": [{"id": body["evidence"][0]["id"], "quote": WAIT}]}), 0
+
+        self.enterContext(patch.object(agent.openrouter, "request_completion", side_effect=model))
+        log = self.root / "voice.jsonl"
+        played = bytearray()
+        options, ws_headers, tls = {}, {}, None
+        if pi:
+            cert, key = self.root / "cert.pem", self.root / "key.pem"
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+                            "-nodes", "-subj", "/CN=localhost", "-keyout", str(key), "-out", str(cert)],
+                           check=True, capture_output=True)
+            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls.load_cert_chain(cert, key)
+            options = {"token": "fixture-token" * 4, "pi_devices": ("fixture mic", "fixture speaker")}
+
+            async def capture(send, stop, microphone, listening):
+                self.assertEqual(microphone, "fixture mic")
+                await listening()
+                for offset in range(0, len(self.pcm), 1280):
+                    await send(self.pcm[offset:offset + 1280])
+                await stop()
+                return voice_server.perf_counter(), len(self.pcm)
+
+            class Sink:
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, *exc):
+                    pass
+
+                async def write(self, data):
+                    played.extend(data)
+
+                async def finish(self):
+                    pass
+
+            self.enterContext(patch.object(voice_server.pi_ptt, "capture", capture))
+            self.enterContext(patch.object(voice_server.pi_ptt, "Speaker", return_value=Sink()))
+
+        app = voice_server.build_app(db, log_path=log, speech=self.speech, **options)
+        if pi:
+            server = TestServer(app, scheme="https")
+            client = TestClient(server, connector=aiohttp.TCPConnector(ssl=False))
+            await server.start_server(ssl=tls)
+            ws_headers = {"Origin": str(client.make_url("/")).rstrip("/")}
+            login = await client.post("/login", data={"token": options["token"]}, headers=ws_headers,
+                                      allow_redirects=False)
+            self.assertEqual(login.status, 303)
+        else:
+            client = TestClient(TestServer(app))
+            await client.start_server()
+        self.addAsyncCleanup(client.close)
+        health = (await (await client.get("/api/status")).json())["speech"]["mcp"]
+        self.assertEqual({key: entry["state"] for key, entry in health.items()}, {"asr": "ready", "tts": "ready"})
+        self.assertEqual((self.captured, self.spoken), ([], []))
+        async with client.ws_connect("/ws", headers=ws_headers) as ws:
+            await ws.send_json({"type": "start"})
+            ready = await ws.receive_json(timeout=8)
+            self.assertEqual(ready["type"], "pi_listening" if pi else "ready", ready)
+            if not pi:
+                for offset in range(0, len(self.pcm), 1280):
+                    await ws.send_bytes(self.pcm[offset:offset + 1280])
+            await ws.send_json({"type": "stop"})
+            if pi:
+                self.assertEqual((await ws.receive_json(timeout=8))["type"], "pi_answering")
+            transcript = await ws.receive_json(timeout=8)
+            answer = await ws.receive_json(timeout=8)
+            if not pi:
+                self.assertEqual((await ws.receive(timeout=8)).data, OUTPUT)
+            done = await ws.receive_json(timeout=8)
+            self.assertEqual(done["type"], "done")
+            if pi:
+                self.assertEqual(bytes(played), OUTPUT)
+                self.assertEqual((await ws.receive_json(timeout=8))["type"], "pi_idle")
+            self.assertEqual(transcript["text"], DOCUMENT_QUESTION)
+            self.assertEqual(answer["result"]["sources"][0]["path"], str(original))
+            self.assertEqual(answer["result"]["sources"][0]["locator"], "Restart (lines 3–3)")
+            self.assertEqual(answer["result"]["sources"][0]["quote"], original.read_text().splitlines()[2])
+            self.assertEqual(done["errors"], [])
+            for stage in (transcript, answer, done):
+                self.assertEqual((stage["session_id"], stage["request_id"]), (ready["session_id"], ready["request_id"]))
+            self.assertEqual(done["usage"]["stt"]["request_id"], "stub-asr")
+            self.assertEqual(done["usage"]["tts"]["request_id"], "stub-tts")
+            self.assertEqual(self.captured, [self.pcm])
+            self.assertIn("Lumen handbook.md, Restart, line 3", self.spoken[0])
+            self.assertEqual(json.loads(log.read_text())["request_id"], ready["request_id"])
+            self.assertGreaterEqual(done["timings"]["tts_first_byte_ms"], 0)
+            print(f"MCP replay ({'Pi controls' if pi else 'browser PCM'}) {len(self.pcm)} PCM bytes, "
+                  f"health {health}, timings {done['timings']}")
+
+    async def test_sequence_cancel_failures_and_recovery(self):
+        self.fail_asr = True
+        session = uuid4().hex
+        stream = self.speech.transcriber(session, None, [])
+        with self.assertRaises(SpeechError) as rejected:
+            await stream.start()
+        self.assertEqual((rejected.exception.role, rejected.exception.step), ("asr", "asr_open"))
+        self.assertEqual((rejected.exception.code, rejected.exception.http_status), ("provider_http_error", 503))
+        self.assertEqual(rejected.exception.request_id, stream.trace["request_id"])
+        self.assertNotIn("private", str(rejected.exception))
+        self.fail_asr = False
+        await stream.start()
+        args = stream.op | {"sequence": 1, "pcm_b64": b64encode(self.pcm[:1280]).decode("ascii")}
+        with self.assertRaisesRegex(SpeechError, "invalid_sequence"):
+            await self.speech.asr.call("asr_append", args)
+        await stream.send(self.pcm[:1280])
+        await stream.close()
+        with self.assertRaisesRegex(SpeechError, "unknown_operation"):
+            await stream.finish()
+        self.assertEqual((await self.speech.asr.health())["active"], 0)
+        # Closing the child transport fences old operation handles and reconnects only on demand.
+        await self.speech.asr.close()
+        fresh = self.speech.transcriber(session, None, [])
+        await fresh.start()
+        await fresh.send(self.pcm[:1280])
+        self.assertEqual(await fresh.finish(), DOCUMENT_QUESTION)
+        self.fail_tts = True
+        with self.assertRaises(SpeechError) as rejected:
+            async for _ in self.speech.synthesize("test", fresh.trace):
+                self.fail("A failed TTS call must not produce PCM")
+        self.assertEqual((rejected.exception.role, rejected.exception.step), ("tts", "tts_next"))
+        self.assertEqual((rejected.exception.code, rejected.exception.http_status), ("provider_http_error", 503))
+        self.assertEqual(rejected.exception.request_id, fresh.trace["request_id"])
+        self.assertNotIn("private", str(rejected.exception))
+        self.assertEqual((await self.speech.tts.health())["active"], 0)

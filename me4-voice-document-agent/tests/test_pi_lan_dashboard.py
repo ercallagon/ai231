@@ -8,6 +8,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+from uuid import uuid4
 
 import aiohttp
 from aiohttp.test_utils import TestClient, TestServer
@@ -22,7 +23,8 @@ ANSWER = {"status": "answered", "answer": "Wait 73 seconds.",
 
 
 class FakeTranscriber:
-    def __init__(self, *args):
+    def __init__(self, session_id, *_):
+        self.trace = {"session_id": session_id, "request_id": uuid4().hex}
         self.timings = {}
         self.errors = []
         self.received = bytearray()
@@ -56,7 +58,7 @@ class PiLanDashboardTest(unittest.IsolatedAsyncioTestCase):
         connector = aiohttp.TCPConnector(ssl=False)
         self.audio = bytearray()
         self.enterContext(patch.object(voice_server.dg, "api_key", return_value="test-only"))
-        self.enterContext(patch.object(voice_server.dg, "Transcriber", FakeTranscriber))
+        self.enterContext(patch.object(voice_server.SpeechPair, "transcriber", side_effect=FakeTranscriber))
         self.ask = self.enterContext(patch.object(voice_server.agent, "ask_sync", return_value=ANSWER))
         self.route = self.enterContext(patch.object(
             voice_server.openrouter, "request_completion", return_value=({"choices": [{
@@ -68,7 +70,7 @@ class PiLanDashboardTest(unittest.IsolatedAsyncioTestCase):
         async def speak(*args):
             yield PCM
             yield {"audio_bytes": len(PCM)}
-        self.enterContext(patch.object(voice_server.dg, "synthesize", speak))
+        self.enterContext(patch.object(voice_server.SpeechPair, "synthesize", speak))
         testcase = self
 
         class Speaker:

@@ -59,4 +59,6 @@ Keep original files at the paths recorded in the index.
 
 In the dashboard, **Start voice** opens Pi audio. Wait for **Listening**, speak near the Pi, then select **Stop voice**. The reply plays on the Pi and the browser displays the transcript and original citations. [Browser ZIP workflow](../../docs/ZIP-INTAKE.md)
 
-Check boot and service health with `systemctl --user status me4-pi-lan.service me4-pi-lan-jobs.service` and `journalctl --user -b -u me4-pi-lan.service`. The live dashboard's System view reports document readiness, service status, and voice timing.
+The dashboard starts and supervises its two local stdio speech MCP children on demand. The existing voice requirements install the pinned SDK. The speech children use the existing Deepgram configuration and open no listening ports. The System view reports each MCP service's local readiness, the latest voice request ID, and provider and server timings. A ready MCP service has local credentials configured. The actual provider turn confirms connectivity.
+
+Check boot and service health with `systemctl --user status me4-pi-lan.service me4-pi-lan-jobs.service` and `journalctl --user -b -u me4-pi-lan.service`.

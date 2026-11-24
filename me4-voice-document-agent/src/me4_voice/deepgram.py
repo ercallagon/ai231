@@ -130,8 +130,10 @@ class Transcriber:
         return " ".join(self.finals).strip()
 
     async def close(self):
-        self._keepalive.cancel()
-        await self.ws.close()
+        if hasattr(self, "_keepalive"):
+            self._keepalive.cancel()
+            await self.ws.close()
+            await asyncio.gather(self._keepalive, self._reader, return_exceptions=True)
 
     def usage(self):
         return {"provider": "deepgram", "model": STT_MODEL, "request_id": self.request_id,
@@ -148,8 +150,7 @@ async def synthesize(session, key, text, model=TTS_MODEL, sample_rate=TTS_RATE, 
                             headers={"Authorization": f"Token {key}"},
                             timeout=aiohttp.ClientTimeout(total=30)) as response:
         if response.status != 200:
-            body = (await response.text())[:300]
-            raise RuntimeError(f"Deepgram TTS HTTP {response.status}: {body}")
+            raise aiohttp.ClientResponseError(response.request_info, response.history, status=response.status)
         usage = {"provider": "deepgram", "model": model, "characters": len(text),
                  "request_id": response.headers.get("dg-request-id"),
                  "char_count_header": response.headers.get("dg-char-count")}

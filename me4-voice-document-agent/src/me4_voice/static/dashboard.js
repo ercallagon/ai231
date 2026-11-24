@@ -433,6 +433,7 @@ function renderStatus() {
         : [["Index", "Could not be read"]]),
     serviceCard("Voice", socketState === "connected" ? "ok" : "warn", socketState === "connected" ? "Connected" : socketState,
       [["Speech", `${s.speech.provider} · ${s.speech.stt} / ${s.speech.tts}`], ["Keyterms", s.speech.keyterms],
+        ["ASR MCP", s.speech.mcp?.asr.state || "—"], ["TTS MCP", s.speech.mcp?.tts.state || "—"],
         ["Voice clients", s.speech.voice_clients], ["Audio", s.speech.mode === "pi" ? "Pi USB microphone and speaker" : "Browser devices"]]),
     serviceCard("Document answers", s.answers.configured ? "ok" : "bad", s.answers.configured ? "Configured" : "Missing key",
       [["Model", s.answers.model], ["Route", "OpenRouter"]]),
@@ -719,13 +720,13 @@ function onPiVoice(message) {
     renderAnswer(turn.assistant, "auto", message.result);
     rememberQuestion(turn.assistant, message.result, turn.transcript);
   } else if (turn && message.type === "done") {
-    renderTimings(message.timings, {});
-    if (message.errors?.length) $("err").textContent = `Voice errors: ${message.errors.map((error) => error.stage).join(", ")}`;
+    renderTimings(message.timings, {}, message.request_id);
+    if (message.errors?.length) $("err").textContent = `Voice errors: ${message.errors.map(voiceError).join(", ")}`;
     else turn.assistant.meta.textContent = "Voice · playback completed on the Pi";
     turn.assistant.done();
     voiceTurn = null;
   } else if (turn && message.type === "error") {
-    turn.assistant.error("Pi voice is unavailable. Check the USB audio devices and speech provider.");
+    turn.assistant.error(`Pi voice is unavailable (${voiceError(message)}).`);
   }
 }
 
@@ -748,15 +749,19 @@ function onVoiceJson(m) {
     renderAnswer(t.assistant, "auto", m.result);
     rememberQuestion(t.assistant, m.result, t.transcript);
   } else if (m.type === "done") {
-    renderTimings(m.timings, t.browser);
+    renderTimings(m.timings, t.browser, m.request_id);
     const first = t.browser["Release → playback scheduled (browser)"];
     t.assistant.meta.textContent = `Voice · ${t.audioBytes ? `spoken reply, playback scheduled ${ms(first)} after release` : "no spoken reply"}`;
-    if (m.errors && m.errors.length) $("err").textContent = `Provider errors: ${m.errors.map((e) => e.stage).join(", ")}`;
+    if (m.errors && m.errors.length) $("err").textContent = `Voice errors: ${m.errors.map(voiceError).join(", ")}`;
     finishVoiceTurn();
   } else if (m.type === "error") {
-    t.assistant.error(`Voice is unavailable (${m.stage}).`);
+    t.assistant.error(`Voice is unavailable (${voiceError(m)}).`);
     finishVoiceTurn();
   }
+}
+
+function voiceError(error) {
+  return `${error.stage}${error.error ? ` · ${error.error}` : ""}`;
 }
 
 function onVoiceAudio(buffer) {
@@ -778,12 +783,15 @@ function onVoiceAudio(buffer) {
   voiceTurn.audioBytes += buffer.byteLength;
 }
 
-function renderTimings(server, browser) {
-  const rows = { "STT finalize (server)": server.stt_finalize_ms, "Document QA (server)": server.qa_ms,
+function renderTimings(server, browser, requestId) {
+  const rows = { "ASR MCP open": server.mcp_asr_open_ms, "ASR MCP finalize": server.mcp_asr_finish_ms,
+    "STT finalize (provider)": server.stt_finalize_ms, "Agent (server)": server.qa_ms,
+    "TTS MCP open": server.mcp_tts_open_ms, "TTS first byte (provider)": server.tts_provider_first_byte_ms,
     "TTS first byte (server)": server.tts_first_byte_ms, "Stop → first audio sent (server)": server.first_audio_sent_ms,
     "Stop → last audio sent (server)": voiceMode === "pi" ? null : server.total_ms,
     "Stop → Pi playback drain": server.playback_drain_ms, ...browser };
-  $("timings").replaceChildren(el("tbody", {}, ...Object.entries(rows).filter(([, v]) => v !== null && v !== undefined)
+  const identity = requestId ? [el("tr", {}, el("td", { text: "Voice request ID" }), el("td", { text: requestId }))] : [];
+  $("timings").replaceChildren(el("tbody", {}, ...identity, ...Object.entries(rows).filter(([, v]) => v !== null && v !== undefined)
     .map(([k, v]) => el("tr", {}, el("td", { text: k }), el("td", { text: ms(v) })))));
 }
 

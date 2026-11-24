@@ -27,7 +27,7 @@ PYTHONPATH=src .venv/bin/python -m pytest -q \
   tests/test_document_qa.py tests/test_progressive_ingest.py \
   tests/test_visual_hints.py tests/test_visual_answers.py \
   tests/test_zip_intake.py tests/test_corpus_upload.py \
-  tests/test_dashboard_api.py tests/test_pi_lan_dashboard.py tests/test_voice_auth.py \
+  tests/test_dashboard_api.py tests/test_pi_lan_dashboard.py tests/test_voice_auth.py tests/test_speech_mcp.py \
   tests/test_agent_turn.py tests/test_pi_ptt.py tests/test_research.py tests/test_jobs.py
 ```
 

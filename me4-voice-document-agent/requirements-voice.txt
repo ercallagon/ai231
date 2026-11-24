@@ -1,2 +1,3 @@
 # Laptop voice slice (python -m me4_voice.voice_server); in addition to requirements.txt
 aiohttp==3.14.5
+mcp==2.3.0
