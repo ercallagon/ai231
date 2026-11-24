@@ -150,6 +150,33 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
   Four code mutations each fail tests: no readback, no approval gate, an authenticated public fetch, and always re-pushing. A real headless Chromium check showed the approval panel, Approve, the published result and the Actions card.
   - **No real GitHub write, MCP server binary, Pages build or paid generation has been run.** Live validation needs approval, a scoped token and the official server.
 
+## Real-model readiness: frozen acceptance and contracts
+
+- **One case set, two runners.** `me4_voice.acceptance` holds nine cases over a small corpus (pump manual, trials CSV) and a registry with a running site task.
+  - **Cases:** direct; document; fresh web; research follow-up; mixed document plus EN 809 web; exact average (65.75); paraphrased task status; edit of an existing repository; "never mind".
+  - **What the judge checks:**
+    - route and router fields (`task_op`, `task_ref`, `task_repository`, `task_publish`);
+    - answer status, the kinds of citations, and file+locator or verified quote per citation;
+    - web dates; that the spoken answer cites each source;
+    - that the web clause is public and carries no private words;
+    - task creation and request fields, and that no task is cancelled.
+- **Offline result (mock evidence).** `tests/test_acceptance.py` runs every case through `/api/turn` (conversation store, durable task registry, citation verifiers, spoken rendering) with frozen router replies and provider doubles.
+  - All 9 cases pass, within the budget per case of 14 model requests and 3 searches in all.
+  - Negative controls: a wrong route, a cancel instead of status, and a cancel for "never mind" are each caught by the judge.
+  - Caps stop the run before the next paid request, and the runner refuses to run without `--authorized`.
+- **Contracts.** `tests/test_contracts.py` checks:
+  - all five structured-output schemas against strict-mode rules;
+  - that the router schema, prompt, route enum and task ops agree;
+  - 9 valid routes accepted and 10 cross-field misuses rejected (repository on another route, a path as repository, a task op outside task status, combined with the whole question, web with a document query, wrong types, an extra field, a truncated reply);
+  - that the research prompt carries today, each source date, and only usable evidence IDs.
+- **Prepared live typed run (not executed; needs authorization).**
+  - Command: `PYTHONPATH=src python -m me4_voice.acceptance --authorized --out scratch/acceptance/run.json`.
+  - Caps: 24 model requests, 6 Tavily searches, 120,000 tokens, US$0.30.
+  - The expected use is about 16 model requests and 5 searches even if every research fallback fires.
+  - No worker runs, so nothing is built or written to GitHub.
+  - **Pass:** all 9 cases pass the same judge. **Fail:** any judge problem, or any cap reached. Record it and stop; no retries.
+  - A routing-prompt A/B is not justified until this run shows a routing failure. If one does, rerun exactly these cases with the candidate prompt.
+
 ## Photos: OCR text versus visual reading, multi-document provenance
 
 - **Highest-value visual gap closed.** Photos and scans were OCR-searchable, but a visual question about one ("which bar is tallest in the sales chart?") could only be answered from OCR text, which has no colours, sizes or shapes. Original-pixel answers covered PDF and PPTX only, and only from the CLI.
