@@ -185,6 +185,37 @@ def excerpt(row):
     return dict(row) | {"text": " ".join(row["text"].split())[:MAX_EXCERPT]}
 
 
+HEADING_SELECTIVE = 30  # a word in more section headings than this (a manual's own title, "page") is not a cue
+HEADING_POSITION = re.compile(r"\s*\([^)]*\)\s*$")  # "(lines 9–9)": where the passage is, not its title
+
+
+def heading_matches(db, tokens):
+    """Up to six passages whose section heading has the most selective asked words.
+
+    Headings are stored as unindexed locators, so this is one plain LIKE scan to count how selective each word is,
+    one more for the few candidates, and whole-word scoring of those candidates in Python.
+    """
+    probes = [token for token in tokens if len(token) >= 3 and token.isalpha() and token.isascii()][:8]
+    if not probes:
+        return []
+    likes = [f"%{token}%" for token in probes]  # letters only, so no LIKE wildcards in a token
+    counts = db.execute(f"SELECT {', '.join('coalesce(sum(locator LIKE ?), 0)' for _ in probes)} FROM evidence",
+                        likes).fetchone()
+    selective = [token for token, count in zip(probes, counts) if 0 < count <= HEADING_SELECTIVE]
+    if not selective:
+        return []
+    rows = db.execute("SELECT rowid, * FROM evidence WHERE " + " OR ".join("locator LIKE ?" for _ in selective),
+                      [f"%{token}%" for token in selective]).fetchall()
+    wanted = set(selective)
+
+    def score(row):
+        title = HEADING_POSITION.sub("", row["locator"] or "").casefold()
+        return len(wanted & set(re.findall(r"[^\W_]+", title)))
+
+    ranked = sorted((row for row in rows if score(row)), key=lambda row: (-score(row), row["rowid"]))[:6]
+    return [{key: row[key] for key in row.keys() if key != "rowid"} for row in ranked]
+
+
 def retrieve(db, question):
     tokens = dict.fromkeys(
         token for token in re.findall(r"[^\W_]+", question.casefold()) if token not in STOP_WORDS
@@ -197,8 +228,21 @@ def retrieve(db, question):
         rows = db.execute(
             "SELECT * FROM evidence WHERE evidence MATCH ? ORDER BY bm25(evidence), rowid LIMIT 6",
             (query,),
-        )
-        return [excerpt(row) for row in rows]
+        ).fetchall()
+        headed = heading_matches(db, list(tokens)[:32])
+        if not headed:
+            return [excerpt(row) for row in rows]
+        # Reciprocal-rank fusion (as in the BGE hybrid): a section titled with the asked words is found even
+        # when its own text lacks them. Live 2026-11-24: "pump manual safety" missed "## Safety / Isolate the
+        # supply before opening the casing." because headings are stored as unindexed locators.
+        scores, best, by_id = {}, {}, {}
+        for ranking in (rows, headed):
+            for rank, row in enumerate(ranking, 1):
+                by_id.setdefault(row["id"], row)
+                scores[row["id"]] = scores.get(row["id"], 0) + 1 / (60 + rank)
+                best[row["id"]] = min(best.get(row["id"], rank), rank)
+        ranked = sorted(scores, key=lambda key: (-scores[key], best[key]))  # stable: FTS first on ties
+        return [excerpt(by_id[key]) for key in ranked[:6]]
     except sqlite3.OperationalError as error:
         if "no such table: evidence" in str(error):
             raise ValueError("No document index. Run ingest first.") from None
