@@ -86,6 +86,27 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 - **Cost on the Pi 5 (loopback provider double).** 40 ms appends through the MCP child used 6.4% of one core, against 0.4% for post-endpoint bursts; batching at 160 ms would use 2.0%. RSS was unchanged at 159 MiB. Append p95 was 2.2 ms.
 - **Remaining qualification.** One documented room session on the Pi with this build. Measure the first partial and the endpoint-to-transcript latency on the device, connect stalls with the pre-opened stream, and check that the dashboard bubble fills live.
 
+## Incremental LLM→TTS evaluation (not promoted)
+
+- **ME3 baseline (read-only review).** `native_llm.observe` streams model tokens only for uncited conversation, and Pipecat's sentence aggregator sends each sentence to TTS. Research answers are buffered, validated when the model finishes, and only then released. After 0.65 s of research, a separate "I'll check that." acknowledgement plays, and ME3's benchmark counts it separately from the answer. ME4 already matches the cited path: a document or web answer is the verified quote text, spoken in one Aura request, which streams PCM. A direct answer comes from the routing JSON.
+- **Live room log (2026-11-24) for document turns.**
+  - Routing took 1.26–1.71 s and quote selection 1.17–1.50 s, followed by Aura's first byte at 0.70–0.89 s, whatever the text length ("Goodbye!" took 748 ms; a 101-character answer took 827 ms).
+  - Reasoning used 110–233 tokens per call, against 26–43 visible routing tokens and 43–73 visible quote tokens.
+  - Streaming can only save the visible tokens generated after the first verifiable unit.
+- **Offline A/B.** The harness is `scratch/llm-tts-ab/ab.py`. It uses the real `verify()`, `spoken()`, and TTS MCP child, with OpenRouter (JSON or SSE) and Aura doubles. Their timing is modelled from that log at 200 and 400 tokens/s; it is not provider performance. Two repetitions ran per case.
+
+  | Case | First text and first PCM (incremental − baseline) | Spoken text |
+  | --- | --- | --- |
+  | Three recorded document answers | −10 to +2 ms | Identical |
+  | Recorded short direct answer | +2 to +3 ms | Identical |
+  | Two quotes (synthetic) | −51 to −115 ms | Identical |
+  | Three-sentence direct answer (synthetic) | −84 to −164 ms | Identical |
+  | Second quote unsupported; output truncated after the first quote | — | **Incremental spoke a quote, then abstained**; baseline abstained only |
+
+  Both variants cancelled cleanly while thinking and while speaking: no stale PCM and no active TTS operations afterwards. Cancelling while speaking took 8–17 ms for the baseline and 28–43 ms incremental. Incremental used 23–36% more CPU in the harness; RSS was unchanged.
+- **Decision.** Keep the full-response path. On the recorded tasks the gain is under the jitter of a single live routing call. The only material gains are on synthetic long outputs, and the safe form that waits for the full check reduces to today's path for cited answers.
+- **Next qualification.** The larger levers are the reasoning tokens (about 317 per document turn) and the two sequential model calls. They need a bounded live accuracy and latency A/B: routing reasoning effort, or a direct route without reasoning, on the frozen routing and grounding cases.
+
 The professor's archive remains unknown. Rehearse boot through browser upload and citation using a representative demo-size archive and check whether the submission requires DOCX or XLSX support. Those formats are currently skipped. CSV is retained for separate calculations.
 
 [Pi setup](../deploy/pi/README-lan.md) · [ZIP intake](ZIP-INTAKE.md) · [Architecture decisions](DECISIONS.md)
