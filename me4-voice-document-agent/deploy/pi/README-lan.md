@@ -65,7 +65,22 @@ Install `requirements-handsfree.txt` into the existing Pi environment. Supply th
 
 Set `ME4_WAKE_ASSETS`, `ME4_WAKE_KEYWORDS`, and `ME4_SILERO_MODEL` in the existing dashboard service environment file. After the next service restart, sign in and select **Arm Hey Swift**. Speak the phrase once and ask successive questions. After 15 seconds of idle listening, say the wake phrase again. Select **Disarm Hey Swift** before using push-to-talk. Closing the owning tab releases the microphone. Run any standalone F8 recorder in a separate session with audio ownership released.
 
-While a reply plays, the current gate discards microphone frames and resumes after a short playback tail. The existing speaker write and stop methods are the render and cancellation boundaries for the future Pi AEC and barge-in qualification.
+While a reply plays, the default gate discards microphone frames and resumes after a short playback tail.
+
+### Optional full-duplex barge-in
+
+With PipeWire echo control, Swift keeps listening while it speaks. Saying “Hey Swift” stops the reply and takes the next question. Echo-cancelled replies cannot start a turn.
+
+1. Find the physical node names with `wpctl status -n`. Render and install the canceller:
+
+   ```bash
+   deploy/pi/setup-echo-cancel.sh <alsa_input.…> <alsa_output.…>
+   systemctl --user enable --now me4-echo-cancel.service
+   ```
+
+2. In the dashboard environment file, set `ME4_MICROPHONE=pipewire:me4.aec.source`, `ME4_SPEAKER=pipewire:me4.aec.sink`, and `ME4_PI_ECHO_CANCEL=1`. Change both devices together. The canceller then owns the USB microphone and speaker, so `plughw` devices are unavailable. Restart `me4-pi-lan.service`. **System** shows echo control on the Audio row.
+
+To roll back, restore the two `plughw` devices, remove `ME4_PI_ECHO_CANCEL`, run `systemctl --user disable --now me4-echo-cancel.service`, and restart the dashboard. Push-to-talk works in both modes. The playback reference is Swift's own reply only. Other Pi audio is not cancelled.
 
 ### Service health
 

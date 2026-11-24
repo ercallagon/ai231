@@ -1,0 +1,31 @@
+# Swift ME4 echo-cancelled Pi audio: ME3's libpipewire-module-echo-cancel + aec/libspa-aec-webrtc contract,
+# qualified on this Pi by replay at 48 kHz mono with WebRTC defaults (docs/DECISIONS.md).
+# Rendered by setup-echo-cancel.sh; runs as its own PipeWire client, like Debian's filter-chain.service.
+# Swift records pipewire:me4.aec.source and plays pipewire:me4.aec.sink. Do not add a second AEC stage.
+context.properties = {
+    log.level = 2
+}
+context.spa-libs = {
+    audio.convert.* = audioconvert/libspa-audioconvert
+    support.*       = support/libspa-support
+}
+context.modules = [
+    { name = libpipewire-module-rt flags = [ ifexists nofail ] }
+    { name = libpipewire-module-protocol-native }
+    { name = libpipewire-module-client-node }
+    { name = libpipewire-module-adapter }
+    { name = libpipewire-module-echo-cancel
+      args = {
+        library.name   = aec/libspa-aec-webrtc
+        audio.rate     = 48000
+        audio.channels = 1
+        audio.position = [ MONO ]
+        capture.props  = { node.name = "me4.aec.capture"  target.object = "@MICROPHONE_NODE@" node.dont-fallback = true }
+        source.props   = { node.name = "me4.aec.source"   node.description = "Swift echo-cancelled microphone"
+                           priority.session = 0 }
+        sink.props     = { node.name = "me4.aec.sink"     node.description = "Swift reply speaker (echo reference)"
+                           priority.session = 0 }
+        playback.props = { node.name = "me4.aec.playback" target.object = "@SPEAKER_NODE@" node.dont-fallback = true }
+      }
+    }
+]

@@ -20,6 +20,23 @@ from .pi_client import (EXIT_UNAUTHORIZED, IN_RATE, OUT_RATE, Unauthorized,
 INPUT_EVENT = struct.Struct("@llHHi")  # Linux input_event, in the host ABI
 F8 = 66
 MAX_CAPTURE_S = 20
+PIPEWIRE = "pipewire:"
+# Communication role: this Pi's WirePlumber stores the Music role at 0.027 gain. No fallback to another device.
+STREAM_PROPS = "{ media.role = Communication node.dont-fallback = true node.dont-reconnect = true }"
+
+
+def pipewire_node(device):
+    """Node name for a "pipewire:<node.name>" device, such as the echo-cancel source or sink; else None."""
+    return device.removeprefix(PIPEWIRE) if device.startswith(PIPEWIRE) else None
+
+
+def capture_command(microphone, continuous=False):
+    if node := pipewire_node(microphone):
+        return ("pw-record", "--target", node, "-P", STREAM_PROPS, "--raw", "--format", "s16",
+                "--rate", str(IN_RATE), "--channels", "1", "-")
+    duration = () if continuous else ("-d", str(MAX_CAPTURE_S))
+    return ("arecord", "-q", "-D", microphone, "-t", "raw", "-f", "S16_LE",
+            "-r", str(IN_RATE), "-c", "1", *duration)
 
 
 class Button:
@@ -83,6 +100,9 @@ async def ready(session, url, token):
 
 
 def playback_command(speaker):
+    if node := pipewire_node(speaker):
+        return ("pw-play", "--target", node, "-P", STREAM_PROPS, "--raw", "--format", "s16",
+                "--rate", str(OUT_RATE), "--channels", "1", "-")
     return ("aplay", "-q", "-D", speaker, "-t", "raw", "-f", "S16_LE",
             "-r", str(OUT_RATE), "-c", "1")
 
@@ -99,17 +119,16 @@ async def cue(speaker):
 
 
 async def capture(send, stop, microphone, on_listening=None, *, continuous=False):
-    duration = () if continuous else ("-d", str(MAX_CAPTURE_S))
+    pipewire = pipewire_node(microphone) is not None
     recorder = await asyncio.create_subprocess_exec(
-        "arecord", "-q", "-D", microphone, "-t", "raw", "-f", "S16_LE",
-        "-r", str(IN_RATE), "-c", "1", *duration,
+        *capture_command(microphone, continuous),
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )
 
     async def forward():
         count = 0
         while True:
-            async with asyncio.timeout(3 if continuous else None):
+            async with asyncio.timeout(3 if continuous or pipewire else None):
                 data = await recorder.stdout.read(1280)
             if not data:
                 break
@@ -123,10 +142,13 @@ async def capture(send, stop, microphone, on_listening=None, *, continuous=False
     try:
         if on_listening:
             await on_listening()
-        done, _ = await asyncio.wait((pressed, forwarding), return_when=asyncio.FIRST_COMPLETED)
+        # arecord ends itself after -d; pw-record has no duration, so the host applies the same limit.
+        limit = MAX_CAPTURE_S if pipewire and not continuous else None
+        done, _ = await asyncio.wait((pressed, forwarding), timeout=limit, return_when=asyncio.FIRST_COMPLETED)
         interrupted = False
-        if pressed in done:
-            pressed.result()
+        if pressed in done or not done:
+            if pressed in done:
+                pressed.result()
             if recorder.returncode is None:
                 with suppress(ProcessLookupError):
                     recorder.send_signal(signal.SIGINT)
@@ -135,9 +157,10 @@ async def capture(send, stop, microphone, on_listening=None, *, continuous=False
         count = await forwarding
         code = await recorder.wait()
         stderr = await diagnostics
-        # The Pi's arecord can report EINTR and exit 1 on an intentional Stop.
+        # The Pi's arecord can report EINTR and exit 1 on an intentional Stop; pw-record exits 1 silently.
         expected_stop = interrupted and (code in {130, -signal.SIGINT}
-                                         or (code == 1 and b"Interrupted system call" in stderr))
+                                         or (code == 1 and b"Interrupted system call" in stderr)
+                                         or (pipewire and code in {0, 1} and not stderr.strip()))
         if (not count and not (continuous and interrupted)
                 or (continuous and not interrupted) or (code != 0 and not expected_stop)):
             raise OSError("USB microphone capture failed.")
@@ -159,11 +182,14 @@ class Speaker:
         self.device = device
         self.player = None
         self.count = 0
+        self.stopped = False
 
     async def __aenter__(self):
         return self
 
     async def write(self, pcm):
+        if self.stopped:  # stale-audio fence: an interrupted reply never reaches the speaker again
+            return
         if self.player is None:
             self.player = await asyncio.create_subprocess_exec(
                 *playback_command(self.device), stdin=asyncio.subprocess.PIPE)
@@ -183,6 +209,7 @@ class Speaker:
 
     async def stop(self):
         """Abort queued playback for this turn and reap the owned sink process."""
+        self.stopped = True
         if self.player is not None and self.player.returncode is None:
             with suppress(ProcessLookupError):
                 self.player.kill()
@@ -260,8 +287,8 @@ def main():
     parser.add_argument("--server", default="127.0.0.1:8765")
     parser.add_argument("--trigger", required=True, type=Path, help="/dev/input/by-id/…-event-kbd")
     parser.add_argument("--key", type=int, default=F8, help="Linux EV_KEY code, defaults to F8")
-    parser.add_argument("--microphone", required=True, help="ALSA input device")
-    parser.add_argument("--speaker", required=True, help="ALSA output device")
+    parser.add_argument("--microphone", required=True, help="ALSA input device or pipewire:<node.name>")
+    parser.add_argument("--speaker", required=True, help="ALSA output device or pipewire:<node.name>")
     parser.add_argument("--token-file", type=Path)
     try:
         asyncio.run(serve(parser.parse_args()))

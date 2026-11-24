@@ -9,9 +9,92 @@ import sys
 import tempfile
 import unittest
 
+from time import perf_counter
+from unittest.mock import patch
+
 from aiohttp import web
 
+from me4_voice import pi_ptt
 from me4_voice.pi_ptt import F8, INPUT_EVENT
+
+# pw-cat contracts observed on the Pi (PipeWire 1.4.2): raw stdin/stdout PCM, exit 1 without
+# stderr after an intentional SIGINT, and "defined target not found" with no data for a missing node.
+FAKE_PW_RECORD = """import os,signal,sys,time
+args = sys.argv[1:]
+props = args[args.index('-P') + 1]
+assert 'media.role = Communication' in props and 'node.dont-fallback = true' in props, props
+assert args[-1] == '-' and '--raw' in args and args[args.index('--rate') + 1] == '16000', args
+if args[args.index('--target') + 1] == 'me4.absent':
+    print('stream node 91 error: defined target not found', file=sys.stderr); sys.exit(1)
+signal.signal(signal.SIGINT, lambda *_: sys.exit(1))
+while True:
+    sys.stdout.buffer.write(bytes(640)); sys.stdout.buffer.flush(); time.sleep(.02)
+"""
+FAKE_PW_PLAY = """import os,sys
+args = sys.argv[1:]
+assert args[args.index('--target') + 1] == 'me4.aec.sink' and args[args.index('--rate') + 1] == '24000', args
+with open(os.environ['PTT_TEST_AUDIO'], 'ab') as target:
+    while data := sys.stdin.buffer.read(480):
+        target.write(data); target.flush()
+"""
+
+
+class PipeWireDeviceTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for name, script in {"pw-record": FAKE_PW_RECORD, "pw-play": FAKE_PW_PLAY}.items():
+            path = self.root / name
+            path.write_text(f"#!{sys.executable}\n" + script)
+            path.chmod(0o700)
+        self.enterContext(patch.dict(os.environ, PATH=f"{self.root}:" + os.environ["PATH"],
+                                     PTT_TEST_AUDIO=str(self.root / "played")))
+
+    def test_commands_select_pipewire_nodes_and_keep_alsa(self):
+        self.assertEqual(pi_ptt.capture_command("pipewire:me4.aec.source")[:3],
+                         ("pw-record", "--target", "me4.aec.source"))
+        self.assertEqual(pi_ptt.playback_command("pipewire:me4.aec.sink")[:3], ("pw-play", "--target", "me4.aec.sink"))
+        self.assertEqual(pi_ptt.capture_command("plughw:CARD=Mic,DEV=0")[:4], ("arecord", "-q", "-D", "plughw:CARD=Mic,DEV=0"))
+        self.assertIn("-d", pi_ptt.capture_command("plughw:CARD=Mic,DEV=0"))
+        self.assertNotIn("-d", pi_ptt.capture_command("plughw:CARD=Mic,DEV=0", continuous=True))
+        self.assertEqual(pi_ptt.playback_command("plughw:CARD=Spk,DEV=0")[0], "aplay")
+
+    async def test_echo_cancelled_capture_stop_limit_and_missing_node(self):
+        received = bytearray()
+
+        async def send(pcm):
+            received.extend(pcm)
+
+        async def stop_soon():
+            await asyncio.sleep(.2)
+
+        stopped, count = await pi_ptt.capture(send, stop_soon, "pipewire:me4.aec.source")
+        self.assertGreater(count, 0)
+        self.assertEqual(count, len(received))
+        # pw-record has no -d; the host applies push-to-talk's 20 s limit itself.
+        with patch.object(pi_ptt, "MAX_CAPTURE_S", .3):
+            started = perf_counter()
+            _, count = await pi_ptt.capture(send, asyncio.Event().wait, "pipewire:me4.aec.source")
+            self.assertLess(perf_counter() - started, 2)
+            self.assertGreater(count, 0)
+        with self.assertRaisesRegex(OSError, "capture failed"):
+            await pi_ptt.capture(send, asyncio.Event().wait, "pipewire:me4.absent")
+        with self.assertRaisesRegex(OSError, "capture failed"):
+            await pi_ptt.capture(send, asyncio.Event().wait, "pipewire:me4.absent", continuous=True)
+
+    async def test_stopped_speaker_drops_late_reply_pcm(self):
+        speaker = pi_ptt.Speaker("pipewire:me4.aec.sink")
+        await speaker.write(b"\x01\x00" * 2400)
+        player = speaker.player
+        started = perf_counter()
+        await speaker.stop()
+        stop_ms = (perf_counter() - started) * 1000
+        self.assertIsNotNone(player.returncode)
+        await speaker.write(b"\x02\x00" * 2400)  # a late chunk from the interrupted TTS stream
+        self.assertIs(speaker.player, player, "a stopped reply must not start another playback process")
+        self.assertNotIn(b"\x02\x00", (self.root / "played").read_bytes() if (self.root / "played").exists() else b"")
+        print(f"Simulated pw-play stop and reap took {stop_ms:.1f} ms.")
 
 
 class PushToTalkTest(unittest.IsolatedAsyncioTestCase):

@@ -51,6 +51,8 @@ SECURITY_HEADERS = {
 }
 ANSWER_FIELDS = ("status", "answer", "reason", "sources", "timings", "model", "usage")
 TURN_FIELDS = ANSWER_FIELDS + ("route", "routing_usage")
+# Swift never speaks its own wake phrase while barge-in listens; quotes stay verbatim in the dashboard.
+WAKE_PHRASE = re.compile(r"\bhey[\s,]+swift\b", re.I)
 TOKEN_NAME = "ME4_VOICE_TOKEN"
 COOKIE = "me4_voice_token"
 PI_COOKIE = "__Host-me4_voice"
@@ -205,6 +207,11 @@ class VoiceApp:
         self.pi_owner = None
         self.pi_mode = None
         self.wake, self.wake_state = wake, "idle"
+        self.speaker = None  # the Pi reply sink currently playing, for barge-in
+
+    @property
+    def duplex(self):
+        return self.wake is not None and self.wake.duplex
 
     def document_db(self):
         return self.uploads.active_db if self.uploads else self.db_path
@@ -406,14 +413,19 @@ class VoiceApp:
     async def pi_answer(self, ws, transcriber, speaker_device, stopped, **options):
         await ws.send_json({"type": "pi_answering", **transcriber.trace})
         async with pi_ptt.Speaker(speaker_device) as speaker:
-            return await self.turn(ws, transcriber, speaker=speaker, stop=stopped, **options)
+            self.speaker = speaker
+            try:
+                return await self.turn(ws, transcriber, speaker=speaker, stop=stopped, **options)
+            finally:
+                if self.speaker is speaker:
+                    self.speaker = None
 
     async def pi_handsfree(self, ws, stop, devices, session_id):
         """Own the same ALSA capture once while the local gate admits successive turns."""
         detector = self.wake
         detector.reset()
         previous = ""
-        active_turn = None
+        active_turn = active_trace = interrupted = None
 
         async def event(state, *, reason=None, sample=None, trace=None):
             self.wake_state = state
@@ -423,8 +435,10 @@ class VoiceApp:
             if not ws.closed:
                 await ws.send_json(payload)
 
-        async def answer(pcm, transcriber, stopped):
+        async def answer(pcm, transcriber, stopped, superseded):
             nonlocal previous
+            if superseded is not None:  # never overlap an interrupted reply's cleanup with the next turn
+                await asyncio.gather(superseded, return_exceptions=True)
             try:
                 async with asyncio.timeout(120):
                     await transcriber.start()
@@ -441,25 +455,49 @@ class VoiceApp:
                 if not ws.closed:
                     await ws.send_json({"type": "error", **failure})
             finally:
-                await transcriber.close()
+                # A barge-in or disarm may cancel this turn during cleanup; the ASR operation still closes.
+                closing = asyncio.ensure_future(transcriber.close())
+                try:
+                    await asyncio.shield(closing)
+                except asyncio.CancelledError:
+                    await closing
+                    raise
             if not stop.is_set():
                 detector.resume()
                 await event("speech", reason="turn_finished")
 
+        async def barge_in(sample):
+            """ME3 Session.interrupt order: fence and cancel before any await, then silence the speaker."""
+            nonlocal interrupted
+            started = perf_counter()
+            old, trace = active_turn, active_trace or {}
+            if old is not None and not old.done():
+                old.cancel()  # the old reply can no longer speak, resume the gate, or become follow-up context
+                interrupted = old
+            speaker_stop_ms = None
+            if self.speaker is not None:
+                await self.speaker.stop()
+                speaker_stop_ms = dg.ms(started)
+            await event("speech", reason="barge_in", sample=sample,
+                        trace={"interrupted_request_id": trace.get("request_id"), "speaker_stop_ms": speaker_stop_ms})
+
         async def on_pcm(pcm):
-            nonlocal previous, active_turn, session_id
+            nonlocal previous, active_turn, active_trace, session_id
             for kind, sample, segment in detector.feed(pcm):
                 if kind == "wake":
                     session_id = uuid4().hex
                     await event("speech", reason="wake_detected", sample=sample)
+                elif kind == "barge_in":
+                    await barge_in(sample)
                 elif kind in {"idle_timeout", "speech_timeout"}:
                     previous = ""
                     await event("wake", reason=kind, sample=sample)
                 elif not stop.is_set():
                     transcriber = self.transcriber(ws, session_id)
                     stopped = perf_counter()
+                    active_trace = transcriber.trace
                     await event("answering", reason="vad_endpoint", sample=sample, trace=transcriber.trace)
-                    active_turn = asyncio.create_task(answer(segment, transcriber, stopped))
+                    active_turn = asyncio.create_task(answer(segment, transcriber, stopped, interrupted))
 
         try:
             await pi_ptt.capture(on_pcm, stop.wait, devices[0],
@@ -470,9 +508,10 @@ class VoiceApp:
             if not ws.closed:
                 await ws.send_json({"type": "error", **failure})
         finally:
-            if active_turn:
-                active_turn.cancel()
-                await asyncio.gather(active_turn, return_exceptions=True)
+            for task in (active_turn, interrupted):
+                if task:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
             detector.reset()
             self.pi_owner = self.pi_mode = None
             await event("idle", reason="capture_released")
@@ -503,6 +542,8 @@ class VoiceApp:
         else:
             result = {"status": "no_speech", "answer": "I did not catch a question.", "sources": []}
         text = spoken(result)
+        if handsfree and self.duplex:
+            text = WAKE_PHRASE.sub("Swift", text)
         answer = {k: result.get(k) for k in TURN_FIELDS}
         await ws.send_json({"type": "answer", "result": answer, "spoken_text": text,
                             "qa_ms": timings.get("qa_ms"), **trace})
@@ -669,7 +710,9 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
             }
         snapshot, services = await asyncio.gather(asyncio.to_thread(collect), voice.speech.health())
         snapshot["speech"].update(mcp=services, configured=all(s["state"] == "ready" for s in services.values()),
-                                  handsfree={"available": voice.wake is not None, "state": voice.wake_state},
+                                  handsfree={"available": voice.wake is not None, "state": voice.wake_state,
+                                             "duplex": voice.duplex,
+                                             "echo_control": "pipewire-webrtc" if voice.duplex else None},
                                   microphone_owner=voice.pi_mode)
         return web.json_response(snapshot)
 
@@ -718,8 +761,11 @@ def main():
     parser.add_argument("--jobs-db", type=Path, help="enable background web research jobs (run `me4_voice.jobs worker` on it)")
     parser.add_argument("--uploads-dir", type=Path, help="private Pi directory for browser ZIP intake")
     parser.add_argument("--tessdata", type=Path, help="qualified OCR assets for browser ZIP intake")
-    parser.add_argument("--pi-microphone", help="ALSA input for Pi-local voice")
-    parser.add_argument("--pi-speaker", help="ALSA output for Pi-local voice")
+    parser.add_argument("--pi-microphone", help="ALSA input, or pipewire:<node.name>, for Pi-local voice")
+    parser.add_argument("--pi-speaker", help="ALSA output, or pipewire:<node.name>, for Pi-local voice")
+    parser.add_argument("--pi-echo-cancel", action="store_true", default=os.getenv("ME4_PI_ECHO_CANCEL") == "1",
+                        help="the PipeWire microphone is echo-cancelled against the PipeWire speaker; "
+                             "listen for Hey Swift barge-in during replies")
     parser.add_argument("--wake-assets", type=Path, default=os.getenv("ME4_WAKE_ASSETS"))
     parser.add_argument("--wake-keywords", type=Path, default=os.getenv("ME4_WAKE_KEYWORDS"))
     parser.add_argument("--silero-model", type=Path, default=os.getenv("ME4_SILERO_MODEL"))
@@ -746,6 +792,10 @@ def main():
             wake = WakeVad(*wake_paths)
         except (ImportError, OSError, ValueError, RuntimeError) as error:
             parser.error(f"Hands-free setup failed: {error}")
+    if args.pi_echo_cancel:
+        if wake is None or not all(pi_ptt.pipewire_node(device) for device in pi_devices or ()):
+            parser.error("--pi-echo-cancel requires hands-free assets and pipewire: echo-cancel microphone and speaker.")
+        wake.duplex = True
     uploads = None
     if args.uploads_dir:
         if not pi_devices or not args.tessdata or not args.bge_model:

@@ -28,6 +28,7 @@ from me4_voice.wake import WakeVad
 from tests.test_agent_turn import DOCUMENT_QUESTION, FOLLOWUP, WAIT, completion, route
 
 OUTPUT = b"\x12\x00\x34\x00"
+STALE = b"\x56\x00\x78\x00"  # TTS audio produced after an interruption
 WAKE_REPLAY = ("ME4_TEST_WAKE_MODELS", "ME4_TEST_WAKE_KEYWORDS", "ME4_TEST_SILERO", "ME4_TEST_WAKE_WAVS")
 TEST_CHILD = """
 import asyncio
@@ -62,6 +63,7 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
         self.asr_attempts = 0
         self.transcripts = []
         self.fail_asr, self.fail_tts = False, False
+        self.tts_hold = None  # (first chunk sent, release) events for a reply still streaming at barge-in
         provider = web.Application()
         provider.add_routes([web.get("/listen", self.listen), web.post("/speak", self.speak)])
         stub = TestServer(provider)
@@ -111,7 +113,17 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
         if self.fail_tts:
             return web.Response(status=503, text="private provider detail")
         self.assertEqual(request.query["sample_rate"], "24000")
-        return web.Response(body=OUTPUT, headers={"dg-request-id": "stub-tts"})
+        if self.tts_hold is None:
+            return web.Response(body=OUTPUT, headers={"dg-request-id": "stub-tts"})
+        sent, release = self.tts_hold
+        response = web.StreamResponse(headers={"dg-request-id": "stub-tts"})
+        await response.prepare(request)
+        await response.write(OUTPUT)
+        sent.set()
+        await release.wait()
+        await response.write(STALE)
+        await response.write_eof()
+        return response
 
     async def test_recorded_audio_through_mcp_and_real_grounded_agent(self):
         await self.replay()
@@ -375,6 +387,148 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
             await ws.close()
             await asyncio.wait_for(released.wait(), 2)
             self.assertEqual(captures, 2)
+
+    async def test_hey_swift_barge_in_stops_reply_fences_stale_audio_and_recovers(self):
+        """Deterministic duplex flow: scripted gate events, real MCP children, real agent turn."""
+        db, original = await self.grounded_fixture()
+        packets, released = asyncio.Queue(), asyncio.Event()
+        sinks, previous_seen = [], []
+        command = self.pcm
+
+        class ScriptedGate:
+            """Emits the events the echo-cancelled WakeVad would; barge-in only while answering."""
+            duplex = True
+
+            def reset(self):
+                self.state = "wake"
+
+            def resume(self):
+                self.state = "speech"
+
+            def feed(self, pcm):
+                kind = {b"W": "wake", b"U": "utterance", b"B": "barge_in"}[pcm[:1]]
+                if kind == "barge_in" and self.state != "answering":
+                    return []
+                self.state = "answering" if kind == "utterance" else "speech"
+                return [(kind, 0, command if kind == "utterance" else b"")]
+
+        async def capture(send, stop, microphone, listening, *, continuous=False):
+            self.assertTrue(continuous)
+            end = asyncio.create_task(stop())
+            try:
+                await listening()
+                while not end.done():
+                    try:
+                        pcm, consumed = await asyncio.wait_for(packets.get(), 0.05)
+                    except TimeoutError:
+                        continue
+                    await send(pcm)
+                    consumed.set()
+            finally:
+                end.cancel()
+                released.set()
+
+        class Sink:
+            def __init__(self, *_):
+                self.played, self.stale, self.stopped = bytearray(), bytearray(), False
+                sinks.append(self)
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                await self.stop()
+
+            async def write(self, pcm):
+                (self.stale if self.stopped else self.played).extend(pcm)
+
+            async def finish(self):
+                pass
+
+            async def stop(self):
+                self.stopped = True
+
+        original_turn = voice_server.VoiceApp.agent_turn
+
+        async def agent_turn(app, question, previous=""):
+            previous_seen.append(previous)
+            return await original_turn(app, question, previous)
+
+        async def feed(marker):
+            consumed = asyncio.Event()
+            await packets.put((marker * 1280, consumed))
+            await asyncio.wait_for(consumed.wait(), 8)
+
+        self.enterContext(patch.object(voice_server.pi_ptt, "capture", capture))
+        self.enterContext(patch.object(voice_server.pi_ptt, "Speaker", Sink))
+        self.enterContext(patch.object(voice_server.VoiceApp, "agent_turn", agent_turn))
+        gate = ScriptedGate()
+        client, headers = await self.pi_https_client(db, wake=gate, log_path=self.root / "voice.jsonl")
+        status = (await (await client.get("/api/status")).json())["speech"]["handsfree"]
+        self.assertEqual((status["duplex"], status["echo_control"]), (True, "pipewire-webrtc"))
+        sent, release = asyncio.Event(), asyncio.Event()
+        self.tts_hold = (sent, release)
+        self.transcripts = [f"Hey Swift, {DOCUMENT_QUESTION}", f"hey swift {DOCUMENT_QUESTION}"]
+        async with client.ws_connect("/ws", headers=headers) as ws:
+            async def receive(kind):
+                message = await ws.receive_json(timeout=8)
+                self.assertEqual(message["type"], kind, message)
+                return message
+
+            await ws.send_json({"type": "arm"})
+            self.assertEqual((await receive("pi_handsfree"))["state"], "wake")
+            await feed(b"B")  # no reply is playing: a spotted phrase here is not a barge-in
+            await feed(b"W")
+            wake = await receive("pi_handsfree")
+            self.assertEqual(wake["reason"], "wake_detected")
+            await feed(b"U")
+            first = await receive("pi_handsfree")
+            self.assertEqual(first["reason"], "vad_endpoint")
+            await receive("pi_answering")
+            self.assertEqual((await receive("transcript"))["text"], DOCUMENT_QUESTION)
+            await receive("answer")
+            await asyncio.wait_for(sent.wait(), 8)
+            for _ in range(100):  # first TTS chunk reaches the speaker; the reply is still streaming
+                if sinks and sinks[0].played:
+                    break
+                await asyncio.sleep(.02)
+            self.assertEqual(bytes(sinks[0].played), OUTPUT)
+
+            await feed(b"B")
+            barge = await receive("pi_handsfree")
+            self.assertEqual((barge["state"], barge["reason"]), ("speech", "barge_in"))
+            self.assertEqual(barge["interrupted_request_id"], first["request_id"])
+            self.assertEqual(barge["session_id"], wake["session_id"])
+            self.assertIsNotNone(barge["speaker_stop_ms"])
+            self.assertTrue(sinks[0].stopped)
+            release.set()  # the provider keeps streaming after the interruption
+            for _ in range(100):
+                if (await self.speech.tts.health())["active"] == 0:
+                    break
+                await asyncio.sleep(.02)
+            self.assertEqual((await self.speech.tts.health())["active"], 0)
+            self.assertEqual((await self.speech.asr.health())["active"], 0)
+            self.assertEqual(bytes(sinks[0].stale), b"", "an interrupted reply must not write more audio")
+
+            self.tts_hold = None
+            await feed(b"U")
+            second = await receive("pi_handsfree")
+            self.assertEqual(second["reason"], "vad_endpoint")
+            self.assertNotEqual(second["request_id"], first["request_id"])
+            await receive("pi_answering")  # nothing from the interrupted request arrives in between
+            self.assertEqual((await receive("transcript"))["text"], DOCUMENT_QUESTION)
+            result = (await receive("answer"))["result"]
+            self.assertEqual(result["sources"][0]["path"], str(original))
+            done = await receive("done")
+            self.assertEqual((done["request_id"], done["errors"]), (second["request_id"], []))
+            self.assertEqual((await receive("pi_handsfree"))["reason"], "turn_finished")
+            self.assertEqual(bytes(sinks[1].played), OUTPUT)
+            self.assertEqual(previous_seen, ["", ""], "an interrupted reply does not become follow-up context")
+            self.assertEqual(len(self.captured), 2)
+            print(f"Barge-in speaker stop {barge['speaker_stop_ms']} ms; recovered turn timings {done['timings']}")
+            await ws.send_json({"type": "disarm"})
+            self.assertEqual((await receive("pi_handsfree"))["state"], "idle")
+        await asyncio.wait_for(released.wait(), 2)
 
     async def test_sequence_cancel_failures_and_recovery(self):
         self.fail_asr = True

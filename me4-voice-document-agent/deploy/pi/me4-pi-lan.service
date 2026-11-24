@@ -3,6 +3,8 @@
 Description=Swift ME4 Pi LAN dashboard
 StartLimitIntervalSec=120
 StartLimitBurst=8
+# Ordering only: the echo canceller is optional (ME4_PI_ECHO_CANCEL=1).
+After=me4-echo-cancel.service
 
 [Service]
 Type=exec
