@@ -11,7 +11,7 @@ from me4_voice import preflight
 
 
 class PreflightTests(unittest.TestCase):
-    def run_preflight(self, text, environ=None):
+    def run_preflight(self, text, environ=None, extra=None):
         with tempfile.TemporaryDirectory() as tmp:
             env = Path(tmp) / "pi-lan.env"
             key = Path(tmp) / "server.key"
@@ -20,7 +20,11 @@ class PreflightTests(unittest.TestCase):
             env.write_text(text.replace("{tmp}", tmp))
             out = io.StringIO()
             with contextlib.redirect_stdout(out), patch.dict("os.environ", environ or {}, clear=True):
-                status = preflight.main(["--env", str(env)])
+                files = [env]
+                if extra is not None:  # a drop-in credential file, as the unit lists it after pi-lan.env
+                    files.append(Path(tmp) / "providers.env")
+                    files[-1].write_text(extra)
+                status = preflight.main([arg for f in files for arg in ("--env", str(f))])
         return status, out.getvalue()
 
     def test_secret_values_are_never_printed_and_only_swift_settings_are_read(self):
@@ -32,6 +36,24 @@ class PreflightTests(unittest.TestCase):
             self.assertNotIn(secret, out)
         self.assertIn("PASS  me4_github_token set", out)
         self.assertIn("FAIL  me4_db                             missing", out)
+
+    def test_optional_capabilities_are_reported_truthfully_from_every_environment_file(self):
+        _, out = self.run_preflight("ME4_CHROMIUM=/usr/bin/true\n",
+                                         extra="ME4_OPENROUTER_API_KEY=sk-or-hidden\nME4_DEEPGRAM_API_KEY=dg-hidden\n")
+        self.assertNotIn("FAIL  fresh web research", out, "an absent optional provider never fails preflight")
+        self.assertTrue(out.rstrip().splitlines()[-1].endswith("."), "the verdict stays the last line")
+        self.assertIn("INFO  fresh web research                 not configured: no ME4_TAVILY_API_KEY", out)
+        self.assertIn("INFO  github publishing                  local only", out)
+        self.assertIn("INFO  spoken and typed answers           OpenRouter key set", out)
+        self.assertIn("INFO  visual photo answers               off", out)
+        for secret in ("sk-or-hidden", "dg-hidden"):
+            self.assertNotIn(secret, out)
+        _, out = self.run_preflight("", extra="ME4_TAVILY_API_KEY=tvly-hidden\nME4_GITHUB_TOKEN=gh-hidden\n"
+                                              "ME4_GITHUB_MCP_COMMAND=/nonexistent/github-mcp-server stdio\n")
+        self.assertIn("INFO  fresh web research                 Tavily key set", out)
+        self.assertIn("INFO  github publishing                  official MCP server", out)
+        self.assertIn("FAIL  github mcp binary", out, "a configured but missing binary is a failure, not a pass")
+        self.assertNotIn("hidden", out)
 
     def test_private_key_permissions_and_gpio_requirements_are_checked(self):
         _, out = self.run_preflight("ME4_TLS_KEY={tmp}/server.key\nME4_DEVICE_BACKEND=pi\n")

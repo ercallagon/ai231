@@ -241,10 +241,28 @@ def request(body, **match):
 
 @unittest.skipIf(voice_server is None, "voice requirements not installed")
 class JobRouteTests(unittest.IsolatedAsyncioTestCase):
+    async def test_without_a_tavily_key_research_is_refused_up_front_and_the_worker_says_why(self):
+        with TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "jobs.sqlite")
+            routes = voice_server.JobRoutes(path)
+            with patch.object(voice_server.agent, "web_available", return_value=False):
+                refused = await routes.submit(request({"question": "Latest Artemis news?"}))
+            self.assertEqual(refused.status, 503)
+            self.assertIn("isn't configured", json.loads(refused.text)["error"])
+            self.assertEqual(jobs.recent(path), [], "nothing queued that cannot run")
+            job_id = jobs.submit(path, "Latest Artemis news?")  # e.g. queued before the key was removed
+            with patch.object(jobs.research, "api_key", side_effect=ValueError("Configure ME4_TAVILY_API_KEY")):
+                jobs.Worker(path).serve(once=True)
+            job = jobs.get(path, job_id)
+            self.assertEqual((job["status"], job["error"]["code"], job["error"]["message"]),
+                             ("failed", "web_not_configured", jobs.WEB_NOT_CONFIGURED))
+            self.assertTrue(job["error"]["retryable"], "retry works once a key is added")
+
     async def test_submit_returns_queued_id_without_calling_providers(self):
         with TemporaryDirectory() as tmp:
             routes = voice_server.JobRoutes(str(Path(tmp) / "jobs.sqlite"))
-            with patch.object(jobs.research, "gather") as gather, patch.object(jobs.research, "select") as select:
+            with patch.object(jobs.research, "gather") as gather, patch.object(jobs.research, "select") as select, \
+                    patch.object(voice_server.agent, "web_available", return_value=True):
                 response = await routes.submit(request({"question": "When?", "domain": "python.org"}))
                 job = json.loads(response.text)
                 self.assertEqual((response.status, job["status"], job["request"]["domains"]),

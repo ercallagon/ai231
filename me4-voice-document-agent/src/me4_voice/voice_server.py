@@ -849,6 +849,9 @@ class JobRoutes:
         parsed = await research_request(request)
         if isinstance(parsed, web.Response):
             return parsed
+        if not agent.web_available():  # never queue work that cannot run
+            return web.json_response({"error": jobs.WEB_NOT_CONFIGURED.replace("nothing was searched",
+                                      "the research task was not started")}, status=503)
         job_id = await asyncio.to_thread(jobs.submit, self.jobs_db, *parsed)
         return web.json_response(await asyncio.to_thread(jobs.get, self.jobs_db, job_id), status=202)
 
@@ -858,6 +861,9 @@ class JobRoutes:
         try:
             body = await request.json()
             kind = body.pop("kind")
+            if kind == "web_research" and not agent.web_available():
+                return web.json_response({"error": jobs.WEB_NOT_CONFIGURED.replace(
+                    "nothing was searched", "the research task was not started")}, status=503)
             job_id = await asyncio.to_thread(jobs.submit_task, self.jobs_db, kind, body)
         except (ValueError, KeyError, TypeError, AttributeError) as error:
             message = str(error) if isinstance(error, ValueError) else "Send a JSON task with a kind."

@@ -34,6 +34,7 @@ KIND = "web_research"
 ACTIVE = ("queued", "running")
 RETRYABLE = ("interrupted", "failed", "cancelled")
 LIVE = ("queued", "running", "awaiting_approval")
+WEB_NOT_CONFIGURED = "Web research isn't configured on this Swift, so nothing was searched. Add a Tavily key, then retry."
 CANCELLABLE = ("queued", "interrupted", "failed", "awaiting_approval")
 POLL_SECONDS = 0.25
 HEARTBEAT_SECONDS = 5
@@ -475,7 +476,15 @@ class Worker:
         legacy = steps.row["gathered"]
         if legacy and steps.stored("search") is None:  # stored by an older worker
             steps.save("search", json.loads(legacy))
-        gathered = steps.run("search", lambda: self.gather(question, domains), done_event="search_stored",
+        def search():
+            if self.gather is research.gather:  # the real provider: say plainly when it isn't configured
+                try:
+                    research.api_key()
+                except ValueError:
+                    raise TaskError("web_not_configured", WEB_NOT_CONFIGURED, retryable=True) from None
+            return self.gather(question, domains)
+
+        gathered = steps.run("search", search, done_event="search_stored",
                              detail=lambda value: {"sources": len(value["evidence"])})
         if not legacy:
             with connect(self.path) as db:

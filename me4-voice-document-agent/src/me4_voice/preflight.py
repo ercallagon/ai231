@@ -103,16 +103,43 @@ def checks(env):
             yield f"{key.lower()} set", bool(env[key]), "value not shown"
 
 
+def capabilities(env):
+    """What this configuration can do, from key presence only. Informational: a missing optional provider is a
+    truthful limit, not a failure."""
+    has = lambda key: bool(env.get(key))  # noqa: E731
+    yield "spoken and typed answers", "OpenRouter key set" if has("ME4_OPENROUTER_API_KEY") else \
+        "not configured: no ME4_OPENROUTER_API_KEY, so questions cannot be answered"
+    yield "speech recognition and voice", "Deepgram key set" if has("ME4_DEEPGRAM_API_KEY") else \
+        "not configured: no ME4_DEEPGRAM_API_KEY; typed questions only"
+    yield "fresh web research", "Tavily key set" if has("ME4_TAVILY_API_KEY") else \
+        "not configured: no ME4_TAVILY_API_KEY; web questions are declined as unconfigured"
+    if has("ME4_GITHUB_TOKEN"):
+        publishing = "official MCP server" if has("ME4_GITHUB_MCP_COMMAND") else "REST fallback (no MCP command)"
+    else:
+        publishing = "local only: no ME4_GITHUB_TOKEN, so sites are built and tested but never published"
+    yield "github publishing", publishing
+    yield "browser behaviour checks", "Chromium" if has("ME4_CHROMIUM") else \
+        "static checks only: no ME4_CHROMIUM"
+    yield "visual photo answers", "on: photo pixels go to the vision model" if env.get("ME4_VISUAL_ANSWERS") == "1" \
+        else "off: photos answer from OCR text only"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--env", type=Path, help="the systemd EnvironmentFile the services will use")
+    parser.add_argument("--env", type=Path, action="append", default=[],
+                        help="a systemd EnvironmentFile the services will use; repeat for each, in unit order "
+                             "(pi-lan.env, then the drop-in credential files)")
     args = parser.parse_args(argv)
-    env = {k: v for k, v in (dict(os.environ) | (read_env(args.env) if args.env else {})).items()
-           if k.startswith("ME4_")}  # Swift's own settings only
+    merged = dict(os.environ)
+    for path in args.env:  # later files win, as systemd applies them
+        merged |= read_env(path)
+    env = {k: v for k, v in merged.items() if k.startswith("ME4_")}  # Swift's own settings only
     failed = 0
     for name, ok, detail in checks(env):
         failed += not ok
         print(f"{'PASS' if ok else 'FAIL'}  {name:<34} {detail}")
+    for name, detail in capabilities(env):
+        print(f"INFO  {name:<34} {detail}")
     print(f"{'Ready' if not failed else f'{failed} check(s) failed'}.")
     return 1 if failed else 0
 
