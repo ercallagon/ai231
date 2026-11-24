@@ -44,6 +44,9 @@ SCRIPT = {  # what a correct router returns for each question
                                "yield of 65.75", "task_publish": True}, None),
     "Also add": ({"route": "task", "task_goal": "Add a note that the Kestrel line is commissioned at 4.2 bar",
                   "task_publish": True, "task_edit": True}, None),
+    "safety page": ({"route": "agent"}, [r"4\.2 bar", r"gloves"]),  # the loop gathers the facts first
+    "Okay, stop": ({"route": "task_status", "task_op": "cancel"}, None),  # live: dismissals were routed as cancels
+    "What did you finish": ({"route": "task_status", "task_op": "finished"}, None),
 }
 
 
@@ -64,10 +67,11 @@ class Models:
             reply, self.patterns = next(v for k, v in SCRIPT.items() if k in body["question"])
             return self.reply(DEFAULTS | reply)
         if name == "grounded_quotes":
-            quotes = [next({"id": row["id"], "quote": sentence} for row in body["evidence"]
-                           for sentence in re.split(r"(?<=\.)\s+", " ".join(row["text"].split()))
-                           if re.search(pattern, sentence)) for pattern in self.patterns]
-            return self.reply({"abstain": False, "quotes": quotes})
+            quotes = [next(({"id": row["id"], "quote": sentence} for row in body["evidence"]
+                            for sentence in re.split(r"(?<=\.)\s+", " ".join(row["text"].split()))
+                            if re.search(pattern, sentence)), None) for pattern in self.patterns]
+            quotes = [quote for quote in quotes if quote][:2]  # the loop asks one topic at a time
+            return self.reply({"abstain": not quotes, "quotes": quotes})
         if name == "table_query":
             table = next(t for t in body["tables"] if t["sheet"] == "Trials")
             return self.reply({"abstain": False, "table": table["id"], "operation": "average", "column": "Yield",
@@ -120,6 +124,77 @@ class EndToEndTests(unittest.IsolatedAsyncioTestCase):
     async def work(self):
         """The worker is its own process in production: run it off the test's event loop."""
         await asyncio.to_thread(jobs.Worker(self.jobs_db, handlers={site_task.KIND: self.handler}).serve, True)
+
+    async def test_a_composite_request_gathers_cited_facts_then_its_task_survives_a_restart(self):
+        """The router's agent route: the bounded loop reads two documents, starts one durable publish task whose
+        goal carries only verified facts, and the task survives a restart, a dismissal and approval."""
+        from mixed_packet import packet
+
+        archive = self.tmp / "packet.zip"
+        archive.write_bytes(packet(images=False))
+        zip_intake.extract_zip(archive, self.tmp / "docs")
+        with closing(sqlite3.connect(self.db)) as connection:
+            ingest(connection, self.tmp / "docs")
+
+        def call(name, **arguments):
+            return {"id": f"{name}-{len(steps)}", "type": "function",
+                    "function": {"name": name, "arguments": json.dumps(arguments)}}
+
+        steps = []
+        steps += [[call("search_documents", query="Kestrel line commissioning pressure")],
+                  [call("search_documents", query="gloves near the Kestrel pumps")],
+                  [call("start_site_task", goal="A one-page Kestrel safety page: commissioned at 4.2 bar; wear class "
+                                                "2 insulated gloves near the Kestrel pumps.", publish=True, edit=False,
+                        repository="")],
+                  "I found both facts in annual-review.pdf and handbook.docx and started the page."]
+        seen = []
+
+        def tools(messages, schemas):
+            seen.append([m["role"] for m in messages])
+            step = steps.pop(0)
+            message = ({"role": "assistant", "content": step} if isinstance(step, str)
+                       else {"role": "assistant", "content": "", "tool_calls": step})
+            return {"choices": [{"finish_reason": "stop", "message": message}], "usage": {"cost": 0.0001}}, 3.0
+
+        client = await self.app()
+        with patch.object(agent.openrouter, "request_tools", side_effect=tools):
+            build = await self.turn(client, "Make a safety page from our documents with the Kestrel pressure and "
+                                            "the glove rule, and publish it")
+        self.assertEqual((build["route"], build["status"]), ("agent", "answered"), build)
+        self.assertEqual(sorted(Path(s["path"]).name for s in build["sources"]), ["annual-review.pdf", "handbook.docx"])
+        self.assertIn("Publishing to GitHub waits for your approval in Tasks.", build["answer"])
+        task_id = build["task"]["id"]
+        self.assertIn("4.2 bar", jobs.get(self.jobs_db, task_id)["request"]["goal"])
+        self.assertEqual([t["name"] for t in build["tools"]], ["search_documents", "search_documents", "start_site_task"])
+        # Spend covers every paid call of the turn: the router, four loop steps and the two quote selections.
+        self.assertAlmostEqual(build["cost_usd"], 7 * 0.0001)
+        spend = (await (await client.get("/api/status")).json())["spend"]
+        self.assertEqual(spend["today"]["turns"], 1)
+        self.assertAlmostEqual(spend["today"]["cost_usd"], 0.0007)
+
+        await self.work()
+        self.assertEqual(jobs.get(self.jobs_db, task_id)["status"], "awaiting_approval")
+        self.assertEqual(self.fake.writes(), [], "nothing is written to GitHub before approval")
+        await client.close()
+
+        jobs.recover(self.jobs_db)  # service restart; the dashboard reconnects to the same conversation
+        client = await self.app()
+        view = await (await client.get(f"/api/conversations/{CONVERSATION}")).json()
+        self.assertEqual([t["route"] for t in view["turns"]], ["agent"])
+        dismissed = await self.turn(client, "Okay, stop.")
+        self.assertTrue(dismissed["answer"].startswith("Should I stop the site task"), dismissed["answer"])
+        self.assertEqual(jobs.get(self.jobs_db, task_id)["status"], "awaiting_approval", "a dismissal stops nothing")
+
+        approval = jobs.get(self.jobs_db, task_id)["approval"]
+        await client.post(f"/api/jobs/{task_id}/approval", json={"approval_id": approval["id"], "approve": True})
+        await self.work()
+        done = jobs.get(self.jobs_db, task_id)
+        self.assertEqual(done["status"], "completed", done["error"])
+        self.assertEqual(sum(w == ("POST", "/user/repos") for w in self.fake.writes()), 1, "one repository")
+        finished = await self.turn(client, "What did you finish?")
+        self.assertIn("is finished and published at", finished["answer"])
+        self.assertNotIn(TOKEN, json.dumps(view) + finished["answer"])
+        await client.close()
 
     async def test_unfamiliar_zip_to_published_site_across_a_restart(self):
         from mixed_packet import packet
