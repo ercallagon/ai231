@@ -1,5 +1,6 @@
 """Exercise real MCP children and Deepgram adapters against loopback providers."""
 
+import asyncio
 from base64 import b64encode
 from contextlib import closing
 import json
@@ -23,9 +24,11 @@ from mcp import StdioServerParameters
 from me4_voice import agent, voice_server
 from me4_voice.index import ingest
 from me4_voice.speech import SpeechError, SpeechPair
-from tests.test_agent_turn import DOCUMENT_QUESTION, WAIT, completion, route
+from me4_voice.wake import WakeVad
+from tests.test_agent_turn import DOCUMENT_QUESTION, FOLLOWUP, WAIT, completion, route
 
 OUTPUT = b"\x12\x00\x34\x00"
+WAKE_REPLAY = ("ME4_TEST_WAKE_MODELS", "ME4_TEST_WAKE_KEYWORDS", "ME4_TEST_SILERO", "ME4_TEST_WAKE_WAVS")
 TEST_CHILD = """
 import asyncio
 
@@ -42,7 +45,11 @@ def fixture_pcm(root):
         with wave.open(path, "wb") as clip:
             clip.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
             clip.writeframes(b"\x10\x00" * 1600)
-    with wave.open(path, "rb") as clip:
+    return read_pcm(path)
+
+
+def read_pcm(path):
+    with wave.open(str(path), "rb") as clip:
         assert (clip.getnchannels(), clip.getsampwidth(), clip.getframerate()) == (1, 2, 16000)
         return clip.readframes(clip.getnframes())
 
@@ -52,6 +59,8 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.pcm = fixture_pcm(self.root)
         self.captured, self.spoken = [], []
+        self.asr_attempts = 0
+        self.transcripts = []
         self.fail_asr, self.fail_tts = False, False
         provider = web.Application()
         provider.add_routes([web.get("/listen", self.listen), web.post("/speak", self.speak)])
@@ -73,6 +82,7 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.speech.tts.close)
 
     async def listen(self, request):
+        self.asr_attempts += 1
         if self.fail_asr:
             return web.Response(status=503, text="private provider detail")
         self.assertEqual(request.query["sample_rate"], "16000")
@@ -87,8 +97,9 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
                 command = message.json()["type"]
                 if command == "Finalize":
                     self.captured.append(bytes(pcm))
+                    text = self.transcripts.pop(0) if self.transcripts else DOCUMENT_QUESTION
                     await ws.send_json({"type": "Results", "is_final": True, "from_finalize": True,
-                                        "channel": {"alternatives": [{"transcript": DOCUMENT_QUESTION}]}})
+                                        "channel": {"alternatives": [{"transcript": text}]}})
                 elif command == "CloseStream":
                     await ws.send_json({"type": "Metadata", "duration": len(pcm) / 32000})
                     break
@@ -108,7 +119,7 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
     async def test_recorded_audio_through_authenticated_pi_controls(self):
         await self.replay(pi=True)
 
-    async def replay(self, pi=False):
+    async def grounded_fixture(self):
         docs = self.root / "docs"
         docs.mkdir()
         original = docs / "Lumen handbook.md"
@@ -120,24 +131,42 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
         def model(_, content, schema, __):
             body = json.loads(content)
             if schema == "swift_route":
-                self.assertEqual(body["question"], DOCUMENT_QUESTION)
+                if body["question"] == FOLLOWUP:
+                    self.assertEqual(body["previous_user_question"], DOCUMENT_QUESTION)
+                else:
+                    self.assertEqual(body["question"], DOCUMENT_QUESTION)
                 return route("documents", doc=DOCUMENT_QUESTION), 0
             self.assertEqual(schema, "grounded_quotes")
             return completion({"abstain": False, "quotes": [{"id": body["evidence"][0]["id"], "quote": WAIT}]}), 0
 
         self.enterContext(patch.object(agent.openrouter, "request_completion", side_effect=model))
+        return db, original
+
+    async def pi_https_client(self, db, **options):
+        cert, key = self.root / "cert.pem", self.root / "key.pem"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+                        "-nodes", "-subj", "/CN=localhost", "-keyout", str(key), "-out", str(cert)],
+                       check=True, capture_output=True)
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(cert, key)
+        token = "fixture-token" * 4
+        app = voice_server.build_app(db, token=token, pi_devices=("fixture mic", "fixture speaker"),
+                                     speech=self.speech, **options)
+        server = TestServer(app, scheme="https")
+        client = TestClient(server, connector=aiohttp.TCPConnector(ssl=False))
+        self.addAsyncCleanup(client.close)
+        await server.start_server(ssl=tls)
+        headers = {"Origin": str(client.make_url("/")).rstrip("/")}
+        login = await client.post("/login", data={"token": token}, headers=headers, allow_redirects=False)
+        self.assertEqual(login.status, 303)
+        return client, headers
+
+    async def replay(self, pi=False):
+        db, original = await self.grounded_fixture()
         log = self.root / "voice.jsonl"
         played = bytearray()
-        options, ws_headers, tls = {}, {}, None
+        ws_headers = {}
         if pi:
-            cert, key = self.root / "cert.pem", self.root / "key.pem"
-            subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
-                            "-nodes", "-subj", "/CN=localhost", "-keyout", str(key), "-out", str(cert)],
-                           check=True, capture_output=True)
-            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            tls.load_cert_chain(cert, key)
-            options = {"token": "fixture-token" * 4, "pi_devices": ("fixture mic", "fixture speaker")}
-
             async def capture(send, stop, microphone, listening):
                 self.assertEqual(microphone, "fixture mic")
                 await listening()
@@ -161,20 +190,12 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
 
             self.enterContext(patch.object(voice_server.pi_ptt, "capture", capture))
             self.enterContext(patch.object(voice_server.pi_ptt, "Speaker", return_value=Sink()))
-
-        app = voice_server.build_app(db, log_path=log, speech=self.speech, **options)
-        if pi:
-            server = TestServer(app, scheme="https")
-            client = TestClient(server, connector=aiohttp.TCPConnector(ssl=False))
-            await server.start_server(ssl=tls)
-            ws_headers = {"Origin": str(client.make_url("/")).rstrip("/")}
-            login = await client.post("/login", data={"token": options["token"]}, headers=ws_headers,
-                                      allow_redirects=False)
-            self.assertEqual(login.status, 303)
+            client, ws_headers = await self.pi_https_client(db, log_path=log)
         else:
+            app = voice_server.build_app(db, log_path=log, speech=self.speech)
             client = TestClient(TestServer(app))
+            self.addAsyncCleanup(client.close)
             await client.start_server()
-        self.addAsyncCleanup(client.close)
         health = (await (await client.get("/api/status")).json())["speech"]["mcp"]
         self.assertEqual({key: entry["state"] for key, entry in health.items()}, {"asr": "ready", "tts": "ready"})
         self.assertEqual((self.captured, self.spoken), ([], []))
@@ -212,6 +233,148 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
             self.assertGreaterEqual(done["timings"]["tts_first_byte_ms"], 0)
             print(f"MCP replay ({'Pi controls' if pi else 'browser PCM'}) {len(self.pcm)} PCM bytes, "
                   f"health {health}, timings {done['timings']}")
+
+    @unittest.skipUnless(all(os.getenv(name) for name in WAKE_REPLAY), "recorded wake replay assets are optional")
+    async def test_recorded_wake_vad_and_followup_through_both_mcp(self):
+        settings = [os.environ[name] for name in WAKE_REPLAY]
+        gate = WakeVad(*settings[:3])
+        recordings = Path(settings[3])
+        db, original = await self.grounded_fixture()
+        packets = asyncio.Queue()
+        released = asyncio.Event()
+        played = bytearray()
+        captures = 0
+        self.transcripts = [f"Hey Swift, {DOCUMENT_QUESTION}", FOLLOWUP]
+
+        async def capture(send, stop, microphone, listening, *, continuous=False):
+            nonlocal captures
+            self.assertEqual(microphone, "fixture mic")
+            self.assertTrue(continuous)
+            captures += 1
+            released.clear()
+            end = asyncio.create_task(stop())
+            try:
+                await listening()
+                while not end.done():
+                    try:
+                        pcm, consumed = await asyncio.wait_for(packets.get(), 0.05)
+                    except TimeoutError:
+                        continue
+                    for offset in range(0, len(pcm), 1280):
+                        await send(pcm[offset:offset + 1280])
+                    consumed.set()
+            finally:
+                end.cancel()
+                await asyncio.gather(end, return_exceptions=True)
+                released.set()
+
+        class Sink:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                pass
+
+            async def write(self, pcm):
+                played.extend(pcm)
+
+            async def finish(self):
+                pass
+
+        async def feed(pcm):
+            consumed = asyncio.Event()
+            await packets.put((pcm, consumed))
+            await asyncio.wait_for(consumed.wait(), 8)
+
+        self.enterContext(patch.object(voice_server.pi_ptt, "capture", capture))
+        self.enterContext(patch.object(voice_server.pi_ptt, "Speaker", side_effect=lambda *_: Sink()))
+        client, headers = await self.pi_https_client(db, wake=gate, log_path=self.root / "voice.jsonl")
+        silence = b"\x00" * 32000
+        async with client.ws_connect("/ws", headers=headers) as ws, client.ws_connect("/ws", headers=headers) as other:
+            async def receive(kind):
+                message = await ws.receive_json(timeout=8)
+                self.assertEqual(message["type"], kind, message)
+                return message
+
+            await ws.send_json({"type": "arm"})
+            self.assertEqual((await receive("pi_handsfree"))["state"], "wake")
+            for kind in ("start", "arm"):
+                await other.send_json({"type": kind})
+                self.assertEqual((await other.receive_json(timeout=2))["stage"], "pi_busy")
+            self.assertEqual(captures, 1)
+            await feed(silence + read_pcm(recordings / "negative.wav") + silence)
+            self.assertEqual(gate.state, "wake")
+            self.assertEqual(self.captured, [])
+            self.assertEqual(self.asr_attempts, 0)
+
+            await feed(read_pcm(recordings / "wake.wav") + silence)
+            self.assertEqual((await receive("pi_handsfree"))["reason"], "wake_detected")
+            self.assertEqual(self.captured, [])
+            await feed(16 * silence)
+            self.assertEqual((await receive("pi_handsfree"))["reason"], "idle_timeout")
+            self.assertEqual(self.captured, [])
+            self.assertEqual(self.asr_attempts, 0)
+
+            await feed(read_pcm(recordings / "immediate.wav") + silence)
+            wake = await receive("pi_handsfree")
+            self.assertEqual(wake["reason"], "wake_detected")
+            for expected in (DOCUMENT_QUESTION, FOLLOWUP):
+                endpoint = await receive("pi_handsfree")
+                self.assertEqual(endpoint["reason"], "vad_endpoint")
+                self.assertEqual(endpoint["session_id"], wake["session_id"])
+                await receive("pi_answering")
+                self.assertEqual((await receive("transcript"))["text"], expected)
+                result = (await receive("answer"))["result"]
+                self.assertEqual(result["sources"][0]["path"], str(original))
+                self.assertEqual(result["sources"][0]["locator"], "Restart (lines 3–3)")
+                self.assertEqual(result["sources"][0]["quote"], WAIT)
+                done = await receive("done")
+                self.assertEqual(done["request_id"], endpoint["request_id"])
+                self.assertEqual(done["errors"], [])
+                print(f"Hands-free endpoint sample {endpoint['sample']}; timings {done['timings']}")
+                self.assertEqual((await receive("pi_handsfree"))["reason"], "turn_finished")
+                if expected == DOCUMENT_QUESTION:
+                    await feed(silence + read_pcm(recordings / "followup.wav") + silence)
+
+            self.assertEqual(len(self.captured), 2)
+            self.assertEqual(self.asr_attempts, 2)
+            self.assertTrue(all(len(segment) >= 32000 for segment in self.captured))
+            for name, segment in zip(("immediate", "followup"), self.captured):
+                original_pcm = read_pcm(recordings / (name + ".wav")) + silence
+                start = original_pcm.find(segment)
+                self.assertGreaterEqual(start, 0, "ASR must receive unchanged source PCM from the command")
+                print(f"ASR {name}: start={start / 32000:.3f}s, duration={len(segment) / 32000:.3f}s")
+            self.assertEqual(bytes(played), OUTPUT * 2)
+            health = (await (await client.get("/api/status")).json())["speech"]
+            self.assertEqual((health["handsfree"]["state"], health["microphone_owner"]), ("speech", "handsfree"))
+            answering, cancelled = asyncio.Event(), asyncio.Event()
+
+            async def waiting_to_answer(*args, **kwargs):
+                answering.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    cancelled.set()
+
+            with patch.object(voice_server.VoiceApp, "pi_answer", waiting_to_answer):
+                await feed(silence + read_pcm(recordings / "followup.wav") + silence)
+                self.assertEqual((await receive("pi_handsfree"))["reason"], "vad_endpoint")
+                await asyncio.wait_for(answering.wait(), 8)
+                await ws.send_json({"type": "disarm"})
+                self.assertEqual((await receive("pi_handsfree"))["state"], "idle")
+                self.assertTrue(cancelled.is_set())
+                self.assertEqual((await self.speech.asr.health())["active"], 0)
+            await asyncio.wait_for(released.wait(), 2)
+            await ws.send_json({"type": "arm"})
+            self.assertEqual((await receive("pi_handsfree"))["state"], "wake")
+            with patch("me4_voice.wake.MAX_SPEECH_S", 1):
+                await feed(read_pcm(recordings / "immediate.wav") + silence)
+                self.assertEqual((await receive("pi_handsfree"))["reason"], "wake_detected")
+                self.assertEqual((await receive("pi_handsfree"))["reason"], "speech_timeout")
+            self.assertEqual(len(self.captured), 2)
+            await ws.close()
+            await asyncio.wait_for(released.wait(), 2)
+            self.assertEqual(captures, 2)
 
     async def test_sequence_cancel_failures_and_recovery(self):
         self.fail_asr = True

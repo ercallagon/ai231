@@ -59,6 +59,16 @@ Keep original files at the paths recorded in the index.
 
 In the dashboard, **Start voice** opens Pi audio. Wait for **Listening**, speak near the Pi, then select **Stop voice**. The reply plays on the Pi and the browser displays the transcript and original citations. [Browser ZIP workflow](../../docs/ZIP-INTAKE.md)
 
+### Optional hands-free setup
+
+Install `requirements-handsfree.txt` into the existing Pi environment. Supply the three ME3 GigaSpeech Zipformer INT8 models and `tokens.txt` in one local directory, the matching `hey-swift-keywords.txt`, and the tested Sherpa Silero ONNX export. Verify the Silero file's SHA-256 is `9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6`. Swift loads local paths and does not download at startup. [Sherpa keyword assets](https://k2-fsa.github.io/sherpa/onnx/kws/index.html) · [Silero model download](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx)
+
+Set `ME4_WAKE_ASSETS`, `ME4_WAKE_KEYWORDS`, and `ME4_SILERO_MODEL` in the existing dashboard service environment file. After the next service restart, sign in and select **Arm Hey Swift**. Speak the phrase once and ask successive questions. After 15 seconds of idle listening, say the wake phrase again. Select **Disarm Hey Swift** before using push-to-talk. Closing the owning tab releases the microphone. Run any standalone F8 recorder in a separate session with audio ownership released.
+
+While a reply plays, the current gate discards microphone frames and resumes after a short playback tail. The existing speaker write and stop methods are the render and cancellation boundaries for the future Pi AEC and barge-in qualification.
+
+### Service health
+
 The dashboard starts and supervises its two local stdio speech MCP children on demand. The existing voice requirements install the pinned SDK. The speech children use the existing Deepgram configuration and open no listening ports. The System view reports each MCP service's local readiness, the latest voice request ID, and provider and server timings. A ready MCP service has local credentials configured. The actual provider turn confirms connectivity.
 
 Check boot and service health with `systemctl --user status me4-pi-lan.service me4-pi-lan-jobs.service` and `journalctl --user -b -u me4-pi-lan.service`.

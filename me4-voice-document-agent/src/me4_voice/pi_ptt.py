@@ -98,16 +98,21 @@ async def cue(speaker):
         raise OSError("USB speaker cue failed.")
 
 
-async def capture(send, stop, microphone, on_listening=None):
+async def capture(send, stop, microphone, on_listening=None, *, continuous=False):
+    duration = () if continuous else ("-d", str(MAX_CAPTURE_S))
     recorder = await asyncio.create_subprocess_exec(
         "arecord", "-q", "-D", microphone, "-t", "raw", "-f", "S16_LE",
-        "-r", str(IN_RATE), "-c", "1", "-d", str(MAX_CAPTURE_S),
+        "-r", str(IN_RATE), "-c", "1", *duration,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )
 
     async def forward():
         count = 0
-        while data := await recorder.stdout.read(1280):
+        while True:
+            async with asyncio.timeout(3 if continuous else None):
+                data = await recorder.stdout.read(1280)
+            if not data:
+                break
             await send(data)
             count += len(data)
         return count
@@ -133,7 +138,8 @@ async def capture(send, stop, microphone, on_listening=None):
         # The Pi's arecord can report EINTR and exit 1 on an intentional Stop.
         expected_stop = interrupted and (code in {130, -signal.SIGINT}
                                          or (code == 1 and b"Interrupted system call" in stderr))
-        if not count or (code != 0 and not expected_stop):
+        if (not count and not (continuous and interrupted)
+                or (continuous and not interrupted) or (code != 0 and not expected_stop)):
             raise OSError("USB microphone capture failed.")
         return stopped, count
     finally:
@@ -173,6 +179,10 @@ class Speaker:
             raise OSError("USB speaker playback failed.")
 
     async def __aexit__(self, *exc):
+        await self.stop()
+
+    async def stop(self):
+        """Abort queued playback for this turn and reap the owned sink process."""
         if self.player is not None and self.player.returncode is None:
             with suppress(ProcessLookupError):
                 self.player.kill()

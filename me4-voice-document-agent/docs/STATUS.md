@@ -21,7 +21,13 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 
 - Offline x86-64 integration replayed a 3.54 s synthetic WAV through the two real stdio children and the existing Deepgram adapters against loopback provider doubles. Both browser PCM and authenticated Pi controls reached the real document coordinator, verified the Lumen handbook line 3 quote, and delivered matching reply PCM to the selected sink. Captured audio was byte-identical at the ASR double. The focused suite passed 38 tests and 27 subtests, including provider HTTP failure, out-of-order append, cancellation, and reconnect.
 - Local cold service checks took 0.82–1.03 s per child with parallel startup. Warm MCP ASR finalization took 5.3–5.6 ms. Stop to first reply PCM took 19.2–20.1 ms with local provider doubles and an immediate model fixture. These measurements cover the local transport, application, and fixture processing. New cloud, ARM64, and acoustic measurements are pending.
-- Wakeword, local VAD, Pi AEC, continuous follow-ups, and acoustic barge-in remain open. The speech tools expose bounded operations and cancellation while the host retains ownership of turn policy and playback.
+- The speech tools expose bounded operations and cancellation while the host retains ownership of turn policy and playback.
+
+## Local wake and VAD
+
+- In an offline x86-64 replay, the original ME3 Sherpa INT8 assets detected both synthetic “Hey Swift” WAVs. The wake-only clip, “Hey switch” clip, and silence produced zero ASR opens. Silero ended two document turns in one hands-free session. The shared agent verified Lumen handbook line 3 and both real speech MCP children delivered expected PCM with loopback provider doubles. The replay verified exclusive capture, inactivity and long-turn timeouts, disarm during an active turn, disconnect cleanup, and push-to-talk fallback. The focused suite passed 25 tests and 22 subtests.
+- The gate initialized in 1.03 s, peaked at 103 MiB RSS in its standalone process, and took 0.74 ms p95 per 40 ms audio block across 452 blocks. Synthetic wake detection arrived at 1.12 s into both positive clips. VAD endpoint to first reply PCM was 1.58 s when the MCP children started cold and 30.4 ms on the warm follow-up. Those timings use local provider doubles and begin after the VAD endpoint.
+- Hands-free is opt-in. A Chromium control simulation verified Arm, disabled push-to-talk while armed, and restored push-to-talk after Disarm. Wake accuracy in a room, Pi resource use, acoustic latency, AEC, and barge-in remain unqualified. The current voice frontend holds microphone admission during playback.
 
 The professor's archive remains unknown. Rehearse boot through browser upload and citation using a representative demo-size archive and check whether the submission requires DOCX or XLSX support. Those formats are currently skipped. CSV is retained for separate calculations.
 

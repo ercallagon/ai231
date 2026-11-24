@@ -132,6 +132,8 @@ class PiLanDashboardTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(refused.exception.status, 403)
         async with (client.ws_connect("/ws", headers={"Origin": self.origin}) as socket,
                     client.ws_connect("/ws", headers={"Origin": self.origin}) as other):
+            await socket.send_json({"type": "arm"})
+            self.assertEqual((await self.recv(socket))["stage"], "wake_unconfigured")
             await socket.send_json({"type": "start"})
             self.assertEqual((await self.recv(socket))["type"], "pi_listening")
             await other.send_json({"type": "start"})

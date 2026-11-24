@@ -1,0 +1,3 @@
+# Optional Pi wakeword and local VAD for the existing ME4 voice server.
+-r requirements-voice.txt
+sherpa-onnx==2.0.1

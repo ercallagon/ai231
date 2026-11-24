@@ -35,6 +35,7 @@ from . import research as web_research
 from .research import research
 from .speech import SpeechError, SpeechPair
 from .speech_service import MAX_UTTERANCE_S
+from .wake import WakeVad
 
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -195,13 +196,15 @@ def start_context(command):
 
 
 class VoiceApp:
-    def __init__(self, db_path, bge_model=None, log_path=None, keyterms=(), uploads=None, speech=None):
+    def __init__(self, db_path, bge_model=None, log_path=None, keyterms=(), uploads=None, speech=None, wake=None):
         self.db_path, self.bge_model, self.keyterms = db_path, bge_model, keyterms
         self.uploads = uploads
         self.log_path = Path(log_path) if log_path else None
         self.speech = speech if speech is not None else SpeechPair()
         self.sockets = set()
         self.pi_owner = None
+        self.pi_mode = None
+        self.wake, self.wake_state = wake, "idle"
 
     def document_db(self):
         return self.uploads.active_db if self.uploads else self.db_path
@@ -341,19 +344,30 @@ class VoiceApp:
                     command = message.json() if message.type == aiohttp.WSMsgType.TEXT else None
                 except ValueError:
                     command = None
-                if command == {"type": "stop"}:
-                    if self.pi_owner is ws:
+                if command in ({"type": "stop"}, {"type": "disarm"}):
+                    mode = "handsfree" if command["type"] == "disarm" else "ptt"
+                    if self.pi_owner is ws and self.pi_mode == mode:
                         stop.set()
+                    continue
+                if command == {"type": "arm"}:
+                    if self.wake is None:
+                        await ws.send_json({"type": "error", "stage": "wake_unconfigured"})
+                    elif self.pi_owner is not None:
+                        await ws.send_json({"type": "error", "stage": "pi_busy"})
+                    else:
+                        stop.clear()
+                        self.pi_owner, self.pi_mode = ws, "handsfree"
+                        task = asyncio.create_task(self.pi_handsfree(ws, stop, devices, session_id))
                     continue
                 previous = start_context(command)
                 if previous is None:
-                    await ws.close(code=1008, message=b"Pi voice accepts start/stop controls only")
+                    await ws.close(code=1008, message=b"Invalid Pi voice control")
                     break
                 if self.pi_owner is not None:
                     await ws.send_json({"type": "error", "stage": "pi_busy"})
                     continue
                 stop.clear()
-                self.pi_owner = ws
+                self.pi_owner, self.pi_mode = ws, "ptt"
                 task = asyncio.create_task(self.pi_turn(ws, stop, devices, session_id, previous=previous))
         finally:
             self.sockets.discard(ws)
@@ -362,7 +376,7 @@ class VoiceApp:
                 with suppress(asyncio.CancelledError):
                     await task
             if self.pi_owner is ws:
-                self.pi_owner = None
+                self.pi_owner = self.pi_mode = None
         return ws
 
     async def pi_turn(self, ws, stop, devices, session_id, *, previous=""):
@@ -374,9 +388,7 @@ class VoiceApp:
                 await ws.send_json({"type": "pi_listening", **transcriber.trace})
 
             stopped, _ = await pi_ptt.capture(transcriber.send, stop.wait, devices[0], listening)
-            await ws.send_json({"type": "pi_answering", **transcriber.trace})
-            async with pi_ptt.Speaker(devices[1]) as speaker:
-                await self.turn(ws, transcriber, speaker=speaker, stop=stopped, previous=previous)
+            await self.pi_answer(ws, transcriber, devices[1], stopped, previous=previous)
         except SpeechError as error:
             await self.speech_error(ws, error, transcriber.trace)
         except (aiohttp.ClientError, OSError, TimeoutError, RuntimeError) as error:
@@ -387,17 +399,93 @@ class VoiceApp:
             try:
                 await transcriber.close()
             finally:
-                self.pi_owner = None
+                self.pi_owner = self.pi_mode = None
                 if not ws.closed:
                     await ws.send_json({"type": "pi_idle"})
 
-    async def turn(self, ws, transcriber, *, speaker=None, stop=None, previous=""):
+    async def pi_answer(self, ws, transcriber, speaker_device, stopped, **options):
+        await ws.send_json({"type": "pi_answering", **transcriber.trace})
+        async with pi_ptt.Speaker(speaker_device) as speaker:
+            return await self.turn(ws, transcriber, speaker=speaker, stop=stopped, **options)
+
+    async def pi_handsfree(self, ws, stop, devices, session_id):
+        """Own the same ALSA capture once while the local gate admits successive turns."""
+        detector = self.wake
+        detector.reset()
+        previous = ""
+        active_turn = None
+
+        async def event(state, *, reason=None, sample=None, trace=None):
+            self.wake_state = state
+            payload = {"type": "pi_handsfree", "state": state, "reason": reason, "sample": sample,
+                       "session_id": session_id, **(trace or {})}
+            self.log({"at": time(), **payload})
+            if not ws.closed:
+                await ws.send_json(payload)
+
+        async def answer(pcm, transcriber, stopped):
+            nonlocal previous
+            try:
+                async with asyncio.timeout(120):
+                    await transcriber.start()
+                    await transcriber.send(pcm)
+                    text = await self.pi_answer(ws, transcriber, devices[1], stopped,
+                                                previous=previous, handsfree=True)
+                    if text:
+                        previous = text
+            except SpeechError as error:
+                await self.speech_error(ws, error, transcriber.trace)
+            except (OSError, RuntimeError, TimeoutError) as error:
+                failure = {"stage": "handsfree_turn", "error": type(error).__name__, **transcriber.trace}
+                self.log({"at": time(), "errors": [failure]})
+                if not ws.closed:
+                    await ws.send_json({"type": "error", **failure})
+            finally:
+                await transcriber.close()
+            if not stop.is_set():
+                detector.resume()
+                await event("speech", reason="turn_finished")
+
+        async def on_pcm(pcm):
+            nonlocal previous, active_turn, session_id
+            for kind, sample, segment in detector.feed(pcm):
+                if kind == "wake":
+                    session_id = uuid4().hex
+                    await event("speech", reason="wake_detected", sample=sample)
+                elif kind in {"idle_timeout", "speech_timeout"}:
+                    previous = ""
+                    await event("wake", reason=kind, sample=sample)
+                elif not stop.is_set():
+                    transcriber = self.transcriber(ws, session_id)
+                    stopped = perf_counter()
+                    await event("answering", reason="vad_endpoint", sample=sample, trace=transcriber.trace)
+                    active_turn = asyncio.create_task(answer(segment, transcriber, stopped))
+
+        try:
+            await pi_ptt.capture(on_pcm, stop.wait, devices[0],
+                                 lambda: event("wake", reason="armed"), continuous=True)
+        except (OSError, RuntimeError, TimeoutError) as error:
+            failure = {"stage": "handsfree_capture", "error": type(error).__name__, "session_id": session_id}
+            self.log({"at": time(), "errors": [failure]})
+            if not ws.closed:
+                await ws.send_json({"type": "error", **failure})
+        finally:
+            if active_turn:
+                active_turn.cancel()
+                await asyncio.gather(active_turn, return_exceptions=True)
+            detector.reset()
+            self.pi_owner = self.pi_mode = None
+            await event("idle", reason="capture_released")
+
+    async def turn(self, ws, transcriber, *, speaker=None, stop=None, previous="", handsfree=False):
         if stop is None:
             stop = perf_counter()
         trace = transcriber.trace
         record = {"at": time(), "errors": [], **trace}
         timings = {}
         transcript = await transcriber.finish()
+        if handsfree:
+            transcript = re.sub(r"^\s*hey[\s,]+swift\b[\s,.!?;:-]*", "", transcript, flags=re.I).strip()
         timings.update(transcriber.timings)
         record.update(transcript=transcript, stt_usage=transcriber.usage())
         record["errors"] += [{"stage": "stt", **e} for e in transcriber.errors]
@@ -420,26 +508,27 @@ class VoiceApp:
                             "qa_ms": timings.get("qa_ms"), **trace})
         tts_start = perf_counter()
         tts_usage = None
-        try:
-            async with aclosing(self.speech.synthesize(text, trace)) as audio:
-                async for item in audio:
-                    if isinstance(item, dict):
-                        tts_usage = item
-                        continue
-                    if "first_audio_sent_ms" not in timings:
-                        timings["tts_first_byte_ms"] = dg.ms(tts_start)
-                        timings["first_audio_sent_ms"] = dg.ms(stop)
-                    if speaker is None:
-                        await ws.send_bytes(item)
-                    else:
-                        await speaker.write(item)
-            if speaker is not None:
-                await speaker.finish()
-                timings["playback_drain_ms"] = dg.ms(stop)
-        except SpeechError as error:
-            record["errors"].append(error.fields("tts"))
-        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, RuntimeError) as error:
-            record["errors"].append({"stage": "playback", "error": type(error).__name__})
+        if transcript or not handsfree:
+            try:
+                async with aclosing(self.speech.synthesize(text, trace)) as audio:
+                    async for item in audio:
+                        if isinstance(item, dict):
+                            tts_usage = item
+                            continue
+                        if "first_audio_sent_ms" not in timings:
+                            timings["tts_first_byte_ms"] = dg.ms(tts_start)
+                            timings["first_audio_sent_ms"] = dg.ms(stop)
+                        if speaker is None:
+                            await ws.send_bytes(item)
+                        else:
+                            await speaker.write(item)
+                if speaker is not None:
+                    await speaker.finish()
+                    timings["playback_drain_ms"] = dg.ms(stop)
+            except SpeechError as error:
+                record["errors"].append(error.fields("tts"))
+            except (aiohttp.ClientError, asyncio.TimeoutError, OSError, RuntimeError) as error:
+                record["errors"].append({"stage": "playback", "error": type(error).__name__})
         if tts_usage:
             timings["tts_provider_first_byte_ms"] = tts_usage.get("first_byte_ms")
             timings["mcp_tts_open_ms"] = tts_usage.get("mcp_tts_open_ms")
@@ -448,6 +537,7 @@ class VoiceApp:
         self.log(record)
         await ws.send_json({"type": "done", "timings": timings, "errors": record["errors"],
                             "usage": {"stt": record["stt_usage"], "tts": tts_usage}, **trace})
+        return transcript if result.get("status") == "answered" else ""
 
 
 async def question_request(request):
@@ -550,10 +640,12 @@ def index_summary(db_path):
 
 
 def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None, token=None, pi_devices=None,
-              uploads=None, speech=None):
+              uploads=None, speech=None, wake=None):
     if uploads and (not token or not pi_devices):
         raise ValueError("Browser ZIP intake requires authenticated Pi HTTPS mode.")
-    voice = VoiceApp(db_path, bge_model, log_path, keyterms, uploads, speech)
+    if wake is not None and (not token or not pi_devices):
+        raise ValueError("Hands-free audio requires authenticated Pi HTTPS mode.")
+    voice = VoiceApp(db_path, bge_model, log_path, keyterms, uploads, speech, wake)
     job_routes = JobRoutes(jobs_db)
 
     async def status(request):
@@ -576,7 +668,9 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
                 "access": {"token_required": token is not None},
             }
         snapshot, services = await asyncio.gather(asyncio.to_thread(collect), voice.speech.health())
-        snapshot["speech"].update(mcp=services, configured=all(s["state"] == "ready" for s in services.values()))
+        snapshot["speech"].update(mcp=services, configured=all(s["state"] == "ready" for s in services.values()),
+                                  handsfree={"available": voice.wake is not None, "state": voice.wake_state},
+                                  microphone_owner=voice.pi_mode)
         return web.json_response(snapshot)
 
     async def security_headers(request, response):
@@ -626,6 +720,9 @@ def main():
     parser.add_argument("--tessdata", type=Path, help="qualified OCR assets for browser ZIP intake")
     parser.add_argument("--pi-microphone", help="ALSA input for Pi-local voice")
     parser.add_argument("--pi-speaker", help="ALSA output for Pi-local voice")
+    parser.add_argument("--wake-assets", type=Path, default=os.getenv("ME4_WAKE_ASSETS"))
+    parser.add_argument("--wake-keywords", type=Path, default=os.getenv("ME4_WAKE_KEYWORDS"))
+    parser.add_argument("--silero-model", type=Path, default=os.getenv("ME4_SILERO_MODEL"))
     parser.add_argument("--tls-cert", type=Path)
     parser.add_argument("--tls-key", type=Path)
     args = parser.parse_args()
@@ -640,6 +737,15 @@ def main():
     pi_devices = (args.pi_microphone, args.pi_speaker) if args.pi_microphone or args.pi_speaker else None
     if pi_devices and (not all(pi_devices) or not token or not args.tls_cert or not args.tls_key):
         parser.error("Pi audio requires both ALSA devices, a private access token, and TLS.")
+    wake = None
+    wake_paths = (args.wake_assets, args.wake_keywords, args.silero_model)
+    if any(wake_paths):
+        if not pi_devices or not all(wake_paths):
+            parser.error("Hands-free mode requires Pi HTTPS audio and all three wake/VAD asset paths.")
+        try:
+            wake = WakeVad(*wake_paths)
+        except (ImportError, OSError, ValueError, RuntimeError) as error:
+            parser.error(f"Hands-free setup failed: {error}")
     uploads = None
     if args.uploads_dir:
         if not pi_devices or not args.tessdata or not args.bge_model:
@@ -663,7 +769,8 @@ def main():
     print(f"Client token: {'required on every request' if token else 'off (loopback only)'}", flush=True)
     keyterms = list(dict.fromkeys(args.keyterm + ([] if args.no_index_keyterms else index_keyterms(args.db))))
     print(f"Nova-3 keyterms ({len(keyterms)}): {', '.join(keyterms)}", flush=True)
-    web.run_app(build_app(args.db, args.bge_model, args.log, keyterms, args.jobs_db, token, pi_devices, uploads),
+    web.run_app(build_app(args.db, args.bge_model, args.log, keyterms, args.jobs_db, token, pi_devices, uploads,
+                          wake=wake),
                 host=args.host, port=args.port, ssl_context=tls)
 
 

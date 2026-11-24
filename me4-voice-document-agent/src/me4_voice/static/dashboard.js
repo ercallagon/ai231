@@ -434,6 +434,7 @@ function renderStatus() {
     serviceCard("Voice", socketState === "connected" ? "ok" : "warn", socketState === "connected" ? "Connected" : socketState,
       [["Speech", `${s.speech.provider} · ${s.speech.stt} / ${s.speech.tts}`], ["Keyterms", s.speech.keyterms],
         ["ASR MCP", s.speech.mcp?.asr.state || "—"], ["TTS MCP", s.speech.mcp?.tts.state || "—"],
+        ["Hey Swift", s.speech.handsfree?.available ? s.speech.handsfree.state : "Unconfigured"],
         ["Voice clients", s.speech.voice_clients], ["Audio", s.speech.mode === "pi" ? "Pi USB microphone and speaker" : "Browser devices"]]),
     serviceCard("Document answers", s.answers.configured ? "ok" : "bad", s.answers.configured ? "Configured" : "Missing key",
       [["Model", s.answers.model], ["Route", "OpenRouter"]]),
@@ -457,6 +458,7 @@ async function refreshStatus() {
     $("upload-panel").hidden = !lastStatus.documents.uploads_enabled;
     if (currentView === "documents" && !uploadTimer && !uploadPolling) pollUpload();
     const mode = lastStatus.speech.mode || "browser";
+    handsfreeButton.hidden = mode !== "pi" || !lastStatus.speech.handsfree?.available;
     if (voiceMode === null) {
       voiceMode = mode;
       $("voice-hint").textContent = mode === "pi"
@@ -636,7 +638,8 @@ $("resume-zip").addEventListener("click", async () => {
 
 /* ---------- Voice: push-to-talk over /ws ---------- */
 const talk = $("talk");
-let voiceMode = null;
+let voiceMode = null, handsfreeState = "idle";
+const handsfreeButton = $("handsfree");
 let ws, micCtx, micNode, micStream, playCtx, playAt = 0, holding = false, releasedAt = 0, voiceTurn = null;
 
 function startVoice() {
@@ -657,6 +660,7 @@ function connect() {
   ws.onopen = () => {
     setSocket("connected");
     talk.disabled = false;
+    handsfreeButton.disabled = false;
     $("talk-label").textContent = voiceMode === "pi" ? "Start voice" : "Hold to talk";
   };
   ws.onclose = () => {
@@ -665,7 +669,8 @@ function connect() {
       voiceTurn = null;
     }
     setSocket("reconnecting");
-    talk.disabled = true;
+    if (voiceMode === "pi") showHandsfree("idle");
+    talk.disabled = handsfreeButton.disabled = true;
     $("talk-label").textContent = "Reconnecting…";
     setTimeout(connect, 1500);
   };
@@ -677,8 +682,35 @@ function connect() {
   };
 }
 
+function showHandsfree(state) {
+  handsfreeState = state;
+  const active = state !== "idle";
+  const busy = state === "arming" || state === "disarming";
+  handsfreeButton.disabled = busy || ws?.readyState !== WebSocket.OPEN;
+  handsfreeButton.textContent = active ? "Disarm Hey Swift" : "Arm Hey Swift";
+  handsfreeButton.setAttribute("aria-pressed", String(active));
+  talk.disabled = active || ws?.readyState !== WebSocket.OPEN;
+  $("voice-hint").textContent = {
+    idle: "Wait for Listening, then speak near the Pi.",
+    arming: "Opening the Pi microphone…",
+    wake: "Pi microphone armed. Say “Hey Swift”.",
+    speech: "Listening on the Pi. Speak naturally.",
+    answering: "Answering on the Pi…",
+    disarming: "Releasing the Pi microphone…",
+  }[state];
+}
+
+handsfreeButton.addEventListener("click", () => {
+  if (voiceMode !== "pi" || ws?.readyState !== WebSocket.OPEN || handsfreeButton.disabled) return;
+  $("err").textContent = "";
+  const arm = handsfreeState === "idle";
+  showHandsfree(arm ? "arming" : "disarming");
+  ws.send(JSON.stringify({ type: arm ? "arm" : "disarm" }));
+});
+
 talk.addEventListener("click", () => {
-  if (voiceMode !== "pi" || ws?.readyState !== WebSocket.OPEN) return;
+  if (voiceMode !== "pi" || handsfreeState !== "idle" || ws?.readyState !== WebSocket.OPEN) return;
+  handsfreeButton.disabled = true;
   if (voiceTurn) {
     talk.disabled = true;
     talk.setAttribute("aria-pressed", "false");
@@ -696,9 +728,29 @@ talk.addEventListener("click", () => {
 
 function onPiVoice(message) {
   const turn = voiceTurn;
+  if (message.type === "pi_handsfree") {
+    if (handsfreeState === "disarming" && message.state !== "idle") return;
+    showHandsfree(message.state);
+    if (message.reason === "speech_timeout") $("err").textContent = "Voice turn timed out. Say “Hey Swift” to try again.";
+    if (message.state === "answering") {
+      voiceTurn = { user: userTurn("Transcribing Pi speech…", "voice"), assistant: assistantTurn("auto") };
+    } else if (message.state === "idle" && voiceTurn) {
+      voiceTurn.assistant.error("Hands-free turn stopped.");
+      voiceTurn = null;
+    }
+    return;
+  }
+  if (handsfreeState !== "idle" && message.type === "error") {
+    $("err").textContent = `Pi voice is unavailable (${voiceError(message)}).`;
+    if (message.stage === "pi_busy" || message.stage === "wake_unconfigured") showHandsfree("idle");
+    if (turn) turn.assistant.error($("err").textContent);
+    voiceTurn = null;
+    return;
+  }
   if (message.type === "pi_idle" || (message.type === "error" && message.stage === "pi_busy")) {
     if (turn && message.stage === "pi_busy") turn.assistant.error("The Pi is already answering another voice question.");
     talk.disabled = false;
+    handsfreeButton.disabled = false;
     talk.setAttribute("aria-pressed", "false");
     $("talk-label").textContent = "Start voice";
     voiceTurn = null;
@@ -722,7 +774,7 @@ function onPiVoice(message) {
   } else if (turn && message.type === "done") {
     renderTimings(message.timings, {}, message.request_id);
     if (message.errors?.length) $("err").textContent = `Voice errors: ${message.errors.map(voiceError).join(", ")}`;
-    else turn.assistant.meta.textContent = "Voice · playback completed on the Pi";
+    else if (message.timings.playback_drain_ms != null) turn.assistant.meta.textContent = "Voice · playback completed on the Pi";
     turn.assistant.done();
     voiceTurn = null;
   } else if (turn && message.type === "error") {
