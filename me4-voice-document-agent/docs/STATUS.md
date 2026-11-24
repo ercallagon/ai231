@@ -11,6 +11,106 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 | Polished dashboard | Chromium verified desktop and mobile layout, source citations, tasks, and Pi Start/Stop. A simulated service restart reconnected without replaying the interrupted turn. |
 | Web research | Prior live Tavily qualification returned verified quotes on two scoped questions and abstained on a missing fact. The Pi worker uses the same SQLite job state and retry rules. |
 
+## Architecture qualification and release hardening (2026-11-24 to 25; laptop only, not deployed)
+
+The release candidate is `8e01d13` on `codex/me4-agent-turn`, local and unpushed, built on `aa58bff`. The Pi was not accessed. Live means the real providers driven from the laptop, mock means provider doubles, and historical Pi means earlier measurements on the device.
+
+- **Harness decision: selective reuse.**
+  - The router, the verified single-capability pipelines and `jobs.py` stay.
+  - A new `agent` route runs one bounded tool-calling loop over the existing tools: `agent_loop.py`, 323 lines.
+    - Limits: at most 8 model steps, 12 tool calls, 90 s and 80k tokens.
+    - No new dependency: the source grew by 641 lines, and the requirement files are unchanged.
+  - Live A/B on the same model and tools:
+
+    | Set | Router alone | Loop alone | Hybrid (adopted) |
+    | --- | --- | --- | --- |
+    | 8 multi-step requests | 3/8 | 7/8 | 8/8, twice |
+    | 9 frozen acceptance cases | 9/9 | 6/9 | 9/9 |
+
+    The hybrid cost US$0.030–0.031 per multi-step pass.
+  - **Rejected.**
+    - LangGraph, ME3's task runtime: about 102 MB RSS and native wheels, and its checkpointer would duplicate the `jobs.py` ledger without exactly-once external effects.
+    - Onit: 55k lines, supports only Python 3.10–3.12 (the Pi runs 3.13.5), and documents no checkpointing, cancellation or streaming.
+    - Deep Agents: its filesystem and sub-agent policy is not needed.
+    - Pipecat stays a reference for the voice pipeline only. It is not a task harness.
+  - **Trust boundaries in the loop.**
+    - Model-written web queries pass an identifier leak guard against private document terms.
+    - Every figure in an answer or site goal must come from a tool result.
+    - Devices and tasks are reported only through Swift's receipts.
+    - A cancel needs explicit words.
+    - The model's own source list and markdown are removed (`8e01d13`).
+  - **When the router reply changes.**
+    - A build that needs facts goes to the loop.
+    - A comparison whose words ask for a computed figure goes to the loop (`8e01d13`).
+    - A documents or data abstention gets one loop attempt.
+- **Research (`2cab91e`).**
+  - Adaptive plans replace the two-search, two-model ceiling.
+  - Global safeguards per question: 4 searches, 5 quote selections, 5 Tavily credits and 25 s.
+  - Searching stops at a verified answer, after two searches that add no new page, or on an error that searching again can't fix.
+  - For "latest" questions, Swift re-selects from newer pages.
+  - Tavily 401, 403, 432 and 433 are said plainly. A 5xx or 429 is retried once.
+  - A quote that differs from the page only in whitespace is accepted, and Swift cites the page's own text. A rejected selection gets one retry with the reason.
+  - Web follow-ups that lean on the previous question are joined to it deterministically.
+  - **Live results.**
+    - Probes: 6/6 truthful. The latest-news probe now finds a page from 4 November 2026, the newer source that was missed before.
+    - A follow-up answered with a caveat. A year question and Python 3.15.2 answered correctly.
+    - An unavailable domain answered "search failed".
+    - The ECB rate came from a secondary source: a known weakness.
+- **Documents (`ccfca02`, `fad210d`).**
+  - Heading retrieval is fused with FTS5 and takes about 30 ms at 20k chunks.
+  - A grouped table plan that matches no rows now abstains instead of answering empty.
+  - **Live mixed packet: 10/10, US$0.011.** Cases: an OCR photo, receipt and scan, a follow-up, a table sum (2680) and average (65.75), a visual answer from pixels, a composite, and an absent fact abstained.
+  - Conflicting documents abstain by design. Reporting both versions remains a possible improvement.
+- **Integration (`4af1b57`, mock with the real coordinator).** Run through real HTTP, the task registry and worker, Chromium, and the official GitHub MCP v2.1.0 binary against the fake API:
+  - a composite request reads two documents with verified quotes;
+  - it starts one publish task whose goal carries only those facts;
+  - the task survives a restart and reconnect, and "Okay, stop." only asks;
+  - after approval, exactly one repository is published.
+- **Operations.**
+  - **Spend (`844a426`).** Each turn reports `cost_usd` and `search_credits`, summed over every provider call: the router, each loop step, the tools' own selections and plans, and an escalated first attempt.
+    - Responses also carry the tool trace.
+    - A daily UTC ledger survives the 24 h turn expiry and keeps 60 days.
+    - The dashboard shows today and the last 7 days.
+  - **Interruption (`a7f9488`).** A barge-in used to leave the loop's thread running, so it could still switch a device or start a task. The loop now stops before its next model step or tool call and reports only what already happened.
+  - **Provider failures in comparisons (`8e01d13`).** A Tavily refusal or model failure in the combined route used to surface as the generic "Swift could not answer". It now abstains with the specific reason, and the search credit is still counted.
+- **Benchmarks.** "Model TTFT" equals the completion time, because routing and quote selection return structured JSON without streaming.
+
+  | Measure | Result | Basis |
+  | --- | --- | --- |
+  | Speech end → ASR final | p50 0.51 s, max 2.02 s; Finalize p50 270 ms | Live Nova-3 on 13 recorded Pi room turns, streamed from the laptop |
+  | Router completion | p50 1.43 s, p95 1.87 s (n = 10); reasoning p50 98 tokens | Live OpenRouter, laptop |
+  | TTS first PCM | p50 353 ms, p95 1.02 s (n = 6) | Live Aura-2, laptop network |
+  | TTS first byte | 0.70–0.89 s | Historical Pi room log |
+  | Complete typed turn | direct p50 1.6 s; task status 1.4 s; documents p50 3.0 s, p95 4.4 s; tables 3.0 s; combined 3.6–5.5 s; agent p50 9.6 s, p95 16.9 s; web p50 14.0 s, p95 18.7 s | Live laptop, 29 turns from this checkpoint's runs |
+  | First audible reply | About 4–5 s for documents, about 15 s for web | **Estimate only**: endpoint → transcript + turn + first PCM; not measured on the Pi for this build |
+  | Barge-in onset → audible stop | 0.5–0.7 s, 6/6 genuine, no self-interruptions | Historical Pi room trial (`c0ffee8`) |
+
+  Web turns got slower. In the frozen cases, fresh web went from 9.8 s to 6.5–15.6 s and the follow-up from 8.1 s to 14.0–18.7 s, because the adaptive search makes up to 3 searches and 7 model requests. ME3 played "I'll check that." after 0.65 s of research. ME4 has no spoken progress cue yet.
+- **Final live acceptance on `457c25a`: 8/9.**
+  - Usage: 23 model requests, 6 searches, US$0.035 and 7 credits.
+  - `mixed` routed to the agent rather than combined. The answer was correct and cited, but slower (9.6 s against 3.6 s). Its text also repeated the sources with markdown.
+  - Router-only frequency, 6 runs per question, US$0.017:
+    - plain comparisons went to combined in 16 of 18 replies;
+    - comparisons that need arithmetic went to combined in 6 of 12 replies. Combined can't compute these, and one would have been rejected as invalid.
+  - `8e01d13` fixes both defects and the unhandled comparison failure.
+  - Live check after the fix: 2/2, 2 credits.
+    - The comparison routed combined, in 5.5 s.
+    - "How much more per mile…" ran search_documents, web_research and calculate. It answered "11 cents more per mile" in plain text with one citation, in 10.0 s.
+- **Tests.** 260 passed and 1 skipped with assets (official MCP binary, Tesseract, wake and AEC assets, Chromium). 239 passed and 22 asset-gated skips without them. The Pi gate set is now 175 tests: 84 s and 436 MB peak on x86, within the gate's `MemoryMax=1536M`.
+- **Release dry run.**
+  - The UPGRADE.md staging command ran locally into a sandbox HOME: exit 0, a 1.2 MB release with no credentials, data or scratch, and `RELEASE` written. Staging the same release again is refused.
+  - `setup.py check` changed no files and named the missing credentials. Its missing-interpreter traceback is now a plain message (`457c25a`).
+  - Install, idempotent rerun, gate failure, automatic and manual rollback, owner-only modes and the database backup are covered by 7 sandbox tests (mock systemd).
+  - Transitive dependencies resolve on the Pi. Each environment records `freeze.txt`.
+- **Spend during this checkpoint.** OpenRouter about US$0.45 of 1.50, Tavily 96 of 100 credits, and Deepgram about US$0.014 of 3.00 (Aura-2, 469 characters, estimated).
+- **Open.**
+  - Pi timing for this build has not been measured.
+  - A spoken progress cue for long turns is missing.
+  - Conflicting documents abstain rather than reporting both versions.
+  - The dashboard can list the same web page twice when two quotes come from it.
+  - The ARM64 gate run of the three new test modules happens at install.
+  - A real GitHub write and room voice acceptance need separate authorization.
+
 ## Shared agent turn
 
 - The browser composer and finalized Pi transcripts share automatic dispatch. Eight frozen offline cases verified routing, provider dispatch, known answers, a missing fact, and a document follow-up. The tests used real FTS5 and citation verification with simulated providers and audio. Fifty focused regressions passed. Local Chromium displayed both citation types and carried follow-up context in the composer.
