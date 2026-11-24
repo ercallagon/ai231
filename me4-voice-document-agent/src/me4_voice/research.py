@@ -77,37 +77,103 @@ DATE_PATTERNS = (
     (re.compile(rf"\b{MONTH}\.? (\d{{1,2}}),? (20\d\d)\b", re.I), lambda m: (int(m[3]), MONTHS[m[1].lower()[:3]], int(m[2]))),
     (re.compile(rf"\b(\d{{1,2}}) {MONTH}\.?,? (20\d\d)\b", re.I), lambda m: (int(m[3]), MONTHS[m[2].lower()[:3]], int(m[1]))),
 )
-URGENT = re.compile(r"\b(today|tonight|yesterday|right now|this morning|this afternoon|breaking)\b", re.I)
-RECENT = re.compile(r"\b(latest|newest|most recent|recent(?:ly)?|current(?:ly)?|now|this week|so far|update[sd]?|"
-                    r"just (?:announced|released)|new release)\b", re.I)
+# Hard windows: the user named the period. "Latest"-style questions have no fixed cutoff: they need dated evidence,
+# get one search for newer sources when theirs is old, and an old answer says how old it is.
+WINDOWS = ((re.compile(r"\b(today|tonight|yesterday|right now|this (?:morning|afternoon|evening)|breaking)\b", re.I), 3),
+           (re.compile(r"\bthis week\b", re.I), 8), (re.compile(r"\bthis month\b", re.I), 31))
+RECENT = re.compile(r"\b(latest|newest|most recent|recent(?:ly)?|current(?:ly)?|right now|now|so far|"
+                    r"just (?:announced|released)|new (?:release|version)|latest updates?)\b", re.I)
+OLD_FOR_LATEST_DAYS = 45
+HEADER_CHARS = 500  # publication and update lines sit at the top of the extracted page, never in footers
+DATE_CUE = re.compile(r"\b(published|posted|updated|last updated|last modified|modified|date)\b\s*(?:on\b|:)?\s*", re.I)
 
 
 def period(question, today):
-    """How fresh the evidence must be: a maximum age in days (or None) and any years the user named."""
+    """What the question needs: a hard window in days (or None), soft recency, and any years the user named."""
     years = {int(year) for year in re.findall(r"\b(19\d\d|20\d\d)\b", question)}
-    max_age = 3 if URGENT.search(question) else 45 if RECENT.search(question) else None
-    if re.search(r"\bthis month\b", question, re.I):
-        max_age = min(max_age or 31, 31)
     if re.search(r"\bthis year\b", question, re.I):
         years.add(today.year)
-    return {"max_age_days": max_age, "years": sorted(years)}
+    window = min((days for pattern, days in WINDOWS if pattern.search(question)), default=None)
+    return {"window_days": window, "recent": bool(window or RECENT.search(question)), "years": sorted(years)}
 
 
-def parse_date(text):
+def first_date(text, today):
+    """The earliest full date in text order (ISO, 'November 4, 2026', '4 Nov 2026'), if it is not in the future."""
+    found = []
     for pattern, parts in DATE_PATTERNS:
-        if match := pattern.search(text or ""):
+        for match in pattern.finditer(text or ""):
             try:
-                return date(*parts(match))
+                found.append((match.start(), date(*parts(match))))
             except ValueError:
-                return None
+                continue
+    found = [item for item in sorted(found) if item[1] <= today + timedelta(days=1)]
+    return found[0] if found else None
+
+
+def parse_date(text, today):
+    if found := first_date(text, today):
+        return found[1]
     try:  # RFC 2822 dates from news feeds
-        return parsedate_to_datetime(text).date() if text else None
+        value = parsedate_to_datetime(text).date() if text else None
     except (TypeError, ValueError, IndexError):
         return None
+    return value if value and value <= today + timedelta(days=1) else None
 
 
-def latest_mentioned(text, today):
-    found = []
+def header_dates(text, today):
+    """Publication and update dates stated at the top of the page: a cued line ('Published: …', 'Updated …') or a
+    dateline. Dates in footers, sidebars, related-story lists or the body never date the page."""
+    head, found = text[:HEADER_CHARS], {}
+    for cue in DATE_CUE.finditer(head):
+        hit = first_date(head[cue.end():cue.end() + 40], today)
+        if hit and hit[0] <= 4:
+            kind = "updated" if re.search(r"updat|modif", cue[1], re.I) else "published"
+            found.setdefault(kind, hit[1])
+    if not found and (hit := first_date(text[:60], today)):
+        found["published"] = hit[1]
+    return found
+
+
+def dated(evidence, today):
+    """Each source's own date: the publisher date Tavily reports, else a cued header date. An update counts as the
+    page's freshness date; event dates inside the page are only considered for the quoted words."""
+    for row in evidence:
+        header = header_dates(row["text"], today)
+        published = parse_date(row.get("published_date") or "", today) or header.get("published")
+        updated = header.get("updated")
+        if updated and (not published or updated >= published):
+            row["date"], row["date_basis"] = updated.isoformat(), "updated"
+        elif published:
+            row["date"], row["date_basis"] = published.isoformat(), "published"
+        else:
+            row["date"], row["date_basis"] = None, None
+    return evidence
+
+
+def evidence_date(row, quote, today):
+    """When the cited evidence is from: the page's own date, else a full date inside the quoted words (an event)."""
+    if row["date"]:
+        return row["date"], row["date_basis"]
+    if hit := first_date(quote, today):
+        return hit[1].isoformat(), "event"
+    return None, None
+
+
+def age(iso, today):
+    return (today - date.fromisoformat(iso)).days
+
+
+def in_window(row, need, today):
+    """Before quoting: a hard window keeps pages dated inside it, and undated pages that mention a date inside it."""
+    if not need["window_days"]:
+        return True
+    if row["date"]:
+        return age(row["date"], today) <= need["window_days"]
+    return any(age(value.isoformat(), today) <= need["window_days"] for value in mentioned_dates(row["text"], today))
+
+
+def mentioned_dates(text, today):
+    values = []
     for pattern, parts in DATE_PATTERNS:
         for match in pattern.finditer(text):
             try:
@@ -115,38 +181,31 @@ def latest_mentioned(text, today):
             except ValueError:
                 continue
             if value <= today + timedelta(days=1):
-                found.append(value)
-    return max(found, default=None)
-
-
-def dated(evidence, today):
-    """Each source's date: the publisher's date when Tavily reports one, else the latest date its text mentions."""
-    for row in evidence:
-        published = parse_date(row.get("published_date") or "")
-        if published and published <= today + timedelta(days=1):
-            row["date"], row["date_basis"] = published.isoformat(), "published"
-        elif mentioned := latest_mentioned(row["text"], today):
-            row["date"], row["date_basis"] = mentioned.isoformat(), "mentioned"
-        else:
-            row["date"], row["date_basis"] = None, None
-    return evidence
+                values.append(value)
+    return values
 
 
 def too_old(row, need, today):
-    return bool(need["max_age_days"]) and (
-        row["date"] is None or (today - date.fromisoformat(row["date"])).days > need["max_age_days"])
+    return not in_window(row, need, today)
 
 
 def names_year(row, need, quote=None):
-    """The user's year appears in the source's date or near the cited words (or anywhere, before quoting)."""
+    """Before quoting: the page is dated in, or mentions, the user's year. After quoting: the quoted words name the
+    user's year, or name no year and sit on a page dated that year or within 200 characters of it. A quote about
+    another year never answers this one."""
     if not need["years"]:
         return True
-    if row["date"] and int(row["date"][:4]) in need["years"]:
+    wanted = set(need["years"])
+    if quote is None:
+        return bool(row["date"] and int(row["date"][:4]) in wanted) or any(str(y) in row["text"] for y in wanted)
+    named = {int(year) for year in re.findall(r"\b(19\d\d|20\d\d)\b", quote)}
+    if named:
+        return bool(named & wanted)
+    if row["date"] and int(row["date"][:4]) in wanted:
         return True
-    text = row["text"]
-    if quote is not None and (at := text.find(quote)) >= 0:
-        text = text[max(0, at - 300):at + len(quote) + 300]
-    return any(str(year) in text for year in need["years"])
+    at = row["text"].find(quote)
+    context = row["text"][max(0, at - 200):at + len(quote) + 200] if at >= 0 else ""
+    return any(str(year) in context for year in wanted)
 
 
 def retain_sources(results):
@@ -219,7 +278,7 @@ def select(question, evidence, today=None):
     today = today or datetime.now(UTC).date()
     need = period(question, today)
     evidence = dated(evidence, today)
-    usable = [row for row in evidence if not too_old(row, need, today) and names_year(row, need)]
+    usable = [row for row in evidence if in_window(row, need, today) and names_year(row, need)]
     if not usable:
         return period_failure(evidence, need, "no_source_text" if not evidence else None), None, None
     urls = json.dumps({row["id"]: row["url"] for row in usable})
@@ -228,7 +287,8 @@ def select(question, evidence, today=None):
     completion, model_ms = complete(
         f"Question: {question}\nToday's UTC date: {today.isoformat()}. For time-sensitive questions, "
         "require evidence that establishes the requested date or current status. A historical "
-        "claim alone does not establish current status. When sources disagree about current status, quote "
+        "claim alone does not establish current status. For 'latest' questions, quote the newest event the "
+        "sources establish for this subject. When sources disagree about current status, quote "
         "the most recent dated source only if it clearly supersedes the others; otherwise abstain. "
         "Respect any requested publisher or page. "
         "Choose a short contiguous quote and preserve any punctuation inside it. "
@@ -241,7 +301,9 @@ def select(question, evidence, today=None):
             row = rows[source["id"]]
             if not names_year(row, need, source["quote"]):
                 return abstain("wrong_period_evidence"), model_ms, completion.get("usage")
-            source["date"], source["date_basis"] = row["date"], row["date_basis"]
+            source["date"], source["date_basis"] = evidence_date(row, source["quote"], today)
+            if need["window_days"] and (source["date"] is None or age(source["date"], today) > need["window_days"]):
+                return period_failure([row], need), model_ms, completion.get("usage")
         result["as_of"] = max((s["date"] for s in result["sources"] if s["date"]), default=None)
     return result, model_ms, completion.get("usage")
 
@@ -250,7 +312,7 @@ def period_failure(evidence, need, reason=None):
     if reason:
         return abstain(reason)
     newest = max((row["date"] for row in evidence if row["date"]), default=None)
-    if need["max_age_days"]:
+    if need["window_days"]:
         result = abstain("stale_evidence")
         result["answer"] = ("I only found older sources" + (f"; the newest is from {spoken_date(newest)}" if newest else "")
                             + ", so I can't confirm the current answer.")
@@ -266,11 +328,29 @@ def spoken_date(iso):
     return f"{value.day} {value.strftime('%B %Y')}"
 
 
+def needs_newer(result, need, today):
+    """A 'latest' answer whose evidence is undated or old earns one search for newer sources."""
+    return (need["recent"] and not need["window_days"] and result["status"] == "answered"
+            and (result["as_of"] is None or age(result["as_of"], today) > OLD_FOR_LATEST_DAYS))
+
+
 def fallback_plan(need, first_evidence):
     """One alternative, chosen by what failed: dated news for fresh questions, a deeper search elsewhere otherwise."""
-    if need["max_age_days"]:
-        return {"topic": "news", "time_range": "day" if need["max_age_days"] <= 3 else "month"}
+    if need["window_days"]:
+        return {"topic": "news", "time_range": "day" if need["window_days"] <= 3 else
+                "week" if need["window_days"] <= 8 else "month"}
+    if need["recent"]:
+        return {"topic": "news", "time_range": "year"}
     return {"depth": "advanced", "exclude": sorted({urlsplit(row["url"]).hostname for row in first_evidence})[:5]}
+
+
+def settle_recent(result, today):
+    """The best 'latest' answer found is old or undated: answer with its age stated, or decline when undated."""
+    if result["as_of"] is None:
+        return abstain("undated_evidence") | {
+            "answer": "I found sources, but none is dated, so I can't tell whether this is the latest."}
+    return result | {"answer": f"The newest source I found is from {spoken_date(result['as_of'])}, so there may be "
+                               f"newer information. {result['answer']}", "possibly_outdated": True}
 
 
 def research(question, domains=(), today=None):
@@ -280,7 +360,7 @@ def research(question, domains=(), today=None):
         raise ValueError("Enter a web research question.")
     started, today = perf_counter(), today or datetime.now(UTC).date()
     need = period(question, today)
-    attempts, usage, plan, first, result = [], {"tavily": [], "openrouter": []}, {}, [], None
+    attempts, usage, plan, first, result, held = [], {"tavily": [], "openrouter": []}, {}, [], None, None
     for attempt in range(2):
         try:
             gathered = gather(question, domains, **plan)
@@ -297,10 +377,16 @@ def research(question, domains=(), today=None):
             usage["openrouter"].append(model_usage)
         attempts.append({"plan": plan or {"topic": "general"}, "sources": len(gathered["evidence"]),
                          "search_ms": round(gathered["search_ms"], 1), "model_ms": model_ms and round(model_ms, 1),
-                         "outcome": result.get("reason") or "answered"})
-        if result["status"] == "answered":
+                         "outcome": result.get("reason") or "answered", "as_of": result.get("as_of")})
+        if result["status"] == "answered" and not needs_newer(result, need, today):
             break
+        if result["status"] == "answered":
+            held = result if held is None or (result["as_of"] or "") > (held["as_of"] or "") else held
         plan = fallback_plan(need, first)
+    if held is not None and (result["status"] != "answered" or (result["as_of"] or "") <= (held["as_of"] or "")):
+        result = held
+    if needs_newer(result, need, today):
+        result = settle_recent(result, today)
     return {**result, "period": need, "attempts": attempts,
             "provider_requests": {"tavily": len(attempts), "openrouter": len(usage["openrouter"])},
             "timing_ms": {"total": (perf_counter() - started) * 1000},

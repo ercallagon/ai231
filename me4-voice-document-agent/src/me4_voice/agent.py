@@ -219,6 +219,15 @@ def combined(db_path, bge_model, question, doc_query, web_query):
         documents + web,
     )
     result = verify(data, documents, web_evidence=web)
+    if result["status"] == "answered":
+        rows = {row["id"]: row for row in web}
+        for source in result["sources"]:
+            if (row := rows.get(source.get("id"))) is None:
+                continue
+            if not research.names_year(row, need, source["quote"]):
+                result = outcome("abstained", "", "wrong_period_evidence")
+                break
+            source["date"], source["date_basis"] = research.evidence_date(row, source["quote"], today)
     if result["status"] == "abstained":
         result["answer"] = "I could not verify a combined answer from both sources."
     return result | {"model": data.get("model"), "timings": {"search_ms": gathered["search_ms"], "model_ms": model_ms},

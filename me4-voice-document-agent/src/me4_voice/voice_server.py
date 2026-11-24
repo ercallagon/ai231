@@ -172,8 +172,9 @@ def spoken(result):
     citations = []
     for source in result["sources"][:2]:
         if "url" in source:
-            when = (f" ({'published' if source.get('date_basis') == 'published' else 'dated'} "
-                    f"{web_research.spoken_date(source['date'])})" if source.get("date") else "")
+            basis = {"published": "published", "updated": "updated", "event": "event dated"}.get(
+                source.get("date_basis"), "dated")
+            when = f" ({basis} {web_research.spoken_date(source['date'])})" if source.get("date") else ""
             citations.append(urlsplit(source["url"]).hostname + when)
         elif source.get("evidence_kind") == "pixels" and Path(source["path"]).suffix.lower() in {".png", ".jpg", ".jpeg"}:
             citations.append(f"my reading of the image {Path(source['path']).name} itself, not its text")

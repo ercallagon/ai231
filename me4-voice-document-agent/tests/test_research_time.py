@@ -62,11 +62,14 @@ class TimeAwareResearchTests(unittest.TestCase):
             return research.research(question, today=TODAY)
 
     def test_question_periods(self):
-        self.assertEqual(research.period("What's the latest Artemis update?", TODAY), {"max_age_days": 45, "years": []})
+        self.assertEqual(research.period("What's the latest Artemis update?", TODAY),
+                         {"window_days": None, "recent": True, "years": []})
         self.assertEqual(research.period("Who won the 2026 Senate election in Michigan?", TODAY),
-                         {"max_age_days": None, "years": [2026]})
-        self.assertEqual(research.period("What happened in the markets today?", TODAY)["max_age_days"], 3)
-        self.assertEqual(research.period("Explain photosynthesis", TODAY), {"max_age_days": None, "years": []})
+                         {"window_days": None, "recent": False, "years": [2026]})
+        self.assertEqual(research.period("What happened in the markets today?", TODAY)["window_days"], 3)
+        self.assertEqual(research.period("Any rain in Cebu this week?", TODAY)["window_days"], 8)
+        for text in ("Explain photosynthesis", "How do I update pip?", "What does update frequency mean?"):
+            self.assertEqual(research.period(text, TODAY), {"window_days": None, "recent": False, "years": []}, text)
 
     def test_wrong_year_evidence_is_rejected_and_the_fallback_finds_the_right_year(self):
         tavily = FakeTavily([ELECTION_2024, BLOCKED], [ELECTION_2026])
@@ -93,17 +96,32 @@ class TimeAwareResearchTests(unittest.TestCase):
         model = model_quoting(r"Artemis")
         result = self.run_research("What's the latest NASA Artemis update?", tavily, model)
         self.assertEqual((result["status"], result["as_of"]), ("answered", "2026-11-18"))
-        self.assertEqual(tavily.plans, [{}, {"topic": "news", "time_range": "month"}])
-        self.assertEqual(len(model.calls), 1, "no model tokens spent on stale-only evidence")
+        self.assertEqual(tavily.plans, [{}, {"topic": "news", "time_range": "year"}])
+        self.assertEqual(len(model.calls), 2, "the old answer earned one search for newer sources")
         self.assertIn("Source dates by evidence ID", model.calls[0]["question"])
+        self.assertNotIn("possibly_outdated", result)
+        self.assertEqual(result["answer"], "NASA completed the Artemis II crew recovery review this week.",
+                         "the newer source replaces the old one, without an age caveat")
 
-    def test_stale_evidence_is_never_called_current(self):
-        result = self.run_research("What's the latest NASA Artemis update?", FakeTavily([ARTEMIS_OLD], [ARTEMIS_OLD]),
+    def test_old_latest_evidence_is_answered_with_its_age_never_as_current(self):
+        result = self.run_research("What's the latest NASA Artemis update?", FakeTavily([ARTEMIS_OLD], []),
                                    model_quoting(r"Artemis"))
-        self.assertEqual(result["reason"], "stale_evidence")
-        self.assertEqual(result["answer"], "I only found older sources; the newest is from 2 March 2025, "
-                                           "so I can't confirm the current answer.")
-        self.assertEqual(result["provider_requests"], {"tavily": 2, "openrouter": 0})
+        self.assertEqual((result["status"], result["as_of"], result["possibly_outdated"]), ("answered", "2025-03-02", True))
+        self.assertTrue(result["answer"].startswith("The newest source I found is from 2 March 2025, so there may be "
+                                                    "newer information. "), result["answer"])
+        self.assertEqual(result["provider_requests"], {"tavily": 2, "openrouter": 1})
+
+    def test_hard_windows_drop_old_pages_before_the_model(self):
+        old = {"url": "https://markets.example/a", "published_date": "2026-11-10", "raw_content": "Stocks rose 2%."}
+        model = model_quoting(r"rose")
+        result = self.run_research("What happened to stocks today?", FakeTavily([old], [old]), model)
+        self.assertEqual((result["reason"], result["provider_requests"]), ("stale_evidence", {"tavily": 2, "openrouter": 0}))
+        self.assertEqual(result["answer"], "I only found older sources; the newest is from 10 November 2026, so I "
+                                           "can't confirm the current answer.")
+        undated = {"url": "https://markets.example/live", "raw_content": "Live blog from the trading floor, all day. Stocks rose 1% on November 24, 2026."}
+        result = self.run_research("What happened to stocks today?", FakeTavily([undated]), model_quoting(r"rose"))
+        self.assertEqual((result["status"], result["sources"][0]["date_basis"]), ("answered", "event"),
+                         "an undated page counts only through a dated quote")
 
     def test_recoverable_failures_retry_once_and_unrecoverable_ones_stop(self):
         tavily = FakeTavily(research.SearchError("Tavily returned HTTP 502.", True), [ELECTION_2026])
@@ -128,12 +146,51 @@ class TimeAwareResearchTests(unittest.TestCase):
         self.assertLessEqual(len(result["attempts"]), 2)
 
     def test_dates_from_feeds_and_page_text(self):
-        rows = research.dated([{"id": "W1", "url": "u", "text": "Updated 3 November 2026 and 1 January 2030.",
-                                "published_date": None},
-                               {"id": "W2", "url": "u", "text": "no dates", "published_date": "Tue, 18 Nov 2026 10:00:00 GMT"}],
-                              TODAY)
-        self.assertEqual([(r["date"], r["date_basis"]) for r in rows],
-                         [("2026-11-03", "mentioned"), ("2026-11-18", "published")], "future dates are ignored")
+        body = "Story text. " * 60
+        pages = {
+            "feed date": ("no dates", "Tue, 18 Nov 2026 10:00:00 GMT", ("2026-11-18", "published")),
+            "cued update beats publication": ("By A. Writer. Published: 2 March 2025. Updated: November 3, 2026. " + body,
+                                              None, ("2026-11-03", "updated")),
+            "feed publication, older header update ignored": ("Updated 2026-01-02. " + body, "2026-05-01",
+                                                              ("2026-05-01", "published")),
+            "dateline": ("November 4, 2026 — Election night. " + body, None, ("2026-11-04", "published")),
+            "footer date": (body + "Copyright. Page generated November 23, 2026.", None, (None, None)),
+            "sidebar of related stories": ("Artemis news. " + body + "Related: November 20, 2026 Mars update.", None,
+                                           (None, None)),
+            "body event date": ("Background. " + body + "The launch happened on October 1, 2026.", None, (None, None)),
+            "future date": ("Updated: 1 January 2030. " + body, None, (None, None)),
+        }
+        for name, (text, feed, expected) in pages.items():
+            with self.subTest(name):
+                [row] = research.dated([{"id": "W1", "url": "u", "text": text, "published_date": feed}], TODAY)
+                self.assertEqual((row["date"], row["date_basis"]), expected)
+
+    def test_year_questions_need_the_year_in_the_quote_not_just_a_recent_page(self):
+        recap = {"url": "https://recap.example/x", "published_date": "2026-01-15",
+                 "raw_content": "Looking back. Elissa Slotkin won the 2024 Senate election in Michigan."}
+        result = self.run_research("Who won the 2026 Senate election in Michigan?", FakeTavily([recap], []),
+                                   model_quoting(r"won the 2024"))
+        self.assertEqual(result["status"], "abstained")
+        self.assertEqual(result["attempts"][0]["outcome"], "wrong_period_evidence")
+        undated_year = {"url": "https://ap.example/mi", "published_date": "2026-11-05",
+                        "raw_content": "Abdul El-Sayed won the U.S. Senate election in Michigan."}
+        result = self.run_research("Who won the 2026 Senate election in Michigan?", FakeTavily([undated_year]),
+                                   model_quoting(r"won the"))
+        self.assertEqual(result["status"], "answered", "no year in the quote: the page's own 2026 date grounds it")
+
+    def test_latest_from_undated_pages_is_declined_and_conflicts_reach_the_selector_with_dates(self):
+        undated = {"url": "https://blog.example/p", "raw_content": "The newest model is Falcon 2."}
+        result = self.run_research("What is the latest Falcon model?", FakeTavily([undated], [undated]),
+                                   model_quoting(r"newest"))
+        self.assertEqual((result["reason"], result["answer"]), ("undated_evidence", "I found sources, but none is "
+                                                                "dated, so I can't tell whether this is the latest."))
+        older = {"url": "https://a.example/r", "published_date": "2026-09-01", "raw_content": "The rate is 4.0%."}
+        newer = {"url": "https://b.example/r", "published_date": "2026-11-20", "raw_content": "The rate is now 3.75%."}
+        model = model_quoting(r"3\.75")
+        result = self.run_research("What is the current ECB deposit rate?", FakeTavily([older, newer, BLOCKED]), model)
+        self.assertEqual((result["status"], result["as_of"]), ("answered", "2026-11-20"))
+        self.assertIn('"W1": "published 2026-09-01", "W2": "published 2026-11-20"', model.calls[0]["question"])
+        self.assertEqual(model.calls[0]["ids"], ["W1", "W2"], "the blocked page never became evidence")
 
 
 try:
@@ -185,3 +242,49 @@ class FollowUpTests(unittest.TestCase):
                 agent.turn(str(db), "What about Georgia?", history=history)
         self.assertEqual(search.call_args.args[0], "Who won the 2026 Senate election in Michigan? What about Georgia?")
         self.assertIn("What about Georgia?", seen["clauses"].values())
+
+
+class CombinedPeriodTests(unittest.TestCase):
+    def test_mixed_answers_keep_separate_provenance_and_the_quote_year_rule(self):
+        import sqlite3
+        import tempfile
+        from contextlib import closing
+        from pathlib import Path
+
+        from me4_voice import agent
+        from me4_voice.index import ingest
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve() / "docs"
+            folder.mkdir()
+            (folder / "briefing.md").write_text("# Briefing\n\nOur memo backs the Senate candidate from Michigan.\n")
+            db = Path(tmp) / "documents.sqlite"
+            with closing(sqlite3.connect(db)) as conn:
+                ingest(conn, folder)
+            page = {"url": "https://recap.example/x", "published_date": "2026-01-15",
+                    "raw_content": "Looking back. Elissa Slotkin won the 2024 Senate election in Michigan."}
+            current = {"url": "https://ap.example/mi", "published_date": "2026-11-05",
+                       "raw_content": "Abdul El-Sayed won the 2026 U.S. Senate election in Michigan."}
+
+            def run(pages, web_quote):
+                def selector(question, evidence):
+                    doc = next(r for r in evidence if r["id"].startswith("E"))
+                    web = next(r for r in evidence if r["id"].startswith("W"))
+                    return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps({
+                        "abstain": False, "quotes": [
+                            {"id": doc["id"], "quote": "Our memo backs the Senate candidate from Michigan."},
+                            {"id": web["id"], "quote": web_quote}]})}}], "usage": {}}, 5.0
+                gathered = {"evidence": research.retain_sources(pages), "search_ms": 1.0, "usage": {}}
+                with patch.object(research, "gather", return_value=gathered), \
+                        patch.object(agent.openrouter, "complete", side_effect=selector):
+                    return agent.combined(str(db), None, "Does our memo back the 2026 winner?",
+                                          "Senate candidate memo", "Who won the 2026 Senate election in Michigan?")
+
+            wrong = run([page], "Elissa Slotkin won the 2024 Senate election in Michigan.")
+            self.assertEqual((wrong["status"], wrong["reason"]), ("abstained", "wrong_period_evidence"))
+            right = run([current], "Abdul El-Sayed won the 2026 U.S. Senate election in Michigan.")
+        self.assertEqual(right["status"], "answered", right)
+        kinds = sorted("url" in source for source in right["sources"])
+        self.assertEqual(kinds, [False, True], "one document citation and one web citation, kept apart")
+        web = next(source for source in right["sources"] if "url" in source)
+        self.assertEqual((web["date"], web["date_basis"]), ("2026-11-05", "published"))

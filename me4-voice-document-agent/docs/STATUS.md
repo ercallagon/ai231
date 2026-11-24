@@ -191,11 +191,22 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 - **Flow.** Tavily search returns page text, which is dated. Stale or wrong-year pages are dropped before any model call. The model selects a quote, which is verified verbatim, then checked for period, and cited with its date.
   - A search snippet never becomes evidence (`raw_content` only).
   - Inaccessible pages (no page text, such as 403s) are dropped.
-- **Dates.**
-  - A source's date is the publisher date reported by Tavily, or else the latest date its page text mentions; future dates are ignored.
-  - Questions with "today"/"yesterday" need evidence at most 3 days old. "Latest"/"current"/"recent"/"this week" need 45 days. A named year must appear in the source's date or within 300 characters of the quoted words.
-  - Spoken and dashboard citations carry the date ("nasa.example (published 18 November 2026)").
-  - When only old evidence exists, Swift says "I only found older sources; the newest is from …" and never calls it current.
+- **Dates (revised after a frozen-source review).**
+  - **Page date.** A page's own date comes from Tavily's publisher date, a cued header line within the first 500 characters ("Published: …", "Updated …"), or a dateline at the very top. An update counts as the freshness date. Dates in footers, sidebars, related-story lists and the body never date a page.
+  - **Event dates.** A full date inside the quoted words is an event date. It is used only when the page itself is undated.
+  - **Hard windows** apply only when the user names a period. "Today"/"yesterday"/"breaking" allow 3 days, "this week" 8, "this month" 31. Old pages are dropped before the model, and the cited evidence must fall inside the window.
+  - **"Latest"/"current"/"recent"** have no fixed cutoff: the selector is asked for the newest event for the subject.
+    - Undated or old evidence (over 45 days) earns one news search over the past year.
+    - If nothing newer turns up, Swift answers "The newest source I found is from 2 March 2025, so there may be newer information. …", or declines when the evidence is undated.
+    - "How do I update pip?" is no longer treated as time-sensitive.
+  - **Years.** A quote that names other years never answers a question about one year. A quote with no year needs a page dated that year, or the year within 200 characters of the quote.
+  - **Mixed answers.** Mixed document-plus-web answers apply the same quote-year check, and their web citations carry dates.
+  - **Demonstrated before the fix** (frozen sources, `e936f77`):
+    - A 2024 Artemis page was taken as current because of a sidebar date.
+    - A 48-day-old release was refused as stale although it was the latest.
+    - A 2026 recap quoting the 2024 result answered a 2026 question.
+    - "How do I update pip?" got no answer.
+  - All four are now regression tests, along with feed, cued-update, dateline, footer, sidebar, body, future, undated, conflicting and blocked cases. A mutation that lets dates come from anywhere on the page fails 4 tests.
 - **Bounded fallback.** There is at most one alternative search, chosen by what failed:
   - dated news in the needed time range for fresh questions;
   - otherwise a deeper search that excludes the domains already tried.
