@@ -316,6 +316,17 @@ class SiteTaskTests(unittest.TestCase):
         self.assertEqual(bad["failures"], ['Check 2 failed: #t shows "High tide 06:40", not "18:55"'])
 
     @unittest.skipUnless(CHROME.exists(), "headless Chromium not available")
+    @unittest.skipUnless(CHROME.exists(), "headless Chromium not available")
+    def test_browser_checks_leave_no_profile_or_process_behind(self):
+        scratch = Path(self.tmp.name) / "tmp"
+        scratch.mkdir()
+        with patch.object(site_task.tempfile, "tempdir", str(scratch)):
+            for number in range(3):
+                report = site_task.run_tests(f"st-00000000000000a{number}", site_task.checked_files(FILES),
+                                             str(CHROME), CHECKS)
+                self.assertTrue(report["passed"], report)
+        self.assertEqual(list(scratch.glob("me4-browser-*")), [], "the Pi's /tmp is RAM: nothing may accumulate")
+
     def test_failed_behaviour_is_repaired_once_and_judged_by_the_original_checks(self):
         inert = [{"path": "index.html", "content": INDEX.replace('"High tide 18:55"', '"High tide 06:40"')}, FILES[1]]
         generator = Generator(inert, FILES)

@@ -210,6 +210,7 @@ async def drive(chromium, url, checks, profile, env):
 
     process = await asyncio.create_subprocess_exec(
         chromium, "--headless", "--no-sandbox", "--disable-gpu", "--no-first-run", "--disable-background-networking",
+        "--disable-component-update",
         "--host-resolver-rules=MAP * ~NOTFOUND", "--remote-debugging-port=0", f"--user-data-dir={profile}",
         "about:blank", cwd=profile, env=env, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
         preexec_fn=limit_child, start_new_session=True)  # its own group: helpers are stopped with it
@@ -269,6 +270,12 @@ async def drive(chromium, url, checks, profile, env):
         except ProcessLookupError:
             pass
         await process.wait()
+        for _ in range(40):  # the profile is removed only after every helper in the group has exited
+            try:
+                os.killpg(process.pid, 0)
+            except ProcessLookupError:
+                break
+            await asyncio.sleep(0.05)
 
 
 def browser_check(workspace, chromium=None, checks=()):
