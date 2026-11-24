@@ -49,7 +49,9 @@ PLAN_PROMPT = (
     "min, max, count (matching rows with a value in column; column may be empty to count rows), "
     "count_distinct, or list (show column values of matching rows, for lookups). Add filters for every "
     "condition in the question, using exact values shown in examples where possible; numbers and ISO dates "
-    "(YYYY-MM-DD) as plain text. Set group_by to a column only when the question asks per group. "
+    "(YYYY-MM-DD) as plain text. Set group_by to a column only when the question asks per group; to compare "
+    "groups such as two varieties, set group_by to that column and do not filter it (each filter must hold for "
+    "the same row). "
     "If the tables cannot answer it exactly, set abstain=true. Leave unused text fields empty."
 )
 
@@ -391,6 +393,13 @@ def answer(db, question):
         return outcome("abstained", f"This table has more rows than Swift indexes ({MAX_ROWS:,}), so I can't give "
                        "an exact result.", "table_truncated", usage=completion.get("usage"), timings=timings)
     picked, results, group_count = execute(db, table, plan)
+    if not picked and plan["filters"] and (plan["group_by"] or plan["operation"] not in {"count", "list"}):
+        # Live 2026-11-24: "Variety is Rex and Variety is Nova, by Variety" matched nothing and was spoken as an
+        # answer with no values. A count or lookup of zero is a result; an aggregate over no rows is not.
+        file_name = table["path"].rsplit("/", 1)[-1]
+        return outcome("abstained", f"No rows in {file_name} match {describe(plan)}, so there is nothing to "
+                       "calculate.", "no_matching_rows", usage=completion.get("usage"), timings=timings,
+                       calculation={"plan": plan})
     text = sentence(plan, results, group_count)
     rows = [n for n, _ in picked]
     file_name = table["path"].rsplit("/", 1)[-1]

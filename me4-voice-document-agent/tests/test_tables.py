@@ -136,6 +136,18 @@ class AnswerTests(Corpus):
         result = self.ask("How many approved records?", table=ledger, operation="count", column="",
                           filters=[{"column": "approval", "op": "eq", "value": "approved"}])
         self.assertEqual(result["calculation"]["results"][0]["value"], "4")
+        # Live 2026-11-24: contradictory filters on the grouped column matched nothing; that is not an answer.
+        result = self.ask("Average price for Foam versus Valve", table=ledger, operation="average", column="price",
+                          group_by="category", filters=[{"column": "category", "op": "eq", "value": "Foam"},
+                                                        {"column": "category", "op": "eq", "value": "Valve"}])
+        self.assertEqual((result["status"], result["reason"]), ("abstained", "no_matching_rows"))
+        self.assertEqual(result["answer"], "No rows in ledger.csv match category is Foam and category is Valve, so "
+                         "there is nothing to calculate.")
+        none = self.ask("How many rejected Foam records?", table=ledger, operation="count", column="",
+                        filters=[{"column": "approval", "op": "eq", "value": "rejected"},
+                                 {"column": "category", "op": "eq", "value": "Foam"}])
+        self.assertEqual((none["status"], none["calculation"]["results"][0]["value"]), ("answered", "0"),
+                         "a count of zero is still an exact answer")
 
     def test_invalid_plans_truncated_tables_and_changed_sources_abstain(self):
         ledger = self.table_id("ledger.csv")
