@@ -486,6 +486,10 @@ class VoiceApp:
 
     async def pi_handsfree(self, ws, stop, devices, session_id):
         """Own the same ALSA capture once while the local gate admits successive turns."""
+        if os.environ.get("ME4_VOICE_HOST") == "pipecat":  # qualification switch; removed at the voice cutover
+            from . import voice_pipeline
+
+            return await voice_pipeline.handsfree(self, ws, stop, devices, session_id)
         detector = self.wake
         detector.reset()
         active_turn = active_trace = interrupted = None
@@ -699,13 +703,15 @@ class VoiceApp:
             await event("idle", reason="capture_released")
 
     async def turn(self, ws, transcriber, *, speaker=None, stop=None, previous="", conversation="", handsfree=False,
-                   context=None):
+                   context=None, transcript=None, speak=None):
+        """One spoken turn. A host that already finalized the transcript passes it; a host with its own speech
+        output (the Pipecat pipeline) passes speak(text, trace, timings, stop) -> (usage, error)."""
         if stop is None:
             stop = perf_counter()
         trace = transcriber.trace
         record = {"at": time(), "errors": [], **trace}
         timings = {}
-        transcript = await transcriber.finish()
+        transcript = await transcriber.finish() if transcript is None else transcript
         if handsfree:
             transcript = re.sub(r"^\s*hey[\s,]+swift\b[\s,.!?;:-]*", "", transcript, flags=re.I).strip()
         timings.update(transcriber.timings)
@@ -743,7 +749,11 @@ class VoiceApp:
                             "qa_ms": timings.get("qa_ms"), **trace})
         tts_start = perf_counter()
         tts_usage = None
-        if transcript or not handsfree:
+        if speak is not None and (transcript or not handsfree):
+            tts_usage, error = await speak(text, trace, timings, stop)
+            if error:
+                record["errors"].append(error)
+        elif transcript or not handsfree:
             try:
                 async with aclosing(self.speech.synthesize(text, trace)) as audio:
                     async for item in audio:
