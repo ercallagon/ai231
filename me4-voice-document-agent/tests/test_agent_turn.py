@@ -46,7 +46,7 @@ class AgentTurnTests(unittest.TestCase):
         )))
         self.web = self.enterContext(patch.object(agent, "web_available", return_value=True))
 
-    def test_an_interruption_during_routing_runs_no_routed_task_or_action(self):
+    def test_an_interruption_during_routing_runs_no_device_action_but_keeps_the_task(self):
         import threading
 
         from me4_voice import devices as device_actions
@@ -63,11 +63,14 @@ class AgentTurnTests(unittest.TestCase):
                 return completion(reply), 5.0
 
             with patch.object(agent.openrouter, "request_completion", side_effect=router):
+                submit = lambda task: submitted.append(task) or {"id": "st-1", "kind": "site_task", "status": "queued"}
                 result = agent.turn(self.db, "Please build me a tide clock page, then make the lamp red.", web=False,
-                                    tasks=submitted.append, devices=owner, cancelled=cancelled)
-            self.assertEqual((result["status"], result["reason"]), ("abstained", "interrupted"), reply["route"])
-            self.assertEqual(submitted, [], "no task was submitted")
-            self.assertNotEqual(owner.snapshot()["light"].get("color"), "red", "no device action ran")
+                                    tasks=submit, devices=owner, cancelled=cancelled)
+            if reply["route"] == "task":  # interruption never cancels work
+                self.assertEqual(len(submitted), 1, "the requested task still starts")
+            else:
+                self.assertEqual((result["status"], result["reason"]), ("abstained", "interrupted"))
+                self.assertNotEqual(owner.snapshot()["light"].get("color"), "red", "no device action ran")
 
     def test_frozen_routing_and_grounding(self):
         cases = [

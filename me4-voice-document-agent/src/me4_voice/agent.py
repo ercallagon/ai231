@@ -445,8 +445,9 @@ def turn(db_path, question, bge_model=None, *, previous_question="", history=Non
             web_query = clauses[joined]
         if route in {"direct", "clarify"} and ACTION_CLAIM.search(answer):
             answer = NO_ACTION if route == "direct" else "Which do you mean? I haven't changed anything."
-        if cancelled is not None and cancelled.is_set() and route in {"task", "action", "task_status", "agent"}:
-            # The user interrupted while the router decided: nothing may start, change or be cancelled now.
+        if cancelled is not None and cancelled.is_set() and route in {"action", "agent"}:
+            # The user interrupted while the router decided: no device changes and no agent run starts. A routed
+            # task still starts (interruption never cancels work), as does an explicit task request.
             result = outcome("abstained", "Stopped. Nothing was changed.", "interrupted")
         elif route == "direct":
             result = outcome("answered", answer)
