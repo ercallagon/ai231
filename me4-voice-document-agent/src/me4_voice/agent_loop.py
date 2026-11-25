@@ -129,8 +129,9 @@ def plain(text):
 
 class Loop:
     def __init__(self, db_path, bge_model=None, *, history=(), web=True, submit=None, devices=None, desk=None,
-                 operation_id=None, request_tools=None, cancelled=None):
+                 operation_id=None, request_tools=None, cancelled=None, reads=None):
         self.db_path, self.bge_model, self.web, self.submit = db_path, bge_model, web, submit
+        self.reads = reads  # mcp_reads.Reads: read-only GitHub tools (LangGraph harness only)
         self.cancelled = cancelled  # a threading.Event the server sets when the turn is interrupted
         self.devices, self.desk, self.operation_id = devices, desk, operation_id
         self.history = agent.recent_context(history)
@@ -212,6 +213,15 @@ class Loop:
                 result = self.desk.ask_to_cancel(str(args.get("ref") or ""))  # never on ambiguous words
             else:
                 result = self.desk.run(str(args["op"]), str(args.get("ref") or ""))
+        elif self.reads is not None and name in self.reads.tools:
+            if leaked := self.leak(" ".join(str(value) for value in args.values()), question):
+                return {"error": f"Refused: the request contains a private document detail ({leaked!r}). Use the "
+                                 "user's own words only."}
+            text = self.reads.call(name, args)
+            self.private.append(text)  # repository content never goes into a web query
+            owner, repo = args.get("owner"), args.get("repo")
+            result = {"status": "answered", "answer": text,
+                      "sources": [{"url": f"https://github.com/{owner}/{repo}"}] if owner and repo else []}
         else:
             return {"error": f"Unknown tool {name}."}
         if name in {"search_documents", "table_calculation"} and result.get("status") == "answered":

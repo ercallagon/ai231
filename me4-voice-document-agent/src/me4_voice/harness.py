@@ -88,7 +88,12 @@ def tools(state, question):
                   "additionalProperties": False}
         return StructuredTool(name=name, description=description, args_schema=schema,
                               func=lambda **args: json.dumps(state.use(name, args, question), ensure_ascii=False))
-    return [tool(name, *spec) for name, spec in TOOLS.items()]
+    reads = [StructuredTool(name=spec["function"]["name"], description=spec["function"]["description"],
+                            args_schema=spec["function"]["parameters"],
+                            func=lambda __name=spec["function"]["name"], **args: json.dumps(
+                                state.use(__name, args, question), ensure_ascii=False))
+             for spec in (state.reads.schemas() if getattr(state, "reads", None) else [])]
+    return [tool(name, *spec) for name, spec in TOOLS.items()] + reads
 
 
 def run(state: agent_loop.Loop, question):

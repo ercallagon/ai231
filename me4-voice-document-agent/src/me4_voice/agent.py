@@ -377,11 +377,13 @@ def start_task(task, submit):
     return outcome("answered", f"{start}{then}") | {"task": {"id": job["id"], "kind": job["kind"], "status": job["status"]}}
 
 
-def compose(db_path, bge_model, question, history, web, tasks, devices, desk, operation_id, cancelled=None):
+def compose(db_path, bge_model, question, history, web, tasks, devices, desk, operation_id, cancelled=None,
+            reads=None):
     from . import agent_loop
 
     state = agent_loop.Loop(db_path, bge_model, history=history, web=web, submit=tasks, devices=devices, desk=desk,
-                            operation_id=operation_id, cancelled=cancelled)
+                            operation_id=operation_id, cancelled=cancelled,
+                            reads=reads if os.environ.get("ME4_HARNESS") == "graph" else None)
     if os.environ.get("ME4_HARNESS") == "graph":  # qualification switch; removed when the harness cutover passes
         from . import harness
 
@@ -401,7 +403,7 @@ def run_action(owner, operation_id, action, value):
 
 
 def turn(db_path, question, bge_model=None, *, previous_question="", history=None, web=None, tasks=None,
-         devices=None, operation_id=None, desk=None, cancelled=None):
+         devices=None, operation_id=None, desk=None, cancelled=None, reads=None):
     started = perf_counter()
     question = question.strip()
     if history is None:
@@ -485,7 +487,7 @@ def turn(db_path, question, bge_model=None, *, previous_question="", history=Non
             result = run_action(devices, operation_id, task["action"], task["value"])
         elif route == "agent":  # several capabilities in one request: the bounded tool loop composes them
             result = compose(db_path, bge_model, question, history, web, tasks, devices, desk, operation_id,
-                             cancelled)
+                             cancelled, reads)
         elif route == "task_status" and desk is not None and task["op"] == "cancel" and not desk.explicit_cancel(
                 question):
             # Live A/B (2026-11-24): with a build just requested, the router cancelled it for "Okay, stop.",
@@ -499,7 +501,7 @@ def turn(db_path, question, bge_model=None, *, previous_question="", history=Non
             result = outcome("abstained", answer, "route_uncertain")
         if route in ESCALATE and result["status"] != "answered" and result.get("reason") in ESCALATE[route]:
             escalated = compose(db_path, bge_model, question, history, web, tasks, devices, desk, operation_id,
-                                cancelled)
+                                cancelled, reads)
             if escalated["status"] == "answered":  # else keep the single route's more specific abstention
                 route, result = "agent", escalated | {"escalated_from": route, "usage": {
                     "agent": escalated.get("usage"), route: result.get("usage")}}  # both attempts were paid for

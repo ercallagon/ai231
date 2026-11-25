@@ -283,7 +283,7 @@ class VoiceApp:
                                              previous_question=previous, history=history, tasks=tasks,
                                              devices=getattr(self, "devices", None), operation_id=request_id,
                                              desk=task_status.Desk(jobs_db, conversation) if jobs_db else None,
-                                             cancelled=cancelled)
+                                             cancelled=cancelled, reads=getattr(self, "reads", None))
         except asyncio.CancelledError:
             cancelled.set()
             raise
@@ -1049,6 +1049,12 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
 
     app = web.Application(middlewares=[guard(token, bool(pi_devices))])
     app.cleanup_ctx.append(voice.speech.lifecycle)
+    if os.environ.get("ME4_HARNESS") == "graph":  # read-only GitHub MCP tools for the LangChain agent
+        from . import mcp_reads
+
+        voice.reads = mcp_reads.Reads.from_environment()
+        if voice.reads is not None:
+            app.cleanup_ctx.append(voice.reads.lifecycle)
     app.cleanup_ctx.append(device_clock)
     app.on_shutdown.append(voice.close_sockets)
     app.on_response_prepare.append(security_headers)
