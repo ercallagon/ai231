@@ -2,6 +2,7 @@
 
 from contextlib import closing
 import json
+import time
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -29,6 +30,20 @@ def completion(value):
 
 def route(name, doc="", web=0, answer=""):
     return completion({"route": name, "document_query": doc, "web_clause": web, "answer": answer})
+
+
+def streamed(model, step=7, delay=0.0):
+    """openrouter.stream_completion's double for a request_completion double: the same reply, delivered in chunks
+    of `step` characters `delay` seconds apart (a timed stream when delay > 0)."""
+    def stream(prompt, content, name, schema, on_content, max_tokens=1024):
+        result, ms = model(prompt, content, name, schema)
+        text = result["choices"][0]["message"]["content"]
+        for end in range(step, len(text) + step, step):
+            if delay:
+                time.sleep(delay)
+            on_content(text[:end])
+        return result, ms
+    return stream
 
 
 class AgentTurnTests(unittest.TestCase):

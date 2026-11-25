@@ -9,6 +9,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
+URL = "https://openrouter.ai/api/v1/chat/completions"
 MODEL = "google/gemini-3.1-flash-lite"
 ROUTE = "google-ai-studio"
 KEY_NAMES = ("ME4_OPENROUTER_API_KEY", "OPENROUTER_API_KEY")
@@ -92,8 +93,8 @@ def complete_visual(question, images):
     return request_completion(VISUAL_PROMPT, content, "grounded_visual_answer", VISUAL_SCHEMA)
 
 
-def request_completion(prompt, content, name, schema, max_tokens=1024):
-    body = {
+def completion_body(prompt, content, name, schema, max_tokens):
+    return {
         "model": MODEL,
         "provider": {"only": [ROUTE], "allow_fallbacks": False, "require_parameters": True},
         "messages": [
@@ -106,7 +107,44 @@ def request_completion(prompt, content, name, schema, max_tokens=1024):
             "name": name, "strict": True, "schema": schema,
         }},
     }
-    return post(body, timeout=30 if max_tokens <= 1024 else 120)
+
+
+def request_completion(prompt, content, name, schema, max_tokens=1024):
+    return post(completion_body(prompt, content, name, schema, max_tokens), timeout=30 if max_tokens <= 1024 else 120)
+
+
+def stream_completion(prompt, content, name, schema, on_content, max_tokens=1024):
+    """request_completion's request streamed (server-sent events): on_content(text so far) runs as text arrives.
+    Returns the same (completion, ms) shape, with the final usage (OpenRouter sends it, with cost, last)."""
+    request = Request(URL, json.dumps(completion_body(prompt, content, name, schema, max_tokens) | {
+        "stream": True}).encode(), {"Authorization": f"Bearer {api_key()}", "Content-Type": "application/json",
+                                    "Accept": "text/event-stream"})
+    started, text, finish, usage, first = perf_counter(), "", None, None, None
+    try:
+        with build_opener(NoRedirect()).open(request, timeout=30) as response:
+            for raw in response:
+                line = raw.decode("utf-8").strip()
+                if not line.startswith("data:"):
+                    continue  # blank separators and ": OPENROUTER PROCESSING" keep-alives
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                chunk = json.loads(data)
+                if not isinstance(chunk, dict) or chunk.get("error"):
+                    raise RuntimeError("OpenRouter stopped the stream with an error.")
+                usage = chunk.get("usage") or usage
+                for choice in chunk.get("choices") or []:
+                    finish = choice.get("finish_reason") or finish
+                    if delta := (choice.get("delta") or {}).get("content"):
+                        first = first or (perf_counter() - started) * 1_000
+                        text += delta
+                        on_content(text)
+    except HTTPError as error:
+        raise RuntimeError(f"OpenRouter returned HTTP {error.code}.") from None
+    except (URLError, TimeoutError, json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise RuntimeError(f"OpenRouter request failed ({type(error).__name__}).") from None
+    return ({"choices": [{"finish_reason": finish, "message": {"content": text}}], "usage": usage,
+             "first_content_ms": first}, (perf_counter() - started) * 1_000)
 
 
 def request_tools(messages, tools, max_tokens=1024):
@@ -123,7 +161,7 @@ def request_tools(messages, tools, max_tokens=1024):
 
 def post(body, timeout):
     request = Request(
-        "https://openrouter.ai/api/v1/chat/completions", json.dumps(body).encode(),
+        URL, json.dumps(body).encode(),
         {"Authorization": f"Bearer {api_key()}", "Content-Type": "application/json",
          "Accept": "application/json"},
     )

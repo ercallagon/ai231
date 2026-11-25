@@ -26,7 +26,7 @@ from me4_voice import agent, voice_server
 from me4_voice.index import ingest
 from me4_voice.speech import SpeechError, SpeechPair
 from me4_voice.wake import WakeVad
-from tests.test_agent_turn import DOCUMENT_QUESTION, FOLLOWUP, WAIT, completion, route
+from tests.test_agent_turn import DOCUMENT_QUESTION, FOLLOWUP, WAIT, completion, route, streamed
 
 OUTPUT = b"\x12\x00\x34\x00"
 STALE = b"\x56\x00\x78\x00"  # TTS audio produced after an interruption
@@ -168,6 +168,7 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
             return completion({"abstain": False, "quotes": [{"id": body["evidence"][0]["id"], "quote": WAIT}]}), 0
 
         self.enterContext(patch.object(agent.openrouter, "request_completion", side_effect=model))
+        self.enterContext(patch.object(agent.openrouter, "stream_completion", side_effect=streamed(model)))
         return db, original
 
     async def pi_https_client(self, db, **options):
@@ -413,7 +414,7 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(released.wait(), 2)
             self.assertEqual(captures, 2)
 
-    async def scripted_session(self):
+    async def scripted_session(self, **options):
         """Duplex hands-free with scripted gate events, real MCP children, and the real agent turn.
 
         Markers: W wake phrase, U endpointed utterance, B confirmed speech onset (barge-in only
@@ -493,7 +494,7 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
 
         original_turn = voice_server.VoiceApp.agent_turn
 
-        async def agent_turn(app, question, previous="", conversation="", request_id=None):
+        async def agent_turn(app, question, previous="", conversation="", request_id=None, **options):
             # The server-held context the agent receives: the latest earlier question, if any.
             history = app.conversations.history(conversation)
             session.previous.append(history[-1]["user"] if history else previous)
@@ -502,7 +503,7 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
                 gate, session.agent_gate = session.agent_gate, None
                 gate[0].set()
                 await gate[1].wait()
-            return await original_turn(app, question, previous, conversation, request_id)
+            return await original_turn(app, question, previous, conversation, request_id, **options)
 
         async def feed(marker):
             consumed = asyncio.Event()
@@ -512,7 +513,8 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(voice_server.pi_ptt, "capture", capture))
         self.enterContext(patch.object(voice_server.pi_ptt, "Speaker", Sink))
         self.enterContext(patch.object(voice_server.VoiceApp, "agent_turn", agent_turn))
-        client, headers = await self.pi_https_client(db, wake=ScriptedGate(), log_path=self.root / "voice.jsonl")
+        client, headers = await self.pi_https_client(db, wake=ScriptedGate(), log_path=self.root / "voice.jsonl",
+                                                     **options)
         ws = await client.ws_connect("/ws", headers=headers)
         self.addAsyncCleanup(ws.close)
 

@@ -207,6 +207,58 @@ The release candidate is `8e01d13` on `codex/me4-agent-turn`, local and unpushed
 - **Decision.** Keep the full-response path. On the recorded tasks the gain is under the jitter of a single live routing call. The only material gains are on synthetic long outputs, and the safe form that waits for the full check reduces to today's path for cited answers.
 - **Next qualification.** The larger levers are the reasoning tokens (about 317 per document turn) and the two sequential model calls. They need a bounded live accuracy and latency A/B: routing reasoning effort, or a direct route without reasoning, on the frozen routing and grounding cases.
 
+## Framework Baseline 2 qualification (2026-11-25; laptop, offline; not promoted)
+
+Baseline 1 is `55f81e1`. Baseline 2 is the same Swift behind three switches: `ME4_VOICE_HOST=pipecat`, `ME4_HARNESS=graph` and `ME4_TASK_ENGINE=graph`. Every result here is offline. OpenRouter refuses requests at Cloudflare's Hong Kong edge with HTTP 400 "Request path cannot be relayed"; independent reports dated 2026-11-25 show the same error. The live A/B waits for that to clear.
+
+- **What Pipecat owns on the hands-free Pi path.**
+  - The streams: audio frames, and interim and final transcription frames.
+  - The reply as an LLM response (start, text, end), which the TTS service speaks unit by unit in one turn context.
+  - Interruption: queued reply audio is dropped, and synthesis and playback are cancelled.
+  - The processor tasks and queues.
+- **What Swift keeps.**
+  - The wake and voice gate, unchanged.
+  - The speech MCP servers as Pipecat STT and TTS services.
+  - The turn policy in `VoiceApp.turn`: session controls, the routed agent turn, dashboard events and the log.
+  - One speaker per reply.
+  - The browser and push-to-talk paths still use the hand-built host.
+- **Streaming direct answers.**
+  - The router reply streams over server-sent events.
+  - Once the route field reads `direct`, each sentence of the answer plays as soon as it is complete. The final sentence plays when the answer string closes, before the rest of the router reply arrives.
+  - A sentence carrying a figure the user didn't say, or claiming an action, holds the rest until `decision()` has checked the whole reply.
+  - Cited, document, web and agent answers are verified first and then spoken as one unit, as in Baseline 1. A computed question is never streamed.
+- **Tests (mock and doubles; real speech MCP children; the real agent turn).**
+  - Interim ASR arrives as Pipecat frames.
+  - Speech starts before the model finishes.
+  - A one-sentence answer is released when the answer string closes.
+  - A held sentence after a 3.5 s model pause plays on the same speaker. This test found a bug: playback ended on Pipecat's stop frame, which also follows 3 s without audio. Playback now ends on the reply's end frame.
+  - Context carries across streamed turns. After a mid-stream barge-in, nothing more is synthesized, and only the question stays as context.
+  - A task started by voice stays queued through a barge-in.
+  - The streaming client: body parity plus `stream: true`, usage with cost, and one request on failure.
+  - Removing the sentence gate, streaming, the answer-close release or the speaker fence fails a test.
+- **Recorded room audio.** Both hosts were fed the same replays through the real WakeVad and MCP children: 14 replays, including 11 real-speech barge-ins. Gate events, WebSocket events, ASR audio, agent inputs and playback were identical, with 0 stale bytes.
+- **Latency (mock, live-calibrated timing).** The router completes at the live Baseline 1 p50 of 1425 ms, and TTS first audio takes 353 ms. When router content starts is assumed (1000 ms) and has not been measured. Playback is modelled in real time.
+
+  | Direct answer | Baseline 1 first audio, p50 | Baseline 2 first audio, p50 | Gaps between sentences | Last sample heard |
+  | --- | --- | --- | --- | --- |
+  | One sentence, 66 characters (n=60) | 1868 ms | 1582 ms | 0 | −219 ms |
+  | Four sentences, 390 characters (n=12) | 1841 ms | 1513 ms | 0 | −260 ms |
+
+  The saving is the router time left after the first sentence closes. It shrinks if the model's content arrives later than assumed. Live direct answers had a median of 50 characters.
+- **Custom orchestration (non-blank lines; `scratch/acceptance/framework/f2-orchestration-loc.json`).**
+  - Baseline 1 has 411 lines of voice orchestration in `voice_server.py`.
+  - Baseline 2 adds `voice_pipeline.py` (≈490) and keeps the hand-built paths for comparison, about 910 in total.
+  - Deleting the hand-built hands-free host at cutover leaves about 710.
+  - Pipecat does not reduce Swift's voice code. It replaces hand-built stream, interruption and TTS-unit handling, and adds streaming, which Baseline 1 lacks.
+  - Moving browser and push-to-talk onto the pipeline would remove about 80 lines and add similar transport code, so it isn't done.
+- **Remaining before promotion.**
+  - The same-model live ABAB A/B of the typed harness.
+  - A live route-streaming probe: does `route` precede `answer` on the qualified provider route, does `require_parameters` accept `stream`, and is `cost` present in the final chunk?
+  - The live F2b voice A/B on the room recordings.
+  - Event-loop lag during upload and ingest.
+  - The acknowledgement on tool routes.
+  - Pi aarch64 install and the isolated Pi benchmark (approval required).
+
 ## Agent routing, context and tasks (checkpoint 1)
 
 - **Routing without a document cue.** The room failure was "How long must the Kestrel-64 relay cool before reset?": routed to the web, it failed without Tavily on the Pi. The router now receives `document_matches`: a local FTS probe listing the matching file names, locators and the user's own matched words. No document text reaches the router. It also receives `web_research_available`.

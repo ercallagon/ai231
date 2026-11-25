@@ -1,11 +1,17 @@
 """Hands-free Pi conversation on Pipecat (ME4_VOICE_HOST=pipecat while it qualifies against the hand-built host).
 
-Pipecat owns the conversation: frames, the processor tasks and queues, interruption (which drops queued reply audio
-and cancels in-flight synthesis and playback), and the TTS service's audio contexts. Swift supplies what Pipecat
-does not have: the local wake and voice gate (wake.WakeVad, unchanged), its own speech MCP servers as Pipecat STT and
-TTS services, the agent turn (VoiceApp.turn, unchanged policy) and one pw-play speaker per reply.
+Pipecat owns the conversation's streams: audio, interim and final transcription frames, the reply as an LLM
+response (start, text, end) that the TTS service speaks unit by unit in one turn context, interruption (which drops
+queued reply audio and cancels in-flight synthesis and playback), and the processor tasks and queues. Swift supplies
+what Pipecat does not have: the local wake and voice gate (wake.WakeVad, unchanged), its own speech MCP servers as
+Pipecat STT and TTS services, its turn policy (VoiceApp.turn: session controls, the routed agent turn, the dashboard
+events and the log) and one pw-play speaker per reply.
 
     Mic → WakeGate → McpStt → SwiftTurn → McpTts → Playback
+
+A direct, uncited answer streams from the router: each sentence plays as soon as it is complete and passes
+agent.speakable; the first that doesn't (a figure the user didn't say, an action claim) holds the rest until the
+whole reply is checked. Cited and agent answers are verified first and then spoken as one unit, as before.
 
 An interruption starts at the gate (a barge-in) and runs downstream: STT keeps the stream the user is speaking into,
 the agent turn is cancelled (its question stays context, the unheard reply is dropped), synthesis stops and the
@@ -21,20 +27,22 @@ from uuid import uuid4
 
 import aiohttp
 from loguru import logger
-from pipecat.frames.frames import (InputAudioRawFrame, InterruptionFrame, StartFrame, SystemFrame, TranscriptionFrame,
-                                   TTSAudioRawFrame, TTSSpeakFrame, TTSStoppedFrame, VADUserStartedSpeakingFrame,
+from pipecat.frames.frames import (InputAudioRawFrame, InterimTranscriptionFrame, InterruptionFrame,
+                                   LLMFullResponseEndFrame, LLMFullResponseStartFrame, LLMTextFrame, StartFrame,
+                                   SystemFrame, TranscriptionFrame, TTSAudioRawFrame, VADUserStartedSpeakingFrame,
                                    VADUserStoppedSpeakingFrame)
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.services.settings import STTSettings, TTSSettings
 from pipecat.services.stt_service import STTService
-from pipecat.services.tts_service import TTSService
+from pipecat.services.tts_service import TextAggregationMode, TTSService
 from pipecat.transports.base_input import BaseInputTransport
 from pipecat.transports.base_transport import TransportParams
+from pipecat.utils.string import match_endofsentence
 from pipecat.workers.runner import WorkerRunner
 
-from . import deepgram as dg, pi_ptt
+from . import agent, deepgram as dg, pi_ptt
 from .speech import SpeechError
 
 logger.remove()
@@ -200,7 +208,10 @@ class McpStt(STTService):
 
     def opened(self):
         async def start():
-            stream = self.s.app.transcriber(self.s.ws, self.s.session_id)
+            async def interim(text):  # the provider's live hypothesis, as a Pipecat frame
+                await self.push_frame(InterimTranscriptionFrame(text, self.s.session_id, str(time()), result=stream))
+
+            stream = self.s.app.speech.transcriber(self.s.session_id, interim, self.s.app.keyterms)
             try:
                 await stream.start()
             except BaseException:
@@ -304,15 +315,71 @@ class McpStt(STTService):
         await super().cleanup()
 
 
+class SpeakGate:
+    """A streamed direct answer, released sentence by sentence (Pipecat's sentence matcher, with one following
+    character as lookahead, or the answer's end) while each sentence passes agent.speakable. The first that doesn't
+    closes the gate."""
+
+    def __init__(self, question):
+        self.question, self.pending, self.released, self.open = question, "", [], True
+
+    def feed(self, text, closed=False):
+        self.pending += text
+        out = []
+        while self.open and self.pending.strip():
+            end = match_endofsentence(self.pending)
+            if not (end and self.pending[end:].strip()):  # no sentence yet with text after it
+                if not closed:
+                    break
+                end = len(self.pending)  # the answer has ended: what is left is its last sentence
+            sentence = self.pending[:end].strip()
+            if not agent.speakable(sentence, self.question):
+                self.open = False
+                break
+            self.released.append(sentence)
+            self.pending = self.pending[end:]
+            out.append(sentence)
+        return out
+
+    def rest(self, final):
+        """What remains to say of the checked reply, and whether it still began with what was spoken."""
+        said, words = " ".join(" ".join(self.released).split()), " ".join(final.split())
+        if not said:
+            return final, True
+        if words.startswith(said):
+            return words[len(said):].strip(), True
+        return final, False  # the checked reply changed (an action claim, an invalid reply): say it in full
+
+
+class Reply:
+    """One answer's output: its streamed text (from the agent thread), gate and playback."""
+
+    def __init__(self, question):
+        self.gate, self.texts, self.started = SpeakGate(question), asyncio.Queue(), False
+        self.loop, self.played, self.consumer = asyncio.get_running_loop(), asyncio.Future(), None
+
+    def on_text(self, text, closed=False):
+        """agent.turn's on_text, called from the agent's worker thread."""
+        try:
+            self.loop.call_soon_threadsafe(self.texts.put_nowait, (text, closed))
+        except RuntimeError:  # the loop is gone: nothing can play
+            pass
+
+
 class SwiftTurn(FrameProcessor):
-    """The harness processor: a final transcript becomes one agent turn; an interruption cancels it."""
+    """The harness processor: a final transcript becomes one Swift turn whose reply is a Pipecat LLM response; an
+    interruption cancels it."""
 
     def __init__(self, session, tts):
         super().__init__()
-        self.s, self.tts, self.active, self.interrupted, self.played = session, tts, None, None, None
+        self.s, self.tts, self.active, self.interrupted, self.reply = session, tts, None, None, None
 
     async def process_frame(self, frame, direction):
         await super().process_frame(frame, direction)
+        if isinstance(frame, InterimTranscriptionFrame):
+            if not self.s.ws.closed:
+                await self.s.ws.send_json({"type": "interim", "text": frame.text, **frame.result.trace})
+            return
         if isinstance(frame, TranscriptionFrame) and frame.result is not None:
             self.active = asyncio.create_task(self.answer(frame.text, frame.result, self.interrupted))
             return
@@ -320,8 +387,8 @@ class SwiftTurn(FrameProcessor):
             self.active.cancel()  # the old reply can no longer speak, resume the gate, or become context
             self.interrupted = self.active
         elif isinstance(frame, Played):
-            if self.played is not None and not self.played.done():
-                self.played.set_result(frame)
+            if self.reply is not None and not self.reply.played.done():
+                self.reply.played.set_result(frame)
             return
         await self.push_frame(frame, direction)
 
@@ -329,12 +396,16 @@ class SwiftTurn(FrameProcessor):
         s, app, context = self.s, self.s.app, {}
         if superseded is not None:  # never overlap an interrupted reply's cleanup with the next turn
             await asyncio.gather(superseded, return_exceptions=True)
+        self.reply = reply = Reply(text)
+        self.tts.reply = {"trace": transcriber.trace, "usage": None, "error": None}
+        reply.consumer = asyncio.create_task(self.stream(reply))
         try:
             await self.push_frame(OpenSpeaker())
             await s.ws.send_json({"type": "pi_answering", **transcriber.trace})
             async with asyncio.timeout(120):
                 await app.turn(s.ws, transcriber, stop=transcriber.endpoint_at, conversation=s.session_id,
-                               handsfree=True, context=context, transcript=text, speak=self.speak)
+                               handsfree=True, context=context, transcript=text, speak=self.speak,
+                               on_text=reply.on_text)
         except asyncio.CancelledError:
             # ME3 keeps the user's finalized question as context; the interrupted reply is dropped.
             app.conversations.interrupted(s.session_id, transcriber.trace["request_id"], context.get("question"))
@@ -347,6 +418,7 @@ class SwiftTurn(FrameProcessor):
             if not s.ws.closed:
                 await s.ws.send_json({"type": "error", **failure})
         finally:
+            reply.consumer.cancel()
             closing = asyncio.ensure_future(transcriber.close())  # the ASR operation closes even when cancelled
             try:
                 await asyncio.shield(closing)
@@ -356,16 +428,35 @@ class SwiftTurn(FrameProcessor):
         await self.push_frame(CloseSpeaker())
         await self.push_frame(TurnDone(context.get("control")), UP)
 
+    async def stream(self, reply):
+        while (item := await reply.texts.get()) is not None:
+            for sentence in reply.gate.feed(*item):
+                await self.say(reply, sentence)
+
+    async def say(self, reply, text):
+        if not reply.started:
+            reply.started = True
+            await self.push_frame(LLMFullResponseStartFrame())
+        await self.push_frame(LLMTextFrame(text + " "))
+
     async def speak(self, text, trace, timings, stop):
-        """VoiceApp.turn's speech output: Pipecat synthesizes and plays it; returns (usage, error)."""
-        self.tts.reply, self.played = {"trace": trace, "usage": None, "error": None}, asyncio.Future()
-        started = perf_counter()
-        await self.push_frame(TTSSpeakFrame(text, append_to_context=False))
-        played = await self.played
-        if played.first_audio is not None:
-            timings["tts_first_byte_ms"] = round((played.first_audio - started) * 1000, 1)
-            timings["first_audio_sent_ms"] = round((played.first_audio - stop) * 1000, 1)
-            timings["playback_drain_ms"] = round((played.drained - stop) * 1000, 1)
+        """VoiceApp.turn's speech output for the checked reply: says what the stream hasn't, ends the response and
+        waits for playback; returns (usage, error)."""
+        reply = self.reply
+        reply.texts.put_nowait(None)
+        await reply.consumer  # every streamed sentence already released is queued ahead of the rest
+        rest, continued = reply.gate.rest(text)
+        timings["streamed_sentences"] = len(reply.gate.released)
+        if not continued:
+            timings["stream_superseded"] = True
+        if rest:
+            await self.say(reply, rest)
+        if reply.started:
+            await self.push_frame(LLMFullResponseEndFrame())
+            played = await reply.played
+            if played.first_audio is not None:
+                timings["first_audio_sent_ms"] = round((played.first_audio - stop) * 1000, 1)
+                timings["playback_drain_ms"] = round((played.drained - stop) * 1000, 1)
         return self.tts.reply["usage"], self.tts.reply["error"]
 
     async def cleanup(self):
@@ -377,29 +468,31 @@ class SwiftTurn(FrameProcessor):
 
 
 class McpTts(TTSService):
-    """Swift's TTS MCP server as a Pipecat TTS service (one synthesis per reply)."""
+    """Swift's TTS MCP server as a Pipecat TTS service. Each text frame is one synthesis (the turn processor
+    decides the units: a streamed sentence, or a checked reply whole); a reply's units share one turn context."""
 
     def __init__(self, session):
         super().__init__(sample_rate=24000, push_text_frames=False, push_start_frame=True, push_stop_frames=True,
+                         text_aggregation_mode=TextAggregationMode.TOKEN,
                          settings=TTSSettings(model=None, voice=None, language=None))
         self.s, self.reply = session, None
 
     async def run_tts(self, text, context_id):
-        reply, sent = self.reply, False
+        reply = self.reply
         try:
             async with aclosing(self.s.app.speech.synthesize(text, reply["trace"])) as audio:
                 async for item in audio:
                     if isinstance(item, dict):
-                        reply["usage"] = item
+                        first = reply["usage"]
+                        reply["usage"] = item if first is None else first | {
+                            "characters": first.get("characters", 0) + item.get("characters", 0),
+                            "units": first.get("units", 1) + 1}
                         continue
-                    sent = True
                     yield TTSAudioRawFrame(item, 24000, 1, context_id=context_id)
         except SpeechError as error:
-            reply["error"] = error.fields("tts")
+            reply["error"] = reply["error"] or error.fields("tts")
         except (aiohttp.ClientError, TimeoutError, OSError, RuntimeError) as error:
-            reply["error"] = {"stage": "playback", "error": type(error).__name__}
-        if not sent:
-            await self.push_frame(Played(), UP)
+            reply["error"] = reply["error"] or {"stage": "playback", "error": type(error).__name__}
 
 
 class Playback(FrameProcessor):
@@ -418,7 +511,9 @@ class Playback(FrameProcessor):
             if self.speaker is not None and not self.fenced:
                 self.first = self.first or perf_counter()
                 await self.speaker.write(frame.audio)
-        elif isinstance(frame, TTSStoppedFrame):
+        elif isinstance(frame, LLMFullResponseEndFrame):
+            # The reply's end, which the TTS service queues behind all of its audio. (Its stop frame is not the
+            # end: it also follows 3 s without audio, as while a held sentence waits for the model.)
             if self.speaker is not None and self.first is not None:
                 await self.speaker.finish()
             await self.push_frame(Played(self.first, perf_counter()), UP)

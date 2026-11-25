@@ -111,6 +111,44 @@ ACTION_CLAIM = re.compile(r"\b(?:I've|I have|I'll|I will|I'm|I am)\s+(?:now\s+|j
 NO_ACTION = "Okay. I haven't changed anything."
 # A single route that abstains for these evidence reasons gets one attempt through the agent loop, which can split
 # the request into narrower verified steps. Capability limits (no web key, refused task, changed source) never do.
+ROUTE_KEY = re.compile(r'[{,]\s*"route"\s*:\s*"([a-z_]*)"')
+ANSWER_KEY = re.compile(r'[{,]\s*"answer"\s*:\s*"')
+ESCAPE = re.compile(r'\\(?:u[0-9a-fA-F]{0,3})?$')
+
+
+def streamed_answer(content):
+    """(text so far, whether the answer string has closed) for a direct answer in a partial router reply, or None
+    while it can't be known to be one.
+
+    Text is released only once the route field has arrived as "direct", so another route's answer (clarify, which
+    is never streamed) or any other field is never spoken early. decision() still checks the complete reply.
+    """
+    route, answer = ROUTE_KEY.search(content), ANSWER_KEY.search(content)
+    if route is None or route.group(1) != "direct" or answer is None:
+        return None
+    body, index = content[answer.end():], 0
+    while index < len(body) and body[index] != '"':
+        index += 2 if body[index] == "\\" else 1
+    closed = index < len(body)
+    body = ESCAPE.sub("", body[:min(index, len(body))])  # an escape still arriving is kept for the next chunk
+    try:
+        text = json.loads(f'"{body}"')
+    except ValueError:
+        return None
+    if text and "\ud800" <= text[-1] <= "\udbff":  # half a surrogate pair
+        text, closed = text[:-1], False
+    return text, closed
+
+
+def speakable(sentence, question):
+    """Whether a streamed direct-answer sentence may play before the reply is complete and checked: it claims no
+    action and states no figure the user didn't say. A held sentence is spoken after the check, as today."""
+    from . import agent_loop
+
+    return not ACTION_CLAIM.search(sentence) and not (
+        agent_loop.figures(sentence) - agent_loop.with_conversions(agent_loop.figures(question)))
+
+
 ESCALATE = {"data": {"plan_refused", "plan_invalid", "no_matching_rows"}, "documents": {"no_retrieval_matches"}}
 OPERATIONS = {"+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv}
 
@@ -403,7 +441,10 @@ def run_action(owner, operation_id, action, value):
 
 
 def turn(db_path, question, bge_model=None, *, previous_question="", history=None, web=None, tasks=None,
-         devices=None, operation_id=None, desk=None, cancelled=None, reads=None):
+         devices=None, operation_id=None, desk=None, cancelled=None, reads=None, on_text=None):
+    """One typed or spoken turn. on_text(new text, closed), when given, receives a direct answer while it streams
+    (a voice host speaks it as it arrives; closed once the answer is complete, before the rest of the router's reply
+    arrives); every other route, and the checked result, are unchanged."""
     started = perf_counter()
     question = question.strip()
     if history is None:
@@ -433,11 +474,23 @@ def turn(db_path, question, bge_model=None, *, previous_question="", history=Non
             clauses[joined] = f"{str(history[-1]['user']).strip()[:MAX_QUESTION]} {question}"
         probe = document_probe(db_path, question)
         indexed_tables = table_summary(db_path)
-        completion, routing_ms = openrouter.request_completion(ROUTE_PROMPT, json.dumps({
+        request = (ROUTE_PROMPT, json.dumps({
             "question": question, "recent_turns": recent_context(history), "document_matches": probe,
             "web_research_available": web, "web_clauses": clauses, "indexed_tables": indexed_tables,
             "recent_tasks": desk.context() if desk is not None else [],
         }, ensure_ascii=False), "swift_route", ROUTE_SCHEMA)
+        if on_text is None or COMPUTED.search(question):  # a computed question is never answered directly
+            completion, routing_ms = openrouter.request_completion(*request)
+        else:
+            streamed = ["", False]
+
+            def arrived(content):
+                found = streamed_answer(content)
+                if found is not None and not streamed[1] and (len(found[0]) > len(streamed[0]) or found[1]):
+                    on_text(found[0][len(streamed[0]):], found[1])
+                    streamed[:] = found
+
+            completion, routing_ms = openrouter.stream_completion(*request, arrived)
         routing_usage = completion.get("usage")
         route, answer, doc, web_query, task = decision(completion, clauses, bool(COMPUTED.search(question))) or (
             "clarify", "I could not choose a reliable source. Try naming the document or public topic.", "", "", None)
