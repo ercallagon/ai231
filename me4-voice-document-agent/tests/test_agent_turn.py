@@ -46,6 +46,29 @@ class AgentTurnTests(unittest.TestCase):
         )))
         self.web = self.enterContext(patch.object(agent, "web_available", return_value=True))
 
+    def test_an_interruption_during_routing_runs_no_routed_task_or_action(self):
+        import threading
+
+        from me4_voice import devices as device_actions
+
+        owner = device_actions.Devices()
+        self.addCleanup(owner.close)
+        fields = {key: "" for key in agent.ROUTE_FIELDS} | {"web_clause": 0, "task_publish": False, "task_edit": False}
+        for reply in (fields | {"route": "task", "task_goal": "A tide clock page"},
+                      fields | {"route": "action", "action": "set_color", "action_value": "red"}):
+            cancelled, submitted = threading.Event(), []
+
+            def router(*args, **kwargs):
+                cancelled.set()  # the user barges in while the router decides
+                return completion(reply), 5.0
+
+            with patch.object(agent.openrouter, "request_completion", side_effect=router):
+                result = agent.turn(self.db, "Please build me a tide clock page, then make the lamp red.", web=False,
+                                    tasks=submitted.append, devices=owner, cancelled=cancelled)
+            self.assertEqual((result["status"], result["reason"]), ("abstained", "interrupted"), reply["route"])
+            self.assertEqual(submitted, [], "no task was submitted")
+            self.assertNotEqual(owner.snapshot()["light"].get("color"), "red", "no device action ran")
+
     def test_frozen_routing_and_grounding(self):
         cases = [
             ("Hello there", "", route("direct", answer="Hello!"), "direct", "answered", "Hello!", [], (1, 0)),

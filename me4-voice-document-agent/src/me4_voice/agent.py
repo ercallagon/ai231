@@ -445,7 +445,10 @@ def turn(db_path, question, bge_model=None, *, previous_question="", history=Non
             web_query = clauses[joined]
         if route in {"direct", "clarify"} and ACTION_CLAIM.search(answer):
             answer = NO_ACTION if route == "direct" else "Which do you mean? I haven't changed anything."
-        if route == "direct":
+        if cancelled is not None and cancelled.is_set() and route in {"task", "action", "task_status", "agent"}:
+            # The user interrupted while the router decided: nothing may start, change or be cancelled now.
+            result = outcome("abstained", "Stopped. Nothing was changed.", "interrupted")
+        elif route == "direct":
             result = outcome("answered", answer)
         elif route == "documents":
             result = ask_sync(db_path, doc, bge_model)
