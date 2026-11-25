@@ -95,6 +95,18 @@ class JobTests(unittest.TestCase):
         self.assertEqual(self.events(job_id), ["submitted", "claimed", "dispatch_search", "search_stored",
                                                "dispatch_select", "completed"])
 
+    def test_cancel_during_the_last_step_is_honoured_when_it_returns(self):
+        job_id = jobs.submit(self.db, "When was Python 3.14.0 released?")
+        fakes = Fakes()
+
+        def select(question, evidence):
+            jobs.cancel(self.db, job_id)
+            return fakes.select(question, evidence)
+
+        jobs.Worker(self.db, fakes.gather, select).serve(once=True)
+        job = jobs.get(self.db, job_id)
+        self.assertEqual((job["status"], job["error"]["code"], job["result"]), ("cancelled", "cancelled", None))
+
     def test_killed_during_select_is_not_repeated_until_retry_then_reuses_search(self):
         job_id = jobs.submit(self.db, "When was Python 3.14.0 released?")
         self.assertEqual(self.crash_worker_during("select"), ["search", "select"])

@@ -57,6 +57,11 @@ COLUMNS = {"cancel_requested": "INTEGER NOT NULL DEFAULT 0", "error": "TEXT",
            "approval": "TEXT"}  # added to older databases
 
 
+def graph_engine():
+    """ME4_TASK_ENGINE=graph runs tasks on LangGraph (task_graph.py) while it qualifies."""
+    return os.environ.get("ME4_TASK_ENGINE") == "graph"
+
+
 class Cancelled(Exception):
     pass
 
@@ -274,6 +279,10 @@ def decide(path, job_id, approval_id, approve):
                    error=json.dumps(error_detail("approval_rejected", "The plan was rejected; nothing was written.",
                                                  "approval", retryable=False)))
             event(db, job_id, "rejected", {"approval_id": approval_id})
+    if not approve and graph_engine():
+        from . import task_graph
+
+        task_graph.forget(path, job_id)
     return get(path, job_id)
 
 
@@ -439,7 +448,12 @@ class Worker:
         try:
             if handler is None:
                 raise TaskError("unknown_task_kind", f"No worker handler for {row['kind']}.", retryable=False)
-            result = handler(steps, json.loads(row["request"]))
+            if graph_engine():  # qualification switch; removed when the task-engine cutover passes
+                from . import task_graph
+
+                result = task_graph.run(self, row, handler)
+            else:
+                result = handler(steps, json.loads(row["request"]))
         except AwaitingApproval as pause:
             approval = {"id": f"ap-{uuid.uuid4().hex[:12]}", "digest": plan_digest(pause.plan), "plan": pause.plan,
                         "requested_at": time()}
@@ -463,6 +477,10 @@ class Worker:
                                            self.current(row["id"])))
             return
         self.finish(row["id"], "completed", result)
+        if graph_engine():
+            from . import task_graph
+
+            task_graph.forget(self.path, row["id"])
 
     def current(self, job_id):
         with connect(self.path) as db:
