@@ -271,7 +271,8 @@ class VoiceApp:
                                      status=502)
         return web.json_response({k: result.get(k) for k in ANSWER_FIELDS})
 
-    async def agent_turn(self, question, previous="", conversation="", request_id=None, on_text=None):
+    async def agent_turn(self, question, previous="", conversation="", request_id=None, on_text=None,
+                         on_route=None):
         """One shared agent turn. A conversation ID supplies server-held context and records the turn."""
         history = self.conversations.history(conversation) if conversation else None
         jobs_db = getattr(self, "jobs_db", None)
@@ -284,7 +285,7 @@ class VoiceApp:
                                              devices=getattr(self, "devices", None), operation_id=request_id,
                                              desk=task_status.Desk(jobs_db, conversation) if jobs_db else None,
                                              cancelled=cancelled, reads=getattr(self, "reads", None),
-                                             on_text=on_text)
+                                             on_text=on_text, on_route=on_route)
         except asyncio.CancelledError:
             cancelled.set()
             raise
@@ -704,10 +705,11 @@ class VoiceApp:
             await event("idle", reason="capture_released")
 
     async def turn(self, ws, transcriber, *, speaker=None, stop=None, previous="", conversation="", handsfree=False,
-                   context=None, transcript=None, speak=None, on_text=None):
+                   context=None, transcript=None, speak=None, on_text=None, on_route=None):
         """One spoken turn. A host that already finalized the transcript passes it; a host with its own speech
         output (the Pipecat pipeline) passes speak(text, trace, timings, stop) -> (usage, error), and may pass
-        on_text to receive a direct answer while it streams (called from the agent's thread)."""
+        on_text and on_route to hear a direct answer while it streams and the route once known (both called from
+        the agent's thread)."""
         if stop is None:
             stop = perf_counter()
         trace = transcriber.trace
@@ -738,7 +740,8 @@ class VoiceApp:
             qa_start = perf_counter()
             try:
                 result = await self.agent_turn(transcript, previous, conversation, trace["request_id"],
-                                               **({"on_text": on_text} if on_text else {}))
+                                               **{name: hook for name, hook in (("on_text", on_text),
+                                                                                ("on_route", on_route)) if hook})
             except (OSError, sqlite3.Error, ValueError, RuntimeError) as error:
                 result = {"status": "error", "answer": "Swift could not answer. Check the index and providers.",
                           "sources": [], "reason": type(error).__name__}

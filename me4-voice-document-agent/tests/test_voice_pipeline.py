@@ -202,6 +202,52 @@ class StreamingConversationTests(speech_mcp.SpeechMCPTests):
                          "one speaker for the reply, and the held part played on it")
         await s.idle_mcp()
 
+    async def test_a_slow_cited_answer_is_acknowledged_and_the_acknowledgement_is_not_context(self):
+        from me4_voice import agent
+        from tests.test_agent_turn import completion
+
+        self.transcripts = [speech_mcp.DOCUMENT_QUESTION, speech_mcp.FOLLOWUP]
+        s = await self.scripted_session()
+        await s.feed(b"W")
+        await s.receive("pi_handsfree", reason="wake_detected")
+        await s.idle_mcp()
+        grounded = agent.openrouter.request_completion.side_effect  # the fixture's router and quote doubles
+
+        def slow_quotes(prompt, content, name, schema, max_tokens=1024):
+            if name == "grounded_quotes":
+                time.sleep(1.5)  # quote selection, like the live model's 1.2-1.5 s
+            return grounded(prompt, content, name, schema)
+
+        self.enterContext(patch.object(agent.openrouter, "request_completion", side_effect=slow_quotes))
+        routed, streaming = [], agent.openrouter.stream_completion.side_effect
+
+        def recorded(prompt, content, name, schema, on_content, max_tokens=1024):
+            routed.append(json.loads(content))
+            return streaming(prompt, content, name, schema, on_content, max_tokens)
+
+        self.enterContext(patch.object(agent.openrouter, "stream_completion", side_effect=recorded))
+        await s.feed(b"U")
+        _, result, done = await s.finished_turn(speech_mcp.DOCUMENT_QUESTION)
+        self.assertEqual(self.spoken[0], "Let me check. ")
+        self.assertIn("That is from", self.spoken[1], "then the verified, cited answer")
+        self.assertNotIn("Let me check", result["answer"])
+        timings = done["timings"]
+        self.assertTrue(timings["acknowledged"])
+        self.assertLess(timings["first_audio_sent_ms"], timings["answer_first_audio_ms"])
+        self.assertEqual(len(s.sinks), 1, "one speaker for the acknowledgement and the answer")
+
+        self.enterContext(patch.object(agent.openrouter, "request_completion", side_effect=grounded))
+        await s.feed(b"U")  # a fast answer: nothing to acknowledge
+        _, _, quick = await s.finished_turn(speech_mcp.FOLLOWUP)
+        self.assertFalse(quick["timings"]["acknowledged"])
+        self.assertLess(quick["timings"]["first_audio_sent_ms"], 500, "a fast answer never waits for the timer")
+        self.assertEqual(len(self.spoken), 3)
+        earlier = routed[-1]["recent_turns"][-1]  # what the router heard of the acknowledged turn
+        self.assertEqual(earlier["user"], speech_mcp.DOCUMENT_QUESTION)
+        self.assertNotIn("Let me check", earlier["swift"], "the acknowledgement is never context")
+        self.assertTrue(result["answer"].startswith(earlier["swift"][:30]))
+        await s.idle_mcp()
+
     async def test_context_carries_across_streamed_turns_and_a_barge_in_mid_stream(self):
         self.transcripts = [TIDES, FOLLOW, FOLLOW]
         s = await self.session({TIDES: TIDES_ANSWER, FOLLOW: SUN}, delay=0.0)

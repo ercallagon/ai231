@@ -251,12 +251,31 @@ Baseline 1 is `55f81e1`. Baseline 2 is the same Swift behind three switches: `ME
   - Deleting the hand-built hands-free host at cutover leaves about 710.
   - Pipecat does not reduce Swift's voice code. It replaces hand-built stream, interruption and TTS-unit handling, and adds streaming, which Baseline 1 lacks.
   - Moving browser and push-to-talk onto the pipeline would remove about 80 lines and add similar transport code, so it isn't done.
-- **Remaining before promotion.**
-  - The same-model live ABAB A/B of the typed harness.
-  - A live route-streaming probe: does `route` precede `answer` on the qualified provider route, does `require_parameters` accept `stream`, and is `cost` present in the final chunk?
-  - The live F2b voice A/B on the room recordings.
-  - Event-loop lag during upload and ingest.
-  - The acknowledgement on tool routes.
+- **Acknowledgement.** On a route that reads files, searches or computes, if nothing has played 0.65 s after the endpoint, the Pipecat host says "Let me check." This follows ME3. It is never stored as context. An answer that arrives sooner cancels it: a test caught a version that held fast answers for the full timer (697 ms). `answer_first_audio_ms` times the answer's own audio.
+- **Dashboard responsiveness (offline).** During a 256 MiB ZIP upload and its real extraction and Tesseract/BGE indexing, the dashboard's loop lag p99 was 0.98 ms during upload and 0.71 ms during ingest, with a worst case of 16.9 ms. The gate is p99 ≤ 20 ms (`f2a-loop-lag.json`).
+- **Live voice A/B (2026-11-25; `f2b-live-voice.json`).**
+  - Real Deepgram nova-3 and Aura-2 ran through the speech MCP children, with recorded Pi room audio fed in real time through the real WakeVad.
+  - The agent turn, retrieval, quote verification and citations were real. The OpenRouter replies were scripted with live-calibrated latency, because the provider is blocked.
+  - One ABAB run per host on two room sessions.
+
+  | Measure | Baseline 1 | Baseline 2 |
+  | --- | --- | --- |
+  | Turns, errors, stale bytes | 10, 0, 0 | 10, 0, 0 |
+  | Document answers correct and cited | 4 of 4 | 4 of 4 |
+  | Barge-ins (session 1) | 5 | 5 |
+  | First audio, direct answers (paired median, n=3) | — | −334 ms |
+  | First audio, cited answers (paired median, n=4) | — | −165 ms (same path; provider variation) |
+  | Longest silence inside a reply | 182 ms | 12 ms |
+
+  - Aura's first byte was 0.62–1.63 s, not the 353 ms the offline model assumed.
+  - One Baseline 1 reply arrived slower than real time: 7.3 s of audio took 15 s to arrive, leaving a 1.2 s gap mid-reply in the smoke run.
+  - Live ASR varied between runs on byte-identical audio ("Docustel 64" against "the Kestrel 64"). The router follows the document probe, so both readings reached the right document.
+  - Deepgram cost was about $0.07.
+- **OpenRouter (2026-11-25T15:26Z).** Cloudflare's trace shows this exit geolocated to the Philippines (`loc=PH`) but served by the Hong Kong edge (`colo=HKG`). There is no IPv6 route. One minimal completion was still refused with the same 400 response. A different network exit is needed.
+- **Verdict: Baseline 2 is not qualified (FAIL: live LLM acceptance not run).** Remaining:
+  - The same-model live ABAB of typed turns, voice turns with live routing, research and durable agent workflows against Baseline 1.
+  - The live route-streaming probe.
+  - Live accuracy, latency and cost with the real router.
   - Pi aarch64 install and the isolated Pi benchmark (approval required).
 
 ## Agent routing, context and tasks (checkpoint 1)
