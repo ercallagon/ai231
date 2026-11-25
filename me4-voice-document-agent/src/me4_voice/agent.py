@@ -380,8 +380,13 @@ def start_task(task, submit):
 def compose(db_path, bge_model, question, history, web, tasks, devices, desk, operation_id, cancelled=None):
     from . import agent_loop
 
-    return agent_loop.Loop(db_path, bge_model, history=history, web=web, submit=tasks, devices=devices, desk=desk,
-                           operation_id=operation_id, cancelled=cancelled).run(question)
+    state = agent_loop.Loop(db_path, bge_model, history=history, web=web, submit=tasks, devices=devices, desk=desk,
+                            operation_id=operation_id, cancelled=cancelled)
+    if os.environ.get("ME4_HARNESS") == "graph":  # qualification switch; removed when the harness cutover passes
+        from . import harness
+
+        return harness.run(state, question)
+    return state.run(question)
 
 
 def run_action(owner, operation_id, action, value):

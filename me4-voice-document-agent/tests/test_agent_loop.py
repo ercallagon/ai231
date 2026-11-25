@@ -5,6 +5,7 @@ simulated device owner and the loop's guards. Doubles: the tool-calling model an
 """
 
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -65,6 +66,21 @@ def quote_selector(prompt, content, name, schema, **kwargs):
         {"abstain": not quotes, "quotes": quotes})}}], "usage": {"total_tokens": 100, "cost": 0.0001}}, 5.0
 
 
+class Harnessed:
+    """The same tool state driven by the LangChain harness instead of the hand-written loop (ME4_HARNESS=graph)."""
+
+    def __init__(self, loop):
+        self.loop = loop
+
+    def __getattr__(self, name):
+        return getattr(self.loop, name)
+
+    def run(self, question):
+        from me4_voice import harness
+
+        return harness.run(self.loop, question)
+
+
 class LoopTests(unittest.TestCase):
     def setUp(self):
         from me4_voice import acceptance
@@ -87,8 +103,9 @@ class LoopTests(unittest.TestCase):
     def loop(self, script, **kwargs):
         from me4_voice import voice_server
 
-        return agent_loop.Loop(self.db, web=True, devices=self.owner, desk=self.desk, request_tools=script,
+        loop = agent_loop.Loop(self.db, web=True, devices=self.owner, desk=self.desk, request_tools=script,
                                submit=lambda task: voice_server.submit_site_task(self.jobs_db, "conv", task), **kwargs)
+        return Harnessed(loop) if os.environ.get("ME4_HARNESS") == "graph" else loop
 
     def test_composes_documents_web_and_exact_arithmetic_with_every_figure_verified(self):
         script = Script([call("search_documents", query="travel policy mileage reimbursement rate")],
@@ -355,6 +372,53 @@ class LoopTests(unittest.TestCase):
         self.assertEqual(result["reason"], "interrupted")
         self.assertTrue(result["answer"].startswith("Stopped. The light is on, blue"), "what already happened is said")
         self.assertEqual(len(jobs.overview(self.jobs_db)), before)
+
+    def test_an_interruption_between_calls_of_one_model_step_stops_the_rest(self):
+        import threading
+
+        cancelled, before, original = threading.Event(), len(jobs.overview(self.jobs_db)), self.owner.run
+        script = Script([call("device_action", action="set_color", value="green"),
+                         call("start_site_task", goal="A pump page", publish=True, edit=False, repository="")], "Done.")
+
+        def run_then_interrupt(*args):
+            receipt = original(*args)
+            cancelled.set()  # the user barges in after the first call of the same step
+            return receipt
+
+        with patch.object(self.owner, "run", side_effect=run_then_interrupt):
+            result = self.loop(script, cancelled=cancelled).run("Turn the light green and build a pump page.")
+        self.assertEqual(result["reason"], "interrupted")
+        self.assertTrue(result["answer"].startswith("Stopped. The light is on, green"), result["answer"])
+        self.assertEqual(len(jobs.overview(self.jobs_db)), before, "no task started after the interruption")
+
+    def test_one_step_with_too_many_calls_runs_only_the_tool_budget(self):
+        many = [call("calculate", expression=f"{n} + 1") for n in range(agent_loop.MAX_TOOL_CALLS + 2)]
+        result = self.loop(Script(many, "Counted.")).run("Count these.")
+        self.assertEqual(len(result["tools"]), agent_loop.MAX_TOOL_CALLS)
+        self.assertEqual(result["status"], "answered")
+
+    def test_calls_of_one_step_run_in_order_so_guards_see_earlier_results(self):
+        import time
+
+        real = agent.ask_sync
+
+        def slow_ask(*args, **kwargs):  # a slower document search must still finish before the web query runs
+            time.sleep(0.3)
+            return real(*args, **kwargs)
+
+        script = Script([call("search_documents", query="who is our pump supplier"),
+                         call("web_research", query="Kestrel Hydraulics pump recalls")],
+                        "Your supplier is Kestrel Hydraulics of Leeds.")
+        with patch.object(agent, "ask_sync", side_effect=slow_ask):
+            self.loop(script).run("Who supplies our pumps, and have there been recalls?")
+        self.assertEqual(self.searches, [], "the private supplier name never reached web search")
+        self.assertIn("private document detail", script.tool_outputs()[1]["error"])
+
+    def test_a_tool_error_goes_back_to_the_model_as_data(self):
+        script = Script([call("calculate", expression="__import__('os')")], "I can only do plain arithmetic.")
+        result = self.loop(script).run("Run this expression.")
+        self.assertEqual(script.tool_outputs(), [{"error": "ValueError: only numbers with + - * / and parentheses"}])
+        self.assertEqual((result["status"], result["tools"]), ("answered", [{"name": "calculate", "ok": False}]))
 
     def test_a_cancelled_server_turn_signals_its_thread(self):
         import asyncio
