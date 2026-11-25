@@ -18,6 +18,7 @@ from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededE
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 import json
+from langsmith import tracing_context
 import openai
 
 from . import agent_loop, llm
@@ -108,8 +109,9 @@ def run(state: agent_loop.Loop, question):
     finish = lambda status, answer, reason: state.finish(status, answer, reason, started, usage, spend["model_ms"],
                                                          spend["rounds"])
     try:
-        final = graph.invoke({"messages": state.messages(question)[1:]},
-                             {"max_concurrency": 1, "recursion_limit": 8 * MAX_ROUNDS + 4 * MAX_TOOL_CALLS})
+        with tracing_context(enabled=False):  # documents and questions never go to LangSmith, whatever the env says
+            final = graph.invoke({"messages": state.messages(question)[1:]},
+                                 {"max_concurrency": 1, "recursion_limit": 8 * MAX_ROUNDS + 4 * MAX_TOOL_CALLS})
     except Interrupted:
         return state.interrupted(started, usage, spend["model_ms"], spend["rounds"])
     except (OutOfTime, ModelCallLimitExceededError):
