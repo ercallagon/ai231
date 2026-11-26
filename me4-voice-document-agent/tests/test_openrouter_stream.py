@@ -80,6 +80,41 @@ class StreamCompletionTests(unittest.TestCase):
                 self.assertEqual(len(server.bodies), 1)
                 self.assertNotIn("provider detail", str(raised.exception))
 
+    def test_a_provider_refusal_keeps_only_its_cause_code_for_the_turn(self):
+        from contextlib import closing
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        from me4_voice.index import ingest
+
+        refusal = json.dumps({"error": {"message": "Provider returned error", "metadata": {
+            "raw": "User location is not supported for the API use. account-detail-123"}}})
+        server = self.serve(status=400, events=[refusal])
+        with self.assertRaises(RuntimeError) as raised:
+            openrouter.request_completion("p", "{}", "swift_route", agent.ROUTE_SCHEMA)
+        self.assertEqual(str(raised.exception), "OpenRouter returned HTTP 400 (provider_location_refused).")
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "docs").mkdir()
+            (Path(tmp) / "docs" / "note.md").write_text("# Note\n\nThe pump runs at 6 bar.\n")
+            with closing(sqlite3.connect(Path(tmp) / "index.sqlite")) as connection:
+                ingest(connection, Path(tmp) / "docs")
+            with self.assertRaises(RuntimeError) as routed:  # the router failed: the caller reports it
+                agent.turn(str(Path(tmp) / "index.sqlite"), "Tell me a fact about tides.", web=False)
+        self.assertEqual(routed.exception.model_errors, ["provider_location_refused"])
+        self.assertNotIn("account-detail", str(routed.exception), "no provider text is kept")
+        self.assertEqual(len(server.bodies), 2, "one request each: no retry")
+        self.assertIsNone(openrouter.FAILURES.get(), "the collector is reset after the turn")
+
+        def caught(*args, **kwargs):  # an agent step failed and the turn abstained, as the harnesses do
+            try:
+                openrouter.request_tools([{"role": "user", "content": "x"}], [])
+            except RuntimeError:
+                return agent.outcome("abstained", "The language model was unavailable.", "model_unavailable")
+        with patch.object(agent, "routed_turn", side_effect=caught):
+            self.assertEqual(agent.turn("db", "q")["model_errors"], ["provider_location_refused"])
+        with patch.object(agent, "routed_turn", return_value=agent.outcome("answered", "ok")):
+            self.assertNotIn("model_errors", agent.turn("db", "q"))
+
 
 if __name__ == "__main__":
     unittest.main()

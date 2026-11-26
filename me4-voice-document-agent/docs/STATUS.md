@@ -251,7 +251,7 @@ Baseline 1 is `55f81e1`. Baseline 2 is the same Swift behind three switches: `ME
   - Deleting the hand-built hands-free host at cutover leaves about 710.
   - Pipecat does not reduce Swift's voice code. It replaces hand-built stream, interruption and TTS-unit handling, and adds streaming, which Baseline 1 lacks.
   - Moving browser and push-to-talk onto the pipeline would remove about 80 lines and add similar transport code, so it isn't done.
-- **Acknowledgement.** On a route that reads files, searches or computes, if nothing has played 0.65 s after the endpoint, the Pipecat host says "Let me check." This follows ME3. It is never stored as context. An answer that arrives sooner cancels it: a test caught a version that held fast answers for the full timer (697 ms). `answer_first_audio_ms` times the answer's own audio.
+- **Acknowledgement (removed 2026-11-26).** A "Let me check." on slow tool routes was added, measured live and removed: it played at p50 2.95 s and delayed the cited answer by a median 0.66 s (below).
 - **Dashboard responsiveness (offline).** During a 256 MiB ZIP upload and its real extraction and Tesseract/BGE indexing, the dashboard's loop lag p99 was 0.98 ms during upload and 0.71 ms during ingest, with a worst case of 16.9 ms. The gate is p99 ≤ 20 ms (`f2a-loop-lag.json`).
 - **Live voice A/B (2026-11-25; `f2b-live-voice.json`).**
   - Real Deepgram nova-3 and Aura-2 ran through the speech MCP children, with recorded Pi room audio fed in real time through the real WakeVad.
@@ -288,16 +288,34 @@ Baseline 1 is `55f81e1`. Baseline 2 is the same Swift behind three switches: `ME
   - **Multi-step failures.** Extra reruns show `m_compare_rows` is unstable on both arms, because the router sometimes picks `data` over `agent`: Baseline 1 3 of 5, Baseline 2 6 of 8. Two of Baseline 2's failures were the provider refusal below. Baseline 2's `m_doc_site` failure (`model_unavailable` after 2 requests) passed 3 of 3 on rerun.
   - **Document judge.** The kept document runs score 9/10 because the judge wants "2680" and the answer says "2,680 litres", which is correct.
   - **Durable task.** Both engines record the same events. Generation is reused after `kill -9` with no extra model call. Nothing is written before approval, then exactly one repository is created.
-- **Provider reliability gap.** OpenRouter's Google AI Studio route intermittently returns HTTP 400 "User location is not supported for the API use." It struck 2 of 6 diagnostic reruns and can hit any call on either arm. Swift reports it only as `model_unavailable`, without the cause.
-- **Voice gaps (Baseline 2).**
-  - "Let me check." first plays at p50 2.95 s, max 6.1 s (n=8; gate p50 ≤ 1.2 s, max ≤ 2.0 s). It waits for the streamed route (1.0–1.9 s) and then a live Aura round-trip (0.6–0.9 s).
-  - The acknowledgement occupies the TTS service ahead of the answer. On the 6 turns shared across hosts, the answer's own first audio was later than Baseline 1's by a median of 0.66 s (gate: +0.15 s).
-  - Without it, the earlier live voice run (scripted router) had Baseline 2 ahead: −0.33 s on direct answers and −0.17 s on cited answers.
-  - Live quote selection sometimes speaks a shorter verified span ("wait 19 seconds before reset."). Both hosts share that code.
-- **Verdict: Baseline 2 is not qualified (FAIL on two voice latency gates).** The harness and durable-task framework pass at parity with Baseline 1 on accuracy, latency and cost. Remaining:
-  - Make the acknowledgement fast, or drop it, then re-measure live.
-  - Surface the provider error cause; decide on the location-refused route.
-  - Pi aarch64 install and the isolated Pi benchmark (approval required).
+- **Provider reliability gap.** OpenRouter's Google AI Studio route intermittently returns HTTP 400 "User location is not supported for the API use." It struck 2 of 6 diagnostic reruns and can hit any call on either arm.
+  - Each failure now carries a fixed cause code in its message (`provider_location_refused`, `edge_refused`, `rate_limited`, `auth_refused`, `credits_exhausted`, `provider_server_error`, `timeout`, `network_error`, `http_<code>`). No provider text is kept.
+  - `agent.turn` returns the codes as `model_errors`, or attaches them to the exception when the router itself fails. `/api/turn` and the voice events include them.
+  - Swift still makes exactly one request per failure (no retry).
+- **Acknowledgement measured live, then removed.**
+  - With it, "Let me check." played at p50 2.95 s, max 6.1 s (n=8; gate 1.2 s). It must wait for the streamed route (1.0–1.9 s) plus an Aura round-trip, and it held TTS ahead of the answer: the answer started a median 0.66 s later than Baseline 1's.
+  - Removed: the Pipecat speech path is back to `dc7b769`. No replacement acknowledgement is built.
+- **Pipecat voice without the acknowledgement (live, 2026-11-26; `f6-voice-noack.json`).**
+  - Two room sessions with live Deepgram and the live router, against the same day's Baseline 1 live-router runs: 0 errors, 0 stale bytes, 5 of 5 barge-ins (speaker stop ≤ 0.1 ms), and every verified document answer correct and cited.
+  - First audio, paired median over the same 6 turns: +208 ms (spread −1.39 s to +1.06 s). The provider dominates that spread.
+  - Removing the agent time (`qa_ms`) and Deepgram's own first byte leaves the host's share: **+60 ms median** (gate +150 ms). Aura's first byte ran 0.15–0.55 s slower during the Pipecat runs.
+  - The fixed-latency run (2026-11-25) put the Pipecat host 0.33 s ahead on direct answers and 0.17 s ahead on cited answers.
+- **`m_compare_rows` (comparing one row with an average).**
+  - The router sends it to `data` 6 of 6 times (`probe-compare.json`). The table planner then sometimes squeezed it into one average, which answers only half the question: compound questions 2 of 10 (`probe-planner.json`).
+  - Fix: one planner sentence. Two or more separate calculations mean abstain, and the turn escalates to the agent; comparing groups with `group_by` stays one calculation.
+  - Live planner probe: compound questions abstain 8 of 8. Single and group calculations, including the router's rewritten group queries, are answered 12 of 12.
+  - End to end on both harnesses: `m_compare_rows` and `m_group` 8 of 8 (`fix-compare-*.json`). The stricter wording that names "which variety did better" lost group answers (5 of 8), so it was rejected.
+- **Live runners.**
+  - Bare `env` on this shell resolves to ME3's uv `env` shim, which runs nothing. That silently skipped some stages.
+  - The scratch runners now go through `stage.sh`. It calls `/usr/bin/env`, fails when a stage exits non-zero or writes no fresh result, and prints each stage's wall-clock time.
+- **Verdict: Baseline 2 PASSES laptop qualification (2026-11-26).**
+  - It matches Baseline 1 on live typed, multi-step, document, durable-task and voice acceptance at the same cost.
+  - Its host's share of first audio is within the gate.
+  - The frozen typed and document results were kept from today's runs: neither depends on the planner sentence or the speech path, except the documents' `data` cases (single calculations, re-probed).
+  - Remaining before promotion:
+    - The provider route's location refusal: a network or provider decision.
+    - The cutovers (F5).
+    - Pi aarch64 install and the isolated Pi benchmark (approval required).
 
 ## Agent routing, context and tasks (checkpoint 1)
 

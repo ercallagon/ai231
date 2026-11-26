@@ -1,6 +1,7 @@
 """One structured completion through ME4's qualified OpenRouter route."""
 
 from base64 import b64encode
+from contextvars import ContextVar
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,30 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 URL = "https://openrouter.ai/api/v1/chat/completions"
+FAILURES = ContextVar("openrouter_failures", default=None)  # agent.turn collects each failure's cause code here
+CAUSES = (("User location is not supported", "provider_location_refused"),
+          ("cannot be relayed", "edge_refused"))  # matched in the error body; only the code is kept
+
+
+def failure(error):
+    """A RuntimeError with a fixed cause code (never provider text), recorded for the current turn."""
+    if isinstance(error, HTTPError):
+        try:
+            body = error.read(4096).decode("utf-8", "replace")
+        except OSError:
+            body = ""
+        cause = next((code for phrase, code in CAUSES if phrase in body), None) or {
+            401: "auth_refused", 402: "credits_exhausted", 403: "auth_refused", 408: "timeout",
+            429: "rate_limited"}.get(error.code) or ("provider_server_error" if error.code >= 500 else
+                                                       f"http_{error.code}")
+        message = f"OpenRouter returned HTTP {error.code} ({cause})."
+    else:
+        cause = "timeout" if isinstance(error, TimeoutError) else "network_error" if isinstance(error, URLError) \
+            else "invalid_response"
+        message = f"OpenRouter request failed ({type(error).__name__}; {cause})."
+    if (seen := FAILURES.get()) is not None:
+        seen.append(cause)
+    return RuntimeError(message)
 MODEL = "google/gemini-3.1-flash-lite"
 ROUTE = "google-ai-studio"
 KEY_NAMES = ("ME4_OPENROUTER_API_KEY", "OPENROUTER_API_KEY")
@@ -139,10 +164,8 @@ def stream_completion(prompt, content, name, schema, on_content, max_tokens=1024
                         first = first or (perf_counter() - started) * 1_000
                         text += delta
                         on_content(text)
-    except HTTPError as error:
-        raise RuntimeError(f"OpenRouter returned HTTP {error.code}.") from None
-    except (URLError, TimeoutError, json.JSONDecodeError, UnicodeDecodeError) as error:
-        raise RuntimeError(f"OpenRouter request failed ({type(error).__name__}).") from None
+    except (HTTPError, URLError, TimeoutError, json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise failure(error) from None
     return ({"choices": [{"finish_reason": finish, "message": {"content": text}}], "usage": usage,
              "first_content_ms": first}, (perf_counter() - started) * 1_000)
 
@@ -169,10 +192,8 @@ def post(body, timeout):
     try:
         with build_opener(NoRedirect()).open(request, timeout=timeout) as response:
             data = json.load(response)
-    except HTTPError as error:
-        raise RuntimeError(f"OpenRouter returned HTTP {error.code}.") from None
-    except (URLError, TimeoutError, json.JSONDecodeError) as error:
-        raise RuntimeError(f"OpenRouter request failed ({type(error).__name__}).") from None
+    except (HTTPError, URLError, TimeoutError, json.JSONDecodeError) as error:
+        raise failure(error) from None
     if not isinstance(data, dict) or data.get("error"):
         raise RuntimeError("OpenRouter did not return a completion.")
     return data, (perf_counter() - started) * 1_000

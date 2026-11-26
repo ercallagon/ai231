@@ -149,9 +149,6 @@ def speakable(sentence, question):
         agent_loop.figures(sentence) - agent_loop.with_conversions(agent_loop.figures(question)))
 
 
-ACKNOWLEDGEMENT = "Let me check."
-TOOL_ROUTES = {"documents", "data", "web", "combined", "agent"}  # routes that read files, search or compute first
-
 ESCALATE = {"data": {"plan_refused", "plan_invalid", "no_matching_rows"}, "documents": {"no_retrieval_matches"}}
 OPERATIONS = {"+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv}
 
@@ -443,12 +440,25 @@ def run_action(owner, operation_id, action, value):
     return outcome(status, receipt["summary"], None if status == "answered" else "action_failed") | {"action": receipt}
 
 
-def turn(db_path, question, bge_model=None, *, previous_question="", history=None, web=None, tasks=None,
-         devices=None, operation_id=None, desk=None, cancelled=None, reads=None, on_text=None, on_route=None):
+def turn(*args, **kwargs):
+    """routed_turn, plus model_errors: the sanitized cause code of each OpenRouter failure during the turn."""
+    failures = []
+    token = openrouter.FAILURES.set(failures)
+    try:
+        result = routed_turn(*args, **kwargs)
+    except RuntimeError as error:  # the router itself failed: the caller reports it, with the causes
+        error.model_errors = failures
+        raise
+    finally:
+        openrouter.FAILURES.reset(token)
+    return result | {"model_errors": failures} if failures else result
+
+
+def routed_turn(db_path, question, bge_model=None, *, previous_question="", history=None, web=None, tasks=None,
+                devices=None, operation_id=None, desk=None, cancelled=None, reads=None, on_text=None):
     """One typed or spoken turn. on_text(new text, closed), when given, receives a direct answer while it streams
     (a voice host speaks it as it arrives; closed once the answer is complete, before the rest of the router's reply
-    arrives); every other route, and the checked result, are unchanged. on_route(route), when given, hears the
-    router's route as soon as it is known (from the stream, else the complete reply)."""
+    arrives); every other route, and the checked result, are unchanged."""
     started = perf_counter()
     question = question.strip()
     if history is None:
@@ -483,21 +493,12 @@ def turn(db_path, question, bge_model=None, *, previous_question="", history=Non
             "web_research_available": web, "web_clauses": clauses, "indexed_tables": indexed_tables,
             "recent_tasks": desk.context() if desk is not None else [],
         }, ensure_ascii=False), "swift_route", ROUTE_SCHEMA)
-        announced = []
-
-        def announce(name):
-            if on_route is not None and not announced:
-                announced.append(name)
-                on_route(name)
-
         if on_text is None or COMPUTED.search(question):  # a computed question is never answered directly
             completion, routing_ms = openrouter.request_completion(*request)
         else:
             streamed = ["", False]
 
             def arrived(content):
-                if (chosen := ROUTE_KEY.search(content)) is not None:
-                    announce(chosen.group(1))
                 found = streamed_answer(content)
                 if found is not None and not streamed[1] and (len(found[0]) > len(streamed[0]) or found[1]):
                     on_text(found[0][len(streamed[0]):], found[1])
@@ -507,7 +508,6 @@ def turn(db_path, question, bge_model=None, *, previous_question="", history=Non
         routing_usage = completion.get("usage")
         route, answer, doc, web_query, task = decision(completion, clauses, bool(COMPUTED.search(question))) or (
             "clarify", "I could not choose a reliable source. Try naming the document or public topic.", "", "", None)
-        announce(route)
         if (route == "web" and joined and web_query == question and continues(question)):
             # Live 2026-11-24, router only: for "And when is the launch planned?" and "What about 2018?" after a
             # web question, 9 of 12 replies chose the bare clause, which names no subject to search for.

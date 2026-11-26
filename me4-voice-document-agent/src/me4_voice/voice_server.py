@@ -53,7 +53,7 @@ SECURITY_HEADERS = {
 }
 ANSWER_FIELDS = ("status", "answer", "reason", "sources", "timings", "model", "usage")
 TURN_FIELDS = ANSWER_FIELDS + ("route", "routing_usage", "fallback", "document_matches", "web_available", "task",
-                               "tools", "escalated_from", "cost_usd", "search_credits")
+                               "tools", "escalated_from", "cost_usd", "search_credits", "model_errors")
 # ME3's spoken session controls, matched on the whole finalized hands-free transcript.
 SESSION_CONTROLS = {
     "end": ({"end session", "goodbye", "end conversation", "that's all", "stop listening"},
@@ -271,8 +271,7 @@ class VoiceApp:
                                      status=502)
         return web.json_response({k: result.get(k) for k in ANSWER_FIELDS})
 
-    async def agent_turn(self, question, previous="", conversation="", request_id=None, on_text=None,
-                         on_route=None):
+    async def agent_turn(self, question, previous="", conversation="", request_id=None, on_text=None):
         """One shared agent turn. A conversation ID supplies server-held context and records the turn."""
         history = self.conversations.history(conversation) if conversation else None
         jobs_db = getattr(self, "jobs_db", None)
@@ -285,7 +284,7 @@ class VoiceApp:
                                              devices=getattr(self, "devices", None), operation_id=request_id,
                                              desk=task_status.Desk(jobs_db, conversation) if jobs_db else None,
                                              cancelled=cancelled, reads=getattr(self, "reads", None),
-                                             on_text=on_text, on_route=on_route)
+                                             on_text=on_text)
         except asyncio.CancelledError:
             cancelled.set()
             raise
@@ -303,8 +302,10 @@ class VoiceApp:
             return web.json_response({"error": "Invalid conversation context."}, status=400)
         try:
             result = await self.agent_turn(question, previous, conversation)
-        except (OSError, sqlite3.Error, ValueError, RuntimeError):
-            return web.json_response({"error": "Swift could not answer. Check the index and providers."}, status=502)
+        except (OSError, sqlite3.Error, ValueError, RuntimeError) as error:
+            return web.json_response({"error": "Swift could not answer. Check the index and providers.",
+                                      **({"model_errors": error.model_errors} if getattr(error, "model_errors", None)
+                                         else {})}, status=502)
         return web.json_response({key: result.get(key) for key in TURN_FIELDS})
 
     async def conversation_view(self, request):
@@ -705,11 +706,10 @@ class VoiceApp:
             await event("idle", reason="capture_released")
 
     async def turn(self, ws, transcriber, *, speaker=None, stop=None, previous="", conversation="", handsfree=False,
-                   context=None, transcript=None, speak=None, on_text=None, on_route=None):
+                   context=None, transcript=None, speak=None, on_text=None):
         """One spoken turn. A host that already finalized the transcript passes it; a host with its own speech
         output (the Pipecat pipeline) passes speak(text, trace, timings, stop) -> (usage, error), and may pass
-        on_text and on_route to hear a direct answer while it streams and the route once known (both called from
-        the agent's thread)."""
+        on_text to receive a direct answer while it streams (called from the agent's thread)."""
         if stop is None:
             stop = perf_counter()
         trace = transcriber.trace
@@ -740,11 +740,11 @@ class VoiceApp:
             qa_start = perf_counter()
             try:
                 result = await self.agent_turn(transcript, previous, conversation, trace["request_id"],
-                                               **{name: hook for name, hook in (("on_text", on_text),
-                                                                                ("on_route", on_route)) if hook})
+                                               **({"on_text": on_text} if on_text else {}))
             except (OSError, sqlite3.Error, ValueError, RuntimeError) as error:
                 result = {"status": "error", "answer": "Swift could not answer. Check the index and providers.",
-                          "sources": [], "reason": type(error).__name__}
+                          "sources": [], "reason": type(error).__name__,
+                          **({"model_errors": error.model_errors} if getattr(error, "model_errors", None) else {})}
                 record["errors"].append({"stage": "qa", "error": result["reason"]})
             timings["qa_ms"] = dg.ms(qa_start)
         else:

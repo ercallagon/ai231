@@ -11,9 +11,7 @@ events and the log) and one pw-play speaker per reply.
 
 A direct, uncited answer streams from the router: each sentence plays as soon as it is complete and passes
 agent.speakable; the first that doesn't (a figure the user didn't say, an action claim) holds the rest until the
-whole reply is checked. Cited and agent answers are verified first and then spoken as one unit, as before. When
-the router chose a route that reads files, searches or computes, and nothing has played 0.65 s after the endpoint,
-Swift says "Let me check." first (ME3's acknowledgement): it is never stored as context.
+whole reply is checked. Cited and agent answers are verified first and then spoken as one unit, as before.
 
 An interruption starts at the gate (a barge-in) and runs downstream: STT keeps the stream the user is speaking into,
 the agent turn is cancelled (its question stays context, the unheard reply is dropped), synthesis stops and the
@@ -51,7 +49,6 @@ logger.remove()
 logger.add(sys.stderr, level="WARNING")  # Pipecat's DEBUG and INFO logs carry transcripts and spoken text
 
 UP, DOWN = FrameDirection.UPSTREAM, FrameDirection.DOWNSTREAM
-ACK_DELAY_S = 0.65  # ME3: acknowledge only when nothing has played by then
 
 
 @dataclass
@@ -357,24 +354,16 @@ class SpeakGate:
 class Reply:
     """One answer's output: its streamed text (from the agent thread), gate and playback."""
 
-    def __init__(self, question, endpoint):
-        self.gate, self.texts, self.started, self.endpoint = SpeakGate(question), asyncio.Queue(), False, endpoint
+    def __init__(self, question):
+        self.gate, self.texts, self.started = SpeakGate(question), asyncio.Queue(), False
         self.loop, self.played, self.consumer = asyncio.get_running_loop(), asyncio.Future(), None
-        self.acknowledging, self.acknowledged, self.answered = None, False, False
-
-    def put(self, item):
-        try:
-            self.loop.call_soon_threadsafe(self.texts.put_nowait, item)
-        except RuntimeError:  # the loop is gone: nothing can play
-            pass
 
     def on_text(self, text, closed=False):
         """agent.turn's on_text, called from the agent's worker thread."""
-        self.put(("text", text, closed))
-
-    def on_route(self, route):
-        """agent.turn's on_route, called from the agent's worker thread."""
-        self.put(("route", route))
+        try:
+            self.loop.call_soon_threadsafe(self.texts.put_nowait, (text, closed))
+        except RuntimeError:  # the loop is gone: nothing can play
+            pass
 
 
 class SwiftTurn(FrameProcessor):
@@ -407,7 +396,7 @@ class SwiftTurn(FrameProcessor):
         s, app, context = self.s, self.s.app, {}
         if superseded is not None:  # never overlap an interrupted reply's cleanup with the next turn
             await asyncio.gather(superseded, return_exceptions=True)
-        self.reply = reply = Reply(text, transcriber.endpoint_at)
+        self.reply = reply = Reply(text)
         self.tts.reply = {"trace": transcriber.trace, "usage": None, "error": None}
         reply.consumer = asyncio.create_task(self.stream(reply))
         try:
@@ -416,7 +405,7 @@ class SwiftTurn(FrameProcessor):
             async with asyncio.timeout(120):
                 await app.turn(s.ws, transcriber, stop=transcriber.endpoint_at, conversation=s.session_id,
                                handsfree=True, context=context, transcript=text, speak=self.speak,
-                               on_text=reply.on_text, on_route=reply.on_route)
+                               on_text=reply.on_text)
         except asyncio.CancelledError:
             # ME3 keeps the user's finalized question as context; the interrupted reply is dropped.
             app.conversations.interrupted(s.session_id, transcriber.trace["request_id"], context.get("question"))
@@ -430,8 +419,6 @@ class SwiftTurn(FrameProcessor):
                 await s.ws.send_json({"type": "error", **failure})
         finally:
             reply.consumer.cancel()
-            if reply.acknowledging is not None:
-                reply.acknowledging.cancel()
             closing = asyncio.ensure_future(transcriber.close())  # the ASR operation closes even when cancelled
             try:
                 await asyncio.shield(closing)
@@ -443,18 +430,8 @@ class SwiftTurn(FrameProcessor):
 
     async def stream(self, reply):
         while (item := await reply.texts.get()) is not None:
-            if item[0] == "route":
-                if item[1] in agent.TOOL_ROUTES and reply.acknowledging is None:
-                    reply.acknowledging = asyncio.create_task(self.acknowledge(reply))
-                continue
-            for sentence in reply.gate.feed(*item[1:]):
+            for sentence in reply.gate.feed(*item):
                 await self.say(reply, sentence)
-
-    async def acknowledge(self, reply):
-        await asyncio.sleep(max(0.0, reply.endpoint + ACK_DELAY_S - perf_counter()))
-        if not reply.started and not reply.answered:
-            reply.acknowledged = True
-            await self.say(reply, agent.ACKNOWLEDGEMENT)
 
     async def say(self, reply, text):
         if not reply.started:
@@ -466,16 +443,10 @@ class SwiftTurn(FrameProcessor):
         """VoiceApp.turn's speech output for the checked reply: says what the stream hasn't, ends the response and
         waits for playback; returns (usage, error)."""
         reply = self.reply
-        reply.answered = True  # an acknowledgement not yet said is no longer needed
         reply.texts.put_nowait(None)
         await reply.consumer  # every streamed sentence already released is queued ahead of the rest
-        if reply.acknowledging is not None:
-            if not reply.acknowledged:  # still waiting for its moment: the answer is here instead
-                reply.acknowledging.cancel()
-            await asyncio.gather(reply.acknowledging, return_exceptions=True)
         rest, continued = reply.gate.rest(text)
         timings["streamed_sentences"] = len(reply.gate.released)
-        timings["acknowledged"] = reply.acknowledged
         if not continued:
             timings["stream_superseded"] = True
         if rest:
@@ -486,8 +457,6 @@ class SwiftTurn(FrameProcessor):
             if played.first_audio is not None:
                 timings["first_audio_sent_ms"] = round((played.first_audio - stop) * 1000, 1)
                 timings["playback_drain_ms"] = round((played.drained - stop) * 1000, 1)
-            if reply.acknowledged and (answer := self.tts.reply.get("answer_audio")):
-                timings["answer_first_audio_ms"] = round((answer - stop) * 1000, 1)
         return self.tts.reply["usage"], self.tts.reply["error"]
 
     async def cleanup(self):
@@ -519,8 +488,6 @@ class McpTts(TTSService):
                             "characters": first.get("characters", 0) + item.get("characters", 0),
                             "units": first.get("units", 1) + 1}
                         continue
-                    if text.strip() != agent.ACKNOWLEDGEMENT:  # the answer's own first audio, for its timing
-                        reply.setdefault("answer_audio", perf_counter())
                     yield TTSAudioRawFrame(item, 24000, 1, context_id=context_id)
         except SpeechError as error:
             reply["error"] = reply["error"] or error.fields("tts")

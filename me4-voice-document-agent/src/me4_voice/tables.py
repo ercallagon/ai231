@@ -52,6 +52,8 @@ PLAN_PROMPT = (
     "(YYYY-MM-DD) as plain text. Set group_by to a column only when the question asks per group; to compare "
     "groups such as two varieties, set group_by to that column and do not filter it (each filter must hold for "
     "the same row). "
+    "If answering needs two or more separate calculations, such as one row's value compared with an average or "
+    "total, set abstain=true; comparing groups with group_by is one calculation. "
     "If the tables cannot answer it exactly, set abstain=true. Leave unused text fields empty."
 )
 
