@@ -71,6 +71,18 @@ class StreamCompletionTests(unittest.TestCase):
         streamed = [agent.streamed_answer(text) for _, text in seen]
         self.assertEqual([t for t in streamed if t][-1], ("Tides follow the moon. They rise twice a day.", True))
 
+    def test_every_request_keeps_the_model_and_falls_back_only_from_ai_studio_to_vertex(self):
+        policy = {"order": ["google-ai-studio", "google-vertex"], "only": ["google-ai-studio", "google-vertex"],
+                  "allow_fallbacks": True, "require_parameters": True}
+        server = self.serve(events=sse(REPLY))
+        openrouter.stream_completion(agent.ROUTE_PROMPT, "{}", "swift_route", agent.ROUTE_SCHEMA, lambda text: None)
+        sent = []
+        with patch.object(openrouter, "post", side_effect=lambda body, timeout: (sent.append(body), ({}, 1.0))[1]):
+            openrouter.request_completion("p", "c", "n", {"type": "object"})
+            openrouter.request_tools([{"role": "user", "content": "q"}], [])
+        for body in server.bodies + sent:
+            self.assertEqual((body["model"], body["provider"]), ("google/gemini-3.1-flash-lite", policy))
+
     def test_a_failure_is_one_request_and_a_plain_error(self):
         for options in ({"status": 500}, {"events": ['data: {"error": {"message": "provider detail"}}\n\n']}):
             with self.subTest(options=options):

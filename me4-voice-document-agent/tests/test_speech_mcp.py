@@ -394,9 +394,10 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
                 finally:
                     cancelled.set()
 
-            with patch.object(voice_server.VoiceApp, "pi_answer", waiting_to_answer):
+            with patch.object(voice_server.VoiceApp, "turn", waiting_to_answer):
                 await feed(silence + read_pcm(recordings / "followup.wav") + silence)
                 self.assertEqual((await receive("pi_handsfree"))["reason"], "vad_endpoint")
+                await receive("pi_answering")
                 await asyncio.wait_for(answering.wait(), 8)
                 await ws.send_json({"type": "disarm"})
                 self.assertEqual((await receive("pi_handsfree"))["state"], "idle")
@@ -409,7 +410,9 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
                 await feed(read_pcm(recordings / "immediate.wav") + silence)
                 self.assertEqual((await receive("pi_handsfree"))["reason"], "wake_detected")
                 self.assertEqual((await receive("pi_handsfree"))["reason"], "speech_timeout")
-            self.assertEqual(len(self.captured), 2)
+            # The STT service finalizes at the endpoint, before the turn starts, so the follow-up cancelled by the
+            # disarm was transcribed; the timed-out command never reached Finalize.
+            self.assertEqual(len(self.captured), 3)
             await ws.close()
             await asyncio.wait_for(released.wait(), 2)
             self.assertEqual(captures, 2)

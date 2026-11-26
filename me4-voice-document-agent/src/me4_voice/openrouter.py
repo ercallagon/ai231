@@ -37,6 +37,14 @@ def failure(error):
     return RuntimeError(message)
 MODEL = "google/gemini-3.1-flash-lite"
 ROUTE = "google-ai-studio"
+# Same model, Google only: AI Studio first (fastest); OpenRouter itself moves a refused or failed request to Vertex
+# AI. AI Studio intermittently refuses this network with "User location is not supported". Swift still sends one
+# request and never retries; no other provider can serve it.
+ROUTES = (ROUTE, "google-vertex")
+
+
+def provider():
+    return {"order": list(ROUTES), "only": list(ROUTES), "allow_fallbacks": True, "require_parameters": True}
 KEY_NAMES = ("ME4_OPENROUTER_API_KEY", "OPENROUTER_API_KEY")
 SCHEMA = {
     "type": "object",
@@ -121,7 +129,7 @@ def complete_visual(question, images):
 def completion_body(prompt, content, name, schema, max_tokens):
     return {
         "model": MODEL,
-        "provider": {"only": [ROUTE], "allow_fallbacks": False, "require_parameters": True},
+        "provider": provider(),
         "messages": [
             {"role": "system", "content": prompt},
             {"role": "user", "content": content},
@@ -144,7 +152,7 @@ def stream_completion(prompt, content, name, schema, on_content, max_tokens=1024
     request = Request(URL, json.dumps(completion_body(prompt, content, name, schema, max_tokens) | {
         "stream": True}).encode(), {"Authorization": f"Bearer {api_key()}", "Content-Type": "application/json",
                                     "Accept": "text/event-stream"})
-    started, text, finish, usage, first = perf_counter(), "", None, None, None
+    started, text, finish, usage, first, served = perf_counter(), "", None, None, None, None
     try:
         with build_opener(NoRedirect()).open(request, timeout=30) as response:
             for raw in response:
@@ -158,6 +166,7 @@ def stream_completion(prompt, content, name, schema, on_content, max_tokens=1024
                 if not isinstance(chunk, dict) or chunk.get("error"):
                     raise RuntimeError("OpenRouter stopped the stream with an error.")
                 usage = chunk.get("usage") or usage
+                served = chunk.get("provider") or served
                 for choice in chunk.get("choices") or []:
                     finish = choice.get("finish_reason") or finish
                     if delta := (choice.get("delta") or {}).get("content"):
@@ -167,14 +176,14 @@ def stream_completion(prompt, content, name, schema, on_content, max_tokens=1024
     except (HTTPError, URLError, TimeoutError, json.JSONDecodeError, UnicodeDecodeError) as error:
         raise failure(error) from None
     return ({"choices": [{"finish_reason": finish, "message": {"content": text}}], "usage": usage,
-             "first_content_ms": first}, (perf_counter() - started) * 1_000)
+             "first_content_ms": first} | ({"provider": served} if served else {}), (perf_counter() - started) * 1_000)
 
 
 def request_tools(messages, tools, max_tokens=1024):
-    """One tool-calling step on the same pinned model and provider route (the agent loop's only model call)."""
+    """One tool-calling step on the same model and provider policy (the agent route's only model call)."""
     return post({
         "model": MODEL,
-        "provider": {"only": [ROUTE], "allow_fallbacks": False, "require_parameters": True},
+        "provider": provider(),
         "messages": messages,
         "tools": tools,
         "reasoning": {"effort": "low"},

@@ -258,6 +258,23 @@ class RoutingContextAndCapabilityTests(unittest.TestCase):
         _, routing, _ = self.run_turn("Hello, how are you?", route("direct", answer="I'm well, thanks."))[1][0]
         self.assertEqual(routing["document_matches"], [])
 
+    def test_a_follow_up_to_a_document_answer_is_probed_with_the_question_it_continues(self):
+        # Live 2026-11-26: the follow-up shared no words with the manual, so the router saw no match and chose web.
+        prior = {"user": "How long must the Lumen beacon wait before restart?", "swift": "41 seconds.",
+                 "status": "answered", "route": "documents"}
+        _, payloads = self.run_turn("And is it the same after a reset?", route("documents", doc=DOCUMENT_QUESTION),
+                                    self.cited(), history=[prior])
+        routing = payloads[0][1]
+        self.assertEqual([m["file"] for m in routing["document_matches"]], ["Lumen handbook.md"])
+        self.assertEqual(routing["recent_turns"][-1]["route"], "documents")
+        for earlier in ({**prior, "route": "web"}, {**prior, "status": "abstained"}):
+            _, payloads = self.run_turn("And is it the same after a reset?", route("clarify", answer="Which one?"),
+                                        history=[earlier])
+            self.assertEqual(payloads[0][1]["document_matches"], [], "only answered document turns are continued")
+        _, payloads = self.run_turn("Is the weather nice today?", route("direct", answer="I can't tell."),
+                                    history=[prior])
+        self.assertEqual(payloads[0][1]["document_matches"], [], "a new question is probed on its own words")
+
     def test_without_web_credentials_swift_reports_the_limit_or_answers_from_cited_documents(self):
         self.web.return_value = False
         result, payloads = self.run_turn("Who won the 2026 World Cup?", route("web", web=1))
