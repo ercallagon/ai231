@@ -272,10 +272,31 @@ Baseline 1 is `55f81e1`. Baseline 2 is the same Swift behind three switches: `ME
   - Live ASR varied between runs on byte-identical audio ("Docustel 64" against "the Kestrel 64"). The router follows the document probe, so both readings reached the right document.
   - Deepgram cost was about $0.07.
 - **OpenRouter (2026-11-25T15:26Z).** Cloudflare's trace shows this exit geolocated to the Philippines (`loc=PH`) but served by the Hong Kong edge (`colo=HKG`). There is no IPv6 route. One minimal completion was still refused with the same 400 response. A different network exit is needed.
-- **Verdict: Baseline 2 is not qualified (FAIL: live LLM acceptance not run).** Remaining:
-  - The same-model live ABAB of typed turns, voice turns with live routing, research and durable agent workflows against Baseline 1.
-  - The live route-streaming probe.
-  - Live accuracy, latency and cost with the real router.
+- **OpenRouter reachable again (2026-11-26T00:13Z).** The same Hong Kong edge now relays chat completions, so the 2026-11-25 refusal was transient.
+- **Live same-model A/B (2026-11-26; `f6-live-ab.json`, runs in `live-ab/`).** Both arms use the same pinned model route, judge, corpus and caps. Baseline 1 is today's paths. Baseline 2 is `ME4_HARNESS=graph` and `ME4_TASK_ENGINE=graph`, plus the Pipecat host for voice.
+
+  | Workload | Baseline 1 | Baseline 2 |
+  | --- | --- | --- |
+  | Route-streaming probe (5 calls) | — | route before answer 5/5; cost present 5/5 |
+  | Frozen typed acceptance, 9 cases × 3 (2 live, 1 replayed search) | 27/27, $0.059 | 27/27, $0.053 |
+  | Typed complete answer, p50 / max | 2.35 s / 17.9 s | 2.22 s / 12.5 s (paired median −0.23 s) |
+  | Multi-step agent cases, 8 × 2 (1 live, 1 replayed) | 15/16, $0.063 | 14/16, $0.061 |
+  | Live document intelligence (OCR, tables, visual, conflict, composite, absent) | 10/10 | 10/10 |
+  | Durable task: intake → cited answers → task → `kill -9` after generation → retry → approval → publish (11 checks) | 11/11 | 11/11 |
+  | Voice, 4 room sessions with the live router: errors / stale bytes | 0 / 0 | 0 / 0 |
+
+  - **Multi-step failures.** Extra reruns show `m_compare_rows` is unstable on both arms, because the router sometimes picks `data` over `agent`: Baseline 1 3 of 5, Baseline 2 6 of 8. Two of Baseline 2's failures were the provider refusal below. Baseline 2's `m_doc_site` failure (`model_unavailable` after 2 requests) passed 3 of 3 on rerun.
+  - **Document judge.** The kept document runs score 9/10 because the judge wants "2680" and the answer says "2,680 litres", which is correct.
+  - **Durable task.** Both engines record the same events. Generation is reused after `kill -9` with no extra model call. Nothing is written before approval, then exactly one repository is created.
+- **Provider reliability gap.** OpenRouter's Google AI Studio route intermittently returns HTTP 400 "User location is not supported for the API use." It struck 2 of 6 diagnostic reruns and can hit any call on either arm. Swift reports it only as `model_unavailable`, without the cause.
+- **Voice gaps (Baseline 2).**
+  - "Let me check." first plays at p50 2.95 s, max 6.1 s (n=8; gate p50 ≤ 1.2 s, max ≤ 2.0 s). It waits for the streamed route (1.0–1.9 s) and then a live Aura round-trip (0.6–0.9 s).
+  - The acknowledgement occupies the TTS service ahead of the answer. On the 6 turns shared across hosts, the answer's own first audio was later than Baseline 1's by a median of 0.66 s (gate: +0.15 s).
+  - Without it, the earlier live voice run (scripted router) had Baseline 2 ahead: −0.33 s on direct answers and −0.17 s on cited answers.
+  - Live quote selection sometimes speaks a shorter verified span ("wait 19 seconds before reset."). Both hosts share that code.
+- **Verdict: Baseline 2 is not qualified (FAIL on two voice latency gates).** The harness and durable-task framework pass at parity with Baseline 1 on accuracy, latency and cost. Remaining:
+  - Make the acknowledgement fast, or drop it, then re-measure live.
+  - Surface the provider error cause; decide on the location-refused route.
   - Pi aarch64 install and the isolated Pi benchmark (approval required).
 
 ## Agent routing, context and tasks (checkpoint 1)
