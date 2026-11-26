@@ -50,6 +50,14 @@ class Reads:
         command, token = os.environ.get("ME4_GITHUB_MCP_COMMAND", ""), github.read_token()
         return cls(command, token, os.environ.get("ME4_GITHUB_API")) if command and token else None
 
+    def client(self):
+        """The handshake-era official server, connected with the classic initialize handshake as github.py does.
+        Pi 2026-11-26: fastmcp's default "auto" mode probes server/discover first; the server never answers it, the
+        probe times out at 10 s, and the fallback initialize then fails ("duplicate initialize"), so no reads."""
+        from fastmcp import Client
+
+        return Client(self.transport(), mode="legacy")
+
     def transport(self):
         from fastmcp.client.transports import StdioTransport
 
@@ -69,7 +77,7 @@ class Reads:
 
         async def hold():
             try:
-                async with MCPAdapter(self.transport()) as adapter:
+                async with MCPAdapter(self.client()) as adapter:
                     found = await adapter.list_tools()
                     self.tools = usable(found)
                     ready.set()

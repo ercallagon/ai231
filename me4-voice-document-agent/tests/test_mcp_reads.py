@@ -31,6 +31,13 @@ class AllowlistTests(unittest.TestCase):
                                     tool("list_commits", False), tool("get_me", True), tool("delete_file", None)])
         self.assertEqual(sorted(offered), ["get_file_contents", "get_me"])
 
+    def test_the_official_server_is_connected_with_the_classic_handshake(self):
+        from me4_voice import mcp_reads
+
+        # The server never answers fastmcp's default server/discover probe; on the Pi that probe timed out and the
+        # fallback initialize failed, leaving the conversation without GitHub reads.
+        self.assertEqual(mcp_reads.Reads("/bin/true stdio", "token").client().mode, "legacy")
+
 
 @unittest.skipUnless(LANGCHAIN and OFFICIAL_MCP and Path(OFFICIAL_MCP).exists(),
                      "LangChain or the official github-mcp-server binary is not available")
