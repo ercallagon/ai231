@@ -1,7 +1,7 @@
 # One-time Pi setup and upgrade (idempotent, reversible)
 
 Swift runs on the Pi as two user services: `me4-pi-lan` (the dashboard and voice) and `me4-pi-lan-jobs` (the worker). `deploy/pi/setup.py` moves them to an approved commit in one command. It:
-- builds or reuses a pinned Python environment;
+- builds or reuses a pinned Python environment, offline, from the release bundle's own wheels;
 - moves every credential to permanent owner-only files under `~/.config/me4-voice/`;
 - rewrites the systemd references;
 - runs preflight and the ARM64 qualification tests before anything is switched;
@@ -10,14 +10,14 @@ Swift runs on the Pi as two user services: `me4-pi-lan` (the dashboard and voice
 
 Running it again at the same commit changes nothing.
 
-**Needs:** deployment authorization and no voice session in progress. The script runs as `ej`, never root; `sudo` is used only to install missing Raspberry Pi OS packages. Nothing in this procedure pushes to Git or publishes anything.
+**Needs:** deployment authorization, no voice session in progress, and no unfinished background task (install refuses while any task is queued, running, waiting for approval or interrupted). The script runs as `ej`, never root; `sudo` is used only to install missing Raspberry Pi OS packages. Nothing in this procedure pushes to Git or publishes anything.
 
 ## Layout after setup
 
 | Path | Holds |
 |---|---|
-| `~/swift-me4/releases/REV/` | the approved code (`src`, `tests`, `deploy`, requirements) and a `RELEASE` marker |
-| `~/swift-me4/venvs/<hash>/` | the Python environment, keyed by the requirement files and Python version; `freeze.txt` records it |
+| `~/swift-me4/releases/REV/` | the approved code (`src`, `tests`, `deploy`, requirements), its `wheels/`, `SHA256SUMS` and a `RELEASE` marker |
+| `~/swift-me4/venvs/<hash>/` | the Python environment, keyed by the requirement files, the platform lock and Python version; `freeze.txt` records it |
 | `~/swift-me4/backups/<time>-before-REV/` | the previous `pi-lan.env`, unit files, drop-ins and consistent database copies (owner-only); `latest` points to the newest |
 | `~/swift-me4/bin/github-mcp-server-2.1.0` | the official GitHub MCP server, when installed |
 | `~/.config/me4-voice/pi-lan.env` | non-secret settings only |
@@ -29,14 +29,20 @@ Databases, uploads, models and logs stay where `pi-lan.env` already points; `che
 
 ## 1. Stage the approved release (services keep running)
 
-On the laptop, with `REV` set to the approved commit:
+On the laptop, build the standalone bundle of the approved commit (network to PyPI is needed here only):
 
 ```bash
-REV=$(git -C ~/ai231 rev-parse --short=12 <approved-commit>)
-git -C ~/ai231 archive --format=tar "$REV" me4-voice-document-agent/src me4-voice-document-agent/tests \
-    me4-voice-document-agent/deploy 'me4-voice-document-agent/requirements*.txt' \
-  | ssh ej@PI "set -eu; D=\$HOME/swift-me4/releases/$REV; test ! -e \"\$D\"; mkdir -p \"\$D\";
-      tar -x -C \"\$D\" --strip-components=1; echo $REV > \"\$D/RELEASE\""
+cd ~/ai231/me4-voice-document-agent
+UV=/path/to/uv python3 deploy/pi/build_release.py bundle <approved-commit> ~/swift-release
+```
+
+It writes `swift-me4-REV-aarch64.tar.gz` and its `.sha256`. The bundle holds the commit's `src`, `tests`, `deploy` and requirement files, plus `wheels/` with every package in `deploy/pi/requirements-aarch64.lock` (140 wheels, about 252 MiB). It checks every wheel against the lock's hashes, rebuilds docopt's pure-Python wheel reproducibly from its hashed sdist, and rehearses the Pi's offline install (`pip install --dry-run --no-index` for aarch64/cp313). Then copy it and unpack it as the release:
+
+```bash
+REV=<the 12-character commit the bundle names>
+scp ~/swift-release/swift-me4-$REV-aarch64.tar.gz* ej@PI:swift-me4/
+ssh ej@PI "set -eu; cd ~/swift-me4; sha256sum -c swift-me4-$REV-aarch64.tar.gz.sha256; test ! -e releases/$REV;
+    mkdir -p releases; tar -x -C releases -f swift-me4-$REV-aarch64.tar.gz; cd releases/$REV; sha256sum -c --quiet SHA256SUMS"
 ```
 
 Optional, for GitHub publishing: download the official server archive on the laptop and check it against the v2.1.0 release checksum, then copy it to the Pi. Setup verifies the same checksum again before installing it.
@@ -71,7 +77,7 @@ python3 ~/swift-me4/releases/REV/deploy/pi/setup.py install \
 `--add-credential` asks, with input hidden, for any listed credential that isn't found. Press Enter to skip an optional one. Required credentials that can't be found stop the run before any change.
 
 The run, in order:
-1. Installs missing packages, then builds the environment from `requirements-pi.txt` and `requirements-handsfree.txt`. This needs network access on the first run, and is reused afterwards.
+1. Refuses, before any change, while a background task is unfinished. Installs missing system packages, then builds the environment from the release's `wheels/` only (`--no-index --only-binary :all: --require-hashes` against `deploy/pi/requirements-aarch64.lock`). No Python package is downloaded on the Pi. The environment is reused afterwards.
 2. Collects credentials, then writes `pi-lan.env.REV`, the new non-secret settings:
    - `ME4_PYTHON` and `PYTHONPATH` point at the release;
    - the TLS paths point at `~/.config/me4-voice/tls/`;
@@ -88,13 +94,13 @@ Then the run prints the rollback command.
 ## 4. Rollback
 
 ```bash
-python3 ~/swift-me4/releases/REV/deploy/pi/setup.py rollback [~/swift-me4/backups/<time>-before-REV]
+python3 ~/swift-me4/releases/REV/deploy/pi/setup.py rollback [~/swift-me4/backups/<time>-before-REV] [--discard-tasks]
 ```
 
-Without an argument, the latest backup is used. Rollback:
+Without an argument, the latest backup is used. A manual rollback refuses while a background task is unfinished, because the restored task database would drop it; finish or cancel it, or pass `--discard-tasks`. Rollback:
 - stops the services;
 - restores the previous `pi-lan.env`, unit files and drop-ins exactly;
-- restores the databases, removing their `-wal`/`-shm` files;
+- restores the databases, including LangGraph's task checkpoints (`<jobs>.checkpoints.sqlite`), removing their `-wal`/`-shm` files. Checkpoints written only by the newer release are moved into the backup folder (`checkpoints-set-aside.sqlite`), never resumed by the older code;
 - reloads systemd, then restarts only the services that were running before.
 
 The collected credential files and the release stay in place, unused by the old configuration. Run rollback from the release you installed, or from any later one.

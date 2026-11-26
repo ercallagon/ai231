@@ -11,6 +11,63 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 | Polished dashboard | Chromium verified desktop and mobile layout, source citations, tasks, and Pi Start/Stop. A simulated service restart reconnected without replaying the interrupted turn. |
 | Web research | Prior live Tavily qualification returned verified quotes on two scoped questions and abstained on a missing fact. The Pi worker uses the same SQLite job state and retry rules. |
 
+## Baseline 2 cutover and release preparation (2026-11-26; laptop only, not deployed)
+
+From the laptop-qualified `a06be4e`, on `codex/me4-framework` (local, unpushed). The Pi was not accessed. Baseline 1 stays preserved as `55f81e1` and its evidence. Every earlier result below is kept.
+
+- **Cutover: one runtime per path, no switches.** `ME4_HARNESS`, `ME4_TASK_ENGINE` and `ME4_VOICE_HOST` are gone. Superseded code was deleted (368 source lines).
+
+  | Path | Owner now | Deleted |
+  | --- | --- | --- |
+  | `/api/turn` and voice turns, `agent` route | LangChain `create_agent` on LangGraph (`harness.py`), Swift's guards as middleware and tool state | the hand-written `agent_loop.Loop.run` |
+  | Read-only GitHub in conversation | official `github-mcp-server` through LangChain's MCP adapter, whenever GitHub is configured | the switch gate |
+  | Background tasks (research, site tasks) | LangGraph durable functional API (`task_graph.py`); the jobs table stays queue and registry | `jobs.Steps.run`/`approve` and the step-row engine |
+  | Pi hands-free conversation | Pipecat pipeline (`voice_pipeline.py`) | the hand-built hands-free host in `voice_server.py` (≈ 220 lines) |
+  | Push-to-talk and browser turns | unchanged single-turn path into the same `VoiceApp.turn` (no competing loop) | — |
+
+  - **Still Swift's own:** the router and verified pipelines, wake and VAD gate, speech MCP services, the conversation store and the jobs queue. DOCX/XLSX stay on the bounded stdlib parsers, because no parser A/B was run, so none was adopted.
+  - **Non-blank lines against the caps:** voice adapters 492 of 900; harness 238 of 700 (`harness` 111, `llm` 40, `mcp_reads` 87); task graph 127 of 150.
+- **Tests (offline, mock and doubles; real speech MCP children, official MCP binary, Chromium).** These ran in a fresh environment installed from the committed x86_64 lock: 289 passed, 2 skipped (a duplicate, and the lost wake replay assets), 177 subtests, 0 non-loopback connections.
+  - `test_speech_mcp` now drives the Pipecat host for every hands-free case.
+  - The recorded-room identity matrix (28/28, both hosts identical) is kept from `a06be4e`. The old host no longer exists to compare against.
+- **Live default-path runtime check (`live-ab/f5-runtime.json`; real dashboard and worker processes).**
+  - **Production speech MCP.** The stdio children spoke "The pump test pressure is six bar for fifteen minutes." with Aura-2 (first audio 1.66 s) and nova-3 heard it back verbatim. Both health states were ready.
+  - **GitHub.** The official MCP server v2.1.0, read-only, listed exactly the 4 allowlisted read tools and answered `get_me` from real GitHub. Nothing was written.
+  - **Startup and shutdown.** The dashboard was ready in 2.4–2.6 s and stopped on SIGTERM with exit 0 in 1.4–1.6 s, leaving none of its 3 children running. The worker heartbeat appeared in 0.5 s, and it stopped on SIGTERM in 0.6 s (Python's default exit, which systemd counts as clean; an in-flight step would be recovered as `interrupted`).
+  - **Persistence across a restart.** Context turns, the queued task and the spend ledger were all still there. Cancelling the task meant it never ran.
+  - **Result.** Two runs: 14 of 15 checks each. Run 1 missed only the worker exit criterion, which wrongly expected 0 and has been corrected. Run 2 missed the follow-up check: the router sent "And how long is it held?" to `web`, which correctly declined, because web research isn't configured. Run 1 answered the same follow-up directly from context. The routing code is unchanged by the cutover.
+- **Clean dependency install.**
+  - `requirements.txt` gains `langchain[mcp]` 1.4.10, `langchain-core` 1.7.7, `langchain-openai` 1.7.4, `langgraph` 1.2.20 and `langgraph-checkpoint-sqlite` 3.1.3. `requirements-handsfree.txt` gains `pipecat-ai` 1.15.0.
+  - `deploy/pi/requirements-{aarch64,x86_64}.lock` pin all 140 packages with hashes. Both platforms resolve to identical versions, which are the qualified framework environment's minus the unused parser and test packages.
+  - The x86_64 lock installed into a fresh environment and passed `pip check`.
+- **Standalone ARM64 release.**
+  - **Bundle.** `deploy/pi/build_release.py bundle REV OUT` packs the commit's code with all 140 aarch64 wheels (252 MiB). docopt, which publishes only an sdist, has its wheel rebuilt byte-identically from the hashed sdist. The script then rehearses the Pi's install offline (`--no-index --only-binary :all: --require-hashes`, aarch64/cp313).
+  - **Install on the Pi.** `setup.py` builds the environment only from those wheels.
+  - **Guards.** Install, and a manual rollback, refuse while a task is unfinished.
+  - **Checkpoints.** LangGraph's checkpoints are backed up and restored with the jobs database. Checkpoints written only by the newer release are set aside, never resumed.
+  - **Units.** Both units set `LANGSMITH_TRACING=false` and `HF_HUB_OFFLINE=1`.
+  - **Gate.** The qualification set gains the framework test modules. The setup tests (10) cover the new guards.
+- **Google location refusal: the route and a recommendation (`live-ab/f5-route-probe.json`).**
+  - **The refused route.** Model `google/gemini-3.1-flash-lite`, pinned to OpenRouter provider `google-ai-studio` (standard tier), `only` with `allow_fallbacks: false` and `require_parameters: true`. OpenRouter also serves this model on Google Vertex (`google-vertex`, `google-vertex/global`) at the same price ($0.25/$1.50 per M tokens), with structured outputs and tools.
+  - **Interleaved probe (same model and body, 12 rounds, synthetic prompt).** All 36 requests succeeded: AI Studio p50 1.25 s; Vertex 1.91 s; Vertex global 1.83 s. The refusal is intermittent: it struck 2 of 6 diagnostic reruns earlier on 2026-11-26.
+  - **Likely cause (inferred, not proven).** The Gemini API's region list doesn't include Hong Kong, and this exit is served by Cloudflare's Hong Kong edge.
+  - **Recommendation, not applied.** Keep the same model and AI Studio first, and allow OpenRouter's server-side fallback only to Google Vertex: `{"order": ["google-ai-studio", "google-vertex"], "only": ["google-ai-studio", "google-vertex"], "allow_fallbacks": true}`.
+    - It adds no provider account or key.
+    - Swift still sends one request.
+    - Only a refused call would pay Vertex's ≈ 0.6 s extra.
+    - Pinning Vertex alone would add that 0.6 s to every routed turn.
+    - It needs one decision and a short live check that a location 400 does fall back.
+- **Provider spend, this step:** OpenRouter $0.016, Deepgram ≈ $0.004, Tavily 0. **Totals against the ceilings:** OpenRouter $0.47 of $1, Deepgram $0.15 of $4, Tavily 65 of 100.
+- **Deployment readiness.** Ready for the approval boundary. Not yet verified, and only possible on the Pi:
+  - the aarch64 environment build;
+  - the ARM64 gate with the framework modules;
+  - real install and rollback;
+  - physical audio;
+  - resources;
+  - large-corpus enrichment.
+
+  [deploy/pi/ACCEPTANCE.md](../deploy/pi/ACCEPTANCE.md) is the one coordinated session for all of these.
+
 ## Architecture qualification and release hardening (2026-11-24 to 25; laptop only, not deployed)
 
 The release candidate is `8e01d13` on `codex/me4-agent-turn`, local and unpushed, built on `aa58bff`. The Pi was not accessed. Live means the real providers driven from the laptop, mock means provider doubles, and historical Pi means earlier measurements on the device.
@@ -207,7 +264,7 @@ The release candidate is `8e01d13` on `codex/me4-agent-turn`, local and unpushed
 - **Decision.** Keep the full-response path. On the recorded tasks the gain is under the jitter of a single live routing call. The only material gains are on synthetic long outputs, and the safe form that waits for the full check reduces to today's path for cited answers.
 - **Next qualification.** The larger levers are the reasoning tokens (about 317 per document turn) and the two sequential model calls. They need a bounded live accuracy and latency A/B: routing reasoning effort, or a direct route without reasoning, on the frozen routing and grounding cases.
 
-## Framework Baseline 2 qualification (2026-11-25; laptop, offline; not promoted)
+## Framework Baseline 2 qualification (2026-11-25 to 26; laptop; cut over 2026-11-26, see above)
 
 Baseline 1 is `55f81e1`. Baseline 2 is the same Swift behind three switches: `ME4_VOICE_HOST=pipecat`, `ME4_HARNESS=graph` and `ME4_TASK_ENGINE=graph`. Every result here is offline. OpenRouter refuses requests at Cloudflare's Hong Kong edge with HTTP 400 "Request path cannot be relayed"; independent reports dated 2026-11-25 show the same error. The live A/B waits for that to clear.
 
@@ -312,10 +369,7 @@ Baseline 1 is `55f81e1`. Baseline 2 is the same Swift behind three switches: `ME
   - It matches Baseline 1 on live typed, multi-step, document, durable-task and voice acceptance at the same cost.
   - Its host's share of first audio is within the gate.
   - The frozen typed and document results were kept from today's runs: neither depends on the planner sentence or the speech path, except the documents' `data` cases (single calculations, re-probed).
-  - Remaining before promotion:
-    - The provider route's location refusal: a network or provider decision.
-    - The cutovers (F5).
-    - Pi aarch64 install and the isolated Pi benchmark (approval required).
+  - Then cut over and prepared for release (2026-11-26, section above).
 
 ## Agent routing, context and tasks (checkpoint 1)
 
