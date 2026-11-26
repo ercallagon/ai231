@@ -1,4 +1,4 @@
-"""Background tasks on LangGraph's durable functional API (ME4_TASK_ENGINE=graph while qualifying).
+"""Background tasks on LangGraph's durable functional API.
 
 Each job is one LangGraph thread (thread_id = job ID) checkpointed by SqliteSaver with synchronous durability:
 every step is a LangGraph task whose output is checkpointed, a finished step is reused when the job resumes after

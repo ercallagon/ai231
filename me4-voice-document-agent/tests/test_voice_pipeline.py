@@ -1,10 +1,9 @@
-"""Focused checks of the Pipecat hands-free host's own pieces (the full behaviour runs in test_speech_mcp with
-ME4_VOICE_HOST=pipecat). Offline doubles only."""
+"""Focused checks of the Pipecat hands-free host's own pieces (the full behaviour runs in test_speech_mcp, which
+drives the same host). Offline doubles only."""
 
 import asyncio
 import importlib.util
 import json
-import os
 import time
 from time import perf_counter
 import unittest
@@ -107,7 +106,6 @@ class StreamingConversationTests(speech_mcp.SpeechMCPTests):
     scripted wake gate. Mock evidence: the model and the speech provider are loopback doubles."""
 
     async def asyncSetUp(self):
-        self.enterContext(patch.dict(os.environ, {"ME4_VOICE_HOST": "pipecat"}))
         await super().asyncSetUp()
         self.spoken = Stamped()
 

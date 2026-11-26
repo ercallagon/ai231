@@ -1,4 +1,4 @@
-"""Hands-free Pi conversation on Pipecat (ME4_VOICE_HOST=pipecat while it qualifies against the hand-built host).
+"""Hands-free Pi conversation on Pipecat: the only hands-free host.
 
 Pipecat owns the conversation's streams: audio, interim and final transcription frames, the reply as an LLM
 response (start, text, end) that the TTS service speaks unit by unit in one turn context, interruption (which drops
@@ -544,7 +544,7 @@ class Playback(FrameProcessor):
 
 
 async def handsfree(app, ws, stop, devices, session_id):
-    """Own the capture once while the local gate admits successive turns (VoiceApp.pi_handsfree's contract)."""
+    """Own the capture once while the local gate admits successive turns (VoiceApp.pi_handsfree delegates here)."""
     s = Session(app, ws, stop, devices, session_id)
     s.detector.reset()
     playback, tts = Playback(s), McpTts(s)

@@ -110,7 +110,7 @@ class PinnedRouteTests(unittest.TestCase):
         case.setUp()
         self.addCleanup(case.doCleanups)
         loop = case.loop(Script("Hello there."))
-        loop = getattr(loop, "loop", loop)  # the bare Loop, also when ME4_HARNESS=graph wraps it
+        loop = getattr(loop, "loop", loop)  # the bare tool state
         with patch.dict(os.environ, {"LANGSMITH_TRACING": "true", "LANGSMITH_API_KEY": "lsv2-not-a-key"}), \
                 patch.object(langsmith.Client, "__init__", counted):
             result = harness.run(loop, "Say hello.")

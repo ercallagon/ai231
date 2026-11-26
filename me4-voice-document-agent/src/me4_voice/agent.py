@@ -417,16 +417,12 @@ def start_task(task, submit):
 
 def compose(db_path, bge_model, question, history, web, tasks, devices, desk, operation_id, cancelled=None,
             reads=None):
-    from . import agent_loop
+    """The agent route: LangChain's create_agent loop (harness.py) over Swift's tools and guards."""
+    from . import agent_loop, harness
 
     state = agent_loop.Loop(db_path, bge_model, history=history, web=web, submit=tasks, devices=devices, desk=desk,
-                            operation_id=operation_id, cancelled=cancelled,
-                            reads=reads if os.environ.get("ME4_HARNESS") == "graph" else None)
-    if os.environ.get("ME4_HARNESS") == "graph":  # qualification switch; removed when the harness cutover passes
-        from . import harness
-
-        return harness.run(state, question)
-    return state.run(question)
+                            operation_id=operation_id, cancelled=cancelled, reads=reads)
+    return harness.run(state, question)
 
 
 def run_action(owner, operation_id, action, value):

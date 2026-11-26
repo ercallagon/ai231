@@ -5,7 +5,6 @@ simulated device owner and the loop's guards. Doubles: the tool-calling model an
 """
 
 import json
-import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -67,7 +66,7 @@ def quote_selector(prompt, content, name, schema, **kwargs):
 
 
 class Harnessed:
-    """The same tool state driven by the LangChain harness instead of the hand-written loop (ME4_HARNESS=graph)."""
+    """The tool state driven by the LangChain harness, as the agent route runs it."""
 
     def __init__(self, loop):
         self.loop = loop
@@ -105,7 +104,7 @@ class LoopTests(unittest.TestCase):
 
         loop = agent_loop.Loop(self.db, web=True, devices=self.owner, desk=self.desk, request_tools=script,
                                submit=lambda task: voice_server.submit_site_task(self.jobs_db, "conv", task), **kwargs)
-        return Harnessed(loop) if os.environ.get("ME4_HARNESS") == "graph" else loop
+        return Harnessed(loop)
 
     def test_composes_documents_web_and_exact_arithmetic_with_every_figure_verified(self):
         script = Script([call("search_documents", query="travel policy mileage reimbursement rate")],

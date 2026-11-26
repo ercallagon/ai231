@@ -1,4 +1,4 @@
-"""The LangGraph task engine (ME4_TASK_ENGINE=graph): real SIGKILLs at every site-task step, approvals bound to the
+"""The LangGraph task engine: real SIGKILLs at every site-task step, approvals bound to the
 plan digest, the engine-version guard and owner-only checkpoints. Offline doubles only (fake GitHub on loopback)."""
 
 import importlib.util
@@ -61,7 +61,7 @@ class TaskGraphTests(unittest.TestCase):
         self.fake = FakeGitHub()
         self.addCleanup(self.fake.close)
         self.env = {"ME4_GITHUB_TOKEN": TOKEN, "ME4_GITHUB_API": self.fake.url, "ME4_GITHUB_MCP_COMMAND": "",
-                    "ME4_TASK_WORKSPACES": str(Path(self.tmp) / "work"), "ME4_TASK_ENGINE": "graph",
+                    "ME4_TASK_WORKSPACES": str(Path(self.tmp) / "work"),
                     "LANGSMITH_TRACING": "false"}
         self.enterContext(patch.dict(os.environ, self.env))
 

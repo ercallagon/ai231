@@ -1,8 +1,9 @@
-"""One bounded tool-calling loop for requests that need more than one capability (the router's "agent" route).
+"""Swift's tools and guards for the router's "agent" route (requests that need more than one capability).
 
-The router stays the fast path for single-intent turns. This loop composes ME4's existing verified pipelines as
-tools: document answers with verified quotes, exact table calculations, dated web research, exact arithmetic,
-device actions, durable site tasks and task status. It adds no second state store and no new framework.
+The router stays the fast path for single-intent turns. LangChain's create_agent runs the loop (harness.py); this
+module is its tool state: ME4's existing verified pipelines as tools (document answers with verified quotes, exact
+table calculations, dated web research, exact arithmetic, device actions, durable site tasks and task status), the
+guards it consults, and the result in Swift's own words. It adds no second state store.
 
 Trust boundaries are enforced here, not left to the model:
 - tool output is data; the model sees only verified quotes, deterministic results and receipts;
@@ -15,9 +16,8 @@ for this hybrid; single-intent acceptance 9/9 router, 6/9 loop alone, so single 
 """
 
 from datetime import UTC, datetime
-from decimal import Decimal, DivisionByZero, InvalidOperation, getcontext
+from decimal import Decimal, InvalidOperation, getcontext
 import ast
-import json
 import re
 from time import perf_counter
 
@@ -128,10 +128,12 @@ def plain(text):
 
 
 class Loop:
+    """One agent turn's tool state; harness.run drives it."""
+
     def __init__(self, db_path, bge_model=None, *, history=(), web=True, submit=None, devices=None, desk=None,
                  operation_id=None, request_tools=None, cancelled=None, reads=None):
         self.db_path, self.bge_model, self.web, self.submit = db_path, bge_model, web, submit
-        self.reads = reads  # mcp_reads.Reads: read-only GitHub tools (LangGraph harness only)
+        self.reads = reads  # mcp_reads.Reads: read-only GitHub tools
         self.cancelled = cancelled  # a threading.Event the server sets when the turn is interrupted
         self.devices, self.desk, self.operation_id = devices, desk, operation_id
         self.history = agent.recent_context(history)
@@ -272,62 +274,3 @@ class Loop:
         if self.action:
             result["action"] = self.action
         return result
-
-    def run(self, question):
-        started, usage, model_ms, tokens, rounds = perf_counter(), [], 0.0, 0, 0
-        messages, tools, corrected = self.messages(question), tool_schemas(), False
-        for rounds in range(1, MAX_ROUNDS + 1):
-            if self.stopped():
-                return self.interrupted(started, usage, model_ms, rounds)
-            if perf_counter() - started > MAX_SECONDS or tokens > MAX_TOKENS:
-                break
-            try:
-                completion, ms = self.request_tools(messages, tools)
-                message = completion["choices"][0]["message"]
-            except (RuntimeError, KeyError, IndexError, TypeError):
-                return self.finish("abstained", "I couldn't finish that because the language model was unavailable."
-                                   , "model_unavailable", started, usage, model_ms, rounds)
-            model_ms += ms
-            usage.append(completion.get("usage"))
-            tokens += int((completion.get("usage") or {}).get("total_tokens") or 0)
-            calls = message.get("tool_calls") or []
-            if not calls:
-                answer = plain(message.get("content") or "")
-                if extra := self.unverified(answer, question):
-                    if not corrected and rounds < MAX_ROUNDS:  # one chance to verify or drop them
-                        corrected = True
-                        messages += [{"role": "assistant", "content": answer}, {"role": "user", "content": (
-                            f"No tool returned these figures: {', '.join(sorted(extra))}. Verify them with a tool "
-                            "(calculate for derived figures) or leave them out, then answer again.")}]
-                        continue
-                    return self.finish("abstained", "I found sources, but I couldn't verify every figure in my "
-                                       "answer, so I won't guess.", "unverified_figures", started, usage, model_ms,
-                                       rounds)
-                if not answer:
-                    return self.finish("abstained", "I couldn't put together a verified answer.", "empty_answer",
-                                       started, usage, model_ms, rounds)
-                return self.finish("answered", answer, None, started, usage, model_ms, rounds)
-            messages.append({"role": "assistant", "content": message.get("content") or "", "tool_calls": calls})
-            for call in calls:
-                if self.stopped():  # nothing more runs once the user interrupts, least of all a device or task
-                    return self.interrupted(started, usage, model_ms, rounds)
-                name = (call.get("function") or {}).get("name", "")
-                if len(self.calls) >= MAX_TOOL_CALLS or perf_counter() - started > MAX_SECONDS:
-                    output = {"error": "The tool budget for this request is used up; answer with what is verified."}
-                    ok = False
-                else:
-                    try:
-                        args = json.loads((call.get("function") or {}).get("arguments") or "{}")
-                        if not isinstance(args, dict):
-                            raise ValueError("arguments must be an object")
-                        output = self.use(name, args, question)
-                    except (KeyError, TypeError, ValueError, SyntaxError, ArithmeticError, DivisionByZero) as error:
-                        output = {"error": f"{type(error).__name__}: {error}"[:200]}
-                    except (RuntimeError, OSError) as error:  # a provider failed: report it, keep going
-                        output = {"error": f"The {name} tool failed ({type(error).__name__}); it was not verified."}
-                    ok = "error" not in output
-                    self.calls.append({"name": name, "ok": ok})
-                messages.append({"role": "tool", "tool_call_id": call.get("id", ""),
-                                 "content": json.dumps(output, ensure_ascii=False)})
-        return self.finish("abstained", "I couldn't finish that within my step limit, so I won't guess.",
-                           "step_limit", started, usage, model_ms, rounds)

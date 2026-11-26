@@ -57,11 +57,6 @@ COLUMNS = {"cancel_requested": "INTEGER NOT NULL DEFAULT 0", "error": "TEXT",
            "approval": "TEXT"}  # added to older databases
 
 
-def graph_engine():
-    """ME4_TASK_ENGINE=graph runs tasks on LangGraph (task_graph.py) while it qualifies."""
-    return os.environ.get("ME4_TASK_ENGINE") == "graph"
-
-
 class Cancelled(Exception):
     pass
 
@@ -279,7 +274,7 @@ def decide(path, job_id, approval_id, approve):
                    error=json.dumps(error_detail("approval_rejected", "The plan was rejected; nothing was written.",
                                                  "approval", retryable=False)))
             event(db, job_id, "rejected", {"approval_id": approval_id})
-    if not approve and graph_engine():
+    if not approve:
         from . import task_graph
 
         task_graph.forget(path, job_id)
@@ -328,8 +323,8 @@ def recover(path):
 
 
 class Steps:
-    """Checkpointed steps of one running task. A stored step is reused; an unfinished one is never
-    silently repeated (its intent is durable before the call)."""
+    """The job-table side of a running task's steps: the cancel check and recorded step outputs. The steps
+    themselves run on LangGraph (task_graph.GraphSteps)."""
 
     def __init__(self, worker, row):
         self.worker, self.job_id, self.row = worker, row["id"], row
@@ -338,12 +333,6 @@ class Steps:
         with connect(self.worker.path) as db:
             if db.execute("SELECT cancel_requested FROM jobs WHERE id=?", (self.job_id,)).fetchone()[0]:
                 raise Cancelled()
-
-    def stored(self, name):
-        with connect(self.worker.path) as db:
-            row = db.execute("SELECT output FROM job_steps WHERE job_id=? AND step=? AND status='done'",
-                             (self.job_id, name)).fetchone()
-        return None if row is None else json.loads(row["output"])
 
     def save(self, name, output, event_name=None, detail=None):
         """Record a step completed elsewhere (or migrated) without running it."""
@@ -354,54 +343,6 @@ class Steps:
                                                                json.dumps(output, ensure_ascii=False), now, now))
             if event_name:
                 event(db, self.job_id, event_name, detail)
-
-    def approve(self, plan):
-        """Continue only with an approval of exactly this plan; otherwise pause the task for one."""
-        digest = plan_digest(plan)
-        stored = self.stored("approval")
-        if stored is not None and stored["digest"] == digest:
-            return stored
-        with connect(self.worker.path) as db:
-            row = db.execute("SELECT approval FROM jobs WHERE id=?", (self.job_id,)).fetchone()
-        approval = json.loads(row["approval"]) if row["approval"] else None
-        if approval and approval["digest"] == digest and approval.get("decision") == "approved":
-            receipt = {"approval_id": approval["id"], "digest": digest, "decided_at": approval["decided_at"]}
-            self.save("approval", receipt, "approval_used", {"approval_id": approval["id"]})
-            return receipt
-        raise AwaitingApproval(plan)
-
-    def run(self, name, call, *, done_event=None, detail=None, reused_event=None):
-        self.check()
-        stored = self.stored(name)
-        if stored is not None:
-            with connect(self.worker.path) as db:
-                event(db, self.job_id, reused_event or f"{name}_reused")
-            return stored
-        started = time()
-        with connect(self.worker.path) as db:  # intent is durable before the provider sees the request
-            db.execute("INSERT INTO job_steps (job_id, step, status, attempts, started_at) VALUES (?,?,?,1,?) "
-                       "ON CONFLICT (job_id, step) DO UPDATE SET status='running', attempts=attempts+1, "
-                       "started_at=excluded.started_at, finished_at=NULL, error=NULL",
-                       (self.job_id, name, "running", started))
-            update(db, self.job_id, inflight=name)
-            event(db, self.job_id, f"dispatch_{name}")
-        try:
-            output = call()
-        except BaseException as error:
-            code = error.code if isinstance(error, TaskError) else "provider_error"
-            with connect(self.worker.path) as db:
-                db.execute("UPDATE job_steps SET status='failed', finished_at=?, error=? WHERE job_id=? AND step=?",
-                           (time(), json.dumps(error_detail(code, f"{type(error).__name__}: {error}", name)),
-                            self.job_id, name))
-            raise
-        with connect(self.worker.path) as db:
-            db.execute("UPDATE job_steps SET status='done', output=?, finished_at=? WHERE job_id=? AND step=?",
-                       (json.dumps(output, ensure_ascii=False), time(), self.job_id, name))
-            update(db, self.job_id, inflight=None)
-            if done_event:
-                event(db, self.job_id, done_event, detail(output) if callable(detail) else detail)
-        self.check()
-        return output
 
 
 class Worker:
@@ -444,16 +385,12 @@ class Worker:
 
     def run(self, row):
         handler = self.handlers.get(row["kind"])
-        steps = Steps(self, row)
         try:
             if handler is None:
                 raise TaskError("unknown_task_kind", f"No worker handler for {row['kind']}.", retryable=False)
-            if graph_engine():  # qualification switch; removed when the task-engine cutover passes
-                from . import task_graph
+            from . import task_graph  # LangGraph's durable functional API runs every step
 
-                result = task_graph.run(self, row, handler)
-            else:
-                result = handler(steps, json.loads(row["request"]))
+            result = task_graph.run(self, row, handler)
         except AwaitingApproval as pause:
             approval = {"id": f"ap-{uuid.uuid4().hex[:12]}", "digest": plan_digest(pause.plan), "plan": pause.plan,
                         "requested_at": time()}
@@ -477,10 +414,9 @@ class Worker:
                                            self.current(row["id"])))
             return
         self.finish(row["id"], "completed", result)
-        if graph_engine():
-            from . import task_graph
+        from . import task_graph
 
-            task_graph.forget(self.path, row["id"])
+        task_graph.forget(self.path, row["id"])
 
     def current(self, job_id):
         with connect(self.path) as db:
