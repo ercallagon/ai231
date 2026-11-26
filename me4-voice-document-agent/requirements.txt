@@ -1,2 +1,8 @@
 PyMuPDF==2.1
 python-pptx==1.0.2
+# The agent harness and durable tasks (LangChain v1 agents on LangGraph).
+langchain[mcp]==1.4.10
+langchain-core==1.7.7
+langchain-openai==1.7.4
+langgraph==1.2.20
+langgraph-checkpoint-sqlite==3.1.3

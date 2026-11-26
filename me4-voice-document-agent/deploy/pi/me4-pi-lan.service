@@ -9,7 +9,9 @@ After=me4-echo-cancel.service
 [Service]
 Type=exec
 EnvironmentFile=%h/.config/me4-voice/pi-lan.env
-Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+# Nothing leaves the Pi for tracing or model downloads (LangChain/LangGraph, FastEmbed).
+Environment=LANGSMITH_TRACING=false HF_HUB_OFFLINE=1
 ExecStart=/usr/bin/env ${ME4_PYTHON} -m me4_voice.voice_server --host 0.0.0.0 --port 8765 --db ${ME4_DB} --bge-model ${ME4_BGE_MODEL} --uploads-dir ${ME4_UPLOADS_DIR} --tessdata ${ME4_TESSDATA} --jobs-db ${ME4_JOBS_DB} --log ${ME4_VOICE_LOG} --pi-microphone ${ME4_MICROPHONE} --pi-speaker ${ME4_SPEAKER} --tls-cert ${ME4_TLS_CERT} --tls-key ${ME4_TLS_KEY}
 Restart=on-failure
 RestartSec=3

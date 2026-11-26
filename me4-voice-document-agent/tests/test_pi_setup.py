@@ -106,6 +106,8 @@ class PiSetupTests(unittest.TestCase):
             shutil.copy2(PROJECT / "deploy/pi" / name, self.release / "deploy/pi" / name)
         for path in PROJECT.glob("requirements*.txt"):
             shutil.copy2(path, self.release / path.name)
+        for path in (PROJECT / "deploy/pi").glob("requirements-*.lock"):
+            shutil.copy2(path, self.release / "deploy/pi" / path.name)
         (self.release / "RELEASE").write_text(SHA + "\n")
         (self.release / "tests").mkdir()
         (self.release / "deploy/pi/qualification-tests.txt").write_text("# sandbox stand-in\ntest_sandbox_gate\n")
@@ -237,6 +239,66 @@ class PiSetupTests(unittest.TestCase):
         self.assertFalse((units / "me4-pi-lan.service.d/swift-credentials.conf").exists())
         self.assertEqual(self.rows("jobs"), ["original"])
         self.assertIn("services: active active", out)
+
+    def jobs_table(self, *statuses):
+        with sqlite3.connect(self.home / "data/jobs.sqlite") as db:
+            db.execute("CREATE TABLE jobs (id TEXT, status TEXT)")
+            db.executemany("INSERT INTO jobs VALUES (?, ?)", [(str(i), s) for i, s in enumerate(statuses)])
+
+    def checkpoints(self, value):
+        with sqlite3.connect(self.home / "data/jobs.checkpoints.sqlite") as db:
+            db.execute("CREATE TABLE IF NOT EXISTS t (v TEXT)")
+            db.execute("DELETE FROM t")
+            db.execute("INSERT INTO t VALUES (?)", (value,))
+
+    def test_unfinished_background_tasks_block_install_and_a_manual_rollback(self):
+        self.jobs_table("completed", "awaiting_approval")
+        code, out = self.install()
+        self.assertEqual(code, 1, out)
+        self.assertIn("1 background task(s) are not finished", out)
+        self.assertFalse([line for line in self.log() if line.split()[0] in ("stop", "start", "daemon-reload")])
+        self.assertEqual(self.env.read_bytes(), self.before["me4-voice/pi-lan.env"])
+        with sqlite3.connect(self.home / "data/jobs.sqlite") as db:
+            db.execute("UPDATE jobs SET status='cancelled' WHERE status='awaiting_approval'")
+        code, out = self.install()
+        self.assertEqual(code, 0, out)
+        with sqlite3.connect(self.home / "data/jobs.sqlite") as db:
+            db.execute("INSERT INTO jobs VALUES ('new', 'running')")  # started on the new release
+        mark = len(self.log())
+        code, out = self.setup("rollback")
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("pass --discard-tasks", out)
+        self.assertFalse([line for line in self.log()[mark:] if line.split()[0] == "stop"])
+        code, out = self.setup("rollback", "--discard-tasks")
+        self.assertEqual(code, 0, out)
+
+    def test_rollback_restores_task_checkpoints_or_sets_new_ones_aside(self):
+        self.checkpoints("original")
+        code, out = self.install()
+        self.assertEqual(code, 0, out)
+        backup = (self.home / "swift-me4/backups/latest").resolve()
+        self.assertEqual(stat.S_IMODE((backup / "me4_jobs_checkpoints.sqlite").stat().st_mode), 0o600)
+        self.checkpoints("written by the new release")
+        code, out = self.setup("rollback")
+        self.assertEqual(code, 0, out)
+        with sqlite3.connect(self.home / "data/jobs.checkpoints.sqlite") as db:
+            self.assertEqual([r[0] for r in db.execute("SELECT v FROM t")], ["original"])
+        (self.home / "data/jobs.checkpoints.sqlite").unlink()
+        code, out = self.install("--health-wait", "3")  # no checkpoints before this install
+        self.assertEqual(code, 0, out)
+        self.checkpoints("only the new release's")
+        code, out = self.setup("rollback")
+        self.assertEqual(code, 0, out)
+        self.assertFalse((self.home / "data/jobs.checkpoints.sqlite").exists(), "the old release never resumes them")
+        aside = (self.home / "swift-me4/backups/latest").resolve() / "checkpoints-set-aside.sqlite"
+        with sqlite3.connect(aside) as db:
+            self.assertEqual([r[0] for r in db.execute("SELECT v FROM t")], ["only the new release's"])
+
+    def test_an_environment_is_built_only_from_the_release_wheels(self):
+        code, out = self.setup("install", "--python", sys.executable, "--no-apt", "--health-wait", "3")
+        self.assertEqual(code, 1, out)
+        self.assertIn("This release has no wheels/ folder", out)
+        self.assertFalse([line for line in self.log() if line.split()[0] in ("stop", "start", "daemon-reload")])
 
     def test_a_failing_gate_switches_nothing(self):
         self.gate(passing=False)

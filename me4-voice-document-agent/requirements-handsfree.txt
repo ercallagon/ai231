@@ -1,3 +1,4 @@
-# Optional Pi wakeword and local VAD for the existing ME4 voice server.
 -r requirements-voice.txt
 sherpa-onnx==2.0.1
+# The hands-free conversation pipeline.
+pipecat-ai==1.15.0

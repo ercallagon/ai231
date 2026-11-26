@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import sqlite3
@@ -51,6 +52,8 @@ MCP_SHA256 = "34d5a268f65cd1e9b7107fa976f3571ccd575f9df00cec489fec79a039923a22" 
 MCP_BINARY = ROOT / "bin" / "github-mcp-server-2.1.0"
 WORKER_LIMITS = ("TasksMax=256", "MemoryMax=1536M")  # the worker unit's bounds: the gate's tests run under them
 DATA_KEYS = ("ME4_DB", "ME4_JOBS_DB", "ME4_DEVICE_DB")
+CHECKPOINTS = "ME4_JOBS_CHECKPOINTS"  # LangGraph's task checkpoints beside the jobs database (task_graph.py)
+LIVE_TASKS = ("queued", "running", "awaiting_approval", "interrupted")
 HEALTH_URL = "https://localhost:8765/"
 
 
@@ -152,15 +155,38 @@ def credential_file(stem):
     return CREDENTIALS / f"{stem}.env"
 
 
+def lock_file(folder):
+    return folder / "deploy" / "pi" / f"requirements-{platform.machine()}.lock"
+
+
 def requirement_files(folder):
     return [folder / name for name in ("requirements.txt", "requirements-voice.txt", "requirements-pi.txt",
-                                       "requirements-handsfree.txt")]
+                                       "requirements-handsfree.txt")] + [lock_file(folder)]
+
+
+def checkpoint_db(jobs_db):
+    return Path(jobs_db).with_suffix(".checkpoints.sqlite")
+
+
+def live_tasks(current):
+    """Background tasks that are not finished. Switching code under them would mix task engines' state."""
+    path = current.get("ME4_JOBS_DB")
+    if not path or not Path(path).is_file():
+        return 0
+    db = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        return db.execute(f"SELECT count(*) FROM jobs WHERE status IN ({','.join('?' * len(LIVE_TASKS))})",
+                          LIVE_TASKS).fetchone()[0]
+    except sqlite3.OperationalError:  # no task table yet
+        return 0
+    finally:
+        db.close()
 
 
 def venv_path(folder, python):
     digest = hashlib.sha256()
     for path in requirement_files(folder):
-        digest.update(path.read_bytes())
+        digest.update(path.read_bytes() if path.is_file() else b"")
     digest.update(run([python, "-c", "import sys; print(sys.version)"], capture_output=True).stdout.encode())
     return ROOT / "venvs" / digest.hexdigest()[:12]
 
@@ -260,9 +286,15 @@ def ensure_venv(folder, python):
         shutil.rmtree(venv)
     venv.parent.mkdir(parents=True, exist_ok=True)
     say(f"Building the Python environment {venv.name} (system packages visible for gpiozero and lgpio)…")
+    wheels, lock = folder / "wheels", lock_file(folder)
+    if not wheels.is_dir() or not lock.is_file():
+        raise SystemExit(f"This release has no wheels/ folder or {lock.name}: stage it from the bundle that "
+                         "deploy/pi/build_release.py makes. Nothing was changed.")
     run([python, "-m", "venv", "--system-site-packages", str(venv)])
-    pip = [str(venv / "bin" / "python"), "-m", "pip", "install", "--no-cache-dir", "--disable-pip-version-check"]
-    run([*pip, "-r", str(folder / "requirements-pi.txt"), "-r", str(folder / "requirements-handsfree.txt")])
+    # Offline and reproducible: only the release's wheels, each checked against the lock's hashes; no resolver.
+    run([str(venv / "bin" / "python"), "-m", "pip", "install", "--no-cache-dir", "--disable-pip-version-check",
+         "--no-index", "--find-links", str(wheels), "--only-binary", ":all:", "--no-deps", "--require-hashes",
+         "-r", str(lock)])
     freeze = run([str(venv / "bin" / "python"), "-m", "pip", "freeze"], capture_output=True).stdout
     (venv / "freeze.txt").write_text(freeze)
     (venv / ".complete").write_text(datetime.now().isoformat())
@@ -320,7 +352,8 @@ def collect_credentials(plan_, args):
 def gate(folder, venv, env_file, current):
     """Preflight and the ARM64 qualification tests, with the new environment, before anything is switched."""
     python = str(venv / "bin" / "python")
-    base = {"PATH": "/usr/bin:/bin", "HOME": str(HOME), "LANG": "C.UTF-8"}
+    base = {"PATH": "/usr/bin:/bin", "HOME": str(HOME), "LANG": "C.UTF-8", "LANGSMITH_TRACING": "false",
+            "HF_HUB_OFFLINE": "1"}
     files = [env_file, *(credential_file(stem) for stem in [*SECRETS, OTHER] if credential_file(stem).is_file())]
     say("Preflight with the new configuration:")
     preflight = run([python, "-m", "me4_voice.preflight", *[arg for f in files for arg in ("--env", str(f))]],
@@ -378,10 +411,13 @@ def take_backup(sha, current, states):
         for conf in dropin_files(service):
             (folder / "dropins" / service).mkdir(parents=True, exist_ok=True, mode=0o700)
             shutil.copy2(conf, folder / "dropins" / service / conf.name)
-    for key in DATA_KEYS:
-        if current.get(key) and Path(current[key]).is_file():
-            backup_database(current[key], folder / f"{key.lower()}.sqlite")
-            manifest["databases"][key] = current[key]
+    paths = {key: current[key] for key in DATA_KEYS if current.get(key)}
+    if current.get("ME4_JOBS_DB"):
+        paths[CHECKPOINTS] = manifest["checkpoints"] = str(checkpoint_db(current["ME4_JOBS_DB"]))
+    for key, path in paths.items():
+        if Path(path).is_file():
+            backup_database(path, folder / f"{key.lower()}.sqlite")
+            manifest["databases"][key] = path
     (folder / "manifest.json").write_text(json.dumps(manifest, indent=1))
     latest = ROOT / "backups" / "latest"
     temporary = latest.with_name("latest.partial")
@@ -447,6 +483,9 @@ def install(args):
     if missing:
         raise SystemExit(f"Required credential(s) not found: {', '.join(missing)}. Rerun with --add-credential "
                          f"{' '.join(missing)} to enter them (hidden). Nothing was changed.")
+    if busy := live_tasks(plan_["current"]):
+        raise SystemExit(f"{busy} background task(s) are not finished (queued, running, waiting for approval or "
+                         "interrupted). Finish or cancel them in Tasks, then run install again. Nothing was changed.")
     if plan_["apt_missing"]:
         run(["sudo", "apt-get", "install", "-y", "--no-install-recommends", *plan_["apt_missing"]])
     if not args.venv:
@@ -481,9 +520,13 @@ def install(args):
     return 0
 
 
-def rollback(folder):
+def rollback(folder, discard_tasks=True):
     folder = Path(folder).resolve()
     manifest = json.loads((folder / "manifest.json").read_text())
+    if not discard_tasks and (busy := live_tasks(read_env(ENV) if ENV.is_file() else {})):
+        raise SystemExit(f"{busy} background task(s) are not finished; rollback restores the task database from "
+                         "before the install, which drops them. Finish or cancel them, or pass --discard-tasks. "
+                         "Nothing was changed.")
     systemctl("stop", *[f"{service}.service" for service in SERVICES], check=False)
     if manifest["env"]:
         write_private(ENV, (folder / "pi-lan.env").read_text())
@@ -502,6 +545,11 @@ def rollback(folder):
         shutil.copyfile(folder / f"{key.lower()}.sqlite", path)
         for suffix in ("-wal", "-shm"):
             Path(path + suffix).unlink(missing_ok=True)
+    stray = manifest.get("checkpoints")
+    if stray and CHECKPOINTS not in manifest["databases"] and Path(stray).is_file():
+        os.replace(stray, folder / "checkpoints-set-aside.sqlite")  # written after the backup: kept, not resumed
+        for suffix in ("-wal", "-shm"):
+            Path(stray + suffix).unlink(missing_ok=True)
     systemctl("daemon-reload")
     active = [f"{service}.service" for service, state in manifest["active"].items() if state == "active"]
     if active:
@@ -526,13 +574,14 @@ def main(argv=None):
         command.add_argument("--health-wait", type=int, default=60, help="seconds to wait for healthy services")
     undo = sub.add_parser("rollback")
     undo.add_argument("backup", nargs="?", default=str(ROOT / "backups" / "latest"))
+    undo.add_argument("--discard-tasks", action="store_true", help="roll back even if background tasks are unfinished")
     args = parser.parse_args(argv)
     if args.command != "rollback" and not args.venv and not Path(args.python).is_file():
         raise SystemExit(f"Python interpreter {args.python} not found; install it or pass --python.")
     if os.geteuid() == 0:
         raise SystemExit("Run as the service user, not root (sudo is used only for missing system packages).")
     if args.command == "rollback":
-        return rollback(args.backup)
+        return rollback(args.backup, args.discard_tasks)
     if args.command == "install":
         return install(args)
     folder, sha = release()

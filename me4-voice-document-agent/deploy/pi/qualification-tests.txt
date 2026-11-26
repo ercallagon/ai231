@@ -1,5 +1,6 @@
-# ARM64 qualification set run by setup.py install before switching (qualified at 5c8db61: 138 tests, 55 s, 348 MB;
-# the last three modules were added after that run and are qualified on x86 only).
+# ARM64 qualification set run by setup.py install before switching (qualified at 5c8db61: 138 tests, 55 s, 348 MB).
+# Modules after test_agent_loop were added later and are qualified on x86 only: the framework cutover adds the
+# LangGraph task engine, the LangChain model client and MCP reads, and the Pipecat hands-free host.
 test_research_time
 test_research
 test_contracts
@@ -19,3 +20,9 @@ test_visual_answers
 test_agent_loop
 test_heading_retrieval
 test_conversation_spend
+test_task_graph
+test_llm
+test_openrouter_stream
+test_mcp_reads
+test_speech_mcp
+test_voice_pipeline
