@@ -37,6 +37,7 @@ TLS = CONFIG / "tls"
 UNITS = HOME / ".config" / "systemd" / "user"
 ENV = CONFIG / "pi-lan.env"
 DASHBOARD, WORKER = SERVICES = ("me4-pi-lan", "me4-pi-lan-jobs")
+ECHO = "me4-echo-cancel"  # optional PipeWire echo canceller (setup-echo-cancel.sh); rollback restores its state
 DROP_IN = "swift-credentials.conf"
 # file stem: (key, services that load it, required)
 SECRETS = {"voice": ("ME4_VOICE_TOKEN", (DASHBOARD,), True),
@@ -219,14 +220,26 @@ def plan(folder, sha, args):
     scratch = {key: current[key] for key in (*DATA_KEYS, "ME4_UPLOADS_DIR", "ME4_VOICE_LOG", "ME4_BGE_MODEL",
                                              "ME4_TESSDATA") if "/scratch/" in current.get(key, "")}
     return {"release": sha, "current": current, "secrets": secrets, "other_secrets": others, "tls": tls,
+            "settings": settings(getattr(args, "set", None)),
             "scratch_data": scratch, "apt_missing": [] if args.no_apt else missing_apt(),
             "replaced_dropins": [str(p) for s in SERVICES for p in dropin_files(s) if p.name != DROP_IN]}
+
+
+def settings(pairs):
+    """--set KEY=VALUE: non-secret ME4_ settings for the new release only (rollback restores the old file)."""
+    out = {}
+    for pair in pairs or []:
+        key, sep, value = pair.partition("=")
+        if not sep or not re.fullmatch(r"ME4_[A-Z0-9_]+", key) or is_secret(key) or "\n" in value:
+            raise SystemExit(f"--set takes a non-secret ME4_ setting as KEY=VALUE: {key or pair!r}. Nothing was changed.")
+        out[key] = value
+    return out
 
 
 def next_env(folder, venv, plan_):
     """The new pi-lan.env: every existing setting kept, secrets moved out, code and paths pointed at the release."""
     current = plan_["current"]
-    changes = {"ME4_PYTHON": str(venv / "bin" / "python"), "PYTHONPATH": str(folder / "src")}
+    changes = {"ME4_PYTHON": str(venv / "bin" / "python"), "PYTHONPATH": str(folder / "src"), **plan_["settings"]}
     if "ME4_TLS_CERT" in plan_["tls"]:
         changes["ME4_TLS_CERT"] = str(TLS / "server.pem")
     if "ME4_TLS_KEY" in plan_["tls"]:
@@ -276,6 +289,8 @@ def show(plan_, folder, venv):
         say(f"Note: {key} is under a scratch folder ({path}); it is kept in place and backed up.")
     if MCP_BINARY.is_file():
         say(f"GitHub MCP server: {MCP_BINARY}")
+    for key, value in plan_["settings"].items():
+        say(f"Setting for this release: {key}={value}")
 
 
 def ensure_venv(folder, python):
@@ -399,7 +414,8 @@ def take_backup(sha, current, states):
     folder = ROOT / "backups" / f"{datetime.now():%Y%m%d-%H%M%S}-before-{sha}"
     folder.mkdir(parents=True, mode=0o700)
     manifest = {"release": sha, "created": datetime.now().isoformat(), "active": states, "env": ENV.is_file(),
-                "units": [], "dropins": {}, "databases": {}}
+                "units": [], "dropins": {}, "databases": {},
+                "echo_cancel": systemctl("is-active", ECHO, check=False).stdout.strip()}
     if ENV.is_file():
         shutil.copy2(ENV, folder / "pi-lan.env")
     for service in SERVICES:
@@ -550,6 +566,8 @@ def rollback(folder, discard_tasks=True):
         os.replace(stray, folder / "checkpoints-set-aside.sqlite")  # written after the backup: kept, not resumed
         for suffix in ("-wal", "-shm"):
             Path(stray + suffix).unlink(missing_ok=True)
+    if manifest.get("echo_cancel", "active") != "active":  # enabled with this release: give the USB devices back
+        systemctl("disable", "--now", f"{ECHO}.service", check=False)
     systemctl("daemon-reload")
     active = [f"{service}.service" for service, state in manifest["active"].items() if state == "active"]
     if active:
@@ -572,6 +590,8 @@ def main(argv=None):
         command.add_argument("--github-mcp-archive", help="github-mcp-server_Linux_arm64.tar.gz (v2.1.0) to install")
         command.add_argument("--no-apt", action="store_true", help="do not check or install system packages")
         command.add_argument("--health-wait", type=int, default=60, help="seconds to wait for healthy services")
+        command.add_argument("--set", action="append", metavar="KEY=VALUE",
+                             help="a non-secret ME4_ setting for this release (repeatable), e.g. hands-free assets")
     undo = sub.add_parser("rollback")
     undo.add_argument("backup", nargs="?", default=str(ROOT / "backups" / "latest"))
     undo.add_argument("--discard-tasks", action="store_true", help="roll back even if background tasks are unfinished")

@@ -30,6 +30,9 @@ open(f"{home}/stub-log", "a").write(" ".join(args) + "\n")
 names = [a.removesuffix(".service") for a in args[1:]]
 if args[0] == "is-active":
     print("\n".join(state.get(n, "inactive") for n in names)); sys.exit(0 if all(state.get(n) == "active" for n in names) else 3)
+if args[0] == "disable" and "--now" in args:
+    for n in names[1:]:
+        state[n] = "inactive"
 if args[0] in ("start", "stop"):
     for n in names:
         state[n] = "inactive" if args[0] == "stop" else os.environ.get("STUB_START_STATE", "active")
@@ -293,6 +296,23 @@ class PiSetupTests(unittest.TestCase):
         aside = (self.home / "swift-me4/backups/latest").resolve() / "checkpoints-set-aside.sqlite"
         with sqlite3.connect(aside) as db:
             self.assertEqual([r[0] for r in db.execute("SELECT v FROM t")], ["only the new release's"])
+
+    def test_hands_free_settings_belong_to_the_release_and_rollback_returns_the_usb_devices(self):
+        code, out = self.install("--set", "ME4_PI_ECHO_CANCEL=1", "--set", "ME4_MICROPHONE=pipewire:me4.aec.source")
+        self.assertEqual(code, 0, out)
+        env = self.env.read_text()
+        self.assertIn("ME4_PI_ECHO_CANCEL=1\n", env)
+        self.assertIn("ME4_MICROPHONE=pipewire:me4.aec.source\n", env)
+        self.assertNotIn("plughw:CARD=USBMic", env, "the setting replaces the old value")
+        state = json.loads((self.home / "stub-state.json").read_text())
+        (self.home / "stub-state.json").write_text(json.dumps(state | {"me4-echo-cancel": "active"}))  # enabled after
+        code, out = self.setup("rollback")
+        self.assertEqual(code, 0, out)
+        self.assertIn("disable --now me4-echo-cancel.service", self.log())
+        self.assertIn("ME4_MICROPHONE=plughw:CARD=USBMic,DEV=0\n", self.env.read_text())
+        code, out = self.install("--set", "ME4_OPENROUTER_API_KEY=x")
+        self.assertEqual(code, 1, out)
+        self.assertIn("--set takes a non-secret ME4_ setting", out)
 
     def test_an_environment_is_built_only_from_the_release_wheels(self):
         code, out = self.setup("install", "--python", sys.executable, "--no-apt", "--health-wait", "3")
