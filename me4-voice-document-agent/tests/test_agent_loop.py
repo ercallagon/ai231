@@ -163,6 +163,25 @@ class LoopTests(unittest.TestCase):
         self.loop(tables).run("Is plot A2's yield good for wheat?")
         self.assertEqual(self.searches, [], "a value from the user's tables is private too")
 
+    def test_a_calculation_only_uses_figures_a_tool_returned_or_the_user_said(self):
+        script = Script([call("calculate", expression="100 - 1.5")], "It is 98.5 degrees higher.")
+        result = self.loop(script).run("How much higher is water's boiling point than our sprinkler start temperature?")
+        refusal = json.loads(script.seen[1][-1]["content"])
+        self.assertIn("figures no tool returned (1.5)", refusal["error"])
+        self.assertNotEqual(result["status"], "answered", "98.5 was never computed from verified inputs")
+        script = Script([call("calculate", expression="120 * 0.65 * 2")], "It costs 156 dollars.")
+        result = self.loop(script).run("At 0.65 dollars a mile, what does a 120 mile trip cost there and back?")
+        self.assertEqual((result["status"], result["answer"]), ("answered", "It costs 156 dollars."))
+
+    def test_iso_timestamps_ground_their_date_and_time_parts(self):
+        from me4_voice.agent_loop import figures
+
+        commit = '{"sha": "16da5e5c", "date": "2026-11-24T12:34:56Z", "message": "Add ZIP intake"}'
+        self.assertTrue({"2026", "11", "24", "12", "34", "56"} <= figures(commit))
+        answer = "The latest commit, on November 24, 2026 at 12:34 UTC, added ZIP intake."
+        self.assertEqual(figures(answer) - figures(commit), set(), "a read commit's date and time are grounded")
+        self.assertIn("25", figures("2026-11-25") - figures(commit), "a different day is still unverified")
+
     def test_unverified_figures_get_one_correction_then_an_honest_abstention(self):
         script = Script("It would cost 99 dollars.", "It would cost 99 dollars.")
         result = self.loop(script).run("How much is a 120 mile trip?")

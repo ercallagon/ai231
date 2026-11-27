@@ -28,6 +28,9 @@ STATE_TOOLS = {"device_action", "start_site_task", "task_status"}
 WORD = re.compile(r"[^\W_]+(?:[.,'-][^\W_]+)*")
 STOP = agent.STOP_WORDS | {"this", "these", "those", "there", "our", "your", "their", "all", "each", "if", "not"}
 NUMBER = re.compile(r"(?<![\w.])-?\d+(?:,\d{3})*(?:\.\d+)?(?![\w])")
+# Exact unit factors a calculation may use without a source (counts, hours, minutes, percent, kilo, days).
+UNIT_CONSTANTS = {str(n) for n in range(13)} | {"24", "60", "100", "1000", "365", "366"}
+ISO_DATETIME = re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?")
 PROMPT = (
     "You are Swift, a voice assistant. Today's UTC date is {today}. Use the tools for every fact about the user's "
     "documents, tables, the public web, devices or tasks, and state only what the tools returned. Compute every "
@@ -95,13 +98,18 @@ def arithmetic(expression):
 
 
 def figures(text):
-    """Normalized numbers in text ('1,200.50' -> '1200.5')."""
+    """Normalized numbers in text ('1,200.50' -> '1200.5'), plus each part of an ISO date and time
+    ('2026-11-24T12:34:56Z' -> 2026, 11, 24, 12, 34, 56)."""
     out = set()
     for match in NUMBER.findall(text or ""):
         try:
             out.add(format(Decimal(match.replace(",", "")).normalize(), "f"))
         except InvalidOperation:
             continue
+    # Pi 2026-11-27: GitHub commit times ('2026-11-24T12:34:56Z') lost the day and hour to NUMBER's word boundary,
+    # so an answer naming the commit's date was refused as unverified.
+    for match in ISO_DATETIME.finditer(text or ""):
+        out |= {str(int(part)) for part in match.groups() if part}
     return out
 
 
@@ -189,6 +197,11 @@ class Loop:
             for text in [result.get("answer"), *(s.get("quote") for s in result.get("sources") or [])]:
                 self.public |= set(WORD.findall((text or "").casefold()))
         elif name == "calculate":
+            # Pi 2026-11-27: "100 - 1.5" took 100 from the model's memory and 1.5 from an earlier answer, and the
+            # result passed as verified. Inputs must come from a tool, the question or a unit constant.
+            if extra := self.unverified(str(args["expression"]), question) - UNIT_CONSTANTS:
+                return {"error": f"Refused: the expression has figures no tool returned ({', '.join(sorted(extra))}). "
+                                 "Look them up with search_documents, table_calculation or web_research first."}
             value = arithmetic(str(args["expression"]))
             self.ground(value)
             return {"expression": args["expression"], "value": value}

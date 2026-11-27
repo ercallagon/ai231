@@ -751,10 +751,11 @@ def index_summary(db_path):
         with closing(sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)) as db:
             db.row_factory = sqlite3.Row
             passages, files = db.execute("SELECT count(*), count(DISTINCT path) FROM evidence").fetchone()
-            state = progressive.status(db)["state"] if progressive.enabled(db) else "ready"
+            index = progressive.status(db) if progressive.enabled(db) else None
     except (sqlite3.Error, ValueError):
         return {"available": False}
-    return {"available": True, "name": Path(db_path).name, "files": files, "passages": passages, "state": state}
+    return {"available": True, "name": Path(db_path).name, "files": files, "passages": passages,
+            "state": index["state"] if index else "ready", "dense_ready": progressive.dense_ready(index) if index else False}
 
 
 def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None, token=None, pi_devices=None,
@@ -804,7 +805,7 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
             active = uploads.active if uploads else None
             return {
                 "documents": {**documents,
-                              "retrieval": "bge" if bge_model and documents.get("state") == "ready" else "fts5",
+                              "retrieval": "bge" if bge_model and documents.pop("dense_ready", False) else "fts5",
                               "uploads_enabled": uploads is not None, "archive": active["name"] if active else None},
                 "speech": {"provider": "Deepgram", "stt": dg.STT_MODEL, "tts": dg.TTS_MODEL,
                            "keyterms": len(keyterms), "voice_clients": len(voice.sockets),
