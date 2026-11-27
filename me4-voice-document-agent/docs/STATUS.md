@@ -11,6 +11,35 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 | Polished dashboard | Chromium verified desktop and mobile layout, source citations, tasks, and Pi Start/Stop. A simulated service restart reconnected without replaying the interrupted turn. |
 | Web research | Prior live Tavily qualification returned verified quotes on two scoped questions and abstained on a missing fact. The Pi worker uses the same SQLite job state and retry rules. |
 
+## Baseline 2 Pi deployment and software acceptance (2026-11-26 to 27; Pi, closed out early)
+
+The Pi runs `57e7ecf065f2` (healthy, echo canceller on). Baseline 1 is preserved as `55f81e1` together with the pre-Baseline 2 snapshot `~/swift-me4-snapshots/20261126-133655-before-baseline2` on the Pi. The fixes found on the Pi were committed locally as `1963f2e`, `b86250c`, `b700d94`, `e72e80a`, `00cec3c`, `b3bef49` and `57e7ecf`. Nothing was pushed. Evidence is in the ignored `scratch/acceptance/pi-baseline2/` (each release's `results.jsonl`). Every result below is software-driven through the dashboard API. Physical voice acceptance was not run.
+
+| Gate | Result |
+| --- | --- |
+| Install and gate | Each install ran its 219–223 Pi tests in 151–460 s and was healthy about 4 s after the switch. The gate scope peaked at 758 MiB under the enforced 1.5 GiB limit. |
+| Boot recovery | Passed. After a cold reboot, kernel plus userspace took 14.4 s. All three units were active 8 s after boot without a login. |
+| Memory limits | Enforced after adding `cgroup_enable=memory` to the boot cmdline (the firmware had disabled the controller). Dashboard: high 1.5 GiB, max 2 GiB. Worker: high 1 GiB, max 1.5 GiB. |
+| Idle and armed | Dashboard PSS 359–361 MiB, worker 18 MiB. Armed CPU p50 8.3% plus 3.7% for the echo canceller. `/api/status` p50 about 6 ms, throttled 0x0. 0 false wakes in a quiet room. |
+| Unfamiliar ZIP (7 files) | Done in about 6 s; the corrupt PDF failed on its own. Passed: cited fact, an "it" follow-up, an OCR photo, an exact XLSX total with rows and column, dated web follow-ups, dismissal, and capability. Combined, composite and GitHub-read questions passed after the `e72e80a` and `b3bef49` fixes. |
+| Durable task | Passed. The worker was killed with SIGKILL right after the `generated` event. The job became `interrupted`, and "Continue" reused the generation (one `generated` event, no new spend). |
+| Queued edit | Passed after `57e7ecf`, which ignores the unused `answer` and `task_ref` fields on the task route. The edit passed 2/2 checks, and the status answers were truthful. |
+| Approval reject | Passed. The plan to create a public repository was rejected and the job cancelled. A GitHub GET returned 404 afterwards. |
+| Restart durability | Passed. After restarting both services, the turns, tasks, spend and device state were identical. |
+| Memory during site build | Dashboard 454 MiB and worker 270 MiB with Chromium running. 0 OOM kills. |
+| Rollback | Passed. Rolling back to the pre-Baseline 2 backup took 1.1 s and matched the independent snapshot (code identity `27371e16fbb8b0e3`, identical `pi-lan.env`). The reinstall took 467 s and was healthy. |
+| Large corpus (`site-360.zip`, 668 MiB, 1,553 files, 888 MiB raw) | **Failed / incomplete.** The LAN upload took 280 s (2.5 MB/s). The inventory finished 332 s after the upload started, 52 s after the upload completed. No native passage was published after about 33 min of indexing, so the 3 min first-evidence target failed. 95% coverage, OCR, BGE and Recall@6 were not measured. The import was left running; on restart it resumes from `archive.zip`. |
+| Load during ingest | Partial. One of 8 typed turns returned an HTTP 502 whose cause is not logged; it was not reproduced. The dashboard cgroup sat at `memory.high`: anon 538 MiB plus page cache 929 MiB, 1,047 high events, peak 1,538 MiB, 0 OOM kills. |
+| Physical voice, audible latency, barge-in, AEC under load | Not run (deferred). |
+
+Open defects:
+- No native evidence from the 1,553-file import within 33 min; the indexing throughput or ordering on the Pi needs profiling.
+- The dashboard's page cache counts toward `memory.high`, so indexing throttles the conversation process. Move ingestion into its own cgroup or worker.
+- The `/api/turn` 502 path does not log the exception.
+- A table question about something outside the documents ("Kelp cutoff" on the demo corpus) answered from an unrelated table instead of abstaining.
+- The Pi Wi-Fi rejoined "Sebastian" rather than TP-Link after reboot (−52 dBm this time; −69 dBm earlier gave 18–146 KB/s).
+- The DBs and uploads still use the old Pi scratch paths.
+
 ## Baseline 2 cutover and release preparation (2026-11-26; laptop only, not deployed)
 
 From the laptop-qualified `a06be4e`, on `codex/me4-framework` (local, unpushed). The Pi was not accessed. Baseline 1 stays preserved as `55f81e1` and its evidence. Every earlier result below is kept.
