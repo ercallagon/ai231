@@ -56,3 +56,22 @@ class HeadingRetrievalTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CommonWordTests(unittest.TestCase):
+    def test_words_in_most_passages_are_dropped_only_on_a_large_index(self):
+        from me4_voice import index
+
+        db = sqlite3.connect(":memory:")
+        db.execute(index.EVIDENCE_SCHEMA)
+        db.execute("CREATE TABLE progressive_passages (id TEXT)")
+        rows = [(f"E-{n}", "/c/ledger.csv", f"rows {n}", "d", f"record {n} shift log entry") for n in range(1200)]
+        rows.append(("E-x", "/c/manual.txt", "Drift check", "d", "The A-73 drift check lasts 28 minutes."))
+        db.executemany("INSERT INTO evidence VALUES (?, ?, ?, ?, ?)", rows)
+        db.executemany("INSERT INTO progressive_passages VALUES (?)", [(r[0],) for r in rows])
+        self.assertEqual(index.selective_tokens(db, ["log", "drift", "check"]), ["drift", "check"])
+        self.assertEqual(index.selective_tokens(db, ["log", "entry"]), ["log", "entry"], "all common: keep all")
+        self.assertEqual(index.selective_tokens(db, ["log", "nowhere"]), ["log", "nowhere"], "never only unmatched")
+        self.assertEqual(index.retrieve(db, "how long is the drift check in the log")[0]["id"], "E-x")
+        db.execute("DELETE FROM progressive_passages WHERE id != 'E-x'")
+        self.assertEqual(index.selective_tokens(db, ["log", "drift"]), ["log", "drift"], "small index: unchanged")

@@ -226,14 +226,38 @@ def heading_matches(db, tokens):
     return [{key: row[key] for key in row.keys() if key != "rowid"} for row in ranked]
 
 
+COMMON_SHARE = 0.05  # a word in more than 5% of passages adds little to bm25 but dominates its cost
+PRUNE_FROM = 1000  # passages
+
+
+def selective_tokens(db, tokens):
+    """Drop words that occur in more than COMMON_SHARE of passages from the OR query (all are kept when every word
+    is that common). Laptop, 1,553-file index with 71k passages: bm25 over words such as "73" (10,726 passages) cost
+    217 ms per question; the pruned query and its vocabulary lookup cost 15 ms."""
+    if len(tokens) < 2:
+        return tokens
+    try:
+        db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS temp.evidence_vocab USING fts5vocab(main, 'evidence', 'row')")
+        passages = db.execute("SELECT count(*) FROM progressive_passages").fetchone()[0] if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='progressive_passages'").fetchone() else None
+        if not passages or passages < PRUNE_FROM:
+            return tokens  # a small index is cheap to score whole; ranking is left exactly as it was
+        frequency = dict(db.execute(f"SELECT term, doc FROM temp.evidence_vocab WHERE term IN "
+                                    f"({','.join('?' * len(tokens))})", tokens))
+    except sqlite3.OperationalError:
+        return tokens
+    rare = [token for token in tokens if frequency.get(token, 0) <= COMMON_SHARE * passages]
+    return rare if any(frequency.get(token, 0) for token in rare) else tokens  # never only unmatched words
+
+
 def retrieve(db, question):
     tokens = dict.fromkeys(
         token for token in re.findall(r"[^\W_]+", question.casefold()) if token not in STOP_WORDS
     )
     if not tokens:
         return []
-    query = " OR ".join(f'"{token}"' for token in list(tokens)[:32])
     db.row_factory = sqlite3.Row
+    query = " OR ".join(f'"{token}"' for token in selective_tokens(db, list(tokens)[:32]))
     try:
         rows = db.execute(
             "SELECT * FROM evidence WHERE evidence MATCH ? ORDER BY bm25(evidence), rowid LIMIT 6",
