@@ -227,6 +227,41 @@ def relevant(tables, question, limit=3):
     return [t for _, t in sorted(scored, key=lambda pair: -pair[0])[:limit]]
 
 
+SPECIFIC = re.compile(r"(?<![\w-])(?:[^\W\d_][\w-]*\d[\w-]*|\d+[^\W\d_][\w-]*|[A-Z][^\W\d_]+(?:-[\w]+)*)(?![\w-])")
+GENERIC = {"what", "when", "which", "who", "how", "where", "why", "is", "are", "the", "in", "for", "of", "and", "or",
+           "total", "average", "sum", "count", "list", "show", "give", "tell", "please", "swift", "hi", "hey", "i",
+           "january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+           "november", "december", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"}
+
+
+def specific_terms(question):
+    """Names and codes the question is about: capitalised words after the first word, and tokens with digits."""
+    terms = []
+    for match in SPECIFIC.finditer(question):
+        term = match.group()
+        first = not question[:match.start()].strip(" \"'(") or question[:match.start()].rstrip()[-1:] in ".?!:"
+        if any(ch.isdigit() for ch in term) or (not first and term.casefold() not in GENERIC):
+            terms.append(term)
+    return terms
+
+
+def unsupported_terms(db, table, question):
+    """Terms the question names that appear nowhere in the table: its file, sheet, columns or cells. Pi 2026-11-27:
+    "When is the North region cutoff for Kelp packing?" was answered as the maximum Week where Block is North from a
+    table that never mentions Kelp."""
+    names = " ".join([table["path"].rsplit("/", 1)[-1], table["sheet"] or "",
+                      *(c["name"] for c in table["columns"])]).casefold()
+    missing = []
+    for term in specific_terms(question):
+        stem = term.casefold().removesuffix("'s")
+        stem = stem[:-1] if len(stem) > 4 and stem.endswith("s") else stem
+        if stem in names or db.execute("SELECT 1 FROM data_rows WHERE table_id=? AND instr(lower(cells), ?) LIMIT 1",
+                                       (table["id"], stem)).fetchone():
+            continue
+        missing.append(term)
+    return missing
+
+
 def router_summary(db, limit=20):
     """What the router sees: file, sheet, column names and row count (no cell values)."""
     return [{"file": t["path"].rsplit("/", 1)[-1], "sheet": t["sheet"], "rows": t["row_count"],
@@ -404,6 +439,11 @@ def answer(db, question):
     if table is None:
         return outcome("abstained", problem, "plan_refused", usage=completion.get("usage"), timings=timings,
                        calculation={"plan": plan})
+    if missing := unsupported_terms(db, table, question):
+        file_name = table["path"].rsplit("/", 1)[-1]
+        return outcome("abstained", f"{file_name} doesn't mention {', '.join(missing)}, so it can't answer that.",
+                       "subject_not_in_table", usage=completion.get("usage"), timings=timings,
+                       calculation={"plan": plan, "missing": missing})
     from .index import source_current  # the original must still match the indexed digest
 
     if not source_current({"path": table["path"], "digest": table["digest"]}):

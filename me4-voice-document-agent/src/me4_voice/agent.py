@@ -152,7 +152,8 @@ def speakable(sentence, question):
         agent_loop.figures(sentence) - agent_loop.with_conversions(agent_loop.figures(question)))
 
 
-ESCALATE = {"data": {"plan_refused", "plan_invalid", "no_matching_rows"}, "documents": {"no_retrieval_matches"}}
+ESCALATE = {"data": {"plan_refused", "plan_invalid", "no_matching_rows", "subject_not_in_table"},
+            "documents": {"no_retrieval_matches"}}
 OPERATIONS = {"+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv}
 
 
@@ -540,8 +541,9 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             result = ask_sync(db_path, doc, bge_model)
         elif route == "data":
             result = data_answer(db_path, doc)
-            if result["status"] != "answered" and result["reason"] == "no_matching_table" and probe:
-                result = documents_fallback(db_path, bge_model, question, "no_matching_table") or result
+            if result["status"] != "answered" and result["reason"] in {"no_matching_table",
+                                                                       "subject_not_in_table"} and probe:
+                result = documents_fallback(db_path, bge_model, question, result["reason"]) or result
         elif route == "web" and not web:
             # Report the capability truthfully; a question about indexed files may still have a cited answer.
             result = (probe and documents_fallback(db_path, bge_model, question, "web_unavailable")) or outcome(

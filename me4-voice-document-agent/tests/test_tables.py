@@ -122,6 +122,22 @@ class AnswerTests(Corpus):
         self.assertEqual(result["sources"][0]["locator"], "sheet Q3, rows 2–3, 5, column Revenue")
         self.assertNotIn("North", json.dumps(self.sent["tables"][0]["columns"][2]), "only that column's own examples")
 
+    def test_a_table_that_never_mentions_the_subject_abstains_instead_of_answering(self):
+        # Pi 2026-11-27: "cutoff for Kelp packing" was answered as "the maximum of Week where Block is North".
+        ledger = self.table_id("ledger.csv")
+        result = self.ask("When is the North region cutoff for Kelp packing?", table=ledger, operation="max",
+                          column="units", filters=[{"column": "region", "op": "eq", "value": "North"}])
+        self.assertEqual((result["status"], result["reason"], result["calculation"]["missing"]),
+                         ("abstained", "subject_not_in_table", ["Kelp"]))
+        self.assertIn("ledger.csv doesn't mention Kelp", result["answer"])
+        self.assertIn("subject_not_in_table", agent.ESCALATE["data"], "the documents may still hold the answer")
+        for question, values in {  # subjects found in cells, column names or the sheet still answer
+                "How many approved Foam units are in the North region?": dict(
+                    column="units", filters=[{"column": "category", "op": "eq", "value": "Foam"}]),
+                "Total Q3 Revenue for North": dict(table=self.table_id("sales.xlsx", "Q3"), column="Revenue")}.items():
+            with self.subTest(question):
+                self.assertEqual(self.ask(question, **({"table": ledger} | values))["status"], "answered")
+
     def test_groups_dates_lookups_and_counts(self):
         ledger = self.table_id("ledger.csv")
         result = self.ask("Average price per category", table=ledger, operation="average", column="price",
