@@ -95,7 +95,10 @@ ROUTE_PROMPT = (
     "or never mind: those interrupt speech only. For other routes set task_op and task_ref empty. "
     "Use agent when one request needs several steps or capabilities together: figures from documents, tables or "
     "the web that must be calculated or compared, a site built from document or researched facts, two or more "
-    "device actions, or several separate lookups. Never use agent for one question, one action or one task. "
+    "device actions, or several separate lookups. Never use agent for one question, one action or one task, "
+    "except GitHub reads: github_reads lists the read-only GitHub tools Swift can use now. When it is not empty, use "
+    "agent for questions about the user's GitHub account or repositories (commits, files, repositories), never web. "
+    "When it is empty, use clarify for those and say GitHub reading is not set up. "
     "Set answer only for direct or clarify, and leave unused text fields empty; for other routes set "
     "task_goal empty and task_publish and task_edit false."
 )
@@ -497,6 +500,9 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             "question": question, "recent_turns": recent_context(history), "document_matches": probe,
             "web_research_available": web, "web_clauses": clauses, "indexed_tables": indexed_tables,
             "recent_tasks": desk.context() if desk is not None else [],
+            # Pi 2026-11-27: "latest commits in my <repo>" went to web (4 search credits, abstained): the router
+            # did not know the official MCP read tools were connected.
+            "github_reads": sorted(getattr(reads, "tools", None) or []),
         }, ensure_ascii=False), "swift_route", ROUTE_SCHEMA)
         if on_text is None or COMPUTED.search(question):  # a computed question is never answered directly
             completion, routing_ms = openrouter.request_completion(*request)

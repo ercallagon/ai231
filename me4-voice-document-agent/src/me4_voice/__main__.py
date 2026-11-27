@@ -109,7 +109,7 @@ def retrieve_evidence(db, question, bge_model=None, *, visual_hints=True, visual
         with db:
             db.execute("BEGIN")
             index = progressive.status(db, visual_hints=visual_hints)
-            dense = bge_model is not None and index["state"] == "ready"
+            dense = bge_model is not None and progressive.dense_ready(index)
             evidence = (progressive.retrieve_dense(db, question, bge_model, visual_hints=visual_hints)
                         if dense else retrieve(db, question))
             if dense and visual_hints and visual_answers:

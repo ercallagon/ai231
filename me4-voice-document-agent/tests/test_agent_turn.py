@@ -258,6 +258,18 @@ class RoutingContextAndCapabilityTests(unittest.TestCase):
         _, routing, _ = self.run_turn("Hello, how are you?", route("direct", answer="I'm well, thanks."))[1][0]
         self.assertEqual(routing["document_matches"], [])
 
+    def test_the_router_knows_which_github_reads_are_connected(self):
+        from types import SimpleNamespace
+
+        _, payloads = self.run_turn("What are the latest commits in my tide-clock repository?",
+                                    route("clarify", answer="GitHub reading is not set up."))
+        self.assertEqual(payloads[0][1]["github_reads"], [])
+        reads = SimpleNamespace(tools={"list_commits": None, "get_me": None})
+        _, payloads = self.run_turn("What are the latest commits in my tide-clock repository?",
+                                    route("clarify", answer="Which one?"), reads=reads)
+        self.assertEqual(payloads[0][1]["github_reads"], ["get_me", "list_commits"])
+        self.assertIn("github_reads", agent.ROUTE_PROMPT)
+
     def test_a_follow_up_to_a_document_answer_is_probed_with_the_question_it_continues(self):
         # Live 2026-11-26: the follow-up shared no words with the manual, so the router saw no match and chose web.
         prior = {"user": "How long must the Lumen beacon wait before restart?", "swift": "41 seconds.",

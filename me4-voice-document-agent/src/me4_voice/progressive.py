@@ -263,6 +263,13 @@ def status(db, *, visual_hints=True):
             "vectors": vectors, "failures": failures}
 
 
+def dense_ready(index):
+    """BGE serves once enrichment has finished for every file that indexed. Files that failed alone ('incomplete')
+    do not hold the rest back: Pi 2026-11-27, one corrupt PDF in a ZIP kept a whole uploaded corpus on FTS5."""
+    return (index["state"] == "ready" or (index["state"] == "incomplete" and index["passages"] > 0
+                                          and not index["ocr_pending"] and index["vectors"] >= index["passages"]))
+
+
 def ingest(db_path, root, tessdata, model_path):
     root = index_root(root)
     tessdata, model_path = tessdata.resolve(strict=True), model_path.resolve(strict=True)

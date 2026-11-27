@@ -126,6 +126,18 @@ class ProgressiveRetrievalTest(unittest.TestCase):
         self.assertEqual(result["sources"], [])
         self.assertIn("Index coverage is incomplete", result["answer"])
 
+    def test_a_file_that_failed_alone_does_not_keep_the_rest_off_bge(self):
+        rows = self.index({"runbook.txt": "The Orion service window.", "broken.pdf": "not a PDF"}, ["runbook.txt"])
+        index = progressive.status(self.db)
+        self.assertEqual((index["state"], index["failures"][0]["native_error"] is not None), ("incomplete", True))
+        with patch("me4_voice.__main__.complete", return_value=({}, 1)) as complete:
+            result = ask(self.db, "Orion", self.model_path)
+        self.assertEqual(result["index"]["retrieval"], "bge")
+        complete.assert_called_once_with("Orion", [rows["runbook.txt"]])
+        with self.db:
+            self.db.execute("DELETE FROM progressive_vectors")  # still enriching: FTS5, as before
+        self.assertFalse(progressive.dense_ready(progressive.status(self.db)))
+
     def test_ready_index_preserves_insufficient_evidence_abstention(self):
         self.index({"runbook.txt": "The Orion service window."}, ["runbook.txt"])
         response = {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps({
