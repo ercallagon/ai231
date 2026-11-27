@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+from types import SimpleNamespace
 import sys
 import tempfile
 import unittest
@@ -114,6 +115,29 @@ class MixedZipTests(unittest.TestCase):
         index = progressive.status(self.db)
         self.assertEqual((index["native_pending"], index["state"]), (0, "incomplete"))
         self.assertEqual(index["passages"], self.db.execute("SELECT count(*) FROM evidence").fetchone()[0])
+
+    def test_table_row_groups_stay_lexical_and_do_not_hold_dense_retrieval_back(self):
+        import numpy as np
+
+        self.publish()
+        with self.db:
+            self.db.execute("UPDATE progressive_sources SET ocr_done=1")
+        embedded = []
+        model = SimpleNamespace(passage_embed=lambda texts, **_: (
+            embedded.extend(texts) or [np.ones(progressive.DIMENSIONS, dtype="<f4")] * len(texts)))
+        with patch.object(progressive, "load_model", return_value=model):
+            progressive.enrich_bge(self.db, self.base)
+        locators = dict(self.db.execute("SELECT id, locator FROM evidence").fetchall())
+        vectors = {row[0] for row in self.db.execute("SELECT id FROM progressive_vectors")}
+        rows = {i for i, loc in locators.items() if loc.startswith(("rows ", "sheet ")) and ", rows " in f", {loc}"}
+        self.assertTrue(rows, "the packet has CSV and XLSX row groups")
+        self.assertFalse(rows & vectors, "row groups are not embedded")
+        self.assertTrue({i for i, loc in locators.items() if loc.endswith("columns")} <= vectors,
+                        "each table's column summary is")
+        index = progressive.status(self.db)
+        self.assertEqual(index["vectors"], index["embeddable"])
+        self.assertTrue(progressive.dense_ready(index), "row groups without vectors do not keep BGE off")
+        self.assertEqual(index["passages"] - index["embeddable"], len(rows))
 
     def test_exact_calculations_cite_sheet_rows(self):
         self.publish()

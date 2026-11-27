@@ -139,6 +139,31 @@ class ProgressiveRetrievalTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "differ from the model"):
             progressive.retrieve_dense(self.db, "Orion", self.model_path)
 
+    def test_the_vector_matrix_is_reused_until_vectors_change(self):
+        import numpy as np
+
+        self.db = self.enterContext(closing(sqlite3.connect(self.root / "index.sqlite")))  # memory DBs are not cached
+        self.db.row_factory = sqlite3.Row
+        rows = self.index({"runbook.txt": "The Orion service window."}, ["runbook.txt"])
+        progressive._MATRICES.clear()
+        self.addCleanup(progressive._MATRICES.clear)
+        reads = []
+        self.db.set_trace_callback(lambda sql: reads.append(sql) if "SELECT id, vector" in sql else None)
+        for _ in range(3):
+            self.assertEqual(progressive.retrieve_dense(self.db, "Orion", self.model_path)[0]["id"],
+                             rows["runbook.txt"]["id"])
+        self.assertEqual(len(reads), 1, "vectors are read once for repeated questions")
+        (self.root / "late.txt").write_text("A late Orion addendum.")
+        publish_native(self.db, self.root, self.settings)
+        late = self.db.execute("SELECT id FROM evidence WHERE path LIKE '%late.txt'").fetchone()[0]
+        strongest = np.zeros(progressive.DIMENSIONS, dtype="<f4")
+        strongest[0] = 9
+        with self.db:
+            self.db.execute("INSERT INTO progressive_vectors VALUES (?, ?)", (late, strongest.tobytes()))
+        with patch.object(progressive, "retrieve", return_value=[]):
+            hits = progressive.retrieve_dense(self.db, "Orion", self.model_path)
+        self.assertEqual((hits[0]["id"], len(reads)), (late, 2), "a new vector reloads the matrix")
+
     def test_a_file_that_failed_alone_does_not_keep_the_rest_off_bge(self):
         rows = self.index({"runbook.txt": "The Orion service window.", "broken.pdf": "not a PDF"}, ["runbook.txt"])
         index = progressive.status(self.db)

@@ -198,6 +198,8 @@ def main():
     ingest_options.add_argument("--progressive", action="store_true", help="publish FTS5, then resume local OCR and BGE")
     ingest_options.add_argument("--tessdata", type=Path, help="directory containing eng.traineddata")
     ingest_options.add_argument("--bge-model", type=Path, help="qualified local BGE-small ONNX directory")
+    ingest_options.add_argument("--seed", type=Path,
+                                help="another progressive index whose OCR and vectors are reused for identical files")
     ask_options = commands.add_parser("ask")
     ask_options.add_argument("question")
     ask_options.add_argument("--bge-model", type=Path, help="use BGE when the progressive index is ready")
@@ -217,7 +219,7 @@ def main():
             if args.progressive:
                 if args.tessdata is None or args.bge_model is None:
                     ingest_options.error("--progressive requires --tessdata and --bge-model")
-                result = progressive.ingest(args.db, args.folder, args.tessdata, args.bge_model)
+                result = progressive.ingest(args.db, args.folder, args.tessdata, args.bge_model, args.seed)
             else:
                 if args.tessdata is not None or args.bge_model is not None:
                     ingest_options.error("--tessdata and --bge-model require --progressive")

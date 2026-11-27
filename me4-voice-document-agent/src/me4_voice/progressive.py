@@ -65,10 +65,15 @@ def asset_digest(folder, names):
 # 1,553-file import (laptop, 888 MiB) per-file cleanup took 418 of 547 s and grew quadratically, and the Pi published
 # nothing in 33 min. This side table maps each passage to its file and FTS5 rowid; status counts come from it too.
 PASSAGES_SCHEMA = ("CREATE TABLE IF NOT EXISTS progressive_passages (id TEXT PRIMARY KEY, path TEXT NOT NULL, "
-                   "fts INTEGER NOT NULL)", "CREATE INDEX IF NOT EXISTS progressive_passages_path "
+                   "fts INTEGER NOT NULL, locator TEXT)", "CREATE INDEX IF NOT EXISTS progressive_passages_path "
                    "ON progressive_passages (path)",
                    "CREATE TABLE IF NOT EXISTS progressive_progress (key TEXT PRIMARY KEY, value INTEGER NOT NULL)")
-COMMIT_FILES, COMMIT_SECONDS = 32, 1.0  # native evidence becomes searchable batch by batch
+COMMIT_FILES, COMMIT_SECONDS = 32, 1.0
+# CSV and spreadsheet row groups are answered exactly by the table route and stay FTS5-searchable; their column summary
+# is still embedded. Laptop 2026-11-28, cold 1,553-file corpus: row groups were 62,177 of 70,561 passages and BGE ran
+# at ~160 passages/min, a projected 7.3 h (BGE never finished on the Pi). One SQL predicate over the side table.
+TABLE_ROWS = ("((lower(p.path) LIKE '%.csv' OR lower(p.path) LIKE '%.tsv' OR lower(p.path) LIKE '%.xlsx') "
+              "AND (p.locator GLOB 'rows *' OR p.locator GLOB 'sheet *, rows *'))")  # native evidence becomes searchable batch by batch
 
 
 def ensure_passages(db):
@@ -77,12 +82,12 @@ def ensure_passages(db):
     for statement in PASSAGES_SCHEMA:
         db.execute(statement)
     if fresh:
-        db.execute("INSERT INTO progressive_passages SELECT id, path, rowid FROM evidence")
+        db.execute("INSERT INTO progressive_passages SELECT id, path, rowid, locator FROM evidence")
 
 
 def add_passage(db, identity, path, locator, digest, text):
     cursor = db.execute("INSERT INTO evidence VALUES (?, ?, ?, ?, ?)", (identity, path, locator, digest, text))
-    db.execute("INSERT INTO progressive_passages VALUES (?, ?, ?)", (identity, path, cursor.lastrowid))
+    db.execute("INSERT INTO progressive_passages VALUES (?, ?, ?, ?)", (identity, path, cursor.lastrowid, locator))
 
 
 def forget_source(db, path):
@@ -266,8 +271,9 @@ def load_model(path):
 
 def enrich_bge(db, model_path):
     pending = db.execute(
-        "SELECT e.id, e.text FROM evidence e JOIN progressive_sources s ON e.path=s.path "
-        "LEFT JOIN progressive_vectors v ON e.id=v.id WHERE s.ocr_done=1 AND v.id IS NULL ORDER BY e.rowid"
+        "SELECT e.id, e.text FROM progressive_passages p JOIN evidence e ON e.rowid=p.fts "
+        "JOIN progressive_sources s ON p.path=s.path LEFT JOIN progressive_vectors v ON p.id=v.id "
+        f"WHERE s.ocr_done=1 AND v.id IS NULL AND NOT {TABLE_ROWS} ORDER BY p.fts"
     ).fetchall()
     if not pending:
         return 0
@@ -295,7 +301,9 @@ def status(db, *, visual_hints=True):
         "SELECT count(*), count(*) FILTER (WHERE ocr_done=0) FROM progressive_sources",
     ).fetchone()
     side = table_exists(db, "progressive_passages")
-    passages = db.execute("SELECT count(*) FROM " + ("progressive_passages" if side else "evidence")).fetchone()[0]
+    passages, embeddable = db.execute(f"SELECT count(*), count(*) FILTER (WHERE NOT {TABLE_ROWS}) "
+                                      "FROM progressive_passages p").fetchone() if side else (
+        (count := db.execute("SELECT count(*) FROM evidence").fetchone()[0]), count)
     vectors = db.execute("SELECT count(*) FROM progressive_vectors").fetchone()[0]
     progress = dict(db.execute("SELECT key, value FROM progressive_progress")) if table_exists(
         db, "progressive_progress") else {}
@@ -309,24 +317,92 @@ def status(db, *, visual_hints=True):
         state = "indexing"  # native text is still arriving: a missing answer may simply not be indexed yet
     elif failures:
         state = "incomplete"
-    elif pending or vectors < passages:
+    elif pending or vectors < embeddable:
         state = "enriching"
     else:
         searchable_hints = (not passages and visual_hints and table_exists(db, "progressive_visual_hints")
                             and db.execute("SELECT 1 FROM progressive_visual_hints LIMIT 1").fetchone())
         state = "ready" if passages or searchable_hints else "empty"
     return {"state": state, "files": files, "ocr_pending": pending, "passages": passages,
-            "vectors": vectors, "failures": failures, "native_total": native_total, "native_pending": native_pending}
+            "vectors": vectors, "embeddable": embeddable, "failures": failures, "native_total": native_total,
+            "native_pending": native_pending}
 
 
 def dense_ready(index):
     """BGE serves once enrichment has finished for every file that indexed. Files that failed alone ('incomplete')
     do not hold the rest back: Pi 2026-11-27, one corrupt PDF in a ZIP kept a whole uploaded corpus on FTS5."""
     return (index["state"] == "ready" or (index["state"] == "incomplete" and index["passages"] > 0
-                                          and not index["ocr_pending"] and index["vectors"] >= index["passages"]))
+                                          and not index["ocr_pending"]
+                                          and index["vectors"] >= index.get("embeddable", index["passages"])))
 
 
-def ingest(db_path, root, tessdata, model_path):
+def adopt_enrichment(db, seed_path):
+    """Reuse OCR and vectors from another progressive index (the previously active upload, or one built elsewhere
+    with the same OCR and model assets) for files with the same content digest.
+
+    Native text is always extracted here, so only work that is expensive and deterministic for the same bytes and
+    assets is adopted: a file's OCR when every seed passage of that file starts with the locally extracted native
+    text, and a vector only for a passage whose text is byte-identical. Returns (ocr_files, vectors) adopted."""
+    seed_path = Path(seed_path)
+    if not seed_path.is_file() or seed_path.resolve() == Path(db.execute("PRAGMA database_list").fetchone()[2]).resolve():
+        return 0, 0
+    with closing(sqlite3.connect(seed_path.resolve().as_uri() + "?mode=ro", uri=True)) as seed:
+        seed.row_factory = sqlite3.Row
+        if not enabled(seed) or not table_exists(seed, "progressive_passages") or seed.execute(
+                "SELECT count(*) FROM sqlite_master WHERE type IN ('trigger', 'view')").fetchone()[0]:
+            return 0, 0
+        mine, theirs = (dict(conn.execute("SELECT key, value FROM progressive_config")) for conn in (db, seed))
+        if any(mine.get(key) != theirs.get(key) for key in ("version", "ocr", "model")):
+            return 0, 0  # different OCR or embedding assets: nothing is comparable
+        by_digest = {row["digest"]: row["path"] for row in seed.execute(
+            "SELECT path, digest FROM progressive_sources WHERE ocr_done=1 AND ocr_error IS NULL "
+            "AND native_error IS NULL AND digest IS NOT NULL")}
+
+        def passages(conn, path):
+            return {row["locator"]: (row["id"], row["rowid"], row["text"]) for row in conn.execute(
+                "SELECT e.rowid, e.id, e.locator, e.text FROM evidence e WHERE e.rowid IN "
+                "(SELECT fts FROM progressive_passages WHERE path=?)", (path,))}
+
+        ocr_files = vectors = 0
+        pending = db.execute("SELECT path, digest FROM progressive_sources WHERE ocr_done=0 AND native_error IS NULL"
+                             ).fetchall()
+        for name, digest in pending:
+            if digest not in by_digest:
+                continue
+            local, seeded = passages(db, name), passages(seed, by_digest[digest])
+            if any(locator not in seeded or not seeded[locator][2].startswith(text)
+                   for locator, (_, _, text) in local.items()):
+                continue  # the seed's native text differs from this extraction: do the OCR here
+            root = Path(mine["root"])
+            with db:
+                for locator, (_, _, text) in seeded.items():
+                    if locator in local:
+                        if text != local[locator][2]:
+                            db.execute("UPDATE evidence SET text=? WHERE rowid=?", (text, local[locator][1]))
+                    else:
+                        add_passage(db, evidence_id(root, Path(name), digest, locator), name, locator, digest, text)
+                db.execute("UPDATE progressive_sources SET ocr_done=1, ocr_error=NULL WHERE path=?", (name,))
+            ocr_files += 1
+        # Vectors: matched by content (digest, locator, exact text), so renamed or moved files reuse them too.
+        seed_vectors = {}
+        for row in seed.execute("SELECT s.digest, p.locator, e.text, v.vector FROM progressive_vectors v "
+                                "JOIN progressive_passages p ON p.id=v.id JOIN evidence e ON e.rowid=p.fts "
+                                "JOIN progressive_sources s ON s.path=p.path"):
+            seed_vectors[(row["digest"], row["locator"], sha256(row["text"].encode()).digest())] = row["vector"]
+        if not seed_vectors:
+            return ocr_files, vectors
+        missing = db.execute("SELECT p.id, s.digest, p.locator, e.text FROM progressive_passages p "
+                             "JOIN evidence e ON e.rowid=p.fts JOIN progressive_sources s ON s.path=p.path "
+                             "LEFT JOIN progressive_vectors v ON v.id=p.id WHERE v.id IS NULL AND s.ocr_done=1"
+                             ).fetchall()
+        found = [(row[0], vector) for row in missing if (vector := seed_vectors.get(
+            (row[1], row[2], sha256(row[3].encode()).digest()))) is not None]
+        with db:
+            db.executemany("INSERT INTO progressive_vectors VALUES (?, ?)", found)
+        return ocr_files, len(found)
+
+
+def ingest(db_path, root, tessdata, model_path, seed=None):
     root = index_root(root)
     tessdata, model_path = tessdata.resolve(strict=True), model_path.resolve(strict=True)
     settings = {"root": str(root), "version": VERSION, "ocr": asset_digest(tessdata, ("eng.traineddata",)),
@@ -338,7 +414,9 @@ def ingest(db_path, root, tessdata, model_path):
             raise ValueError("Progressive ingest requires SQLite WAL on a local filesystem.")
         started = monotonic()
         reused, indexed = publish_native(db, root, settings)
-        native_s, prior = monotonic() - started, status(db)
+        native_s = monotonic() - started
+        adopted_ocr, adopted_vectors = adopt_enrichment(db, seed) if seed else (0, 0)
+        prior = status(db)
         ocr_done, ocr_pages = enrich_ocr(db, root, tessdata)
         ocr_s = monotonic() - started - native_s
         embedded = enrich_bge(db, model_path)
@@ -346,6 +424,7 @@ def ingest(db_path, root, tessdata, model_path):
         return status(db) | {"native_reused": reused, "native_processed": indexed,
                              "ocr_files_processed": ocr_done, "ocr_pages_processed": ocr_pages,
                              "vectors_reused": prior["vectors"], "vectors_processed": embedded,
+                             "seed_ocr_files": adopted_ocr, "seed_vectors": adopted_vectors,
                              "stage_seconds": {"native": round(native_s, 1), "ocr": round(ocr_s, 1),
                                                "bge": round(bge_s, 1)}}
 
@@ -447,28 +526,77 @@ def import_visual_hints(db_path, records_path, model_path):
     return {"visual_hints_imported": len(pages)}
 
 
+# Pi-scale corpora hold ~70k passages: reading every vector and passage text per question cost a full scan of the
+# 800 MB FTS5 content. The matrix is kept per database and reloaded only when its vector rows change.
+_MATRICES = {}
+_MATRICES_LOCK = threading.Lock()
+
+
+def vector_matrix(db, visual_hints):
+    import numpy as np
+
+    hints = visual_hints and table_exists(db, "progressive_visual_hints")
+    def version(table):  # changes whenever a row is added or removed; the end IDs are content hashes
+        return tuple(db.execute(f"SELECT count(*), coalesce(sum(rowid), 0), (SELECT id FROM {table} ORDER BY rowid "
+                                f"LIMIT 1), (SELECT id FROM {table} ORDER BY rowid DESC LIMIT 1) FROM {table}").fetchone())
+
+    path = db.execute("PRAGMA database_list").fetchone()[2]
+    identity = (path, hints, version("progressive_vectors"), version("progressive_visual_hints") if hints else None)
+    with _MATRICES_LOCK:
+        cached = _MATRICES.get(identity[:2]) if path else None
+        if cached and cached[0] == identity:
+            return cached[1], cached[2]
+    ids, blobs, hint_rows = [], [], {}
+    for row in db.execute("SELECT id, vector FROM progressive_vectors ORDER BY rowid"):
+        ids.append(row[0])
+        blobs.append(row[1])
+    if hints:
+        for row in db.execute(
+                "SELECT p.*, h.vector FROM progressive_visual_pages p JOIN progressive_visual_hints h USING (id) "
+                "JOIN progressive_sources s ON p.path=s.path AND p.digest=s.digest ORDER BY h.rowid"):
+            ids.append(("hint", len(ids)))
+            blobs.append(row["vector"])
+            hint_rows[ids[-1]] = {key: row[key] for key in row.keys() if key != "vector"}
+    matrix = (np.frombuffer(b"".join(blobs), dtype="<f4").reshape(len(blobs), DIMENSIONS)
+              if blobs else np.zeros((0, DIMENSIONS), dtype="<f4"))
+    if path:  # an in-memory database is never cached
+        with _MATRICES_LOCK:
+            _MATRICES[identity[:2]] = (identity, (ids, hint_rows), matrix)
+    return (ids, hint_rows), matrix
+
+
+def passages_by_id(db, identities):
+    if not identities:
+        return {}
+    marks = ",".join("?" * len(identities))
+    if table_exists(db, "progressive_passages"):
+        sql = f"SELECT * FROM evidence WHERE rowid IN (SELECT fts FROM progressive_passages WHERE id IN ({marks}))"
+    else:  # an index from before the side table: one scan
+        sql = f"SELECT * FROM evidence WHERE id IN ({marks})"
+    return {row["id"]: dict(row) for row in db.execute(sql, list(identities))}
+
+
 def retrieve_dense(db, question, model_path, *, visual_hints=True):
     model = indexed_model(db, model_path)
     import numpy as np
 
-    rows = db.execute(
-        "SELECT e.*, v.vector FROM evidence e JOIN progressive_vectors v ON e.id=v.id ORDER BY e.rowid",
-    ).fetchall()
-    if visual_hints and table_exists(db, "progressive_visual_hints"):
-        # Only the hint vector participates in retrieval. The text comes from the original index.
-        original_text = {row["id"]: row["text"] for row in rows}
-        rows.extend(dict(row) | {"text": original_text.get(row["id"], "")} for row in db.execute(
-            "SELECT p.*, h.vector FROM progressive_visual_pages p JOIN progressive_visual_hints h USING (id) "
-            "JOIN progressive_sources s ON p.path=s.path AND p.digest=s.digest ORDER BY h.rowid",
-        ))
-    if not rows:
+    (ids, hint_rows), vectors = vector_matrix(db, visual_hints)
+    if not ids:
         return retrieve(db, question)
-    vectors = np.stack([np.frombuffer(row["vector"], dtype="<f4") for row in rows])
     query = next(model.query_embed(question))
     if query.shape != (DIMENSIONS,) or not np.isfinite(query).all():
         raise ValueError("BGE returned an invalid query vector.")
     hits = np.argsort(-(vectors @ query), kind="stable")[:6]
-    semantic = [excerpt({key: rows[i][key] for key in rows[i].keys() if key != "vector"}) for i in hits]
+    picked = [ids[i] for i in hits]
+    text = passages_by_id(db, {identity for identity in picked if not isinstance(identity, tuple)}
+                          | {hint_rows[identity]["id"] for identity in picked if isinstance(identity, tuple)})
+    semantic = []
+    for identity in picked:
+        if isinstance(identity, tuple):  # only the hint vector participates; the text comes from the original
+            row = hint_rows[identity]
+            semantic.append(excerpt(row | {"text": text.get(row["id"], {}).get("text", "")}))
+        elif identity in text:
+            semantic.append(excerpt(text[identity]))
 
     candidates = {}
     scores = {}

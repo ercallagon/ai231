@@ -217,9 +217,14 @@ class CorpusUpload:
                 result = await self.run_stage(("me4_voice.zip_intake", str(folder / "archive.zip"), str(originals)), folder)
                 save(report, result["files"])
             self.update("indexing")
+            # The corpus in use seeds OCR and vectors for files whose bytes did not change (a re-uploaded ZIP).
+            seed = self.root / self.active["id"] / "documents.sqlite" if self.active and self.active["id"] != folder.name \
+                else None
             result = await self.run_stage(("me4_voice", "--db", str(db_path), "ingest", str(originals),
                                            "--progressive", "--tessdata", str(self.tessdata),
-                                           "--bge-model", str(self.bge_model)), folder, indexing=True)
+                                           "--bge-model", str(self.bge_model),
+                                           *(("--seed", str(seed)) if seed and seed.is_file() else ())),
+                                          folder, indexing=True)
             self.publish(folder, result)
             if result["passages"]:
                 self.update("complete")
