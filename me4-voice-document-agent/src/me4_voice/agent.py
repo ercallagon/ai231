@@ -232,6 +232,11 @@ def decision(completion, clauses, computed=False):
         # These routes never read document_query (a web search uses only the user's own clause). Live 2026-11-24:
         # 1 of 3 replies for a plain web question repeated the question there and was rejected as invalid.
         value = dict(value, document_query="")
+    if isinstance(value, dict) and value.get("route") == "task" and set(value) == set(ROUTE_FIELDS):
+        # Swift words task replies itself; answer and task_ref are unused here. Pi 2026-11-27: "Also make the heading
+        # bigger." after a build arrived as task + task_edit with an answer (4/4) and a task_ref (2/4), and was
+        # refused, so the edit never queued.
+        value = dict(value, answer="", task_ref="")
     if (not isinstance(value, dict) or set(value) != set(ROUTE_FIELDS)
             or type(value["web_clause"]) is not int
             or any(not isinstance(value[key], str)

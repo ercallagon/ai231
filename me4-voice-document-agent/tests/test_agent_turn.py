@@ -258,6 +258,15 @@ class RoutingContextAndCapabilityTests(unittest.TestCase):
         _, routing, _ = self.run_turn("Hello, how are you?", route("direct", answer="I'm well, thanks."))[1][0]
         self.assertEqual(routing["document_matches"], [])
 
+    def test_a_task_reply_with_unused_answer_and_reference_still_starts_the_task(self):
+        reply = completion({"route": "task", "answer": "I'll make the heading bigger on your tide clock site.",
+                            "document_query": "", "web_clause": 0, "task_goal": "Make the heading bigger.",
+                            "task_publish": False, "task_edit": True, "task_repository": "", "action": "",
+                            "action_value": "", "task_op": "", "task_ref": "tide clock"})
+        route, answer, _, _, task = agent.decision(reply, agent.web_clauses("Also make the heading bigger."), False)
+        self.assertEqual((route, answer, task), ("task", "", {"goal": "Make the heading bigger.", "publish": False,
+                                                               "edit": True}))
+
     def test_the_router_knows_which_github_reads_are_connected(self):
         from types import SimpleNamespace
 
