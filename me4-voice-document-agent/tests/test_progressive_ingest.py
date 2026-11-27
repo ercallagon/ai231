@@ -126,6 +126,19 @@ class ProgressiveRetrievalTest(unittest.TestCase):
         self.assertEqual(result["sources"], [])
         self.assertIn("Index coverage is incomplete", result["answer"])
 
+    def test_the_model_is_loaded_once_and_a_changed_model_is_still_refused(self):
+        self.index({"runbook.txt": "The Orion service window."}, ["runbook.txt"])
+        progressive._MODELS.clear()
+        self.addCleanup(progressive._MODELS.clear)
+        load = progressive.load_model
+        for _ in range(3):
+            progressive.retrieve_dense(self.db, "Orion", self.model_path)
+        self.assertEqual(load.call_count, 1, "one load for repeated questions")
+        changed = self.model_path / progressive.MODEL_FILES[0]
+        changed.write_bytes(changed.read_bytes() + b" ")
+        with self.assertRaisesRegex(ValueError, "differ from the model"):
+            progressive.retrieve_dense(self.db, "Orion", self.model_path)
+
     def test_a_file_that_failed_alone_does_not_keep_the_rest_off_bge(self):
         rows = self.index({"runbook.txt": "The Orion service window.", "broken.pdf": "not a PDF"}, ["runbook.txt"])
         index = progressive.status(self.db)

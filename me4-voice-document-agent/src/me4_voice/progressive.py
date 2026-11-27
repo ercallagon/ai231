@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import sqlite3
+import threading
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 import csv
@@ -289,12 +290,26 @@ def ingest(db_path, root, tessdata, model_path):
                              "vectors_reused": prior["vectors"], "vectors_processed": embedded}
 
 
+# Pi 2026-11-27: each dense query re-hashed the model files (52 ms) and reloaded ONNX (140 ms) around a 17 ms embed.
+# The digest is cached per file size and mtime, so a changed model is still detected; the loaded model is reused.
+_MODELS = {}
+_MODELS_LOCK = threading.Lock()
+
+
 def indexed_model(db, model_path):
     model_path = model_path.resolve(strict=True)
     expected = db.execute("SELECT value FROM progressive_config WHERE key='model'").fetchone()[0]
-    if asset_digest(model_path, MODEL_FILES) != expected:
-        raise ValueError("BGE model files differ from the model used by this index.")
-    return load_model(model_path)
+    files = tuple((name, (model_path / name).stat().st_size, (model_path / name).stat().st_mtime_ns)
+                  for name in MODEL_FILES)
+    with _MODELS_LOCK:
+        cached = _MODELS.get(model_path)
+        if cached is None or cached[0] != files:
+            cached = _MODELS[model_path] = (files, asset_digest(model_path, MODEL_FILES), None)
+        if cached[1] != expected:
+            raise ValueError("BGE model files differ from the model used by this index.")
+        if cached[2] is None:
+            cached = _MODELS[model_path] = (files, cached[1], load_model(model_path))
+        return cached[2]
 
 
 def visual_page_count(path, data):
