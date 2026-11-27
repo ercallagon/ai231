@@ -174,7 +174,11 @@ def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False
                        "reason": "visual_answers_disabled"}
     if index is not None:
         result["index"] = index
-        if (index["state"] in {"enriching", "incomplete"}
+        if (index["state"] == "indexing"
+                and result.get("reason") in {"no_retrieval_matches", "insufficient_evidence"}):
+            result["answer"] = (f"I could not verify an answer yet: {index['native_pending']} of "
+                                f"{index['native_total']} files are still being indexed.")
+        elif (index["state"] in {"enriching", "incomplete"}
                 and result.get("reason") in {"no_retrieval_matches", "insufficient_evidence"}):
             result["answer"] = "I could not verify an answer from the available evidence. Index coverage is incomplete."
     result.update(metadata, timings={

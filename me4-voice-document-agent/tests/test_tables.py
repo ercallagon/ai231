@@ -226,8 +226,10 @@ class RobustnessTests(unittest.TestCase):
 
                 with patch.object(tables, "store", side_effect=dies_on_second_table), self.assertRaises(KeyboardInterrupt):
                     publish_native(db, root, {"root": str(root)})
-                self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='evidence'").fetchone(),
-                                  "an interrupted first publish leaves nothing half-written")
+                self.assertEqual([db.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in (
+                    "progressive_sources", "evidence")] + [db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='data_tables'").fetchone()], [0, 0, None],
+                    "an interrupted batch leaves nothing half-written")
                 self.assertEqual(publish_native(db, root, {"root": str(root)}), (0, 3))
                 failed = dict(db.execute("SELECT path, native_error FROM progressive_sources WHERE native_error IS NOT NULL"))
                 self.assertEqual(list(failed.values()), ["BadZipFile"])
@@ -272,3 +274,18 @@ class RobustnessTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DelimiterTests(unittest.TestCase):
+    def test_consistent_delimiters_are_detected_without_the_sniffer(self):
+        cases = {"semicolon": ('site;note;units\nA;"wet, cold";4\nB;dry;5\n', ";"),
+                 "tab": ("site\tunits\nA\t4\nB\t5\n", "\t"),
+                 "quoted commas": ('site,note,units\nA,"x; y",4\nB,"p| q",5\n', ",")}
+        for label, (text, delimiter) in cases.items():
+            with self.subTest(label), patch.object(tables.csv, "Sniffer", side_effect=AssertionError("sniffed")):
+                self.assertEqual(tables.sniff(text).delimiter, delimiter)
+                self.assertEqual(len(tables.csv_tables(text.encode())[0]["columns"]), text.splitlines()[0].count(
+                    delimiter) + 1)
+
+    def test_an_ambiguous_sample_still_falls_back_to_the_sniffer(self):
+        self.assertEqual(tables.sniff("one value\nanother\n").delimiter, ",")

@@ -51,11 +51,28 @@ def coverage(db_path):
             if not progressive.enabled(db):
                 return None
             status = progressive.status(db)
-            status["indexed_files"] = db.execute("SELECT count(DISTINCT path) FROM evidence").fetchone()[0]
+            status["indexed_files"] = db.execute(
+                "SELECT count(*) FROM progressive_sources WHERE native_error IS NULL").fetchone()[0]
             return status
     except sqlite3.Error:
         # A newly created database may still be publishing its first transaction.
         return None
+
+
+# Pi 2026-11-27: the import ran as the dashboard's child, so its page cache (929 MiB) counted against the dashboard's
+# MemoryHigh and throttled conversation for the whole import (1,047 high events). With ME4_INGEST_SCOPE=1 each stage
+# runs in its own transient systemd scope: its memory is bounded and charged there, and CPU and IO yield to voice.
+INGEST_SCOPE = ("MemoryHigh=1G", "MemoryMax=1536M", "CPUWeight=20", "IOWeight=20")
+
+
+def stage_prefix(name):
+    if os.environ.get("ME4_INGEST_SCOPE") != "1":
+        return ()
+    systemd_run = shutil.which("systemd-run")
+    if systemd_run is None:
+        raise ValueError("ME4_INGEST_SCOPE=1 needs systemd-run.")
+    return (systemd_run, "--user", "--scope", "--quiet", "--collect", f"--unit=me4-ingest-{name[:12]}-{uuid4().hex[:6]}",
+            *(f"--property={setting}" for setting in INGEST_SCOPE))
 
 
 class CorpusUpload:
@@ -167,7 +184,7 @@ class CorpusUpload:
             self.active = active
 
     async def run_stage(self, args, folder, *, indexing=False):
-        process = await asyncio.create_subprocess_exec(sys.executable, "-B", "-m", *args,
+        process = await asyncio.create_subprocess_exec(*stage_prefix(folder.name), sys.executable, "-B", "-m", *args,
                                                         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         output = asyncio.create_task(process.communicate())
         try:

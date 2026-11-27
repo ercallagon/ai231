@@ -750,8 +750,12 @@ def index_summary(db_path):
     try:
         with closing(sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)) as db:
             db.row_factory = sqlite3.Row
-            passages, files = db.execute("SELECT count(*), count(DISTINCT path) FROM evidence").fetchone()
             index = progressive.status(db) if progressive.enabled(db) else None
+            if index is not None:  # counted from small side tables, not by scanning the FTS5 corpus
+                passages, files = index["passages"], index["files"] - len(
+                    [f for f in index["failures"] if f["native_error"]])
+            else:
+                passages, files = db.execute("SELECT count(*), count(DISTINCT path) FROM evidence").fetchone()
     except (sqlite3.Error, ValueError):
         return {"available": False}
     return {"available": True, "name": Path(db_path).name, "files": files, "passages": passages,

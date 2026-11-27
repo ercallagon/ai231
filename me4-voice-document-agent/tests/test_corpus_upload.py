@@ -95,3 +95,22 @@ def test_restarts_accepted_upload_or_clears_partial_transfer(tmp_path, monkeypat
             assert uploads.active_db == uploads.root/("b"*32)/"documents.sqlite"
 
     asyncio.run(exercise())
+
+
+def test_import_stages_run_in_their_own_bounded_scope_when_configured(tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+    from me4_voice import corpus_upload
+
+    monkeypatch.delenv("ME4_INGEST_SCOPE", raising=False)
+    assert corpus_upload.stage_prefix("abc") == ()
+    monkeypatch.setenv("ME4_INGEST_SCOPE", "1")
+    prefix = corpus_upload.stage_prefix("51bdbed625d549cc")
+    assert prefix[1:5] == ("--user", "--scope", "--quiet", "--collect")
+    assert {"--property=MemoryMax=1536M", "--property=CPUWeight=20", "--property=IOWeight=20"} <= set(prefix)
+    if shutil.which("systemd-run") is None or subprocess.run(
+            [*prefix, "/bin/true"], capture_output=True, timeout=20).returncode:
+        pytest.skip("no user systemd manager here; the prefix itself is checked above")
+    cgroup = subprocess.run([*corpus_upload.stage_prefix("51bdbed625d549cc"), "/bin/cat", "/proc/self/cgroup"],
+                            capture_output=True, text=True, timeout=20).stdout
+    assert "/me4-ingest-51bdbed625d5-" in cgroup, "the stage is charged to its own scope, not the dashboard"

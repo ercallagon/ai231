@@ -73,7 +73,11 @@ class MixedZipTests(unittest.TestCase):
                 self.assertRaises(KeyboardInterrupt):
             self.publish()
         self.assertEqual(len(seen), 5)
-        self.assertIsNone(self.db.execute("SELECT 1 FROM sqlite_master WHERE name='evidence'").fetchone())
+        # The interrupted batch rolled back whole: no file is half-published, and status reports native work pending.
+        self.assertEqual(self.db.execute("SELECT count(*) FROM progressive_sources").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM evidence").fetchone()[0], 0)
+        index = progressive.status(self.db)
+        self.assertEqual((index["state"], index["native_pending"]), ("indexing", 13))
         self.assertEqual(self.publish(), (0, 9), "nine good files; the four malformed ones fail alone")
         self.assertEqual(self.errors("native_error"), {"bad.png": "ValueError", "corrupt.pdf": "FileDataError",
                                                        "empty.pptx": "KeyError", "truncated.xlsx": "BadZipFile"})
@@ -83,6 +87,33 @@ class MixedZipTests(unittest.TestCase):
             with self.subTest(question=question):
                 top = retrieve(self.db, question)[0]
                 self.assertEqual((Path(top["path"]).name, top["locator"]), (name, locator))
+
+    def test_committed_batches_are_searchable_during_the_import_and_reused_after_an_interruption(self):
+        real, seen, visible = progressive.extract, [], []
+        reader = sqlite3.connect(self.base / "index.sqlite")
+
+        def dies_on_the_ninth_file(path, data, found=None):
+            seen.append(path.name)
+            visible.append(reader.execute("SELECT count(*) FROM progressive_sources").fetchone()[0])
+            if len(seen) == 9:
+                raise KeyboardInterrupt("power loss")
+            return real(path, data, found)
+
+        with patch.object(progressive, "COMMIT_FILES", 3), \
+                patch.object(progressive, "extract", side_effect=dies_on_the_ninth_file), \
+                self.assertRaises(KeyboardInterrupt):
+            self.publish()
+        reader.close()
+        self.assertEqual(visible[:7], [0, 0, 0, 3, 3, 3, 6], "another connection sees each batch as it commits")
+        committed = self.db.execute("SELECT count(*) FROM progressive_sources").fetchone()[0]
+        self.assertEqual(committed, 6)
+        self.assertEqual(progressive.status(self.db)["native_pending"], 13 - 6)
+        good = self.db.execute("SELECT count(*) FROM progressive_sources WHERE native_error IS NULL").fetchone()[0]
+        reused, indexed = self.publish()
+        self.assertEqual((reused, reused + indexed), (good, 9), "committed good files are not parsed again")
+        index = progressive.status(self.db)
+        self.assertEqual((index["native_pending"], index["state"]), (0, "incomplete"))
+        self.assertEqual(index["passages"], self.db.execute("SELECT count(*) FROM evidence").fetchone()[0])
 
     def test_exact_calculations_cite_sheet_rows(self):
         self.publish()

@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import sqlite3
 import threading
+from time import monotonic
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 import csv
@@ -60,13 +61,38 @@ def asset_digest(folder, names):
     return digest.hexdigest()
 
 
+# FTS5 cannot index its UNINDEXED columns, so every "WHERE path=?" on evidence read the whole corpus: on a cold
+# 1,553-file import (laptop, 888 MiB) per-file cleanup took 418 of 547 s and grew quadratically, and the Pi published
+# nothing in 33 min. This side table maps each passage to its file and FTS5 rowid; status counts come from it too.
+PASSAGES_SCHEMA = ("CREATE TABLE IF NOT EXISTS progressive_passages (id TEXT PRIMARY KEY, path TEXT NOT NULL, "
+                   "fts INTEGER NOT NULL)", "CREATE INDEX IF NOT EXISTS progressive_passages_path "
+                   "ON progressive_passages (path)",
+                   "CREATE TABLE IF NOT EXISTS progressive_progress (key TEXT PRIMARY KEY, value INTEGER NOT NULL)")
+COMMIT_FILES, COMMIT_SECONDS = 32, 1.0  # native evidence becomes searchable batch by batch
+
+
+def ensure_passages(db):
+    """Create (and for an older index, backfill once) the passage side table. Call inside a write transaction."""
+    fresh = not table_exists(db, "progressive_passages")
+    for statement in PASSAGES_SCHEMA:
+        db.execute(statement)
+    if fresh:
+        db.execute("INSERT INTO progressive_passages SELECT id, path, rowid FROM evidence")
+
+
+def add_passage(db, identity, path, locator, digest, text):
+    cursor = db.execute("INSERT INTO evidence VALUES (?, ?, ?, ?, ?)", (identity, path, locator, digest, text))
+    db.execute("INSERT INTO progressive_passages VALUES (?, ?, ?)", (identity, path, cursor.lastrowid))
+
+
 def forget_source(db, path):
     if table_exists(db, "progressive_visual_pages"):
         db.execute("DELETE FROM progressive_visual_hints WHERE id IN "
                    "(SELECT id FROM progressive_visual_pages WHERE path=?)", (path,))
         db.execute("DELETE FROM progressive_visual_pages WHERE path=?", (path,))
-    db.execute("DELETE FROM progressive_vectors WHERE id IN (SELECT id FROM evidence WHERE path=?)", (path,))
-    db.execute("DELETE FROM evidence WHERE path=?", (path,))
+    db.execute("DELETE FROM progressive_vectors WHERE id IN (SELECT id FROM progressive_passages WHERE path=?)", (path,))
+    db.execute("DELETE FROM evidence WHERE rowid IN (SELECT fts FROM progressive_passages WHERE path=?)", (path,))
+    db.execute("DELETE FROM progressive_passages WHERE path=?", (path,))
     db.execute("DELETE FROM progressive_sources WHERE path=?", (path,))
     tables.forget(db, path)
 
@@ -91,8 +117,17 @@ def publish_native(db, root, settings):
                        "ocr_done INTEGER NOT NULL, native_error TEXT, ocr_error TEXT)")
             db.execute("CREATE TABLE progressive_vectors (id TEXT PRIMARY KEY, vector BLOB NOT NULL)")
             db.executemany("INSERT INTO progressive_config VALUES (?, ?)", settings.items())
+        ensure_passages(db)
         previous = {row["path"]: row for row in db.execute("SELECT * FROM progressive_sources")}
-        for path in input_files(root):
+        files = list(input_files(root))
+        db.executemany("INSERT OR REPLACE INTO progressive_progress VALUES (?, ?)",
+                       (("native_total", len(files)), ("native_done", 0)))
+    # Each batch commits its files whole (sources, passages, tables), so readers see complete files as they land and
+    # an interrupted import resumes from the last committed file.
+    batch_started, pending = monotonic(), 0
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        for done, path in enumerate(files, 1):
             name = str(path)
             old = previous.pop(name, None)
             digest = failure = None
@@ -102,24 +137,35 @@ def publish_native(db, root, settings):
                 digest = sha256(data).hexdigest()
                 if old is not None and digest == old["digest"] and old["native_error"] is None:
                     reused += 1
-                    continue
-                chunks = list(extract(path, data, found))
+                    chunks = None
+                else:
+                    chunks = list(extract(path, data, found))
             except errors as error:
                 failure = type(error).__name__
-                found = []
-            forget_source(db, name)
-            needs_ocr = path.suffix.lower() in VISION_SUFFIXES and failure is None
-            db.execute("INSERT INTO progressive_sources VALUES (?, ?, ?, ?, NULL)",
-                       (name, digest, int(not needs_ocr), failure))
-            db.executemany("INSERT INTO evidence VALUES (?, ?, ?, ?, ?)", (
-                (evidence_id(root, path, digest, locator), name, locator, digest, body)
-                for locator, body in chunks
-            ))
-            tables.store(db, path, digest, found, lambda locator, path=path, digest=digest:
-                         evidence_id(root, path, digest, locator))
-            indexed += failure is None
+                chunks, found = [], []
+            if chunks is not None:
+                if old is not None:
+                    forget_source(db, name)
+                needs_ocr = path.suffix.lower() in VISION_SUFFIXES and failure is None
+                db.execute("INSERT INTO progressive_sources VALUES (?, ?, ?, ?, NULL)",
+                           (name, digest, int(not needs_ocr), failure))
+                for locator, body in chunks:
+                    add_passage(db, evidence_id(root, path, digest, locator), name, locator, digest, body)
+                tables.store(db, path, digest, found, lambda locator, path=path, digest=digest:
+                             evidence_id(root, path, digest, locator))
+                indexed += failure is None
+            pending += 1
+            if pending >= COMMIT_FILES or monotonic() - batch_started >= COMMIT_SECONDS or done == len(files):
+                db.execute("UPDATE progressive_progress SET value=? WHERE key='native_done'", (done,))
+                db.commit()
+                db.execute("BEGIN IMMEDIATE")
+                batch_started, pending = monotonic(), 0
         for name in previous:
             forget_source(db, name)
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
     return reused, indexed
 
 
@@ -188,17 +234,19 @@ def enrich_ocr(db, root, tessdata):
                 db.execute("UPDATE progressive_sources SET ocr_error=? WHERE path=?", (failure, name))
             continue
         with db:
-            native = {row["id"]: row["text"] for row in db.execute(
-                "SELECT id, text FROM evidence WHERE path=?", (name,),
+            native = {row["id"]: (row["rowid"], row["text"]) for row in db.execute(
+                "SELECT e.rowid, e.id, e.text FROM evidence e WHERE e.rowid IN "
+                "(SELECT fts FROM progressive_passages WHERE path=?)", (name,),
             )}
             for locator, text in blocks:
                 if not text:
                     continue
                 identity = evidence_id(root, path, digest, locator)
                 if identity in native:
-                    db.execute("UPDATE evidence SET text=? WHERE id=?", (native[identity] + "\n" + text, identity))
+                    rowid, body = native[identity]
+                    db.execute("UPDATE evidence SET text=? WHERE rowid=?", (body + "\n" + text, rowid))
                 else:
-                    db.execute("INSERT INTO evidence VALUES (?, ?, ?, ?, ?)", (identity, name, locator, digest, text))
+                    add_passage(db, identity, name, locator, digest, text)
             db.execute("UPDATE progressive_sources SET ocr_done=1, ocr_error=NULL WHERE path=?", (name,))
         completed += 1
         pages += len(blocks)
@@ -246,13 +294,20 @@ def status(db, *, visual_hints=True):
     files, pending = db.execute(
         "SELECT count(*), count(*) FILTER (WHERE ocr_done=0) FROM progressive_sources",
     ).fetchone()
-    passages = db.execute("SELECT count(*) FROM evidence").fetchone()[0]
+    side = table_exists(db, "progressive_passages")
+    passages = db.execute("SELECT count(*) FROM " + ("progressive_passages" if side else "evidence")).fetchone()[0]
     vectors = db.execute("SELECT count(*) FROM progressive_vectors").fetchone()[0]
+    progress = dict(db.execute("SELECT key, value FROM progressive_progress")) if table_exists(
+        db, "progressive_progress") else {}
+    native_total = progress.get("native_total", files)
+    native_pending = max(0, native_total - progress.get("native_done", native_total))
     failures = [dict(row) for row in db.execute(
         "SELECT path, native_error, ocr_error FROM progressive_sources "
         "WHERE native_error IS NOT NULL OR ocr_error IS NOT NULL ORDER BY path",
     )]
-    if failures:
+    if native_pending:
+        state = "indexing"  # native text is still arriving: a missing answer may simply not be indexed yet
+    elif failures:
         state = "incomplete"
     elif pending or vectors < passages:
         state = "enriching"
@@ -261,7 +316,7 @@ def status(db, *, visual_hints=True):
                             and db.execute("SELECT 1 FROM progressive_visual_hints LIMIT 1").fetchone())
         state = "ready" if passages or searchable_hints else "empty"
     return {"state": state, "files": files, "ocr_pending": pending, "passages": passages,
-            "vectors": vectors, "failures": failures}
+            "vectors": vectors, "failures": failures, "native_total": native_total, "native_pending": native_pending}
 
 
 def dense_ready(index):

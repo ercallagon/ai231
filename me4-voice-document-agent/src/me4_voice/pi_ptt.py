@@ -96,7 +96,7 @@ async def ready(session, url, token):
         if response.status != 200:
             return False
         documents = (await response.json()).get("documents", {})
-        return documents.get("available") and documents.get("state") in {"ready", "enriching"}
+        return documents.get("available") and documents.get("state") in {"ready", "enriching", "indexing"}
 
 
 def playback_command(speaker):
