@@ -35,7 +35,7 @@ def route(name, doc="", web=0, answer=""):
 def streamed(model, step=7, delay=0.0):
     """openrouter.stream_completion's double for a request_completion double: the same reply, delivered in chunks
     of `step` characters `delay` seconds apart (a timed stream when delay > 0)."""
-    def stream(prompt, content, name, schema, on_content, max_tokens=1024):
+    def stream(prompt, content, name, schema, on_content, max_tokens=1024, **_):
         result, ms = model(prompt, content, name, schema)
         text = result["choices"][0]["message"]["content"]
         for end in range(step, len(text) + step, step):
@@ -107,7 +107,7 @@ class AgentTurnTests(unittest.TestCase):
         for question, prior, choice, expected_route, status, answer, citation_types, calls in cases:
             with self.subTest(question=question, prior=prior):
                 self.search.reset_mock()
-                def provider(_, content, schema, __):
+                def provider(_, content, schema, __, **___):
                     payload = json.loads(content)
                     if schema == "swift_route":
                         self.assertEqual(payload["question"], question)
@@ -144,6 +144,22 @@ class AgentTurnTests(unittest.TestCase):
                         self.assertEqual(source["locator"], "Restart (lines 3–3)")
                         self.assertEqual(source["quote"], self.original.read_text().splitlines()[2])
                 self.assertEqual(kinds, citation_types)
+
+    def test_only_the_routing_call_runs_with_minimal_reasoning(self):
+        efforts = {}
+
+        def provider(_, content, schema, __, effort="low", **___):
+            efforts[schema] = effort
+            if schema == "swift_route":
+                return route("documents", doc=DOCUMENT_QUESTION), 1.0
+            body = json.loads(content)
+            return completion({"abstain": False, "quotes": [{"id": body["evidence"][0]["id"], "quote": WAIT}]}), 1.0
+
+        with patch.object(agent.openrouter, "request_completion", side_effect=provider):
+            self.assertEqual(agent.turn(self.db, DOCUMENT_QUESTION, web=False)["status"], "answered")
+        self.assertEqual(efforts, {"swift_route": "minimal", "grounded_quotes": "low"})
+        body = agent.openrouter.completion_body("p", "c", "swift_route", {}, 64, "minimal")
+        self.assertEqual(body["reasoning"], {"effort": "minimal"})
 
     def test_a_direct_answer_never_reports_an_action_that_did_not_happen(self):
         """Live regression (2026-11-24): "Never mind, forget that." was answered "I've stopped that process."."""
@@ -233,7 +249,7 @@ class RoutingContextAndCapabilityTests(unittest.TestCase):
     def run_turn(self, question, *responses, **options):
         payloads = []
 
-        def provider(_, content, schema, __):
+        def provider(_, content, schema, __, **___):
             payloads.append((schema, json.loads(content), content))
             return responses[len(payloads) - 1], 1.0
 

@@ -116,8 +116,8 @@ class StreamingConversationTests(speech_mcp.SpeechMCPTests):
         s.routed, s.completed = [], []
         stream = streamed(router(answers, s.routed), step=12, delay=delay)
 
-        def timed(*args):
-            result = stream(*args)
+        def timed(*args, **kwargs):
+            result = stream(*args, **kwargs)
             s.completed.append(perf_counter())
             return result
 
@@ -178,7 +178,7 @@ class StreamingConversationTests(speech_mcp.SpeechMCPTests):
         s = await self.session({TIDES: TIDES_ANSWER}, delay=0.0)
         fast = streamed(router({TIDES: TIDES_ANSWER}, s.routed), step=12)
 
-        def stalled(prompt, content, name, schema, on_content, max_tokens=1024):
+        def stalled(prompt, content, name, schema, on_content, max_tokens=1024, **_):
             def arrived(text):  # the model pauses for 3.5 s once the first sentence is out
                 on_content(text)
                 if "oceans. W" in text and not s.completed:

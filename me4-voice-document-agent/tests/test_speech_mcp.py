@@ -156,7 +156,7 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
         with closing(sqlite3.connect(db)) as connection:
             ingest(connection, docs)
 
-        def model(_, content, schema, __):
+        def model(_, content, schema, __, **___):
             body = json.loads(content)
             if schema == "swift_route":
                 if body["question"] == FOLLOWUP:

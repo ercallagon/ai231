@@ -401,7 +401,7 @@ class SiteTaskAgentTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.client.close)
         self.conversation = "ab" * 16
 
-    def router(self, prompt, content, name, schema):
+    def router(self, prompt, content, name, schema, **_):
         body = json.loads(content)
         self.routes.append(body)
         reply = self.replies.pop(0)

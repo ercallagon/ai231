@@ -126,7 +126,7 @@ def complete_visual(question, images):
     return request_completion(VISUAL_PROMPT, content, "grounded_visual_answer", VISUAL_SCHEMA)
 
 
-def completion_body(prompt, content, name, schema, max_tokens):
+def completion_body(prompt, content, name, schema, max_tokens, effort="low"):
     return {
         "model": MODEL,
         "provider": provider(),
@@ -134,7 +134,7 @@ def completion_body(prompt, content, name, schema, max_tokens):
             {"role": "system", "content": prompt},
             {"role": "user", "content": content},
         ],
-        "reasoning": {"effort": "low"},
+        "reasoning": {"effort": effort},
         "max_tokens": max_tokens,
         "response_format": {"type": "json_schema", "json_schema": {
             "name": name, "strict": True, "schema": schema,
@@ -142,14 +142,15 @@ def completion_body(prompt, content, name, schema, max_tokens):
     }
 
 
-def request_completion(prompt, content, name, schema, max_tokens=1024):
-    return post(completion_body(prompt, content, name, schema, max_tokens), timeout=30 if max_tokens <= 1024 else 120)
+def request_completion(prompt, content, name, schema, max_tokens=1024, effort="low"):
+    return post(completion_body(prompt, content, name, schema, max_tokens, effort),
+                timeout=30 if max_tokens <= 1024 else 120)
 
 
-def stream_completion(prompt, content, name, schema, on_content, max_tokens=1024):
+def stream_completion(prompt, content, name, schema, on_content, max_tokens=1024, effort="low"):
     """request_completion's request streamed (server-sent events): on_content(text so far) runs as text arrives.
     Returns the same (completion, ms) shape, with the final usage (OpenRouter sends it, with cost, last)."""
-    request = Request(URL, json.dumps(completion_body(prompt, content, name, schema, max_tokens) | {
+    request = Request(URL, json.dumps(completion_body(prompt, content, name, schema, max_tokens, effort) | {
         "stream": True}).encode(), {"Authorization": f"Bearer {api_key()}", "Content-Type": "application/json",
                                     "Accept": "text/event-stream"})
     started, text, finish, usage, first, served = perf_counter(), "", None, None, None, None

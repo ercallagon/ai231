@@ -152,6 +152,10 @@ def speakable(sentence, question):
         agent_loop.figures(sentence) - agent_loop.with_conversions(agent_loop.figures(question)))
 
 
+# The routing call only. Live A/B 2026-11-28 (16 labelled router cases x 2 interleaved reps, router call only):
+# minimal 32/32 correct, p50 969-1010 ms, max 1.2 s, 0 reasoning tokens; low 31/32, p50 1274-1342 ms, max 2.1 s,
+# 91-100 reasoning tokens, +36% cost. Quote selection and the agent loop keep low (not re-qualified).
+ROUTE_EFFORT = "minimal"
 ESCALATE = {"data": {"plan_refused", "plan_invalid", "no_matching_rows", "subject_not_in_table"},
             "documents": {"no_retrieval_matches"}}
 OPERATIONS = {"+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv}
@@ -511,7 +515,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             "github_reads": sorted(getattr(reads, "tools", None) or []),
         }, ensure_ascii=False), "swift_route", ROUTE_SCHEMA)
         if on_text is None or COMPUTED.search(question):  # a computed question is never answered directly
-            completion, routing_ms = openrouter.request_completion(*request)
+            completion, routing_ms = openrouter.request_completion(*request, effort=ROUTE_EFFORT)
         else:
             streamed = ["", False]
 
@@ -521,7 +525,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
                     on_text(found[0][len(streamed[0]):], found[1])
                     streamed[:] = found
 
-            completion, routing_ms = openrouter.stream_completion(*request, arrived)
+            completion, routing_ms = openrouter.stream_completion(*request, arrived, effort=ROUTE_EFFORT)
         routing_usage, routed_by = completion.get("usage"), completion.get("provider")  # AI Studio or its fallback
         route, answer, doc, web_query, task = decision(completion, clauses, bool(COMPUTED.search(question))) or (
             "clarify", "I could not choose a reliable source. Try naming the document or public topic.", "", "", None)

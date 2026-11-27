@@ -195,7 +195,7 @@ class AnswerTests(Corpus):
         ledger = self.table_id("ledger.csv")
         routed = []
 
-        def provider(prompt, content, name, schema, max_tokens=1024):
+        def provider(prompt, content, name, schema, max_tokens=1024, **_):
             if name == "swift_route":
                 routed.append(json.loads(content))
                 return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps({
