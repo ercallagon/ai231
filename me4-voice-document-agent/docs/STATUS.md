@@ -11,6 +11,35 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 | Polished dashboard | Chromium verified desktop and mobile layout, source citations, tasks, and Pi Start/Stop. A simulated service restart reconnected without replaying the interrupted turn. |
 | Web research | Prior live Tavily qualification returned verified quotes on two scoped questions and abstained on a missing fact. The Pi worker uses the same SQLite job state and retry rules. |
 
+## Baseline 3 ingestion, retrieval and observability (2026-11-27 to 28; laptop only, not deployed)
+
+Branch `codex/me4-baseline3` from `52b4fe7`: commits `7ad5d63`, `9d9ec2d`, `b48cc6f`, `1012a42`, `30a3034`, `0983986`, `9af2ed5`, `23989ea`, `14260b9`. Nothing was pushed or deployed, and the Pi was not touched. All numbers are laptop x86 (WSL), measured from the ignored `scratch/baseline3/` JSON files. Several runs overlapped a concurrent ingest, so absolute times are conservative. Pi and ARM64 rates are still unmeasured.
+
+| Objective | Baseline 2 (`57e7ecf`) | Baseline 3 | Evidence |
+| --- | --- | --- | --- |
+| Root cause of the Pi "no evidence in 33 min" | — | `forget_source` scanned FTS5 UNINDEXED paths (418 of 547 s), all in one transaction | `publish-profile-360-b2.json` |
+| Native publish, site-360 (1,553 files) | 547 s, nothing visible until the end | 54.1 s; first file 0.7 s, 50% 25.3 s, 95% 51.6 s; status poll p50 3.6 ms | `publish-watch-360-b3c.json` |
+| CSV parsing, 1,094 CSVs | 229 s | 46 s, identical tables | `csv_equivalence.py` |
+| Status per question, site-360 | p50 219 ms | p50 26 ms | `lexical-360-b2.json`, `lexical-360-b3.json` |
+| Lexical retrieval, site-360, no vectors | p50 784 ms | p50 87 ms, max 127 ms; same hits (18/22) | `score-360-lexical-*.json` |
+| Embedding work, site-360 | 70,561 passages (about 7.3 h at 160/min) | 8,384: row groups not embedded | `ingest-360-b3-partial.json` |
+| Cold site-24 ingest (125 files) | 1,561 s (overlapped other runs); 4,620 vectors; Recall@6 19/22; warm p50 137 ms; 60 MiB; peak RSS 891 MiB | 128 s (native 3.2, OCR 58, BGE 67); 659 vectors; Recall@6 19/22; warm p50 36 ms; 54 MiB; peak RSS 453 MiB | `ingest-site-24-b*.json`, `score-site-24-b*.json` |
+| Re-upload, one file changed | full re-ingest | 13.1 s (1 file OCR'd, 2 passages embedded) | `ingest-site-24-b3-reupload-1changed.json` |
+| Fresh device with a knowledge package | — | 11.4 s to ready from a 1.6 MB package; Recall@6 19/22 | `ingest-site-24-b3-package.json` |
+| Routing effort (live, 16 cases × 2) | low: 31/32, p50 about 1.3 s, max 2.1 s | minimal: 32/32, p50 about 1.0 s, max 1.2 s | `effort-ab-*.json` |
+| Kelp table question | answered from an unrelated ledger | `subject_not_in_table`, escalates to documents | `test_tables.py` |
+| Failure diagnostics | bare 502 | request ID, journal `diag` line, no content | `test_diagnostics.py` |
+| Release bundle for a code fix | 252 MiB | 0.6 MiB (`--code-only`) | `build_release.py` |
+
+Regression: the full suite passed with assets (316 passed, 1 skipped). Provider spend this run was about $0.035 OpenRouter (budget $0.15), 0 Tavily credits (budget 20) and no Deepgram.
+
+**Remaining before final acceptance, all on the Pi:**
+- ARM64 OCR and BGE rates, and site-360 time to ready;
+- import-scope memory against the 1.21 GiB laptop peak;
+- one consolidated deployment of this branch, including the side-table migration of the existing index (0.2 to 0.9 s on site-360);
+- physical voice;
+- Smart Turn, with labelled room pauses.
+
 ## Baseline 2 Pi deployment and software acceptance (2026-11-26 to 27; Pi, closed out early)
 
 The Pi runs `57e7ecf065f2` (healthy, echo canceller on). Baseline 1 is preserved as `55f81e1` together with the pre-Baseline 2 snapshot `~/swift-me4-snapshots/20261126-133655-before-baseline2` on the Pi. The fixes found on the Pi were committed locally as `1963f2e`, `b86250c`, `b700d94`, `e72e80a`, `00cec3c`, `b3bef49` and `57e7ecf`. Nothing was pushed. Evidence is in the ignored `scratch/acceptance/pi-baseline2/` (each release's `results.jsonl`). Every result below is software-driven through the dashboard API. Physical voice acceptance was not run.
