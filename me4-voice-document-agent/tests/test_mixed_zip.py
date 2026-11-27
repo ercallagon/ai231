@@ -138,6 +138,9 @@ class MixedZipTests(unittest.TestCase):
         self.assertEqual(index["vectors"], index["embeddable"])
         self.assertTrue(progressive.dense_ready(index), "row groups without vectors do not keep BGE off")
         self.assertEqual(index["passages"] - index["embeddable"], len(rows))
+        flags = dict(self.db.execute("SELECT id, embed FROM progressive_passages"))
+        sql = dict(self.db.execute(f"SELECT id, NOT {progressive.TABLE_ROWS} FROM progressive_passages"))
+        self.assertEqual(flags, sql, "the stored flag and the migration predicate agree")
 
     def test_exact_calculations_cite_sheet_rows(self):
         self.publish()

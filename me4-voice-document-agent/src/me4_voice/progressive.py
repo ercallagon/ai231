@@ -65,15 +65,22 @@ def asset_digest(folder, names):
 # 1,553-file import (laptop, 888 MiB) per-file cleanup took 418 of 547 s and grew quadratically, and the Pi published
 # nothing in 33 min. This side table maps each passage to its file and FTS5 rowid; status counts come from it too.
 PASSAGES_SCHEMA = ("CREATE TABLE IF NOT EXISTS progressive_passages (id TEXT PRIMARY KEY, path TEXT NOT NULL, "
-                   "fts INTEGER NOT NULL, locator TEXT)", "CREATE INDEX IF NOT EXISTS progressive_passages_path "
+                   "fts INTEGER NOT NULL, locator TEXT, embed INTEGER NOT NULL DEFAULT 1)", "CREATE INDEX IF NOT EXISTS progressive_passages_path "
                    "ON progressive_passages (path)",
                    "CREATE TABLE IF NOT EXISTS progressive_progress (key TEXT PRIMARY KEY, value INTEGER NOT NULL)")
 COMMIT_FILES, COMMIT_SECONDS = 32, 1.0
 # CSV and spreadsheet row groups are answered exactly by the table route and stay FTS5-searchable; their column summary
 # is still embedded. Laptop 2026-11-28, cold 1,553-file corpus: row groups were 62,177 of 70,561 passages and BGE ran
 # at ~160 passages/min, a projected 7.3 h (BGE never finished on the Pi). One SQL predicate over the side table.
-TABLE_ROWS = ("((lower(p.path) LIKE '%.csv' OR lower(p.path) LIKE '%.tsv' OR lower(p.path) LIKE '%.xlsx') "
-              "AND (p.locator GLOB 'rows *' OR p.locator GLOB 'sheet *, rows *'))")  # native evidence becomes searchable batch by batch
+# Stored per passage as `embed`, so status counts and the heading scan never pattern-match 70k rows per question.
+TABLE_ROWS = ("((lower(path) LIKE '%.csv' OR lower(path) LIKE '%.tsv' OR lower(path) LIKE '%.xlsx') "
+              "AND (locator GLOB 'rows *' OR locator GLOB 'sheet *, rows *'))")
+
+
+def table_rows(path, locator):
+    """TABLE_ROWS in Python, for a passage being added."""
+    return (Path(path).suffix.lower() in {".csv", ".tsv", ".xlsx"}
+            and (locator.startswith("rows ") or (locator.startswith("sheet ") and ", rows " in locator)))  # native evidence becomes searchable batch by batch
 
 
 def ensure_passages(db):
@@ -82,12 +89,19 @@ def ensure_passages(db):
     for statement in PASSAGES_SCHEMA:
         db.execute(statement)
     if fresh:
-        db.execute("INSERT INTO progressive_passages SELECT id, path, rowid, locator FROM evidence")
+        db.execute(f"INSERT INTO progressive_passages SELECT id, path, rowid, locator, NOT {TABLE_ROWS} FROM evidence")
+    elif "locator" not in {row[1] for row in db.execute("PRAGMA table_info(progressive_passages)")}:
+        db.execute("ALTER TABLE progressive_passages ADD COLUMN locator TEXT")  # an index from before locators
+        db.execute("UPDATE progressive_passages SET locator=(SELECT locator FROM evidence WHERE rowid=fts)")
+    if "embed" not in {row[1] for row in db.execute("PRAGMA table_info(progressive_passages)")}:
+        db.execute("ALTER TABLE progressive_passages ADD COLUMN embed INTEGER NOT NULL DEFAULT 1")
+        db.execute(f"UPDATE progressive_passages SET embed=0 WHERE {TABLE_ROWS}")
 
 
 def add_passage(db, identity, path, locator, digest, text):
     cursor = db.execute("INSERT INTO evidence VALUES (?, ?, ?, ?, ?)", (identity, path, locator, digest, text))
-    db.execute("INSERT INTO progressive_passages VALUES (?, ?, ?, ?)", (identity, path, cursor.lastrowid, locator))
+    db.execute("INSERT INTO progressive_passages VALUES (?, ?, ?, ?, ?)",
+               (identity, path, cursor.lastrowid, locator, int(not table_rows(path, locator))))
 
 
 def forget_source(db, path):
@@ -273,7 +287,7 @@ def enrich_bge(db, model_path):
     pending = db.execute(
         "SELECT e.id, e.text FROM progressive_passages p JOIN evidence e ON e.rowid=p.fts "
         "JOIN progressive_sources s ON p.path=s.path LEFT JOIN progressive_vectors v ON p.id=v.id "
-        f"WHERE s.ocr_done=1 AND v.id IS NULL AND NOT {TABLE_ROWS} ORDER BY p.fts"
+        "WHERE s.ocr_done=1 AND v.id IS NULL AND p.embed ORDER BY p.fts"
     ).fetchall()
     if not pending:
         return 0
@@ -301,8 +315,10 @@ def status(db, *, visual_hints=True):
         "SELECT count(*), count(*) FILTER (WHERE ocr_done=0) FROM progressive_sources",
     ).fetchone()
     side = table_exists(db, "progressive_passages")
-    passages, embeddable = db.execute(f"SELECT count(*), count(*) FILTER (WHERE NOT {TABLE_ROWS}) "
-                                      "FROM progressive_passages p").fetchone() if side else (
+    flagged = side and "embed" in {row[1] for row in db.execute("PRAGMA table_info(progressive_passages)")}
+    passages, embeddable = db.execute(
+        "SELECT count(*), " + ("coalesce(sum(embed), 0)" if flagged else f"count(*) FILTER (WHERE NOT {TABLE_ROWS})")
+        + " FROM progressive_passages").fetchone() if side else (
         (count := db.execute("SELECT count(*) FROM evidence").fetchone()[0]), count)
     vectors = db.execute("SELECT count(*) FROM progressive_vectors").fetchone()[0]
     progress = dict(db.execute("SELECT key, value FROM progressive_progress")) if table_exists(

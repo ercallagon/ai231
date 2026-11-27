@@ -200,15 +200,20 @@ def heading_matches(db, tokens):
         return []
     likes = [f"%{token}%" for token in probes]  # letters only, so no LIKE wildcards in a token
     # A progressive index keeps locators in a small side table; scanning evidence would read every passage's text.
-    side = db.execute("SELECT 1 FROM sqlite_master WHERE name='progressive_passages'").fetchone() is not None
-    source = "progressive_passages" if side else "evidence"
+    columns = {row[1] for row in db.execute("PRAGMA table_info(progressive_passages)")}
+    side = "locator" in columns
+    # Spreadsheet row groups ("rows 2-11") are never section headings: skip them when the index flags them.
+    source = ("(SELECT locator FROM progressive_passages WHERE embed)" if "embed" in columns
+              else "progressive_passages" if side else "evidence")
     counts = db.execute(f"SELECT {', '.join('coalesce(sum(locator LIKE ?), 0)' for _ in probes)} FROM {source}",
                         likes).fetchone()
     selective = [token for token, count in zip(probes, counts) if 0 < count <= HEADING_SELECTIVE]
     if not selective:
         return []
     where = " OR ".join("locator LIKE ?" for _ in selective)
-    rows = db.execute(f"SELECT rowid, * FROM evidence WHERE rowid IN (SELECT fts FROM progressive_passages WHERE {where})"
+    flag = " AND embed" if "embed" in columns else ""
+    rows = db.execute(f"SELECT rowid, * FROM evidence WHERE rowid IN (SELECT fts FROM progressive_passages "
+                      f"WHERE ({where}){flag})"
                       if side else f"SELECT rowid, * FROM evidence WHERE {where}",
                       [f"%{token}%" for token in selective]).fetchall()
     wanted = set(selective)
