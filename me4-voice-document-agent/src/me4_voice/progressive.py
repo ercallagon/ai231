@@ -336,13 +336,18 @@ def ingest(db_path, root, tessdata, model_path):
             raise ValueError("Progressive ingest needs a separate database from the default index.")
         if db.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
             raise ValueError("Progressive ingest requires SQLite WAL on a local filesystem.")
+        started = monotonic()
         reused, indexed = publish_native(db, root, settings)
-        prior = status(db)
+        native_s, prior = monotonic() - started, status(db)
         ocr_done, ocr_pages = enrich_ocr(db, root, tessdata)
+        ocr_s = monotonic() - started - native_s
         embedded = enrich_bge(db, model_path)
+        bge_s = monotonic() - started - native_s - ocr_s
         return status(db) | {"native_reused": reused, "native_processed": indexed,
                              "ocr_files_processed": ocr_done, "ocr_pages_processed": ocr_pages,
-                             "vectors_reused": prior["vectors"], "vectors_processed": embedded}
+                             "vectors_reused": prior["vectors"], "vectors_processed": embedded,
+                             "stage_seconds": {"native": round(native_s, 1), "ocr": round(ocr_s, 1),
+                                               "bge": round(bge_s, 1)}}
 
 
 # Pi 2026-11-27: each dense query re-hashed the model files (52 ms) and reloaded ONNX (140 ms) around a 17 ms embed.

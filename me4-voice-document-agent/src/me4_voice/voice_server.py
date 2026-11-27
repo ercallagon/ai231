@@ -20,7 +20,9 @@ from pathlib import Path
 import re
 import sqlite3
 import ssl
+import sys
 import threading
+import traceback
 from time import perf_counter, time
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -117,6 +119,50 @@ def same_origin(request):
         return urlsplit(origin).netloc.lower() == request.host.lower()
     except ValueError:
         return False
+
+
+def diagnose(event, request_id, started, error=None, **fields):
+    """One JSON line on stderr (the journal) for a failed request: its ID, elapsed time, the exception class, the
+    innermost project frame and a short system message. Questions, answers and document text are never logged.
+    Pi 2026-11-27: an /api/turn 502 during a large import left no trace at all."""
+    record = {"diag": event, "request_id": request_id, "elapsed_ms": round((perf_counter() - started) * 1000), **fields}
+    if error is not None:
+        frames = [frame for frame in traceback.extract_tb(error.__traceback__) if "me4_voice" in frame.filename]
+        record |= {"error_type": type(error).__name__,
+                   "error_where": f"{Path(frames[-1].filename).stem}:{frames[-1].name}:{frames[-1].lineno}"
+                   if frames else None,
+                   "error_cause": type(error.__cause__ or error.__context__).__name__
+                   if (error.__cause__ or error.__context__) else None,
+                   "error": " ".join(str(error).split())[:160] if isinstance(error, (OSError, sqlite3.Error))
+                   else None}
+    print(json.dumps(record, ensure_ascii=False), file=sys.stderr, flush=True)
+
+
+REQUEST_ID, DIAGNOSED = web.RequestKey("request_id", str), web.RequestKey("diagnosed", bool)
+
+
+@web.middleware
+async def observe(request, handler):
+    """Every request gets an ID (echoed as X-Request-ID); 5xx responses and unhandled errors are diagnosed."""
+    request_id, started = uuid4().hex[:16], perf_counter()
+    request[REQUEST_ID] = request_id
+    try:
+        response = await handler(request)
+    except web.HTTPException as http:
+        http.headers["X-Request-ID"] = request_id
+        raise
+    except asyncio.CancelledError:
+        raise
+    except Exception as error:
+        diagnose("unhandled", request_id, started, error, method=request.method, path=request.path)
+        return web.json_response({"error": "Swift hit an internal error.", "request_id": request_id}, status=500,
+                                 headers={"X-Request-ID": request_id})
+    if response.status >= 500 and not response.prepared and not request.get(DIAGNOSED):
+        diagnose("server_error", request_id, started, method=request.method, path=request.path,
+                 status=response.status)
+    if not response.prepared:
+        response.headers["X-Request-ID"] = request_id
+    return response
 
 
 def guard(token, pi_voice=False):
@@ -300,10 +346,15 @@ class VoiceApp:
         previous, conversation = previous_question(body), conversation_id(body)
         if previous is None or conversation is None:
             return web.json_response({"error": "Invalid conversation context."}, status=400)
+        request_id, started = request.get(REQUEST_ID) or uuid4().hex[:16], perf_counter()
         try:
             result = await self.agent_turn(question, previous, conversation)
         except (OSError, sqlite3.Error, ValueError, RuntimeError) as error:
+            request[DIAGNOSED] = True
+            diagnose("turn_failed", request_id, started, error, path=request.path,
+                     model_errors=len(getattr(error, "model_errors", None) or ()))
             return web.json_response({"error": "Swift could not answer. Check the index and providers.",
+                                      "request_id": request_id,
                                       **({"model_errors": error.model_errors} if getattr(error, "model_errors", None)
                                          else {})}, status=502)
         return web.json_response({key: result.get(key) for key in TURN_FIELDS})
@@ -530,6 +581,7 @@ class VoiceApp:
                 result = await self.agent_turn(transcript, previous, conversation, trace["request_id"],
                                                **({"on_text": on_text} if on_text else {}))
             except (OSError, sqlite3.Error, ValueError, RuntimeError) as error:
+                diagnose("voice_turn_failed", trace["request_id"], qa_start, error)
                 result = {"status": "error", "answer": "Swift could not answer. Check the index and providers.",
                           "sources": [], "reason": type(error).__name__,
                           **({"model_errors": error.model_errors} if getattr(error, "model_errors", None) else {})}
@@ -846,7 +898,7 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
     async def socket(request):
         return await voice.pi_socket(request, pi_devices) if pi_devices else await voice.socket(request)
 
-    app = web.Application(middlewares=[guard(token, bool(pi_devices))])
+    app = web.Application(middlewares=[observe, guard(token, bool(pi_devices))])
     app.cleanup_ctx.append(voice.speech.lifecycle)
     from . import mcp_reads  # read-only GitHub MCP tools for the agent route, when GitHub is configured
 
