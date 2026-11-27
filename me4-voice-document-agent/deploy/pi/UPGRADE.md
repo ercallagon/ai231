@@ -45,6 +45,10 @@ ssh ej@PI "set -eu; cd ~/swift-me4; sha256sum -c swift-me4-$REV-aarch64.tar.gz.s
     mkdir -p releases; tar -x -C releases -f swift-me4-$REV-aarch64.tar.gz; cd releases/$REV; sha256sum -c --quiet SHA256SUMS"
 ```
 
+**Application-only fixes (code-only bundle).** When the requirement files and lock are unchanged since a release the Pi already runs, add `--code-only <deployed-commit>`. The bundle then omits `wheels/` (0.6 MiB instead of about 252 MiB) and the builder refuses if any requirement file changed. On the Pi, `setup.py install` reuses the complete environment for the same requirements and Python. If that environment is missing, it stops and changes nothing; build a full bundle in that case. Everything else is unchanged: checksums, preflight, the full qualification gate, backup, health check and rollback.
+
+Batch validated fixes, then deploy once. Validate on the laptop first (focused tests, then the full suite), commit each fix, and build one bundle of the final commit. Each install runs the 2.5–8 min Pi qualification gate, so one install per batch replaces one per fix (Baseline 2 spent about 38 of 85 minutes in four installs).
+
 Optional, for GitHub publishing: download the official server archive on the laptop and check it against the v2.1.0 release checksum, then copy it to the Pi. Setup verifies the same checksum again before installing it.
 
 ```bash

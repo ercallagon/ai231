@@ -20,6 +20,9 @@ import tempfile
 
 PROJECT = Path(__file__).resolve().parents[2]
 NAME = PROJECT.name  # the project folder inside the Git repository
+# What setup.py.venv_path hashes: a release may skip its wheels only when none of these changed.
+REQUIREMENTS = ["requirements.txt", "requirements-voice.txt", "requirements-pi.txt", "requirements-handsfree.txt",
+                "deploy/pi/requirements-aarch64.lock"]
 PYTHON = "3.13"
 PLATFORMS = ("aarch64", "x86_64")
 EXCLUDE_NEWER = ["--exclude-newer", "2026-11-11T00:00:00Z", "--exclude-newer-package", "onnxruntime=2026-11-25T00:00:00Z",
@@ -47,7 +50,7 @@ def uv():
 
 
 def run(*command, **kwargs):
-    return subprocess.run(command, check=True, **({"text": True} | kwargs))
+    return subprocess.run(command, **({"text": True, "check": True} | kwargs))
 
 
 def pip(*args):
@@ -126,6 +129,14 @@ def bundle(args):
     lock_file = stage / "deploy" / "pi" / "requirements-aarch64.lock"
     locked = entries(lock_file)
     wheels = stage / "wheels"
+    if args.code_only:
+        # An application fix with an unchanged lock: the Pi already has that environment (setup.py reuses a
+        # complete venv for the same requirement files and Python), so the 252 MiB wheelhouse is not sent again.
+        # setup.py refuses this release, changing nothing, if that environment is missing.
+        if run("git", "-C", str(PROJECT), "diff", "--quiet", args.code_only, rev, "--", *REQUIREMENTS,
+               check=False).returncode:
+            raise SystemExit(f"Requirements changed since {args.code_only}; build a full bundle.")
+        return finish(stage, out, rev, f"code only (requirements as in {args.code_only})")
     with tempfile.TemporaryDirectory() as tmp:
         binary = Path(tmp) / "binary.txt"  # every locked wheel except the sdist-only one(s)
         binary.write_text("".join(f"{n}=={v} " + " ".join(f"--hash=sha256:{h}" for h in hs) + "\n"
@@ -147,6 +158,11 @@ def bundle(args):
     normal = lambda name: re.sub(r"[-_.]+", "-", name).lower()  # PEP 503
     if sorted(normal(p.name.split("-")[0]) for p in wheels.iterdir()) != sorted(normal(n) for n in locked):
         raise SystemExit("the wheelhouse does not match the lock one to one")
+    size = sum(p.stat().st_size for p in wheels.iterdir())
+    finish(stage, out, rev, f"{len(locked)} wheels, {size / 2**20:.0f} MiB")
+
+
+def finish(stage, out, rev, summary):
     sums = [f"{sha256(p)}  {p.relative_to(stage)}" for p in sorted(stage.rglob("*")) if p.is_file()]
     (stage / "SHA256SUMS").write_text("\n".join(sums) + "\n")
     epoch = run("git", "-C", str(PROJECT), "log", "-1", "--format=%ct", rev, capture_output=True).stdout.strip()
@@ -159,8 +175,7 @@ def bundle(args):
         raise SystemExit("tar failed")
     digest = sha256(tarball)
     tarball.with_name(tarball.name + ".sha256").write_text(f"{digest}  {tarball.name}\n")
-    size = sum(p.stat().st_size for p in wheels.iterdir())
-    print(f"{tarball}\nsha256 {digest}\n{len(locked)} wheels, {size / 2**20:.0f} MiB")
+    print(f"{tarball}\nsha256 {digest}\n{summary}, {tarball.stat().st_size / 2**20:.1f} MiB compressed")
 
 
 def main(argv=None):
@@ -170,6 +185,8 @@ def main(argv=None):
     make = sub.add_parser("bundle")
     make.add_argument("rev")
     make.add_argument("out")
+    make.add_argument("--code-only", metavar="DEPLOYED_REV",
+                      help="omit wheels: the requirements must be unchanged since DEPLOYED_REV, already installed")
     args = parser.parse_args(argv)
     {"lock": lock, "bundle": bundle}[args.command](args)
 
