@@ -198,8 +198,12 @@ def main():
     ingest_options.add_argument("--progressive", action="store_true", help="publish FTS5, then resume local OCR and BGE")
     ingest_options.add_argument("--tessdata", type=Path, help="directory containing eng.traineddata")
     ingest_options.add_argument("--bge-model", type=Path, help="qualified local BGE-small ONNX directory")
-    ingest_options.add_argument("--seed", type=Path,
-                                help="another progressive index whose OCR and vectors are reused for identical files")
+    ingest_options.add_argument("--seed", type=Path, action="append",
+                                help="a progressive index or knowledge package whose OCR and vectors are reused for "
+                                     "identical files (repeatable)")
+    package_options = commands.add_parser("package", help="export a compact knowledge package from a finished index")
+    package_options.add_argument("out", type=Path, help="new .sqlite file; put it in the ZIP root as "
+                                                         ".swift-index.sqlite")
     ask_options = commands.add_parser("ask")
     ask_options.add_argument("question")
     ask_options.add_argument("--bge-model", type=Path, help="use BGE when the progressive index is ready")
@@ -214,7 +218,9 @@ def main():
     if args.db.suffix not in {".sqlite", ".sqlite3"}:
         parser.error("--db must end in .sqlite or .sqlite3")
     try:
-        if args.command == "ingest":
+        if args.command == "package":
+            result = progressive.export_package(args.db, args.out)
+        elif args.command == "ingest":
             start = perf_counter()
             if args.progressive:
                 if args.tessdata is None or args.bge_model is None:

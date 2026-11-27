@@ -103,3 +103,52 @@ class SeedReuseTests(unittest.TestCase):
         db2 = self.enterContext(closing(sqlite3.connect(self.base / "other.sqlite")))
         progressive.publish_native(db2, other, self.settings | {"root": str(other), "model": "another model"})
         self.assertEqual(progressive.adopt_enrichment(db2, self.base / "old.sqlite"), (0, 0))
+
+
+    def test_a_knowledge_package_in_the_zip_seeds_a_fresh_device(self):
+        from io import BytesIO
+        from zipfile import ZipFile
+
+        from me4_voice import zip_intake
+
+        root, seed = self.corpus("laptop", {"pump.pdf": "Pump restart waits 40 s.", "dock/gate.pdf": "Gate 4 opens."})
+        self.enrich(seed)
+        package = self.base / "package.sqlite"
+        counts = progressive.export_package(self.base / "laptop.sqlite", package)
+        self.assertEqual((counts["ocr_files"], counts["vectors"]), (2, 4))
+        self.assertLess(counts["bytes"], 64 * 1024, "no native text, tables or FTS5 in the package")
+        archive = self.base / "upload.zip"
+        with ZipFile(archive, "w") as out:
+            for path in sorted(root.rglob("*.pdf")):
+                out.write(path, path.relative_to(root).as_posix())
+            out.write(package, zip_intake.PACKAGE_NAME)
+            out.writestr("dock/.swift-index.sqlite", b"only the root entry is a package")
+        upload = self.base / "upload"
+        upload.mkdir()
+        report = zip_intake.extract_zip(archive, upload / "originals")
+        statuses = {f["path"]: f["status"] for f in report["files"]}
+        self.assertEqual((statuses[".swift-index.sqlite"], statuses["dock/.swift-index.sqlite"]),
+                         ("knowledge_package", "skipped_hidden"))
+        self.assertFalse(list((upload / "originals").rglob("*.sqlite")), "never indexed as a document")
+        db = self.enterContext(closing(sqlite3.connect(upload / "documents.sqlite")))
+        db.row_factory = sqlite3.Row
+        progressive.publish_native(db, upload / "originals", self.settings | {"root": str(upload / "originals")})
+        self.assertEqual(progressive.adopt_enrichment(db, upload / zip_intake.PACKAGE_FILE), (2, 4))
+        index = progressive.status(db)
+        self.assertEqual((index["state"], index["ocr_pending"], index["vectors"]), ("ready", 0, 4))
+        self.assertEqual(self.texts(db)[("gate.pdf", "page 2")], "scanned notice for gate.pdf")
+
+    def test_a_package_with_triggers_is_refused(self):
+        _, seed = self.corpus("old", {"pump.pdf": "Pump restart waits 40 s."})
+        self.enrich(seed)
+        package = self.base / "package.sqlite"
+        progressive.export_package(self.base / "old.sqlite", package)
+        with closing(sqlite3.connect(package)) as tampered, tampered:
+            tampered.execute("CREATE TRIGGER t AFTER INSERT ON package_ocr BEGIN SELECT 1; END")
+        new = self.base / "new"
+        new.mkdir()
+        shutil.copy(self.base / "old" / "pump.pdf", new / "pump.pdf")
+        db = self.enterContext(closing(sqlite3.connect(self.base / "new.sqlite")))
+        db.row_factory = sqlite3.Row
+        progressive.publish_native(db, new, self.settings | {"root": str(new)})
+        self.assertEqual(progressive.adopt_enrichment(db, package), (0, 0))

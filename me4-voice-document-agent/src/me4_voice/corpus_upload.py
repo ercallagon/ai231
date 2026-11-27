@@ -214,16 +214,19 @@ class CorpusUpload:
             if not report.is_file():
                 if originals.is_dir():
                     await asyncio.to_thread(shutil.rmtree, originals)
+                (folder / zip_intake.PACKAGE_FILE).unlink(missing_ok=True)
                 result = await self.run_stage(("me4_voice.zip_intake", str(folder / "archive.zip"), str(originals)), folder)
                 save(report, result["files"])
             self.update("indexing")
-            # The corpus in use seeds OCR and vectors for files whose bytes did not change (a re-uploaded ZIP).
-            seed = self.root / self.active["id"] / "documents.sqlite" if self.active and self.active["id"] != folder.name \
-                else None
+            # Seeds of OCR and vectors for files whose bytes did not change: a knowledge package shipped in the ZIP
+            # (built elsewhere with the same assets), then the corpus in use (a re-uploaded ZIP).
+            seeds = [folder / zip_intake.PACKAGE_FILE]
+            if self.active and self.active["id"] != folder.name:
+                seeds.append(self.root / self.active["id"] / "documents.sqlite")
             result = await self.run_stage(("me4_voice", "--db", str(db_path), "ingest", str(originals),
                                            "--progressive", "--tessdata", str(self.tessdata),
                                            "--bge-model", str(self.bge_model),
-                                           *(("--seed", str(seed)) if seed and seed.is_file() else ())),
+                                           *(arg for seed in seeds if seed.is_file() for arg in ("--seed", str(seed)))),
                                           folder, indexing=True)
             self.publish(folder, result)
             if result["passages"]:

@@ -352,9 +352,63 @@ def dense_ready(index):
                                           and index["vectors"] >= index.get("embeddable", index["passages"])))
 
 
+PACKAGE_FORMAT = "swift-knowledge-1"
+PACKAGE_SCHEMA = (
+    "CREATE TABLE package_config (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    "CREATE TABLE package_ocr (digest TEXT NOT NULL, locator TEXT NOT NULL, text TEXT NOT NULL, "
+    "PRIMARY KEY (digest, locator))",
+    "CREATE TABLE package_vectors (digest TEXT NOT NULL, locator TEXT NOT NULL, text_sha BLOB NOT NULL, "
+    "vector BLOB NOT NULL, PRIMARY KEY (digest, locator, text_sha))")
+
+
+class _Seed:
+    """What adoption reads, from a whole progressive index or a compact knowledge package."""
+
+    def __init__(self, conn):
+        self.conn = conn
+        self.package = table_exists(conn, "package_config")
+        if self.package:
+            self.config = dict(conn.execute("SELECT key, value FROM package_config"))
+            if self.config.get("format") != PACKAGE_FORMAT:
+                raise ValueError("unknown package format")
+            self.ocr_digests = {row[0] for row in conn.execute("SELECT DISTINCT digest FROM package_ocr")}
+        else:
+            if not enabled(conn) or not table_exists(conn, "progressive_passages"):
+                raise ValueError("not a progressive index")
+            self.config = dict(conn.execute("SELECT key, value FROM progressive_config"))
+            self.paths = {row[1]: row[0] for row in conn.execute(
+                "SELECT path, digest FROM progressive_sources WHERE ocr_done=1 AND ocr_error IS NULL "
+                "AND native_error IS NULL AND digest IS NOT NULL")}
+            self.ocr_digests = set(self.paths)
+
+    def ocr(self, digest):
+        if self.package:
+            return dict(self.conn.execute("SELECT locator, text FROM package_ocr WHERE digest=?", (digest,)))
+        return dict(self.conn.execute("SELECT e.locator, e.text FROM evidence e WHERE e.rowid IN "
+                                      "(SELECT fts FROM progressive_passages WHERE path=?)", (self.paths[digest],)))
+
+    def vectors(self):
+        if self.package:
+            return {(d, loc, sha): vector for d, loc, sha, vector in self.conn.execute(
+                "SELECT digest, locator, text_sha, vector FROM package_vectors")}
+        return {(d, loc, sha256(text.encode()).digest()): vector for d, loc, text, vector in self.conn.execute(
+            "SELECT s.digest, p.locator, e.text, v.vector FROM progressive_vectors v "
+            "JOIN progressive_passages p ON p.id=v.id JOIN evidence e ON e.rowid=p.fts "
+            "JOIN progressive_sources s ON s.path=p.path")}
+
+
+def open_seed(path):
+    seed = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
+    seed.execute("PRAGMA trusted_schema=OFF")  # an uploaded package is data: no triggers, views or functions
+    if seed.execute("SELECT count(*) FROM sqlite_master WHERE type IN ('trigger', 'view')").fetchone()[0]:
+        seed.close()
+        raise ValueError("a seed must not contain triggers or views")
+    return seed
+
+
 def adopt_enrichment(db, seed_path):
-    """Reuse OCR and vectors from another progressive index (the previously active upload, or one built elsewhere
-    with the same OCR and model assets) for files with the same content digest.
+    """Reuse OCR and vectors from another progressive index (the upload in use) or a knowledge package built
+    elsewhere with the same OCR and model assets, for files with the same content digest.
 
     Native text is always extracted here, so only work that is expensive and deterministic for the same bytes and
     assets is adopted: a file's OCR when every seed passage of that file starts with the locally extracted native
@@ -362,60 +416,95 @@ def adopt_enrichment(db, seed_path):
     seed_path = Path(seed_path)
     if not seed_path.is_file() or seed_path.resolve() == Path(db.execute("PRAGMA database_list").fetchone()[2]).resolve():
         return 0, 0
-    with closing(sqlite3.connect(seed_path.resolve().as_uri() + "?mode=ro", uri=True)) as seed:
-        seed.row_factory = sqlite3.Row
-        if not enabled(seed) or not table_exists(seed, "progressive_passages") or seed.execute(
-                "SELECT count(*) FROM sqlite_master WHERE type IN ('trigger', 'view')").fetchone()[0]:
+    try:
+        conn = open_seed(seed_path)
+    except (sqlite3.Error, ValueError):
+        return 0, 0
+    with closing(conn):
+        try:
+            seed = _Seed(conn)
+        except (sqlite3.Error, ValueError):
             return 0, 0
-        mine, theirs = (dict(conn.execute("SELECT key, value FROM progressive_config")) for conn in (db, seed))
-        if any(mine.get(key) != theirs.get(key) for key in ("version", "ocr", "model")):
+        mine = dict(db.execute("SELECT key, value FROM progressive_config"))
+        if any(mine.get(key) != seed.config.get(key) for key in ("version", "ocr", "model")):
             return 0, 0  # different OCR or embedding assets: nothing is comparable
-        by_digest = {row["digest"]: row["path"] for row in seed.execute(
-            "SELECT path, digest FROM progressive_sources WHERE ocr_done=1 AND ocr_error IS NULL "
-            "AND native_error IS NULL AND digest IS NOT NULL")}
-
-        def passages(conn, path):
-            return {row["locator"]: (row["id"], row["rowid"], row["text"]) for row in conn.execute(
-                "SELECT e.rowid, e.id, e.locator, e.text FROM evidence e WHERE e.rowid IN "
-                "(SELECT fts FROM progressive_passages WHERE path=?)", (path,))}
-
-        ocr_files = vectors = 0
+        root = Path(mine["root"])
+        ocr_files = 0
         pending = db.execute("SELECT path, digest FROM progressive_sources WHERE ocr_done=0 AND native_error IS NULL"
                              ).fetchall()
         for name, digest in pending:
-            if digest not in by_digest:
+            if digest not in seed.ocr_digests:
                 continue
-            local, seeded = passages(db, name), passages(seed, by_digest[digest])
-            if any(locator not in seeded or not seeded[locator][2].startswith(text)
-                   for locator, (_, _, text) in local.items()):
+            local = {row[0]: (row[1], row[2]) for row in db.execute(
+                "SELECT e.locator, e.rowid, e.text FROM evidence e WHERE e.rowid IN "
+                "(SELECT fts FROM progressive_passages WHERE path=?)", (name,))}
+            seeded = seed.ocr(digest)
+            if any(locator not in seeded or not seeded[locator].startswith(text)
+                   for locator, (_, text) in local.items()):
                 continue  # the seed's native text differs from this extraction: do the OCR here
-            root = Path(mine["root"])
             with db:
-                for locator, (_, _, text) in seeded.items():
+                for locator, text in seeded.items():
                     if locator in local:
-                        if text != local[locator][2]:
-                            db.execute("UPDATE evidence SET text=? WHERE rowid=?", (text, local[locator][1]))
+                        if text != local[locator][1]:
+                            db.execute("UPDATE evidence SET text=? WHERE rowid=?", (text, local[locator][0]))
                     else:
                         add_passage(db, evidence_id(root, Path(name), digest, locator), name, locator, digest, text)
                 db.execute("UPDATE progressive_sources SET ocr_done=1, ocr_error=NULL WHERE path=?", (name,))
             ocr_files += 1
         # Vectors: matched by content (digest, locator, exact text), so renamed or moved files reuse them too.
-        seed_vectors = {}
-        for row in seed.execute("SELECT s.digest, p.locator, e.text, v.vector FROM progressive_vectors v "
-                                "JOIN progressive_passages p ON p.id=v.id JOIN evidence e ON e.rowid=p.fts "
-                                "JOIN progressive_sources s ON s.path=p.path"):
-            seed_vectors[(row["digest"], row["locator"], sha256(row["text"].encode()).digest())] = row["vector"]
+        seed_vectors = seed.vectors()
         if not seed_vectors:
-            return ocr_files, vectors
+            return ocr_files, 0
         missing = db.execute("SELECT p.id, s.digest, p.locator, e.text FROM progressive_passages p "
                              "JOIN evidence e ON e.rowid=p.fts JOIN progressive_sources s ON s.path=p.path "
-                             "LEFT JOIN progressive_vectors v ON v.id=p.id WHERE v.id IS NULL AND s.ocr_done=1"
-                             ).fetchall()
+                             "LEFT JOIN progressive_vectors v ON v.id=p.id WHERE v.id IS NULL AND s.ocr_done=1 "
+                             "AND p.embed").fetchall()
         found = [(row[0], vector) for row in missing if (vector := seed_vectors.get(
-            (row[1], row[2], sha256(row[3].encode()).digest()))) is not None]
+            (row[1], row[2], sha256(row[3].encode()).digest()))) is not None
+                 and len(vector) == DIMENSIONS * 4]
         with db:
             db.executemany("INSERT INTO progressive_vectors VALUES (?, ?)", found)
         return ocr_files, len(found)
+
+
+def export_package(db_path, out_path):
+    """A compact knowledge package from a finished progressive index: the OCR'd passages of visual files and every
+    passage vector, keyed by content. Native text, tables and FTS5 are not included: the importer extracts them from
+    the originals itself. Returns its counts and size."""
+    out_path = Path(out_path)
+    if out_path.exists():
+        raise ValueError(f"{out_path} already exists.")
+    with closing(sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)) as db, \
+            closing(sqlite3.connect(out_path)) as out:
+        db.row_factory = sqlite3.Row
+        index = status(db)
+        if index["state"] not in {"ready", "incomplete"} or index["ocr_pending"] or index["vectors"] < index["embeddable"]:
+            raise ValueError("Finish OCR and BGE before exporting a package.")
+        with out:
+            for statement in PACKAGE_SCHEMA:
+                out.execute(statement)
+            config = dict(db.execute("SELECT key, value FROM progressive_config"))
+            out.executemany("INSERT INTO package_config VALUES (?, ?)",
+                            [("format", PACKAGE_FORMAT)] + [(k, config[k]) for k in ("version", "ocr", "model")])
+            visual = [row for row in db.execute("SELECT path, digest FROM progressive_sources WHERE ocr_done=1 "
+                                                "AND ocr_error IS NULL AND native_error IS NULL")
+                      if Path(row["path"]).suffix.lower() in VISION_SUFFIXES]
+            for row in visual:
+                out.executemany("INSERT OR IGNORE INTO package_ocr VALUES (?, ?, ?)", (
+                    (row["digest"], passage["locator"], passage["text"]) for passage in db.execute(
+                        "SELECT e.locator, e.text FROM evidence e WHERE e.rowid IN "
+                        "(SELECT fts FROM progressive_passages WHERE path=?)", (row["path"],))))
+            out.executemany("INSERT OR IGNORE INTO package_vectors VALUES (?, ?, ?, ?)", (
+                (row["digest"], row["locator"], sha256(row["text"].encode()).digest(), row["vector"])
+                for row in db.execute(
+                    "SELECT s.digest, p.locator, e.text, v.vector FROM progressive_vectors v "
+                    "JOIN progressive_passages p ON p.id=v.id JOIN evidence e ON e.rowid=p.fts "
+                    "JOIN progressive_sources s ON s.path=p.path")))
+        out.execute("VACUUM")
+        counts = {"ocr_files": len(visual),
+                  "ocr_passages": out.execute("SELECT count(*) FROM package_ocr").fetchone()[0],
+                  "vectors": out.execute("SELECT count(*) FROM package_vectors").fetchone()[0]}
+    return counts | {"bytes": out_path.stat().st_size}
 
 
 def ingest(db_path, root, tessdata, model_path, seed=None):
@@ -431,7 +520,10 @@ def ingest(db_path, root, tessdata, model_path, seed=None):
         started = monotonic()
         reused, indexed = publish_native(db, root, settings)
         native_s = monotonic() - started
-        adopted_ocr, adopted_vectors = adopt_enrichment(db, seed) if seed else (0, 0)
+        adopted_ocr = adopted_vectors = 0
+        for source in ([seed] if isinstance(seed, (str, Path)) else seed or []):
+            ocr_files, vectors = adopt_enrichment(db, source)
+            adopted_ocr, adopted_vectors = adopted_ocr + ocr_files, adopted_vectors + vectors
         prior = status(db)
         ocr_done, ocr_pages = enrich_ocr(db, root, tessdata)
         ocr_s = monotonic() - started - native_s

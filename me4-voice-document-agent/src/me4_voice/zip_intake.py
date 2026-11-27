@@ -13,6 +13,7 @@ from .index import SUFFIXES
 
 MIB = 1024 ** 2
 MAX_ARCHIVE = 2048 * MIB
+PACKAGE_NAME, PACKAGE_FILE = ".swift-index.sqlite", "package.sqlite"
 MAX_TOTAL = 4096 * MIB
 MAX_FILE = 256 * MIB
 MAX_ENTRIES = 10_000
@@ -63,13 +64,15 @@ def plan_members(archive):
         if entry.file_size > MAX_FILE or total > MAX_TOTAL:
             raise ValueError(f"ZIP expanded size limit exceeded at {name!r}")
         suffix = Path(parts[-1]).suffix.lower()
-        if any(part.startswith(".") for part in parts):
+        if parts == [PACKAGE_NAME]:
+            status = "knowledge_package"  # precomputed OCR and vectors (progressive.export_package); never indexed
+        elif any(part.startswith(".") for part in parts):
             status = "skipped_hidden"
         elif suffix in SUFFIXES:
             status = "ready_for_ingest"
         else:
             status = "unsupported_format"
-        if status.startswith("ready_") and (entry.flag_bits & 1 or entry.compress_type not in {ZIP_STORED, ZIP_DEFLATED}):
+        if status in {"ready_for_ingest", "knowledge_package"} and (entry.flag_bits & 1 or entry.compress_type not in {ZIP_STORED, ZIP_DEFLATED}):
             raise ValueError(f"Unsupported ZIP encryption or compression for {name!r}")
         files.append((entry, parts, status))
     return files
@@ -93,9 +96,12 @@ def extract_zip(source, destination):
                 destination.mkdir(mode=0o700)
                 try:
                     for entry, parts, status in files:
-                        if not status.startswith("ready_"):
+                        if status == "knowledge_package":
+                            path = destination.with_name(PACKAGE_FILE)  # beside the originals, not among them
+                        elif not status.startswith("ready_"):
                             continue
-                        path = destination.joinpath(*parts)
+                        else:
+                            path = destination.joinpath(*parts)
                         path.parent.mkdir(parents=True, exist_ok=True)
                         with archive.open(entry) as original, path.open("xb") as extracted:
                             remaining = entry.file_size
@@ -108,6 +114,7 @@ def extract_zip(source, destination):
                                 raise ValueError(f"ZIP member does not match declared size: {entry.filename!r}")
                 except BaseException:
                     shutil.rmtree(destination)
+                    destination.with_name(PACKAGE_FILE).unlink(missing_ok=True)
                     raise
         except BadZipFile as error:
             raise ValueError(f"Invalid ZIP: {error}") from error
