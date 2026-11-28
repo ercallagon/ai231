@@ -30,6 +30,8 @@ open(f"{home}/stub-log", "a").write(" ".join(args) + "\n")
 names = [a.removesuffix(".service") for a in args[1:]]
 if args[0] == "is-active":
     print("\n".join(state.get(n, "inactive") for n in names)); sys.exit(0 if all(state.get(n) == "active" for n in names) else 3)
+if args[0] == "list-units":
+    print(os.environ.get("STUB_SCOPES", ""))
 if args[0] == "disable" and "--now" in args:
     for n in names[1:]:
         state[n] = "inactive"
@@ -296,6 +298,36 @@ class PiSetupTests(unittest.TestCase):
         aside = (self.home / "swift-me4/backups/latest").resolve() / "checkpoints-set-aside.sqlite"
         with sqlite3.connect(aside) as db:
             self.assertEqual([r[0] for r in db.execute("SELECT v FROM t")], ["only the new release's"])
+
+    def test_rollback_preserves_active_and_inflight_uploads_and_restores_indexes(self):
+        root = self.home / "data" / "uploads"
+        active, pending, later = "a" * 32, "b" * 32, "c" * 32
+        for identity in (active, pending, later):
+            (root / identity).mkdir()
+            (root / identity / "archive.zip").write_bytes(b"keep original upload")
+            with sqlite3.connect(root / identity / "documents.sqlite") as db:
+                db.execute("CREATE TABLE t (v)")
+                db.execute("INSERT INTO t VALUES (?)", (identity,))
+        (root / "active.json").write_text(json.dumps({"id": active}))
+        (root / "upload.json").write_text(json.dumps({"id": pending, "phase": "indexing"}))
+        scope = "me4-ingest-bbbbbbbbbbbb-deadbe.scope"
+        code, out = self.install(STUB_SCOPES=f"{scope} loaded active running\nunrelated.scope loaded active running")
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"stop {scope}", self.log())
+        self.assertNotIn("stop unrelated.scope", self.log())
+        for identity in (active, pending):
+            with sqlite3.connect(root / identity / "documents.sqlite") as db:
+                db.execute("UPDATE t SET v='changed by newer release'")
+        (root / "upload.json").write_text(json.dumps({"id": later}))
+        code, out = self.setup("rollback")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(json.loads((root / "upload.json").read_text()), {"id": pending, "phase": "indexing"})
+        aside = next((self.home / "swift-me4/backups/latest").resolve().glob("uploads-after-switch-*"))
+        self.assertEqual(json.loads((aside / "upload.json").read_text()), {"id": later})
+        for identity in (active, pending):
+            with sqlite3.connect(root / identity / "documents.sqlite") as db:
+                self.assertEqual(db.execute("SELECT v FROM t").fetchone(), (identity,))
+        self.assertTrue(all((root / identity / "archive.zip").is_file() for identity in (active, pending, later)))
 
     def test_hands_free_settings_belong_to_the_release_and_rollback_returns_the_usb_devices(self):
         code, out = self.install("--set", "ME4_PI_ECHO_CANCEL=1", "--set", "ME4_MICROPHONE=pipewire:me4.aec.source")

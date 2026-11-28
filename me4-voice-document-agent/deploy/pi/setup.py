@@ -16,6 +16,7 @@ rollback restores them, the previous environment file, unit files and drop-ins e
 import argparse
 from datetime import datetime
 import getpass
+import fcntl
 import hashlib
 import json
 import os
@@ -409,6 +410,77 @@ def service_states():
     return {service: systemctl("is-active", service, check=False).stdout.strip() for service in SERVICES}
 
 
+def upload_identity(pointer):
+    content = json.loads(pointer.read_text())
+    identity = content.get("id", "") if isinstance(content, dict) else ""
+    if not isinstance(identity, str) or not re.fullmatch(r"[a-f0-9]{32}", identity):
+        raise ValueError(f"Invalid corpus ID in {pointer.name}.")
+    return identity
+
+
+def stop_ingest_scopes(path):
+    # Scoped imports are outside the dashboard's cgroup. Closing them leaves SQLite checkpoints intact.
+    if not path or not (pointer := Path(path) / "upload.json").is_file():
+        return
+    prefix = f"me4-ingest-{upload_identity(pointer)[:12]}-"
+    listing = systemctl("list-units", "--type=scope", "--state=active", "--no-legend", "--plain", f"{prefix}*.scope")
+    scopes = [line.split()[0] for line in listing.stdout.splitlines() if line.strip()]
+    matching = [scope for scope in scopes if re.fullmatch(rf"{prefix}[a-f0-9]{{6}}\.scope", scope)]
+    if matching:
+        systemctl("stop", *matching)
+
+
+def backup_uploads(path, folder):
+    if not path or not (root := Path(path).resolve()).is_dir():
+        return None
+    copied = {"root": str(root), "pointers": [], "indexes": []}
+    snapshot = folder / "uploads"
+    snapshot.mkdir(mode=0o700)
+    with (root / "upload.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        identities = set()
+        for name in ("active.json", "upload.json"):
+            source = root / name
+            if source.is_file():
+                identities.add(upload_identity(source))
+                shutil.copy2(source, snapshot / name)
+                copied["pointers"].append(name)
+        for identity in sorted(identities):
+            database = root / identity / "documents.sqlite"
+            if database.is_file():
+                backup_database(database, snapshot / f"{identity}.sqlite")
+                copied["indexes"].append(identity)
+        copied["identities"] = sorted(identities)
+    return copied
+
+
+def restore_uploads(copied, folder):
+    if not copied:
+        return
+    root = Path(copied["root"])
+    snapshot = folder / "uploads"
+    aside = folder / f"uploads-after-switch-{time.time_ns()}"
+    aside.mkdir(mode=0o700)
+    for identity in copied["identities"]:
+        destination = root / identity / "documents.sqlite"
+        if destination.is_file():
+            backup_database(destination, aside / f"{identity}.sqlite")
+        if identity in copied["indexes"]:
+            shutil.copyfile(snapshot / f"{identity}.sqlite", destination)
+        elif destination.is_file():
+            destination.unlink()  # The completed snapshot is in aside. The old release starts from the archive.
+        for suffix in ("-wal", "-shm"):
+            Path(str(destination) + suffix).unlink(missing_ok=True)
+    for name in ("active.json", "upload.json"):
+        destination = root / name
+        if destination.is_file():
+            shutil.copy2(destination, aside / name)
+        if name in copied["pointers"]:
+            write_private(destination, (snapshot / name).read_text())
+        elif destination.is_file():
+            destination.unlink()  # The newer pointer was saved above and its archive remains in place.
+
+
 def take_backup(sha, current, states):
     """Consistent copies, taken with the services stopped; states are those from before the stop."""
     folder = ROOT / "backups" / f"{datetime.now():%Y%m%d-%H%M%S}-before-{sha}"
@@ -434,6 +506,7 @@ def take_backup(sha, current, states):
         if Path(path).is_file():
             backup_database(path, folder / f"{key.lower()}.sqlite")
             manifest["databases"][key] = path
+    manifest["uploads"] = backup_uploads(current.get("ME4_UPLOADS_DIR"), folder)
     (folder / "manifest.json").write_text(json.dumps(manifest, indent=1))
     latest = ROOT / "backups" / "latest"
     temporary = latest.with_name("latest.partial")
@@ -520,7 +593,15 @@ def install(args):
         return 1
     states = service_states()  # before stopping: rollback restarts exactly what was running
     systemctl("stop", *[f"{service}.service" for service in SERVICES], check=False)
-    backup = take_backup(sha, plan_["current"], states)
+    try:
+        stop_ingest_scopes(plan_["current"].get("ME4_UPLOADS_DIR"))
+        backup = take_backup(sha, plan_["current"], states)
+    except (OSError, ValueError, sqlite3.Error, subprocess.CalledProcessError) as error:
+        active = [f"{service}.service" for service, state in states.items() if state == "active"]
+        if active:
+            systemctl("start", *active)
+        say(f"Not switched: backup failed ({type(error).__name__}).")
+        return 1
     say(f"Backed up the previous configuration and databases to {backup}")
     started_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     try:
@@ -544,6 +625,9 @@ def rollback(folder, discard_tasks=True):
                          "before the install, which drops them. Finish or cancel them, or pass --discard-tasks. "
                          "Nothing was changed.")
     systemctl("stop", *[f"{service}.service" for service in SERVICES], check=False)
+    if manifest.get("uploads"):
+        current = read_env(ENV) if ENV.is_file() else {}
+        stop_ingest_scopes(current.get("ME4_UPLOADS_DIR"))
     if manifest["env"]:
         write_private(ENV, (folder / "pi-lan.env").read_text())
     for service in SERVICES:
@@ -561,6 +645,7 @@ def rollback(folder, discard_tasks=True):
         shutil.copyfile(folder / f"{key.lower()}.sqlite", path)
         for suffix in ("-wal", "-shm"):
             Path(path + suffix).unlink(missing_ok=True)
+    restore_uploads(manifest.get("uploads"), folder)
     stray = manifest.get("checkpoints")
     if stray and CHECKPOINTS not in manifest["databases"] and Path(stray).is_file():
         os.replace(stray, folder / "checkpoints-set-aside.sqlite")  # written after the backup: kept, not resumed

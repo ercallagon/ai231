@@ -5,7 +5,7 @@ Swift runs on the Pi as two user services: `me4-pi-lan` (the dashboard and voice
 - moves every credential to permanent owner-only files under `~/.config/me4-voice/`;
 - rewrites the systemd references;
 - runs preflight and the ARM64 qualification tests before anything is switched;
-- backs up the configuration and databases with the services stopped, then switches and checks health;
+- stops the current ingestion scope at its durable checkpoint and backs up the configuration, databases and current upload pointers before switching;
 - rolls back automatically if the health check fails.
 
 Running it again at the same commit changes nothing.
@@ -47,7 +47,11 @@ ssh ej@PI "set -eu; cd ~/swift-me4; sha256sum -c swift-me4-$REV-aarch64.tar.gz.s
 
 **Application-only fixes (code-only bundle).** When the requirement files and lock are unchanged since a release the Pi already runs, add `--code-only <deployed-commit>`. The bundle then omits `wheels/` (0.6 MiB instead of about 252 MiB) and the builder refuses if any requirement file changed. On the Pi, `setup.py install` reuses the complete environment for the same requirements and Python. If that environment is missing, it stops and changes nothing; build a full bundle in that case. Everything else is unchanged: checksums, preflight, the full qualification gate, backup, health check and rollback.
 
-Batch validated fixes, then deploy once. Validate on the laptop first (focused tests, then the full suite), commit each fix, and build one bundle of the final commit. Each install runs the 2.5–8 min Pi qualification gate, so one install per batch replaces one per fix (Baseline 2 spent about 38 of 85 minutes in four installs).
+Batch validated fixes, then deploy once. Run focused laptop tests, commit each validated fix and build one bundle of the final commit. Each install runs the 2.5–8 min Pi qualification gate, so one install per batch replaces one per fix (Baseline 2 spent about 38 of 85 minutes in four installs).
+
+Keep enough storage for SQLite backups of both the active and in-progress imports. Uploaded archives and extracted originals stay in place. Rollback restores the saved pointers and their indexes and keeps the replaced copies under `uploads-after-switch-*` in the backup directory.
+
+Ordinary browser uploads require no prepared index. For an optional knowledge package, use `python -m me4_voice --db INDEX package PACKAGE.sqlite` on an operator-controlled machine. Put a copy in the ZIP root as `.swift-index.sqlite`. The Pi applies it only if `ME4_TRUSTED_KNOWLEDGE_SHA256` matches the SHA-256 of the exact package bytes you approved separately. Set it in the protected service configuration before uploading, or use `--set ME4_TRUSTED_KNOWLEDGE_SHA256=...` during the planned install. Unapproved packages are ignored, and the Pi always publishes native evidence from the original files. Trusted local CLI use can provide `--seed` directly. The package checks the extraction recipe version and hashes of the BGE and Tesseract assets. Dependency locks pin the parser libraries separately. Visual hints in a package are used for retrieval only, with original digests and page or slide positions checked during import.
 
 Optional, for GitHub publishing: download the official server archive on the laptop and check it against the v2.1.0 release checksum, then copy it to the Pi. Setup verifies the same checksum again before installing it.
 
