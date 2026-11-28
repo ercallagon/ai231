@@ -139,6 +139,60 @@ class GroundedCheckTest(unittest.TestCase):
             verdict, _, _ = grounded.check(reply("x", [("w", quote)]), evidence, "q")
             self.assertEqual(verdict is not None, ok, quote)
 
+    def test_whole_list_items_and_rows_may_be_joined_but_never_parts_of_them(self):
+        evidence = grounded.Evidence([{"id": "s", "text": (
+            "21st Century Cures Implementation\n- Real world evidence policy development\n"
+            "- Patient-focused drug development\nNot funded in 2018:\n- Drug development tools program\n"
+            "| Revenue 2023 | 54.1 |\n| Revenue 2024 | 61.8 |\nThe fee may rise by up to 12% if approved.")}])
+        for quote, ok in (
+                ("21st Century Cures Implementation ... Real world evidence policy development ... "
+                 "Patient-focused drug development", True),  # whole bullets: the same as three quotes
+                ("Real world evidence policy development ... Drug development tools program", True),
+                ("Revenue 2023 54.1 ... Revenue 2024 61.8", True),  # whole rows keep each label with its value
+                ("Revenue 2023 ... 61.8", False),  # a label and another row's value
+                ("Real world evidence ... Drug development tools", False),  # parts of lines
+                ("The fee ... rise by up to 12%", False),  # a skip inside one line still hides "may"
+                (" ... ".join(["21st Century Cures Implementation"] * 9), False)):  # at most eight lines
+            verdict, _, _ = grounded.check(reply("x", [("s", quote)]), evidence, "q")
+            self.assertEqual(verdict is not None, ok, quote)
+
+    def test_a_bound_the_evidence_puts_on_a_figure_survives_into_the_answer(self):
+        quotes = ["Net revenue may rise by up to 12% in 2025", "assets of about $61.8 billion"]
+        for text, dropped in (("Net revenue will rise 12% in 2025", ["12"]),  # "up to" lost
+                              ("revenue may rise by as much as 12% in 2025", []),  # another bound keeps the meaning
+                              ("assets of $61.8 billion", ["61.8"]),
+                              ("assets of roughly $61.8 billion in 2025", [])):  # a year is not bounded
+            self.assertEqual(grounded.dropped_bounds(text, quotes), dropped, text)
+        self.assertEqual(grounded.dropped_bounds("rise 12%", quotes + ["Revenue rose 12% in 2024"]), [],
+                         "a figure some quote states plainly may be stated plainly")
+
+    def test_written_answers_synthesize_sources_but_every_figure_and_bound_is_checked(self):
+        evidence = grounded.Evidence([
+            {"id": "a", "text": "In FY 2019, CDER approved 45 NMEs, including 23 orphan drugs.\nThe fee may rise by up "
+                                "to 12% next year."},
+            {"id": "b", "text": "In CY 2017 so far, CDER has approved 40 NMEs, including 17 orphan drugs."}])
+        quotes = [("a", "In FY 2019, CDER approved 45 NMEs, including 23 orphan drugs"),
+                  ("b", "In CY 2017 so far, CDER has approved 40 NMEs, including 17 orphan drugs")]
+        replies = {
+            "faithful": reply("CDER approved 45 NMEs in fiscal 2019 (23 orphan) against 40 in calendar 2017 so far "
+                              "(17 orphan), so the bases differ.", quotes),
+            "calculated": reply("2019 had 5 more NMEs than 2017 so far.", quotes, calculation="45 - 40"),
+            "invented": reply("CDER approved 45 NMEs in 2019 and 52 in 2018.", quotes),
+            "unbounded": reply("The fee will rise 12%.", [("a", "The fee may rise by up to 12% next year")])}
+        outcomes = {}
+        for name, body in replies.items():
+            completion = {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(body)}}],
+                          "usage": {"cost": 0.001}}
+            with patch.object(grounded.openrouter, "request_completion", return_value=(completion, 5.0)) as model:
+                result = grounded.answer("Compare 2017 and 2019 approvals", evidence, style="complete")
+            outcomes[name] = (result["status"], result["reason"], model.call_count)
+            if name == "faithful":
+                self.assertIn("up to six short verbatim passages", model.call_args[0][0])
+                self.assertIn("Say so when sources disagree", model.call_args[0][0])
+        self.assertEqual(outcomes, {"faithful": ("answered", None, 1), "calculated": ("answered", None, 1),
+                                    "invented": ("abstained", "unsupported_figure", 2),
+                                    "unbounded": ("abstained", "dropped_qualifier", 2)})
+
     def test_a_text_page_listed_as_an_image_is_ignored_and_grants_no_pixels(self):
         quoted = [("doc__p2", "earned 12 million credits")]
         for images in (["doc__p2"], ["image:doc__p2"]):

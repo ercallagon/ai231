@@ -4,8 +4,10 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from me4_voice.__main__ import verify
+from me4_voice import openrouter
+from me4_voice.__main__ import ask, in_depth, verify
 from me4_voice.index import ingest, retrieve
 
 
@@ -47,6 +49,49 @@ class DocumentQATest(unittest.TestCase):
             result = verify(response(known_id, "waits 45 seconds."), rows)
             self.assertEqual(result["reason"], "source_changed_reingest")
             self.assertEqual(result["sources"], [])
+
+
+class WrittenAnswerTest(unittest.TestCase):
+    """In-depth questions get a written answer verified like the benchmark's; lookups keep exact quotes."""
+
+    def test_depth_is_judged_on_the_current_question_and_quantity_questions_stay_quoted(self):
+        for question, deep in (("How long does the pump wait?", False), ("How many orphan drugs were approved?", False),
+                               ("How does the review program work?", True), ("Explain the restart steps.", True),
+                               ("What are the six modernization initiatives?", True),
+                               ("Prior question: Explain the restart steps in full detail for the night shift.\n"
+                                "Current question: And the wait?", False)):
+            self.assertEqual(in_depth(question), deep, question)
+
+    def test_an_in_depth_answer_is_written_cited_and_rechecked_against_the_original(self):
+        with TemporaryDirectory() as directory, closing(sqlite3.connect(":memory:")) as db:
+            source = Path(directory) / "manual.md"
+            source.write_text("# Operations\n## Restart\nThe Juniper pump waits 45 seconds.\n"
+                              "Then the operator checks the valve and resets the alarm.\n")
+            ingest(db, Path(directory))
+            row = retrieve(db, "Juniper pump restart")[0]
+            written = {"abstain": False, "invalid_premise": False, "images": [], "calculation": "",
+                       "quotes": [{"id": row["id"], "quote": "The Juniper pump waits 45 seconds"}],
+                       "answer": "The pump waits 45 seconds, then the operator checks the valve and resets the alarm."}
+            completion = {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(written)}}],
+                          "usage": {"cost": 0.002}}
+            with patch.object(openrouter, "request_completion", return_value=(completion, 9.0)) as model:
+                result = ask(db, "Explain how the Juniper pump restart works.")
+            self.assertEqual(model.call_args[0][2], "grounded_answer")
+            self.assertEqual((result["status"], result["answer_kind"], result["answer"]),
+                             ("answered", "written", written["answer"]))
+            self.assertEqual(result["sources"], [{"id": row["id"], "path": str(source), "locator": row["locator"],
+                                                  "quote": "The Juniper pump waits 45 seconds"}])
+            self.assertEqual(result["usage"], {"calls": [{"cost": 0.002}]})
+            with patch.object(openrouter, "request_completion", return_value=(
+                    response(row["id"], "The Juniper pump waits 45 seconds."), 9.0)) as model:
+                quoted = ask(db, "How long does the Juniper pump wait?")
+            self.assertEqual((model.call_args[0][2], quoted["answer"]),
+                             ("grounded_quotes", "The Juniper pump waits 45 seconds."))
+            source.write_text("The Juniper pump waits 54 seconds.\n")
+            with patch.object(openrouter, "request_completion", return_value=(completion, 9.0)):
+                stale = ask(db, "Explain how the Juniper pump restart works.")
+            self.assertEqual((stale["status"], stale["reason"], stale["sources"]),
+                             ("abstained", "source_changed_reingest", []))
 
 
 def response(evidence_id, quote):

@@ -130,6 +130,46 @@ PHOTO_ONLY_TEXT = ("I can only read the text in {name} (OCR). Answering about wh
                    "answers, which are off on this Swift.")
 
 
+# Questions that ask for an explanation, list, comparison or several parts: one or two verbatim quotes cannot hold
+# their answer (live 2026-11-28: six modernization initiatives and seven listed uncertainties both abstained as
+# unsupported quotes), so they get a written answer verified like the benchmark's: verbatim quotes, every figure
+# quoted or calculated, one correction. "How many", "how long" or "how much" ask for one figure and stay quoted; "how
+# does", "how is" and "how to" ask how something works.
+IN_DEPTH = re.compile(r"\b(?:explain|describe|why|compare|contrast|relationship|impact|factors|steps|what are|list|"
+                      r"summar\w*|differ\w*|how\s+(?:do|does|did|is|are|was|were|can|could|should|would|will|has|"
+                      r"have|to))\b", re.I)
+IN_DEPTH_WORDS = 12
+IN_DEPTH_PASSAGES = 8  # Experiment C (2026-11-28): deeper evidence helped only in-depth questions
+
+
+def in_depth(question):
+    """Judged on the current question: a follow-up's query also carries the prior question (agent.routed_turn)."""
+    current = question.rpartition("Current question:")[2]
+    return bool(IN_DEPTH.search(current)) or len(current.split()) >= IN_DEPTH_WORDS
+
+
+def written(question, evidence):
+    """A verified written answer (grounded.answer, complete style) over the retrieved passages, with each quote
+    cited by file and locator."""
+    from . import grounded  # grounded -> agent_loop -> agent imports this module
+
+    rows = {row["id"]: row for row in evidence}
+    passages = [{"id": row["id"], "text": row["text"], "label": f"{Path(row['path']).name}, {row['locator']}"}
+                for row in evidence]
+    result = grounded.answer(question, grounded.Evidence(passages), style="complete")
+    usage = {"calls": result["usage"]}
+    if result["status"] != "answered":
+        return abstain(result["reason"] or "insufficient_evidence") | {
+            "usage": usage, "model_requests": result["model_requests"], "rejections": result.get("rejections")}
+    cited = [source for source in result["sources"] if source["evidence_kind"] == "text"]
+    if any(not source_current(rows[source["id"]]) for source in cited):
+        return abstain("source_changed_reingest") | {"usage": usage}
+    return {"status": "answered", "answer": result["answer"], "answer_kind": "written",
+            "sources": [{"id": source["id"], "path": rows[source["id"]]["path"],
+                         "locator": rows[source["id"]]["locator"], "quote": source["quote"]} for source in cited],
+            "usage": usage, "model_requests": result["model_requests"]}
+
+
 def label_provenance(result, evidence):
     """Text answers from photos and scans are OCR: say so, so they are never mistaken for a visual reading."""
     photos = {row["id"] for row in evidence if visual.is_photo(row)}
@@ -141,9 +181,10 @@ def label_provenance(result, evidence):
 
 def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False):
     started = perf_counter()
-    visual_question = bool(VISUAL_QUESTION.search(question))
+    visual_question, deep = bool(VISUAL_QUESTION.search(question)), in_depth(question)
     evidence, index, visual_rows = retrieve_evidence(
-        db, question, bge_model, visual_hints=visual_hints, visual_answers=visual_answers and visual_question)
+        db, question, bge_model, visual_hints=visual_hints, visual_answers=visual_answers and visual_question,
+        limit=IN_DEPTH_PASSAGES if deep else 6)
     photos = [row for row in evidence[:3] if visual.is_photo(row)] if visual_question else []
     if visual_answers and photos and not visual_rows:
         visual_rows = photos[:2]  # interpret the original photo, not its OCR text
@@ -166,6 +207,10 @@ def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False
         result = abstain("no_retrieval_matches")
     elif any(not source_current(row) for row in evidence):
         result = abstain("source_changed_reingest")
+    elif deep:
+        model_started = perf_counter()
+        result = label_provenance(written(question, evidence), evidence)
+        model_ms = (perf_counter() - model_started) * 1_000
     else:
         data, model_ms = complete(question, evidence)
         result = label_provenance(verify(data, evidence), evidence)
