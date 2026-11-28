@@ -264,15 +264,23 @@ class AdapterHttpTest(unittest.TestCase):
             seen.append(json.loads(content[0]["text"]))
             return completion(reply("4,200 ships", [("h__p1", "The harbor handled 4,200 ships in 2023.")]))
 
+        replies = Path(self.tmp.name) / "replies.jsonl"
+        question = {"collection": "harbor", "mode": "e2e", "question": "How many ships did the harbor handle?"}
         with patch.object(openrouter, "request_completion", side_effect=model):
-            status, events = self.call("POST", "/answer", {"collection": "harbor", "mode": "e2e",
-                                                           "question": "How many ships did the harbor handle?"})
+            status, events = self.call("POST", "/answer", question)
+            self.assertFalse(replies.exists())  # recording is opt-in
+            with patch.dict(os.environ, {"ME4_BENCH_REPLIES": str(replies)}):
+                self.call("POST", "/answer", question)
         self.assertEqual(status, 200)
         self.assertEqual(events[0], {"delta": "4,200 ships"})
         self.assertEqual((events[-1]["done"], events[-1]["cited"]), (True, ["h__p1"]))
         self.assertIn("h__p1", [row["id"] for row in seen[0]["evidence"]])
         usage = [json.loads(line) for line in (Path(self.tmp.name) / "state/usage.jsonl").read_text().splitlines()]
         self.assertEqual(usage[-1]["usage"][0]["cost"], 0.0001)
+        recorded = json.loads(replies.read_text())
+        self.assertEqual((recorded["question"], recorded["status"], recorded["replies"][0]["answer"]),
+                         (question["question"], "answered", "4,200 ships"))
+        self.assertIn("h__p1", recorded["passages"])
 
     def test_gold_answer_reads_only_supplied_context(self):
         sent = []

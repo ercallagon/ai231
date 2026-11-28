@@ -200,8 +200,9 @@ def figures_supported(answer, verdict):
 
 
 def answer(question, evidence, *, context="", premise=False, max_tokens=700):
-    """Verified short answer: {"status", "answer", "sources", "reason", "usage", "model_requests"}."""
-    usages, feedback, reason, rejections = [], "", None, []
+    """Verified short answer: {"status", "answer", "sources", "reason", "usage", "model_requests", "replies"}, where
+    replies are the parsed model replies (None when unparseable), for offline re-verification."""
+    usages, feedback, reason, rejections, replies = [], "", None, [], []
     for attempt in range(2):
         prompt = PROMPT.format(premise=PREMISE[premise]) + (f"\n{feedback}" if feedback else "")
         data, _ = openrouter.request_completion(prompt, evidence.content(question, context), "grounded_answer",
@@ -212,6 +213,7 @@ def answer(question, evidence, *, context="", premise=False, max_tokens=700):
             result = json.loads(choice["message"]["content"]) if choice["finish_reason"] == "stop" else None
         except (KeyError, IndexError, TypeError, ValueError):
             result = None
+        replies.append(result)
         verdict, reason, detail = (check(result, evidence, question) if result is not None else
                                    (None, "invalid_model_response", {"finish_reason": (data.get("choices") or [{}])[0]
                                                                      .get("finish_reason")}))
@@ -219,14 +221,14 @@ def answer(question, evidence, *, context="", premise=False, max_tokens=700):
             result.get("answer"), str) else ""
         if verdict and verdict["status"] == "invalid_premise":
             return {"status": "invalid_premise", "answer": "invalid question", "sources": [], "reason": None,
-                    "usage": usages, "model_requests": attempt + 1}
+                    "usage": usages, "model_requests": attempt + 1, "replies": replies}
         if verdict and not 1 <= len(text) <= MAX_ANSWER:
             verdict, reason, detail = None, "invalid_model_response", {"answer_chars": len(text)}
         if verdict and not figures_supported(text, verdict):
             verdict, reason, detail = None, "unsupported_figure", {"answer": text[:160]}
         if verdict:
             return {"status": "answered", "answer": text, "sources": verdict["sources"], "reason": None,
-                    "usage": usages, "model_requests": attempt + 1}
+                    "usage": usages, "model_requests": attempt + 1, "replies": replies}
         rejections.append({"reason": reason, **(detail or {})})
         if reason == "insufficient_evidence":
             break  # an honest abstention is final
@@ -236,4 +238,4 @@ def answer(question, evidence, *, context="", premise=False, max_tokens=700):
                     "table value, quote its row label ... the value from that same row. Put every derived figure's "
                     "arithmetic in calculation.")
     return {"status": "abstained", "answer": "I don't know", "sources": [], "reason": reason, "usage": usages,
-            "model_requests": len(usages), "rejections": rejections}
+            "model_requests": len(usages), "rejections": rejections, "replies": replies}

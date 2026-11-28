@@ -15,6 +15,7 @@ Set ME4_OPENROUTER_BASE=http://127.0.0.1:8790/v1 to meter every model call throu
 
 import argparse
 from contextlib import closing
+import fcntl
 from hashlib import sha256
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -172,6 +173,21 @@ def ranked_pages(entry, question, model, k):
     with closing(sqlite3.connect(Path(entry["db"]).as_uri() + "?mode=ro", uri=True)) as db:
         evidence, _, _ = retrieve_evidence(db, question, retrieval_model(entry, model), limit=max(3 * k, 24))
     return list(dict.fromkeys(Path(row["path"]).stem for row in evidence))[:k]
+
+
+def record_replies(body, mode, evidence, result):
+    """Opt-in (ME4_BENCH_REPLIES=path, for development and held-out runs only): append the question, the evidence IDs
+    and the parsed model replies, so a verification change can be re-checked offline without new model calls."""
+    if not (target := os.getenv("ME4_BENCH_REPLIES")):
+        return
+    line = json.dumps({"t": round(time.time(), 3), "mode": mode, "collection": body.get("collection"),
+                       "question": str(body.get("question") or ""), "query_time": body.get("query_time"),
+                       "passages": list(evidence.passages), "images": list(evidence.images),
+                       "replies": result.get("replies") or [], "status": result["status"],
+                       "reason": result["reason"]}, ensure_ascii=False)
+    with open(target, "a", encoding="utf-8") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        handle.write(line + "\n")
 
 
 def page_image(path):
@@ -339,6 +355,7 @@ class Adapter:
             return {"answer": "I don't know", "cited": [], "status": "abstained", "reason": "provider_error"}
         self.ledger.record({"mode": mode, "status": result["status"], "reason": result["reason"],
                             "rejections": result.get("rejections") or [], "usage": result["usage"]})
+        record_replies(body, mode, evidence, result)
         cited = [] if mode == "web" else list(dict.fromkeys(
             source["id"].removeprefix("image:") for source in result["sources"]))
         return {"answer": result["answer"], "cited": cited, "status": result["status"], "reason": result["reason"]}
