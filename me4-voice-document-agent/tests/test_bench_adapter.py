@@ -77,12 +77,37 @@ class GroundedCheckTest(unittest.TestCase):
         verdict, _, _ = grounded.check(reply("rose", [("p", "The firm's net income rose - sharply.")]), evidence, "q")
         self.assertEqual(verdict["status"], "answered")  # typographic quotes, dashes and emphasis made plain
 
-    def test_sentence_punctuation_is_ignored_but_figures_and_ellipses_are_not(self):
+    def test_sentence_punctuation_is_ignored_but_figures_are_not(self):
         evidence = grounded.Evidence([{"id": "p", "text": "Risks include sanctions. acts of terrorism and 4,104.9 shares."}])
         for quote, ok in (("Risks include sanctions, acts of terrorism", True), ("4,104.9 shares", True),
-                          ("4,104 9 shares", False), ("Risks include... terrorism", False)):
+                          ("4,104 9 shares", False), ("Risks include... terrorism", True)):
             verdict, reason, _ = grounded.check(reply("x", [("p", quote)]), evidence, "q")
             self.assertEqual(verdict is not None, ok, quote)
+
+    def test_elided_quotes_stay_on_one_row_or_line_and_never_skip_a_negation(self):
+        evidence = grounded.Evidence([{"id": "t", "text": (
+            "| Period | Shares | Price | Value | Left |\n| Third quarter | 30,343,933 | 209.61 | 6,361 | 23,639 |\n"
+            "| October | 6,173,254 | 218.00 | 1,345 | 22,294 |\n\nRevenue did not increase in 2024 because fees fell.\n"
+            "Widening regional conflicts resulting in the involvement of neighboring countries could result in "
+            "additional economic disruptions.")}])
+        for quote, ok in (("Third quarter ... 6,361", True),  # a row label and a cell from the same row
+                          ("Third quarter \u2026 6,361 ... 23,639", True),
+                          ("Third quarter ... 1,345", False),  # a cell from the next row
+                          ("Third quarter 6,361", False),  # skipped cells must be marked
+                          ("6,361 ... Third quarter", False),  # pieces in source order only
+                          ("Revenue did ... increase in 2024", False),  # the skip hides "not"
+                          ("Revenue did not increase ... because fees fell", True),
+                          ("Widening regional conflicts... could result in additional economic disruptions", True),
+                          ("Widening regional conflicts ... fees fell", False),  # pieces on different lines
+                          ("... ", False), ("a ... b ... c ... d ... e", False)):
+            verdict, reason, _ = grounded.check(reply("6,361", [("t", quote)]), evidence, "q")
+            self.assertEqual(verdict is not None, ok, quote)
+        verdict, _, _ = grounded.check(reply("6,361", [("t", "Third quarter ... 6,361")]), evidence, "q")
+        self.assertEqual(verdict["sources"][0]["quote"], "Third quarter ... 6,361")
+        self.assertTrue(grounded.figures_supported("6,361", verdict))
+        self.assertFalse(grounded.figures_supported("30,343,933", verdict))  # only the quoted pieces support figures
+        long_gap = grounded.Evidence([{"id": "g", "text": "Alpha begins " + "filler words " * 40 + "omega ends."}])
+        self.assertIsNone(grounded.check(reply("x", [("g", "Alpha begins ... omega ends")]), long_gap, "q")[0])
 
     def test_retry_feedback_names_the_rejected_quote(self):
         prompts, calls = [], iter([reply("12", [("doc__p2", "earned 12 billion")]), reply(abstain=True)])
@@ -90,7 +115,7 @@ class GroundedCheckTest(unittest.TestCase):
                           side_effect=lambda prompt, *a, **k: prompts.append(prompt) or completion(next(calls))):
             grounded.answer("q", self.evidence)
         self.assertIn("'earned 12 billion' is not exact text of doc__p2", prompts[1])
-        self.assertIn("no ellipses", prompts[1])
+        self.assertIn("write ... only for words or cells skipped within one sentence or table row", prompts[1])
 
     def test_attached_image_may_be_named_by_its_page_id(self):
         result = self.run_reply(reply("Dock C", images=["doc__p4"]))
