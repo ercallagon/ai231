@@ -73,7 +73,7 @@ Round 5 (`b7777d5`..`054c41a`, after `1e85c7f`; $0.058352 of a further $0.08; la
 | Cross-document retrieval (offline, 102 held-out multi-document questions) | Cap, complementary and rare-term variants rejected: they lower gold recall or single-document recall. q10 stays a retrieval limit. | `scratch/crossdoc/variants-*.json` |
 | Regression | Full suite with assets at `054c41a`: 378 passed, 1 skipped, 203 subtests, 209 s, 490 MiB peak; 0 non-loopback connections | `scratch/bench-readiness/r5/suite-054c41a.log` |
 | Spend | $0.304897 OpenRouter cumulative, ceiling $0.326545; 0 Tavily; 0 Deepgram | `~/benchmarks/spend/openrouter-ledger.jsonl`, `budget-r5.env` |
-| Deployment candidate | see the release record commit after this one; not deployed (Pi not contacted). Existing spreadsheets are re-parsed on the next ingest. | `scratch/bench-readiness/release/` |
+| Deployment candidate | `swift-me4-62f409b6a91c-aarch64.tar.gz`, code only on `57e7ecf065f2`, SHA-256 `26cc3be5…ed34`, tag `me4-bench-readiness-rc-62f409b6a91c`; not deployed (Pi not contacted). Existing spreadsheets are re-parsed on the next ingest. | `scratch/bench-readiness/release/` |
 
 ## Baseline 3+ laptop development (2026-11-28; laptop only, not deployed)
 
