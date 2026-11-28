@@ -12,10 +12,72 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener
 
+from . import openrouter
 from .openrouter import NoRedirect, complete
 
 
 KEY_NAMES = ("ME4_TAVILY_API_KEY", "TAVILY_API_KEY")
+
+AUTHORITY_REQUEST = re.compile(r"\b(?:official(?:ly)?|first[- ]party|primary sources?|from the (?:manufacturer|publisher)|"
+                               r"(?:manufacturer|publisher)(?:['’]s)? (?:guidance|instructions|recommendations?|docs?|"
+                               r"advice|manuals?|website))\b", re.I)
+HOST = r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}"
+EXPLICIT_HOST = re.compile(rf"\b(?:https?://|site:|(?:from|on|domain)\s+)({HOST})(?![a-z0-9-]|\.[a-z0-9-])", re.I)
+SECOND_LEVEL = {"ac", "co", "com", "edu", "gov", "net", "org"}
+AUTHORITY_SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["issuer", "domain"],
+    "properties": {"issuer": {"type": "string"}, "domain": {"type": "string"}},
+}
+
+
+def requires_authority(question):
+    return bool(AUTHORITY_REQUEST.search(question))
+
+
+def domain_match(url, domains, *, secure=False):
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower().rstrip(".")
+        return (not secure or parts.scheme == "https") and any(
+            host == domain or host.endswith("." + domain) for domain in domains)
+    except (TypeError, ValueError):
+        return False
+
+
+def authority_domains(question, domains=()):
+    """Pin a user-specified host, or conservatively resolve a named publisher's canonical domain."""
+    explicit = tuple(dict.fromkeys(domain.lower().rstrip(".") for domain in domains or EXPLICIT_HOST.findall(question)))
+    if explicit:
+        return tuple(domain for domain in explicit if re.fullmatch(HOST, domain)), None
+    data, _ = openrouter.request_completion(
+        "Identify the organization from which the user explicitly requests first-party guidance. Copy its "
+        "name verbatim from the question and give its known canonical website base domain. Do not use distributors, "
+        "social platforms, search results, or guess. If the name or domain is unknown, return empty strings.",
+        question, "source_authority", AUTHORITY_SCHEMA, max_tokens=200, effort="minimal",
+    )
+    usage = data.get("usage")
+    try:
+        choice = data["choices"][0]
+        proposal = json.loads(choice["message"]["content"]) if choice["finish_reason"] == "stop" else {}
+        issuer, domain = proposal["issuer"].strip(), proposal["domain"].strip().lower()
+    except (KeyError, IndexError, TypeError, AttributeError, ValueError):
+        return (), usage
+    if not issuer or not re.search(rf"(?<!\w){re.escape(issuer)}(?!\w)", question, re.I) or not re.fullmatch(HOST, domain):
+        return (), usage
+    parts = domain.split(".")
+    suffix = 2 if len(parts[-1]) == 2 and parts[-2] in SECOND_LEVEL else 1
+    # A model-proposed name is a discovery lead. Only an exact name-to-base-domain match is accepted.
+    # Aliases or a publisher with no identifiable public name need a domain supplied by the user.
+    slug = lambda value: re.sub(r"[^a-z0-9]", "", value.lower())
+    if len(parts) != suffix + 1 or slug(parts[0]) != slug(issuer) or len(slug(issuer)) < 2:
+        return (), usage
+    return (domain,), usage
+
+
+def authority_abstention(domains=()):
+    return abstain("first_party_unverified") | {"answer": (
+        "I couldn't verify the requested claim from the specified first-party source." if domains else
+        "I couldn't establish a first-party source for that request. Please provide the publisher's official domain.")}
 
 
 def api_key():
@@ -56,6 +118,7 @@ def search(question, domains=(), *, topic="general", depth="basic", time_range=N
             "include_answer": False, "include_raw_content": "text", "include_usage": True}
     if domains:
         body["include_domains"] = list(domains)
+        body["include_domains_mode"] = "restrict"
     if time_range:
         body["time_range"] = time_range
     if exclude and not domains:
@@ -297,7 +360,11 @@ def page_span(quote, text):
 def gather(question, domains=(), **plan):
     """One Tavily search, reduced to the retained page text. JSON-serialisable."""
     data, search_ms = search(question, domains, **plan)
-    return {"evidence": retain_sources(data["results"]), "search_ms": search_ms, "usage": data.get("usage")}
+    evidence = retain_sources(data["results"])
+    if domains:
+        hosts = tuple(domain.lower().rstrip(".") for domain in domains)
+        evidence = [row for row in evidence if domain_match(row["url"], hosts)]
+    return {"evidence": evidence, "search_ms": search_ms, "usage": data.get("usage")}
 
 
 def select(question, evidence, today=None):
@@ -427,7 +494,7 @@ def settle_recent(result, today):
                                f"newer information. {result['answer']}", "possibly_outdated": True}
 
 
-def research(question, domains=(), today=None):
+def research(question, domains=(), today=None, *, authority_question=None, require_first_party=False):
     """Search, read the pages, verify quotes and their period, and cite; search again only while it can help."""
     question = question.strip()
     if not question:
@@ -435,8 +502,13 @@ def research(question, domains=(), today=None):
     started, today = perf_counter(), today or datetime.now(UTC).date()
     need = period(question, today)
     attempts, usage = [], {"tavily": [], "openrouter": []}
+    scoped = require_first_party or authority_question is not None or requires_authority(question)
+    if scoped:
+        domains, resolution_usage = authority_domains(authority_question or question, domains)
+        if resolution_usage is not None:
+            usage["openrouter"].append(resolution_usage)
     seen, hosts, result, held, plan, plans, retried, repeats = set(), set(), None, None, {}, None, False, 0
-    while len(attempts) < MAX_SEARCHES and len(usage["openrouter"]) < MAX_SELECTIONS:
+    while (not scoped or domains) and len(attempts) < MAX_SEARCHES and len(usage["openrouter"]) < MAX_SELECTIONS:
         try:
             gathered = gather(question, domains, **plan)
         except SearchError as error:
@@ -447,6 +519,8 @@ def research(question, domains=(), today=None):
             retried = True
             continue  # the same search once more after a timeout, server error or rate limit
         usage["tavily"].append(gathered["usage"])
+        if scoped:
+            gathered["evidence"] = [row for row in gathered["evidence"] if domain_match(row["url"], domains, secure=True)]
         fresh = [row for row in gathered["evidence"] if row["url"] not in seen]
         repeats = repeats + 1 if attempts and not fresh else 0
         seen |= {row["url"] for row in gathered["evidence"]}
@@ -483,6 +557,9 @@ def research(question, domains=(), today=None):
             break
     if held is not None and (result["status"] != "answered" or (result["as_of"] or "") <= (held["as_of"] or "")):
         result = held
+    if result is None or (scoped and result["status"] != "answered" and result.get("reason") in {
+            "no_source_text", "insufficient_evidence"}):
+        result = authority_abstention(domains)
     if needs_newer(result, need, today):
         result = settle_recent(result, today)
     return {**result, "period": need, "attempts": attempts,

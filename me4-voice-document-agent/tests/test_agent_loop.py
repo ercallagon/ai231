@@ -258,6 +258,18 @@ class LoopTests(unittest.TestCase):
         result = self.loop(Script("Understood. I've reset the context.")).run("Never mind.")
         self.assertEqual(result["answer"], agent.NO_ACTION)
 
+    def test_the_loop_cannot_relax_the_issuer_when_it_rewrites_a_web_query(self):
+        question = "Use only the official Acme Tools guidance for pump restart."
+        rewritten = "Acme reseller advice for restarting a pump"
+        script = Script([call("web_research", query=rewritten)], "Use the reseller's guidance.")
+        with patch.object(research, "authority_domains", return_value=(("acme-tools.test",), None)) as resolve, \
+                patch.object(research, "research", return_value=research.authority_abstention(("acme-tools.test",))) as find:
+            result = self.loop(script).run(question)
+        resolve.assert_called_once_with(question)
+        find.assert_called_once_with(rewritten, ("acme-tools.test",), require_first_party=True)
+        self.assertEqual((result["status"], result["reason"], result["sources"]),
+                         ("abstained", "first_party_unverified", []))
+
     def test_arithmetic_is_exact_and_accepts_nothing_but_numbers(self):
         self.assertEqual(agent_loop.arithmetic("0.1 + 0.2"), "0.3")
         self.assertEqual(agent_loop.arithmetic("(70.25 - 65.75) / 65.75 * 100"), "6.8441064639")

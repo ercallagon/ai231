@@ -153,6 +153,8 @@ class Loop:
         self.grounded = {str(today.year), str(today.month), str(today.day)}
         self.task = self.action = None
         self.tool_usage = []  # what the tools themselves spent (quote selection, table plans, research)
+        self.verified_authority = False
+        self.authority_domains = None
 
     def ground(self, *texts):
         for text in texts:
@@ -194,7 +196,18 @@ class Loop:
             if leaked := self.leak(str(args["query"]), question):
                 return {"error": f"Refused: the query contains a private document detail ({leaked!r}). Search with "
                                  "public terms only."}
-            result = research.research(str(args["query"]))
+            query = str(args["query"])
+            if research.requires_authority(question):
+                # The tool's rewritten query cannot downgrade a requirement from the original turn.
+                if self.authority_domains is None:
+                    self.authority_domains, usage = research.authority_domains(question)
+                    if usage is not None:
+                        self.tool_usage.append(usage)
+                result = (research.research(query, self.authority_domains, require_first_party=True)
+                          if self.authority_domains else research.authority_abstention())
+                self.verified_authority |= result["status"] == "answered" and bool(result.get("sources"))
+            else:
+                result = research.research(query)
             for text in [result.get("answer"), *(s.get("quote") for s in result.get("sources") or [])]:
                 self.public |= set(WORD.findall((text or "").casefold()))
         elif name == "calculate":

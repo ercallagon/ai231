@@ -21,7 +21,7 @@ import json
 from langsmith import tracing_context
 import openai
 
-from . import agent_loop, llm
+from . import agent_loop, llm, research
 from .agent_loop import MAX_ROUNDS, MAX_SECONDS, MAX_TOKENS, MAX_TOOL_CALLS, TOOLS, plain
 
 BUDGET_SPENT = "The tool budget for this request is used up; answer with what is verified."
@@ -129,4 +129,7 @@ def run(state: agent_loop.Loop, question):
                       "guess.", guards.verdict)
     if not (answer := plain(final["messages"][-1].text)):
         return finish("abstained", "I couldn't put together a verified answer.", "empty_answer")
+    if research.requires_authority(question) and not state.verified_authority:
+        failure = research.authority_abstention(state.authority_domains or ())
+        return finish("abstained", failure["answer"], failure["reason"])
     return finish("answered", answer, None)

@@ -197,6 +197,21 @@ class AgentTurnTests(unittest.TestCase):
             agent.turn(self.db, question)
         self.search.assert_called_once_with(original, ())
 
+    def test_combined_official_scope_excludes_the_reseller_even_if_search_returns_it(self):
+        public = "What is the official AcmeTools beacon guidance?"
+        question = f"Compare the Lumen handbook delay with this: {public}"
+        self.search.return_value = ({"results": [{"url": "https://reseller.example/acmetools", "raw_content": PUBLIC}],
+                                     "usage": {"credits": 1}}, 4.0)
+        with patch.object(agent.openrouter, "request_completion", side_effect=[
+                (route("combined", doc=DOCUMENT_QUESTION, web=3), 1),
+                (completion({"issuer": "AcmeTools", "domain": "acmetools.example"}), 1),
+        ]) as model:
+            result = agent.turn(self.db, question)
+        self.search.assert_called_once_with(public, ("acmetools.example",))
+        self.assertEqual((result["status"], result["reason"], result["sources"]),
+                         ("abstained", "first_party_unverified", []))
+        self.assertEqual(model.call_count, 2)
+
     def test_combined_needs_both_valid_sources(self):
         with closing(sqlite3.connect(self.db)) as db:
             doc_id = db.execute("SELECT id FROM evidence").fetchone()[0]
