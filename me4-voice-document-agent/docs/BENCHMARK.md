@@ -9,6 +9,7 @@ Swift runs the class benchmark [me4-rag-bench](https://github.com/airimonda/me4-
 | Branch | `codex/me4-bench-readiness`, worktree `~/worktrees/me4-bench` (local only, not pushed) |
 | Commits | Round 1 (reference candidate `f11262f`, tag `me4-bench-readiness-rc-f11262f91413`): `a88ddf0` adapter and tests; `0bc8461` ingest deadline; `d250ee2` cumulative spend ledger; `79fbbd3` pruning threshold; `7e55513` table-row quotes and rejection details; `269d4df` punctuation and retry feedback. Round 2: `b92cbc1` pinned retrieval mode; `107aea3` elided quotes; `5c147b4` score-fusion hybrid; `42067e7` opt-in reply recording |
 | Regression | Full suite with assets at `42067e7`: 357 passed, 1 skipped, 188 subtests, 480 MiB peak RSS (612 s while an embedding screen shared the CPU; 267 s alone at `f11262f`). Baseline 3+: 335 passed |
+| Deployment candidate | `swift-me4-f5211d82c3da-aarch64.tar.gz` (code only on the deployed `57e7ecf065f2`; requirements unchanged), SHA-256 `e07c7cc86b7c701fb9b021117251548dd13ab20755f92073db386cec3bf38cfb`, in ignored `scratch/bench-readiness/release/`. Round-1 reference: `swift-me4-f11262f91413-aarch64.tar.gz`, `ba106fd2…a5b5` |
 | Evidence | Ignored `scratch/bench-readiness/` (scripts, results, logs). Benchmark runs are in `~/benchmarks/runs/`; the spend ledger is `~/benchmarks/spend/` |
 
 ## Readiness matrix
