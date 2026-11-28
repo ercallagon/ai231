@@ -77,6 +77,21 @@ class GroundedCheckTest(unittest.TestCase):
         verdict, _, _ = grounded.check(reply("rose", [("p", "The firm's net income rose - sharply.")]), evidence, "q")
         self.assertEqual(verdict["status"], "answered")  # typographic quotes, dashes and emphasis made plain
 
+    def test_sentence_punctuation_is_ignored_but_figures_and_ellipses_are_not(self):
+        evidence = grounded.Evidence([{"id": "p", "text": "Risks include sanctions. acts of terrorism and 4,104.9 shares."}])
+        for quote, ok in (("Risks include sanctions, acts of terrorism", True), ("4,104.9 shares", True),
+                          ("4,104 9 shares", False), ("Risks include... terrorism", False)):
+            verdict, reason, _ = grounded.check(reply("x", [("p", quote)]), evidence, "q")
+            self.assertEqual(verdict is not None, ok, quote)
+
+    def test_retry_feedback_names_the_rejected_quote(self):
+        prompts, calls = [], iter([reply("12", [("doc__p2", "earned 12 billion")]), reply(abstain=True)])
+        with patch.object(openrouter, "request_completion",
+                          side_effect=lambda prompt, *a, **k: prompts.append(prompt) or completion(next(calls))):
+            grounded.answer("q", self.evidence)
+        self.assertIn("'earned 12 billion' is not exact text of doc__p2", prompts[1])
+        self.assertIn("no ellipses", prompts[1])
+
     def test_attached_image_may_be_named_by_its_page_id(self):
         result = self.run_reply(reply("Dock C", images=["doc__p4"]))
         self.assertEqual(result["sources"], [{"id": "image:doc__p4", "evidence_kind": "pixels"}])

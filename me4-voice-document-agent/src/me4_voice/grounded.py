@@ -78,11 +78,15 @@ MARKUP = str.maketrans({"|": " ", "*": " ", "#": " ", "`": " ", "\u2018": "'", "
                         "\u201d": '"', "\u2013": "-", "\u2014": "-", "\u00a0": " "})
 
 
+BOUNDARY_PUNCTUATION = re.compile(r"[.,;:!?](?=\s|$)")  # "sanctions." / "sanctions," ; never "4,104.9"
+
+
 def comparable(text):
-    """Text with markdown table and emphasis marks and typographic quotes or dashes made plain, whitespace collapsed:
-    a quote copied from a table row ("Repurchase (91.7)") drops the cell pipes, but its words must still match exactly.
+    """Text with markdown table and emphasis marks, typographic quotes or dashes, and sentence punctuation at word
+    ends made plain, whitespace collapsed. A quote copied from a table row ("Repurchase (91.7)") drops the cell pipes,
+    and extracted text often has a stray period for a comma, but the words and figures must still match exactly.
     Held-out finance pages (2026-11-28) are mostly '| cell | cell |' tables, so pipes made 3 of 12 quotes unverifiable."""
-    return normalized(text.translate(MARKUP))
+    return normalized(BOUNDARY_PUNCTUATION.sub("", text.translate(MARKUP)))
 
 
 def check(result, evidence, question):
@@ -183,7 +187,10 @@ def answer(question, evidence, *, context="", premise=False, max_tokens=700):
         rejections.append({"reason": reason, **(detail or {})})
         if reason == "insufficient_evidence":
             break  # an honest abstention is final
-        feedback = (f"Your previous reply was rejected ({reason}). Copy quotes exactly from the named evidence, "
-                    "and put every derived figure's arithmetic in calculation.")
+        named = (f": {detail['quote']!r} is not exact text of {detail['id']}" if (detail or {}).get("quote") else "")
+        feedback = (f"Your previous reply was rejected ({reason}{named}). Copy each quote as one contiguous passage "
+                    "exactly as written, with no ellipses, no skipped words and no corrections. For a table value, "
+                    "quote the row label and the value as separate quotes. Put every derived figure's arithmetic in "
+                    "calculation.")
     return {"status": "abstained", "answer": "I don't know", "sources": [], "reason": reason, "usage": usages,
             "model_requests": len(usages), "rejections": rejections}
