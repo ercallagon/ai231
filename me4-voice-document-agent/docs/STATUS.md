@@ -46,6 +46,7 @@ Round 3 (`4cccb4b`, after `2357c9c`; $0.032752 of a further $0.04 authorisation)
 | Multi-page evidence selection (offline, 981 questions) | only depth gains consistently (8 pages, budget-capped: +3 to +8 points of gold pages shown); duplicate removal, neighbour pages and document focus are no better or worse; not changed pending paid A/B C | `r3/evidence-selection.json`, `r3/gold-rank-distribution.txt` |
 | Regression | full suite with assets at `4cccb4b`: 361 passed, 1 skipped, 188 subtests, 180 s, 491 MiB peak | `full-suite-r3.log` |
 | Spend | $0.10358 OpenRouter cumulative (85 calls), ceiling $0.110828; 0 Tavily; 0 Deepgram | `~/benchmarks/spend/openrouter-ledger.jsonl`, `budget-r3.env` |
+| Deployment candidate | `swift-me4-95789df6cbc1-aarch64.tar.gz`, code only on `57e7ecf065f2`, SHA-256 `23405c08…ef2c`; not deployed (Pi offline) | `scratch/bench-readiness/release/` |
 
 ## Baseline 3+ laptop development (2026-11-28; laptop only, not deployed)
 
