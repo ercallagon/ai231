@@ -67,6 +67,9 @@ class Models:
             reply, self.patterns = next(v for k, v in SCRIPT.items() if k in body["question"])
             return self.reply(DEFAULTS | reply)
         if name == "grounded_quotes":
+            # A plain document question is answered before (without) the router: script it by its own words.
+            self.patterns = next((patterns for key, (_, patterns) in SCRIPT.items() if key in body.get("question", "")),
+                                 getattr(self, "patterns", None))
             quotes = [next(({"id": row["id"], "quote": sentence} for row in body["evidence"]
                             for sentence in re.split(r"(?<=\.)\s+", " ".join(row["text"].split()))
                             if re.search(pattern, sentence)), None) for pattern in self.patterns]
@@ -75,7 +78,7 @@ class Models:
         if name == "table_query":
             table = next(t for t in body["tables"] if t["sheet"] == "Trials")
             return self.reply({"abstain": False, "table": table["id"], "operation": "average", "column": "Yield",
-                               "filters": [{"column": "Site", "op": "eq", "value": "Harbour"}], "group_by": "", "compare_column": ""})
+                               "filters": [{"column": "Site", "op": "eq", "value": "Harbour"}], "group_by": "", "compare_column": "", "across": []})
         raise AssertionError(name)
 
     @staticmethod
@@ -215,6 +218,7 @@ class EndToEndTests(unittest.IsolatedAsyncioTestCase):
         [source] = pressure["sources"]
         self.assertEqual((Path(source["path"]).name, source["locator"]), ("annual-review.pdf", "page 2"))
         self.assertIn("4.2 bar", voice_server.spoken(pressure))
+        self.assertEqual(self.models.routes, [], "a plain document question needs no routing call")
 
         gloves = await self.turn(client, "And what gloves do I need near those pumps?")
         self.assertEqual(Path(gloves["sources"][0]["path"]).name, "handbook.docx")

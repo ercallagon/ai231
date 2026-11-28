@@ -32,7 +32,7 @@ SALES = {"Q3": [(1, ["Region", "Month", "Revenue", "Closed", "Note"]),
 
 
 def plan(**values):
-    body = {"abstain": False, "table": "", "operation": "sum", "column": "", "filters": [], "group_by": "", "compare_column": ""} | values
+    body = {"abstain": False, "table": "", "operation": "sum", "column": "", "filters": [], "group_by": "", "compare_column": "", "across": []} | values
     return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(body)}}], "usage": {"cost": 0.0001}}, 3.0
 
 
@@ -138,6 +138,28 @@ class StatementTests(unittest.TestCase):
                          "(Selected data (period-end)): a decrease of 40276 (5.98%), from 674075 to 633799 (row 9).")
         for values in ({"compare_column": "2024"}, {"compare_column": "Line item"}, {"compare_column": "Missing"}):
             refused = self.ask("Change in total assets", operation="change", column="2024", **values)
+            self.assertEqual((refused["status"], refused["reason"]), ("abstained", "plan_refused"), values)
+
+    def test_a_total_or_average_across_columns_is_exact_per_row(self):
+        # Live round 4: "average comprehensive income over 2022 to 2024" had no table operation, so the data route
+        # refused and the agent loop took 9-10 s and 7 model calls.
+        mean = self.ask("What were average period-end total assets over 2023 and 2024?", operation="row_average",
+                        column="", across=["2023", "2024"],
+                        filters=[{"column": "Line item", "op": "eq", "value": "Total assets"},
+                                 {"column": "Section", "op": "contains", "value": "period-end"}])
+        self.assertEqual(mean["answer"], "The average of 2023 and 2024 where Line item is Total assets and Section "
+                         "contains period-end: Total assets (Selected data (period-end)): 653937 (674075 + 633799, "
+                         "divided by 2; row 9).")
+        self.assertEqual(mean["sources"][0]["quote"], "row_average(2023, 2024) where Line item is Total assets and "
+                         "Section contains period-end over 1 of 4 rows")
+        total = self.ask("Total deposits on average over both years", operation="row_sum", across=["2024", "2023"],
+                         filters=[{"column": "Line item", "op": "eq", "value": "Total deposits"}])
+        self.assertEqual([r["value"] for r in total["calculation"]["results"]][1:], [str(59708 + 124294)])
+        self.assertEqual(len(total["calculation"]["results"]), 2, "each section's row, never summed together")
+        for values in ({"across": ["2024"]}, {"across": ["2024", "2024"]}, {"across": ["2024", "Line item"]},
+                       {"across": ["2024", "Missing"]}, {"across": ["2024", "2023"], "group_by": "Section"},
+                       {"across": ["2024", "2023"], "column": "% Change"}):
+            refused = self.ask("Average of total assets", operation="row_average", **values)
             self.assertEqual((refused["status"], refused["reason"]), ("abstained", "plan_refused"), values)
 
     def test_a_section_ends_at_its_total_row_and_the_planner_sees_every_row_label(self):
@@ -309,9 +331,13 @@ class AnswerTests(Corpus):
 
         with patch.object(agent.openrouter, "request_completion", side_effect=provider), \
                 patch.object(agent, "web_available", return_value=False):
-            result = agent.turn(self.db_path, "How many units did the North region order in total?")
-        self.assertEqual((result["route"], result["status"]), ("data", "answered"))
-        self.assertTrue(result["answer"].startswith("The total of units where region is North is 132"))
+            result = agent.turn(self.db_path, "Tell me how many units the North region ordered in total.")
+            self.assertEqual((result["route"], result["status"]), ("data", "answered"))
+            self.assertTrue(result["answer"].startswith("The total of units where region is North is 132"))
+            # Asked plainly, the table question goes straight to the table executor: no routing call.
+            fast = agent.turn(self.db_path, "How many units did the North region order in total?")
+        self.assertEqual((fast["route"], fast["answer"], len(routed)), ("data", result["answer"], 1))
+        self.assertEqual(fast["fast_route"]["kind"], "data")
         summary = {t["file"]: t for t in routed[0]["indexed_tables"]}
         self.assertEqual(summary["ledger.csv"]["columns"], ["record", "region", "category", "approval", "units", "price"])
         self.assertNotIn("Foam", json.dumps(routed[0]["indexed_tables"]))

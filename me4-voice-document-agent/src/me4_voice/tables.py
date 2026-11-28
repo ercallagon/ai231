@@ -17,7 +17,8 @@ from . import ooxml, openrouter
 
 MAX_ROWS, MAX_COLUMNS, ROW_GROUP = 50_000, 200, 25
 TABLE_SUFFIXES = {".csv", ".xlsx"}
-OPERATIONS = ("sum", "average", "min", "max", "count", "count_distinct", "list", "change")
+OPERATIONS = ("sum", "average", "min", "max", "count", "count_distinct", "list", "change", "row_sum", "row_average")
+ROW_OPERATIONS, MAX_ACROSS = {"row_sum", "row_average"}, 24
 FILTER_OPS = ("eq", "ne", "gt", "ge", "lt", "le", "contains")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS data_tables (id TEXT PRIMARY KEY, path TEXT NOT NULL, digest TEXT NOT NULL,
@@ -40,8 +41,9 @@ PLAN_SCHEMA = {
             "required": ["column", "op", "value"], "additionalProperties": False}},
         "group_by": {"type": "string"},
         "compare_column": {"type": "string"},
+        "across": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["abstain", "table", "operation", "column", "filters", "group_by", "compare_column"],
+    "required": ["abstain", "table", "operation", "column", "filters", "group_by", "compare_column", "across"],
     "additionalProperties": False,
 }
 PLAN_PROMPT = (
@@ -50,7 +52,9 @@ PLAN_PROMPT = (
     "min, max, count (matching rows with a value in column; column may be empty to count rows), "
     "count_distinct, list (show column values of matching rows, for lookups), or change (column minus "
     "compare_column in each matching row, e.g. the change from 2023 to 2024 is column 2024 with compare_column "
-    "2023; leave compare_column empty for every other operation). Add filters for every "
+    "2023; leave compare_column empty for every other operation), or row_sum / row_average (the total or mean of each "
+    "matching row's values in the across columns, e.g. the average over 2022 to 2024 is across [\"2022\", \"2023\", "
+    "\"2024\"] with column empty; leave across empty for every other operation). Add filters for every "
     "condition in the question, using exact values shown in examples where possible; numbers and ISO dates "
     "(YYYY-MM-DD) as plain text. Set group_by to a column only when the question asks per group; to compare "
     "groups such as two varieties, set group_by to that column and do not filter it (each filter must hold for "
@@ -315,7 +319,14 @@ def validate(plan, tables):
     if plan.get("abstain") or table is None:
         return None, "The indexed tables don't contain what's needed to calculate that exactly."
     columns = {c["name"]: c for c in table["columns"]}
-    if plan["operation"] not in OPERATIONS or (plan["column"] not in columns and not (
+    numeric = {n for n, c in columns.items() if c["type"] in {"number", "mixed"}}
+    if plan["operation"] in ROW_OPERATIONS:
+        across = plan["across"]
+        if not (2 <= len(across) <= MAX_ACROSS and len(set(across)) == len(across) and set(across) <= numeric
+                and not plan["group_by"] and plan["column"] in {"", *across}):
+            return None, "A calculation across columns needs two or more different numeric columns the table has."
+        plan["column"] = ""
+    elif plan["operation"] not in OPERATIONS or (plan["column"] not in columns and not (
             plan["operation"] == "count" and plan["column"] == "")):
         return None, "The calculation named a column the table doesn't have."
     if plan["group_by"] and plan["group_by"] not in columns:
@@ -331,7 +342,7 @@ def validate(plan, tables):
     if plan["operation"] in {"sum", "average"} and columns[plan["column"]]["type"] not in {"number", "mixed"}:
         return None, f"{plan['column']} isn't numeric, so it can't be added or averaged."
     if plan["operation"] == "change" and not (
-            {plan["column"], plan["compare_column"]} <= {n for n, c in columns.items() if c["type"] in {"number", "mixed"}}
+            {plan["column"], plan["compare_column"]} <= numeric
             and plan["column"] != plan["compare_column"] and not plan["group_by"]):
         return None, "A change needs two different numeric columns the table has."
     return table, None
@@ -353,6 +364,42 @@ def changes(table, plan, picked):
         percent = (difference / abs(before) * 100).quantize(Decimal("0.01")) if before else None
         out.append((n, label, before, after, difference, percent))
     return out
+
+
+def across_rows(table, plan, picked):
+    """Each matched row's total or mean over the across columns: (row, label, values, result); rows missing a value
+    are skipped, never filled."""
+    names = [c["name"] for c in table["columns"]]
+    derived = next((i for i, c in enumerate(table["columns"]) if c.get("section")), None)
+    out = []
+    for n, cells in picked[:20]:
+        values = [number(cells[names.index(name)]) for name in plan["across"]]
+        if any(value is None for value in values):
+            continue
+        label = " ".join(c for c in (cells[0], f"({cells[derived]})" if derived is not None and cells[derived] else "")
+                         if c)
+        total = sum(values, Decimal(0))
+        if plan["operation"] == "row_average":
+            with localcontext() as context:
+                context.prec = 28
+                total = total / len(values)
+            total = total.quantize(Decimal("0.000001")).normalize() if total != total.to_integral() else total
+        out.append((n, label, values, total))
+    return out
+
+
+def across_sentence(plan, found):
+    names = plan["across"]
+    span = ", ".join(names[:-1]) + f" and {names[-1]}"
+    kind = "average" if plan["operation"] == "row_average" else "total"
+    condition = f" where {describe(plan)}" if plan["filters"] else ""
+
+    def one(item):
+        n, label, values, result = item
+        working = " + ".join(map(show, values)) + (f", divided by {len(values)}" if kind == "average" else "")
+        return f"{label}: {show(result)} ({working}; row {n})"
+
+    return f"The {kind} of {span}{condition}: " + "; ".join(map(one, found)) + "."
 
 
 def change_sentence(plan, found):
@@ -561,7 +608,15 @@ def answer(db, question):
         return outcome("abstained", f"No rows in {file_name} match {describe(plan)}, so there is nothing to "
                        "calculate.", "no_matching_rows", usage=completion.get("usage"), timings=timings,
                        calculation={"plan": plan})
-    if plan["operation"] == "change":
+    if plan["operation"] in ROW_OPERATIONS:
+        plan["group_by"] = ""  # each row's own result; a section only labels it
+        if not (found := across_rows(table, plan, picked)):
+            return outcome("abstained", f"The matching rows don't have numbers in all of {', '.join(plan['across'])}.",
+                           "no_numeric_values", usage=completion.get("usage"), timings=timings,
+                           calculation={"plan": plan})
+        text, picked = across_sentence(plan, found), [(item[0], None) for item in found]
+        results = [{"group": item[1], "value": item[3], "rows": 1, "nulls": 0, "excluded": []} for item in found]
+    elif plan["operation"] == "change":
         plan["group_by"] = ""  # each row's own change; a section only labels it
         if not (found := changes(table, plan, picked)):
             return outcome("abstained", f"The matching rows have no numbers in both {plan['compare_column']} and "
@@ -575,8 +630,10 @@ def answer(db, question):
     rows = [n for n, _ in picked]
     file_name = table["path"].rsplit("/", 1)[-1]
     locator = f"{where(table)}{'rows ' + ranges(rows) if rows else 'no matching rows'}" + (
-        f", column {plan['column']}" if plan["column"] else "")
+        f", column {plan['column']}" if plan["column"] else f", columns {', '.join(plan['across'])}"
+        if plan["operation"] in ROW_OPERATIONS else "")
     trace = (f"{plan['column']} - {plan['compare_column']}" if plan["operation"] == "change" else
+             f"{plan['operation']}({', '.join(plan['across'])})" if plan["operation"] in ROW_OPERATIONS else
              f"{plan['operation']}({plan['column'] or '*'})") + (f" where {describe(plan)}" if plan["filters"] else "") + (
         f" by {plan['group_by']}" if plan["group_by"] else "") + f" over {len(rows)} of {table['row_count']} rows"
     timings["answer_ms"] = round((perf_counter() - started) * 1000, 1)

@@ -17,6 +17,8 @@ WAIT = "The Lumen beacon must wait 41 seconds before restart."
 PUBLIC = "The city's public benchmark for beacon restart is 50 seconds."
 URL = "https://example.test/beacons?edition=2"
 DOCUMENT_QUESTION = "According to the Lumen handbook, what is the beacon restart delay?"
+# Worded so the documents fast path does not take it: these tests are about what the router decides.
+ROUTED_QUESTION = "Tell me how long the Lumen beacon must wait before restart."
 PUBLIC_QUESTION = "What is the city's public benchmark for beacon restart?"
 COMBINED_QUESTION = f"Compare the Lumen handbook delay with this: {PUBLIC_QUESTION}"
 MISSING_QUESTION = "What is the Lumen beacon serial number in the handbook?"
@@ -91,7 +93,8 @@ class AgentTurnTests(unittest.TestCase):
         cases = [
             ("Hello there", "", route("direct", answer="Hello!"), "direct", "answered", "Hello!", [], (1, 0)),
             ("Calculate 19 * 4", "", None, "utility", "answered", "76", [], (0, 0)),
-            (DOCUMENT_QUESTION, "", route("documents", doc=DOCUMENT_QUESTION), "documents", "answered", WAIT,
+            (DOCUMENT_QUESTION, "", None, "documents", "answered", WAIT, ["document"], (1, 0)),  # fast path
+            (ROUTED_QUESTION, "", route("documents", doc=DOCUMENT_QUESTION), "documents", "answered", WAIT,
              ["document"], (2, 0)),
             (PUBLIC_QUESTION, "", route("web", web=1), "web", "answered", PUBLIC,
              ["web"], (2, 1)),
@@ -110,6 +113,7 @@ class AgentTurnTests(unittest.TestCase):
                 def provider(_, content, schema, __, **___):
                     payload = json.loads(content)
                     if schema == "swift_route":
+                        self.assertIsNotNone(choice, "this question needs no routing call")
                         self.assertEqual(payload["question"], question)
                         self.assertEqual(payload["recent_turns"], [{"user": prior, "swift": "", "status": "answered"}]
                                          if prior else [])
@@ -156,7 +160,7 @@ class AgentTurnTests(unittest.TestCase):
             return completion({"abstain": False, "quotes": [{"id": body["evidence"][0]["id"], "quote": WAIT}]}), 1.0
 
         with patch.object(agent.openrouter, "request_completion", side_effect=provider):
-            self.assertEqual(agent.turn(self.db, DOCUMENT_QUESTION, web=False)["status"], "answered")
+            self.assertEqual(agent.turn(self.db, ROUTED_QUESTION, web=False)["status"], "answered")
         self.assertEqual(efforts, {"swift_route": "minimal", "grounded_quotes": "low"})
         body = agent.openrouter.completion_body("p", "c", "swift_route", {}, 64, "minimal")
         self.assertEqual(body["reasoning"], {"effort": "minimal"})
@@ -276,13 +280,42 @@ class RoutingContextAndCapabilityTests(unittest.TestCase):
             return completion({"abstain": False, "quotes": [{"id": db.execute("SELECT id FROM evidence").fetchone()[0],
                                                              "quote": WAIT}]})
 
+    def test_a_plain_document_question_skips_the_router_and_an_abstention_still_reaches_it(self):
+        # Live round 4: the router took 0.9-1.7 s before every documents answer.
+        result, payloads = self.run_turn("How long must the Lumen beacon wait before restart?", self.cited())
+        self.assertEqual([schema for schema, _, _ in payloads], ["grounded_quotes"])
+        self.assertEqual((result["route"], result["status"], result["answer"]), ("documents", "answered", WAIT))
+        self.assertEqual(result["fast_route"]["file"], "Lumen handbook.md")
+        self.assertIsNone(result["timings"]["routing_ms"])
+        # The documents could not answer: the router decides as before, and the same question is not asked twice.
+        abstain = completion({"abstain": True, "quotes": []}) | {"usage": {"cost": 0.002}}
+        question = "How long must the Lumen beacon wait in winter?"
+        for choice, expected in ((route("documents", doc=question), "documents"), (route("web", web=1), "web")):
+            with self.subTest(route=expected):
+                result, payloads = self.run_turn(question, abstain, choice, web=False)
+                self.assertEqual([schema for schema, _, _ in payloads], ["grounded_quotes", "swift_route"])
+                self.assertEqual((result["route"], result["status"]), (expected, "abstained"))
+                self.assertEqual(result["cost_usd"], 0.002, "the abstained fast attempt is counted once")
+        # Everything that could need the web, the conversation, a table, a device or a task goes to the router first.
+        for question in ("What's the latest guidance on the Lumen beacon restart?",
+                         "Compare the Lumen beacon restart wait with the city's benchmark.",
+                         "How much longer is the Lumen beacon restart wait than 30 seconds?",
+                         "What does the official Lumen website say about the beacon restart wait?",
+                         "Build a web page about the Lumen beacon restart wait.",
+                         "And how long must it wait before restart?",
+                         "What do you think about the Lumen beacon restart wait?",
+                         "How long must the Orion beacon wait before restart?"):
+            with self.subTest(question=question):
+                _, payloads = self.run_turn(question, route("clarify", answer="Which one?"))
+                self.assertEqual(payloads[0][0], "swift_route")
+
     def test_document_subjects_route_without_a_document_cue_and_no_text_reaches_the_router(self):
-        question = "How long must the beacon wait before restart?"
+        question = "Tell me how long the beacon must wait before restart."
         result, payloads = self.run_turn(question, route("documents", doc=question), self.cited())
         schema, routing, content = payloads[0]
         self.assertEqual(schema, "swift_route")
         self.assertEqual(routing["document_matches"], [{"file": "Lumen handbook.md", "locator": "Restart (lines 3–3)",
-                                                        "matched_words": ["must", "beacon", "wait", "before", "restart"]}])
+                                                        "matched_words": ["beacon", "must", "wait", "before", "restart"]}])
         self.assertNotIn("41", content, "routing sees file names, locators and the user's words, not document text")
         self.assertEqual((result["route"], result["status"], result["answer"]), ("documents", "answered", WAIT))
         self.assertEqual(result["document_matches"], 1)
@@ -348,7 +381,7 @@ class RoutingContextAndCapabilityTests(unittest.TestCase):
         self.assertEqual((result["route"], result["status"], result["reason"], result["answer"]),
                          ("web", "abstained", "web_unavailable", agent.WEB_UNAVAILABLE))
         # The room failure: a document question routed to the web on a Pi without Tavily.
-        question = "How long must the Lumen beacon wait before restart?"
+        question = ROUTED_QUESTION
         result, payloads = self.run_turn(question, route("web", web=1), self.cited())
         self.assertEqual((result["route"], result["status"], result["fallback"]), ("documents", "answered", "web_unavailable"))
         self.assertEqual(result["sources"][0]["quote"], WAIT)
@@ -360,7 +393,7 @@ class RoutingContextAndCapabilityTests(unittest.TestCase):
         self.search.side_effect = RuntimeError("Tavily returned HTTP 503.")
         result, _ = self.run_turn("Who won the 2026 World Cup?", route("web", web=1))
         self.assertEqual((result["status"], result["reason"]), ("abstained", "web_failed"))
-        result, _ = self.run_turn("How long must the Lumen beacon wait before restart?", route("web", web=1), self.cited())
+        result, _ = self.run_turn(ROUTED_QUESTION, route("web", web=1), self.cited())
         self.assertEqual((result["route"], result["fallback"], result["answer"]), ("documents", "web_web_failed", WAIT))
 
     def test_context_is_bounded_and_carries_corrections_and_interruptions(self):

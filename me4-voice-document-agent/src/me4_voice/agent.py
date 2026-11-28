@@ -425,6 +425,81 @@ def document_probe(db_path, question):
     return matches
 
 
+# A plainly worded question whose own terms all occur in one indexed passage goes straight to the documents, before
+# the router (live round 4: the router took 0.9-1.7 s before every documents answer). Anything that could be web,
+# conversation, a task, a device, a table, a comparison or a follow-up still goes to the router, as does every
+# question the documents cannot answer: an abstention here only means the router decides as before.
+FAST_FORM = re.compile(r"(?:^|[,;:]\s)\W*(?:(?:can|could|would) you (?:please )?(?:tell me |explain |describe |summari[sz]e |list )?)?"
+                       r"(?:what|which|who|whose|when|where|why|how|by how|is|are|was|were|do|does|did|can|could|"
+                       r"should|has|have|had|explain|describe|summari[sz]e|list)\b", re.I)
+FAST_EXCLUDE = re.compile(
+    r"\b(?:latest|current(?:ly)?|today|tonight|tomorrow|yesterday|now|recent(?:ly)?|news|this (?:week|month|year)|"
+    r"online|internet|web|websites?|search|google|public(?:ly)?|official|github|repo(?:sitor(?:y|ies))?|build|make|"
+    r"create|publish|push|commit|deploy|lights?|lamp|timers?|alarms?|remind(?:ers?)?|music|songs?|play|pause|volume|"
+    r"weather|tasks?|cancel|resume|retry|your|yourself|swift|compare[sd]?|comparison|versus|vs|against|also|"
+    r"you (?:think|feel|like|prefer|recommend|know))\b", re.I)
+FAST_FUNCTION_WORDS = STOP_WORDS | set(
+    "has have had many much any there their they them this these those its about into under over than then more "
+    "most some all not yes our we you your us would could will may might must between if so such only very list "
+    "explain describe tell give show please according documents document files file say says said mean meant "
+    "summarise summarize kind kinds thing things why also been being".split())
+FAST_COVERAGE, TABULAR = 0.6, {".csv", ".tsv", ".xlsx", ".xlsm"}
+SUFFIX = re.compile(r"(?:ations?|ions?|ings?|ies|ied|ed|es|s|al|ly|ment)$")
+
+
+def stems(words):
+    """Light suffix stripping, so "approved" meets "approval" and "exceptions" meets "exception"."""
+    return {SUFFIX.sub("", word) if len(word) > 5 else word for word in words}
+
+
+def fast_documents(db_path, question, history):
+    """The indexed passage that plainly answers this question's own terms, or None: the router decides. kind is data
+    when that passage is a table (the table executor computes; a calculation over prose goes to the router). A
+    follow-up (continues) always goes to the router, which resolves it against recent_turns."""
+    if (not FAST_FORM.search(question) or FAST_EXCLUDE.search(question) or research.requires_authority(question)
+            or continues(question)):
+        return None
+    tokens = re.findall(r"[^\W_]+", question)
+    words = {t.casefold() for t in tokens if (len(t) >= 3 or t.isdigit()) and t.casefold() not in FAST_FUNCTION_WORDS}
+    # Names, acronyms and figures the user gives must all be in the passage (an outside entity means the router).
+    named = {t.casefold() for i, t in enumerate(tokens) if any(ch.isdigit() for ch in t)
+             or (i and t[:1].isupper() and t.casefold() not in FAST_FUNCTION_WORDS)}
+    if len(words) < 2:
+        return None
+    try:
+        with open_index(db_path) as db:
+            rows = retrieve(db, question, PROBE_FILES)
+    except (OSError, sqlite3.Error, ValueError):
+        return None
+    if not rows:
+        return None
+    kind = "data" if Path(rows[0]["path"]).suffix.casefold() in TABULAR else "documents"
+    if kind == "documents" and COMPUTED.search(question):
+        return None
+    # The top passages of that kind (as the answer will see them); "U.S." also counts as "US".
+    text = " ".join(row["text"] for row in rows
+                    if (Path(row["path"]).suffix.casefold() in TABULAR) == (kind == "data")).casefold()
+    found = set(re.findall(r"[^\W_]+", text)) | set(re.findall(r"[^\W_]+", text.replace(".", "")))
+    matched = stems(words) & stems(found)
+    if named - found or len(matched) < 2 or len(matched) < FAST_COVERAGE * len(stems(words)):
+        return None
+    return {"kind": kind, "file": Path(rows[0]["path"]).name, "locator": rows[0]["locator"], "matched": sorted(matched),
+            "coverage": round(len(matched) / len(stems(words)), 2)}
+
+
+def fast_answer(db_path, bge_model, question, kind):
+    """The fast path's documents or table answer; None when the model or index failed (the router path reports it)."""
+    try:
+        return data_answer(db_path, question) if kind == "data" else ask_sync(db_path, question, bge_model)
+    except (OSError, RuntimeError, ValueError, sqlite3.Error):
+        return None
+
+
+def same_question(first, second):
+    fold = lambda text: re.findall(r"[^\W_]+", text.casefold())
+    return fold(first) == fold(second)
+
+
 def documents_fallback(db_path, bge_model, question, reason):
     """A web-routed question that matches indexed files: answer only from verified document quotes."""
     result = ask_sync(db_path, question, bge_model)
@@ -515,6 +590,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
         history = [{"user": previous_question, "status": "answered"}] if previous_question else []
     web = web_available() if web is None else web
     route, routing_ms, routing_usage, probe, routed_by = None, None, None, [], None
+    fast, fast_match = None, None
     scoped_web = research.requires_authority(question)
     visuals = ready_visuals(db_path, question, bge_model) if 1 <= len(question) <= MAX_QUESTION else False
     if not 1 <= len(question) <= MAX_QUESTION:
@@ -534,7 +610,15 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
     elif (visuals and LOCAL_VISUAL.search(question) and not (scoped_web or MIXED_VISUAL.search(question)
                                                            or COMPUTED.search(question))):
         route, result = "documents", ask_sync(db_path, question, bge_model)
+    elif ((fast_match := fast_documents(db_path, question, history)) is not None
+          and (fast := fast_answer(db_path, bge_model, question, fast_match["kind"])) is not None
+          and fast["status"] == "answered"):
+        route, result = fast_match["kind"], fast | {"fast_route": fast_match}
     else:
+        # A question the fast path already asked the documents, and they abstained, is not asked again.
+        tried = fast_match["kind"] if fast is not None else None
+        fallback = lambda reason: None if tried == "documents" else documents_fallback(db_path, bge_model, question,
+                                                                                      reason)
         clauses, joined = web_clauses(question), None
         if history and history[-1].get("route") == "web" and history[-1].get("user"):
             # A research follow-up ("what about Georgia?") searches with the earlier public question it refines.
@@ -593,16 +677,18 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             result = research.authority_abstention() if scoped_web else outcome("answered", answer)
         elif scoped_web and route in {"documents", "data"}:
             result = research.authority_abstention()
+        elif route == "documents" and tried == "documents" and same_question(doc, question):
+            result = fast  # the fast path already asked exactly this and abstained; asking again would repeat it
         elif route == "documents":
             result = ask_sync(db_path, doc, bge_model)
         elif route == "data":
-            result = data_answer(db_path, doc)
+            result = fast if tried == "data" and same_question(doc, question) else data_answer(db_path, doc)
             if result["status"] != "answered" and result["reason"] in {"no_matching_table",
                                                                        "subject_not_in_table"} and probe:
-                result = documents_fallback(db_path, bge_model, question, result["reason"]) or result
+                result = fallback(result["reason"]) or result
         elif route == "web" and not web:
             # Report the capability truthfully; a question about indexed files may still have a cited answer.
-            result = (not scoped_web and probe and documents_fallback(db_path, bge_model, question, "web_unavailable")) or outcome(
+            result = (not scoped_web and probe and fallback("web_unavailable")) or outcome(
                 "abstained", WEB_UNAVAILABLE, "web_unavailable")
         elif route == "web":
             try:
@@ -613,7 +699,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
                 result = outcome("abstained", "Web research failed, so I couldn't verify a public answer.",
                                  "web_failed")
             if result["status"] != "answered" and probe and not scoped_web:
-                result = documents_fallback(db_path, bge_model, question, "web_" + str(result["reason"])) or result
+                result = fallback("web_" + str(result["reason"])) or result
         elif route == "combined" and not web:
             result = outcome("abstained", WEB_UNAVAILABLE, "web_unavailable")
         elif route == "combined":
@@ -654,6 +740,8 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
     spend = {"cost_usd": 0.0, "search_credits": 0.0}
     tally(routing_usage, spend)
     tally(result.get("usage"), spend)
+    if fast is not None and result is not fast and not result.get("fast_route"):
+        tally(fast.get("usage"), spend)  # the abstained fast attempt was paid for too
     return result | {"route": route, "timings": timings, "routing_usage": routing_usage, "routing_provider": routed_by,
                      "document_matches": len(probe), "web_available": web,
                      "cost_usd": round(spend["cost_usd"], 6), "search_credits": spend["search_credits"]}
