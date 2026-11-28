@@ -34,7 +34,18 @@ Round 2 (`b92cbc1`..`42067e7`, after reference candidate `f11262f`; no paid infe
 | Stable scored ranking | an ingest past its deadline pins FTS5 until the next `/ingest`; mutation-checked | `test_bench_adapter.py` |
 | crb preflight and smoke (mock upstream, no model) | `crb check --smoke` 0 failed; `crb run --smoke` 30/30, 0 errors, nDCG@10 83.3, 22/22 calls via the proxy, $0 | `~/benchmarks/mock-smoke/runs/0000000/20261128-131532` |
 | Regression | full suite with assets: 357 passed, 1 skipped, 480 MiB peak | `full-suite-r2.log` |
-| Answer accuracy and latency of round 2 | not measured live: no paid inference was authorised. Proposed A/B experiments, about $0.26 in total, are in BENCHMARK.md | — |
+| Answer accuracy and latency of round 2 | measured in round 3 (Experiment A, below) | — |
+
+Round 3 (`4cccb4b`, after `2357c9c`; $0.032752 of a further $0.04 authorisation):
+
+| Gate | Result | Evidence |
+| --- | --- | --- |
+| Experiment A (live; the 12 round-1 picks, regression questions, agent-graded) | round-2 code answered 8/12 in one pass, against 6/12 (7/12 after a re-run) for round 1: 5 correct, 3 partial, 4 without an answer, 0 wrong. 16 calls (4 corrections); p50 2.01 s (round 1 2.83 s); first SSE delta equals total; $0.00201 per question | `scratch/bench-readiness/exp-a-*.jsonl` |
+| Failure origin (e2e against 4 gold-page calls) | retrieval or depth 4; generation misreads 2; scrambled source 1; disputed gold 1; verification too strict 1 (fixed) | `exp-a-gold.jsonl`, `exp-a-replies-gold.jsonl` |
+| Verification (`4cccb4b`) | token cap 1,200 (3 of 50 calls were cut off at 700); a text page listed as an image is ignored and grants no pixels; skips never hide a qualifier; hard-wrapped sentences rejoined. Replay: 0 of 12 e2e outcomes change, 1 of 4 gold-page outcomes becomes a correct answer | `r3/replay-*.txt`, `test_bench_adapter.py` |
+| Multi-page evidence selection (offline, 981 questions) | only depth gains consistently (8 pages, budget-capped: +3 to +8 points of gold pages shown); duplicate removal, neighbour pages and document focus are no better or worse; not changed pending paid A/B C | `r3/evidence-selection.json`, `r3/gold-rank-distribution.txt` |
+| Regression | full suite with assets at `4cccb4b`: 361 passed, 1 skipped, 188 subtests, 180 s, 491 MiB peak | `full-suite-r3.log` |
+| Spend | $0.10358 OpenRouter cumulative (85 calls), ceiling $0.110828; 0 Tavily; 0 Deepgram | `~/benchmarks/spend/openrouter-ledger.jsonl`, `budget-r3.env` |
 
 ## Baseline 3+ laptop development (2026-11-28; laptop only, not deployed)
 

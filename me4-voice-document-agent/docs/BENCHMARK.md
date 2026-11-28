@@ -7,8 +7,8 @@ Swift runs the class benchmark [me4-rag-bench](https://github.com/airimonda/me4-
 | Benchmark revision | `eef79dd7a35edd1df27b7f8884e28c5a8e9754fc` (crb 0.1.0), cloned read-only at `~/benchmarks/me4-rag-bench`; its 74 tests pass (2 skipped) |
 | Swift base | Baseline 3+ `5d4d36a` (release candidate `e1bff4cbf355`), preserved unchanged |
 | Branch | `codex/me4-bench-readiness`, worktree `~/worktrees/me4-bench` (local only, not pushed) |
-| Commits | Round 1 (reference candidate `f11262f`, tag `me4-bench-readiness-rc-f11262f91413`): `a88ddf0` adapter and tests; `0bc8461` ingest deadline; `d250ee2` cumulative spend ledger; `79fbbd3` pruning threshold; `7e55513` table-row quotes and rejection details; `269d4df` punctuation and retry feedback. Round 2: `b92cbc1` pinned retrieval mode; `107aea3` elided quotes; `5c147b4` score-fusion hybrid; `42067e7` opt-in reply recording |
-| Regression | Full suite with assets at `42067e7`: 357 passed, 1 skipped, 188 subtests, 480 MiB peak RSS (612 s while an embedding screen shared the CPU; 267 s alone at `f11262f`). Baseline 3+: 335 passed |
+| Commits | Round 1 (reference candidate `f11262f`, tag `me4-bench-readiness-rc-f11262f91413`): `a88ddf0` adapter and tests; `0bc8461` ingest deadline; `d250ee2` cumulative spend ledger; `79fbbd3` pruning threshold; `7e55513` table-row quotes and rejection details; `269d4df` punctuation and retry feedback. Round 2: `b92cbc1` pinned retrieval mode; `107aea3` elided quotes; `5c147b4` score-fusion hybrid; `42067e7` opt-in reply recording. Round 3: `4cccb4b` token cap, text pages listed as images, qualifier-safe and wrap-aware elisions |
+| Regression | Full suite with assets at `4cccb4b` (round 3): 361 passed, 1 skipped, 188 subtests, 180 s, 491 MiB peak RSS, 0 non-loopback connections. At `42067e7`: 357 passed, 1 skipped. Baseline 3+: 335 passed |
 | Deployment candidate | `swift-me4-f5211d82c3da-aarch64.tar.gz` (code only on the deployed `57e7ecf065f2`; requirements unchanged), SHA-256 `e07c7cc86b7c701fb9b021117251548dd13ab20755f92073db386cec3bf38cfb`, in ignored `scratch/bench-readiness/release/`. Round-1 reference: `swift-me4-f11262f91413-aarch64.tar.gz`, `ba106fd2…a5b5` |
 | Evidence | Ignored `scratch/bench-readiness/` (scripts, results, logs). Benchmark runs are in `~/benchmarks/runs/`; the spend ledger is `~/benchmarks/spend/` |
 
@@ -31,7 +31,7 @@ The matrix uses these labels:
 | `/answer` mode `gold` (no search) | Only the supplied `context` pages; the index is never touched. `image_path` None is accepted (the preflight probe). | met (mock, dev smoke) |
 | `/answer` mode `web` (5 HTML files and `query_time` only) | stdlib HTML text extraction (scripts, styles and head dropped; table cells kept apart), 1,500-character chunks, and Swift's lexical ranking in a throwaway in-memory index (top 8). Page name, URL and last-modified date label each passage, and `query_time` is in the prompt. No Tavily and no internet: a test fails if `research.search` is called. | met (mock, dev smoke) |
 | CRAG: "I don't know" and "invalid question" | Abstention returns "I don't know". "invalid question" is allowed only in web mode, only when the model flags a false premise. crb scores "invalid question" on a valid question as −1, so the premise prompt is conservative. | met (mock); untested on real CRAG |
-| Short answers, citations | `grounded.py`: a phrase answer plus 1–4 verbatim quotes by evidence ID. A quote may mark skipped words or table cells with "..." only when every piece occurs, in order, on one source line (one paragraph or table row), with bounded skips that never hide a negation. Every figure must appear in a quote or the question, or be the exact result of a stated calculation over quoted operands. A pixel reading must name an attached original image. One correction is allowed; otherwise it abstains. `cited` lists the page ids of the quotes and images; `[]` in web mode. | met |
+| Short answers, citations | `grounded.py`: a phrase answer plus 1–4 verbatim quotes by evidence ID. A quote may mark skipped words or table cells with "..." only when every piece occurs, in order, on one source line (one paragraph or table row), with bounded skips that never hide a negation or a qualifier (may, if, up to, approximately, …). A sentence hard-wrapped across lines counts as one line; table rows and list items never combine. A text page listed as an image is ignored and never grants pixel support. Every figure must appear in a quote or the question, or be the exact result of a stated calculation over quoted operands. A pixel reading must name an attached original image. One correction is allowed; otherwise it abstains. `cited` lists the page ids of the quotes and images; `[]` in web mode. | met |
 | Streaming (SSE `delta`, then `done`) | Genuine SSE, but the answer is released as one delta only after verification (Swift's verified-before-spoken rule). TTFT equals total answer time; crb scores this the same as JSON. Laptop dev smoke: TTFT p50 1.47 s, p90 1.99 s. | met; streaming the answer itself is a deliberate non-goal |
 | Token proxy `http://127.0.0.1:8790/v1` | `ME4_OPENROUTER_BASE` redirects every OpenRouter call (`openrouter.endpoint()`). Plain HTTP is accepted only on loopback; credentials in the URL are refused. | met: 22/22 smoke calls in `proxy.jsonl`, cost equal to the adapter ledger; round 2 re-checked with a mock upstream (22/22, $0) |
 | Resume (`crb run --resume`) | crb skips answered questions. Re-ingest reuses the index (2–4 s). | met (re-ingest); resume itself not exercised |
@@ -178,7 +178,107 @@ The `answer` field is the last 1–64 (median about 25) of about 200 output toke
 | B. Reasoning effort minimal vs low, 24 new held-out picks (indices 1, 6, … of pharma and finance) | 24 × 2 | about $0.09 | minimal: answered and wrong counts no worse than low, total latency p50 at least 0.2 s lower |
 | C. E2E pages 5 vs 8, same 24 picks | 24 × 2 | about $0.14 | 8 pages answer more with no more wrong answers; cost per answer within +60% |
 
-Total at most about $0.26. Remaining authorisation: $0.019972, so all three need a new budget.
+Total at most about $0.26. Experiment A ran in round 3 (below; $0.024161, answered 8/12, 0 wrong). B and C were not run and are re-assessed there.
+
+## Round 3: live answer validation and evidence selection (after `2357c9c`)
+
+Authorised: a further $0.04 OpenRouter on the same shared ledger (ceiling $0.110828). Spent: $0.032752 in 22 calls. 0 Tavily, 0 Deepgram. The 12 picks below are regression questions that earlier rounds already inspected, so they are not independent evidence of generalisation. Grades are an agent's reading against the gold answer, not crb's judge.
+
+### Experiment A (live; the round-1 picks through the adapter's HTTP `/answer` SSE path, replies recorded)
+
+| | Round 1 (`f11262f`, first pass) | Round 2 code (`2357c9c`) |
+| --- | --- | --- |
+| Answered | 6/12 (7/12 after a separate re-run of the 5 failures) | **8/12** in one pass |
+| Correct / partial / no answer / wrong | 4 / 2 / 6 / 0 (5 / 2 / 5 / 0 after the re-run) | **5 / 3 / 4 / 0** |
+| Model calls (corrections) | 17 (5) | 16 (4) |
+| Answer time p50 / mean / max | 2.83 / 2.97 / 5.30 s (in-process) | **2.01 / 2.55 / 5.29 s** (over loopback HTTP) |
+| First SSE delta | same as total (one verified delta) | total minus 0–1 ms |
+| Cost | $0.026284 ($0.00219 per question) | $0.024161 ($0.00201 per question) |
+
+| Pick | Round 1 | Round 2 code | Gold page ranks (top 30) | Where it fails |
+| --- | --- | --- | --- | --- |
+| pharma-0 (year) | correct | correct | 1, 4 | — |
+| pharma-5 (SEND categorical results) | correct | partial (misses the LBSTRESN issue) | 1, 3; 4 of 6 outside 30 | retrieval depth; sampling (the same page was available) |
+| pharma-10 (biosimilar evidence tiers) | correct | correct | 1, 2, 3, 5 | — |
+| pharma-15 (SEND growth) | no answer | no answer | 4, 5 | generation: the model misreads the chart's 493 as 49 both times; verification correct |
+| pharma-20 (REMS portal) | correct | correct | 1 | — |
+| pharma-25 (biosimilar approval steps) | partial | partial | best 20 (3 of 6 in the top 30) | retrieval: no gold page shown |
+| finance-0 (JPM buyback) | no answer | no answer | 2, 3 | disputed gold: the model's "No, $10,674 million" matches the new $30 billion program's table (Q3 6,361 + Q4 4,313, $19,326 million left); the gold's "$18.841 billion" is the full year across two programs. Its "$15 billion" was not quoted or calculated, so it is refused correctly. |
+| finance-5 (Level 3 derivative types) | partial (4 of 5 types) | correct (5 types) | 6, 9 | first reply cut off at the token cap (fixed below) |
+| finance-10 (revenue and efficiency ratio) | no answer (answered on re-run) | correct ("14% … 77% to 71%") | 1, 21 | — |
+| finance-15 (Citi net interest income) | no answer | no answer | 3, 26; 3 of 5 outside 30 | source: the dataset's page text is column-interleaved and the model "unscrambles" it; the retry was cut off at the token cap |
+| finance-20 (BofA pension allocation) | no answer | no answer (honest abstention) | 19, 21 | retrieval: neighbours p148 and p151 were shown, the gold p147 and p150 were not |
+| finance-25 (BofA geopolitical risk) | no answer | partial (impacts; says mitigations are not in the text) | best 8 (5 of 8 outside 30) | retrieval: four other banks' pages outranked BofA's |
+
+### End-to-end against gold pages (live, 4 diagnostic `gold`-mode calls, $0.008591)
+
+| Pick | e2e | With the gold pages | Origin |
+| --- | --- | --- | --- |
+| finance-25 | partial | answered with impacts and mitigations (models, capital planning, liquidity) | retrieval |
+| pharma-5 | partial | answered, including the LBSTRESN misplacement | retrieval depth |
+| finance-20 | no answer | refused twice: empty cells quoted as "0", then a figure whose quote was dropped | retrieval, then generation; both refusals correct |
+| pharma-25 | partial | refused: one quote bridged a hard-wrapped sentence with "..." | retrieval, then **verification too strict**; fixed below, and the recorded reply now verifies offline ("…biosimilar to a reference product, has no clinically meaningful differences…, and is produced in a facility meeting standards…") |
+
+Remaining failures by origin, across the 12 picks: retrieval or depth 4 (pharma-5, pharma-25, finance-20, finance-25); generation misreads 2 (pharma-15, plus finance-20 with gold pages); a scrambled source 1 (finance-15); disputed gold 1 (finance-0); verification too strict 1 (pharma-25 with gold pages, fixed). No answer was wrong.
+
+### Verification changes (`4cccb4b`; offline replay of every recorded reply: 0 of 12 e2e outcomes change, 1 of 4 gold-page outcomes becomes answered)
+
+1. **Token cap 700 → 1,200.** `max_tokens` includes reasoning. 7 of 50 held-out e2e calls reasoned for 488–672 tokens, and 3 were cut off (finance-5's first reply, finance-15's retry, one round-1 call). Typical reasoning does not grow with the cap: median about 110 tokens at 700 (e2e), 1,024 (Baseline 3+ `ask`) and 1,200 (six round-3 gold calls, 74–123 plus one at 329). A call that runs long now finishes instead of costing a correction.
+2. **A text page listed as an image is ignored.** It was refused as `unknown_visual_evidence_id` (3 of 16 replies). It now adds no source and never grants pixel support. Pixel support is now derived from the images actually attached, not from the reply's list; before, a listed image disabled the figure and calculation checks.
+3. **Elisions never skip a qualifier.** Besides negations, a skip may not hide a hedge, modal, bound or condition (may, could, would, if, only, about, approximately, up to, at least, less than, more than, estimated, expected, projected, subject to, …). Every skip in the 8 live elided quotes was table cells or a parenthetical ("principally due to …"), so none is refused.
+4. **Hard-wrapped sentences.** A line without closing punctuation continues when the next starts in lower case. 37–40% of held-out pages wrap sentences mid-line. Table rows, and list items ending in ";" or ".", still never combine.
+
+### Abbreviated-quote safety (item 3)
+
+**Figures.** An elided quote supports only the figures in its verbatim pieces. Joining pieces never forms a new number (tested), and a skipped cell or figure supports nothing (tested).
+
+**Qualifiers and conditions.** A skip cannot hide a negation or one of the qualifiers above. Words inside a piece must match exactly, so "up to 12%" can't become "12%" within a piece.
+
+**Rows and items.** Every piece must lie on one row, sentence or list item, so a label can't pair with another row's value. Pieces must be in source order, and each skip is at most 400 characters.
+
+**Not covered**, as before the elision change:
+- A table cell's unit or year sits in the column header, not on the row. "Third quarter ... 6,361" doesn't carry "(in millions)".
+- Only the answer's figures are checked, not its wording. A qualifier dropped from the answer itself isn't caught.
+
+These are generation risks that exist with plain quotes too. A plain one-word quote such as "12%" could always support a figure.
+
+### Multi-page evidence (offline, every held-out question; `evidence_selection.py`, `r3/evidence-selection.json`)
+
+The "25–35%" figure is all gold pages shown over all questions (pharma 35.2%, finance 28.8%, energy 16.2%). Over questions with two or more gold pages it is 12.1%, 11.6% and 2.2%. Three things make full coverage out of reach:
+- **Large gold sets:** median 5 gold pages per multi-page question (mean 5.4–6.3), as many as the whole context holds.
+- **Weak recall:** 38%, 45% and 64% of those gold pages rank outside the top 30.
+- **Little gain from depth:** ranks 6–8 hold only 4–9% of them.
+
+81–90% of multi-page gold sets lie in one document.
+
+Strategies after page_evidence's 8,000/24,000-character budget, as gold pages shown % / all gold shown on multi-page questions % / mean characters sent:
+
+| Strategy | Pharma (364) | Finance (309) | Energy (308) |
+| --- | --- | --- | --- |
+| Top 5 (current) | 52.9 / 12.1 / 5.0k | 48.3 / 11.6 / 20.5k | 25.4 / 2.2 / 13.6k |
+| Top 6 | 56.1 / 14.8 / 6.1k | 50.1 / 12.9 / 22.4k | 28.3 / 3.9 / 16.2k |
+| Top 4 + neighbours of the top page (same page count as top 6) | 53.8 / 13.2 / 5.8k | 48.3 / 10.7 / 22.1k | 28.7 / 4.4 / 16.0k |
+| Top 5 + neighbours of the top page | 57.1 / 16.3 / 6.8k | 50.4 / 13.3 / 22.9k | 30.2 / 4.4 / 18.4k |
+| Top 8, budget-capped (adaptive: finance stops at 6.1 pages) | **60.6 / 17.9 / 8.1k** | **51.1 / 14.2 / 23.5k** | **30.6 / 5.6 / 20.7k** |
+| Top 5, near-duplicate pages removed (word Jaccard ≥ 0.8) | 51.6 / 11.3 | 48.1 / 11.6 | 25.8 / 2.2 |
+| Document focus (page + document RRF over the top 20) | 40.9 / 12.8 | 48.0 / 14.2 | 20.4 / 3.3 |
+| Top page's document first | 52.4 / 15.2 | 48.8 / 13.7 | 26.7 / 3.3 |
+
+**No selection change is committed.**
+- **Removing near-duplicates** finds almost no duplicates and does no better.
+- **Neighbouring pages** perform like the same number of extra ranked pages. Page ids are spec-defined (`<doc_id>__p<n>`), so they would be legitimate, but they are not better.
+- **Document focus** raises complete coverage slightly but loses any-gold coverage on every pack. It would have helped finance-25 and lost elsewhere.
+- **Depth is the only consistent gain:** +3 to +8 points of gold pages shown, or about 25% more e2e prompt tokens on finance (24k cap) and about 60% more on pharma and energy. The 24k cap already makes depth adaptive: short pharma pages get all 8, while long finance pages stop near 6.
+
+Its effect on answers (distraction, corrections, latency) is unmeasured, so it remains Experiment C. In Experiment A, 8 pages would have added a gold page for 2 of 12 picks (finance-5 rank 6, finance-25 rank 8).
+
+### Recommendations (not run)
+
+| Experiment | Justified? | Design and cost |
+| --- | --- | --- |
+| C. Context depth, 5 vs 8 pages (24k cap) | **Yes, first.** Retrieval or depth is the largest failure origin (4 of the 7 imperfect picks), and depth is the only selection lever that measured consistently. | 24 new held-out picks (indices 1, 6, … 26 of pharma and finance), both arms, replies recorded: about $0.12–0.14. Adopt 8 if more questions are correct, none more are wrong, and cost per answer stays within +60%. |
+| B. Reasoning effort, minimal vs low | **Yes, second.** Latency is dominated by corrections (4 of 16 calls) and by the 14% of calls that reason for 500+ tokens (finance-5: 5.3 s). Quote accuracy at minimal effort is the risk. | The same 24 picks: about $0.09. Adopt minimal only if answered and wrong are no worse and p50 drops by at least 0.2 s. |
+| Alternative generator | **Not yet.** No answer was wrong, and only 2 of the remaining failures are misreads that a stronger model might fix. | Run it after B and C, on the same 24 picks, priced per model before approval. |
 
 ## SOTA screen for the demonstrated gaps
 
@@ -198,7 +298,7 @@ Total at most about $0.26. Remaining authorisation: $0.019972, so all three need
 | Same | Larger or multilingual embedders (bge-base, multilingual-e5-small, BGE-M3) | read | Not adopted: 3–15× BGE-small's ingest compute, against a Pi ingest already estimated at 23–32 min of the 60 min limit |
 | Visual pages | ColPali / ColModernVBERT page embeddings | measured earlier (`SOTA.md`, Baseline 3+) | Rejected: 2.4 GiB RSS after one image; 26.7 s per image |
 | Visual pages | Selective cloud captions (Baseline 3+ `visual_captions`) | measured earlier | Available but off. ViDoRe pages all have markdown, and captioning 2,470 class pages would spend the budget. Answers use the original page image when the question is visual or the markdown is under 200 characters. |
-| Multi-page completeness | More e2e pages (5 now) | measured coverage, held-out (`e2e-coverage.txt`); accuracy not measured | Not changed. 8 pages would show any gold page for 88–91% (now 83–85%) and all gold pages more often, at about 60% more e2e prompt tokens. Proposed paid A/B C. |
+| Multi-page completeness | More e2e pages; near-duplicate removal; neighbouring pages; document-level fusion; adaptive (character-budget) depth | measured coverage, every held-out question (round 3, `r3/evidence-selection.json`); accuracy not measured | Not changed. Only depth gains consistently (+3 to +8 points of gold pages shown at 8 pages, budget-capped); multi-page gold sets (median 5 pages, 38–64% outside the top 30) bound full coverage. Paid A/B C recommended first. |
 | Generator model | Alternatives to Gemini 3.1 Flash Lite | read | Not changed: no paid validation was authorised. The proposed A/B experiments use the current model; a generator comparison would reuse experiment A's 12 picks. |
 | CRAG temporal and false premise | Swift research period checks (`research.period`, `dated`) as a hard filter | read | Not used as a filter; CRAG page dates are often absent. `query_time` and each page's last-modified date are given to the model instead. |
 | Streaming | Release the answer while the model writes it | measured token split (proxy log, recorded answers) | Rejected: the answer field is about 25 of about 200 output tokens (0.1–0.3 s), and crb's answer cannot be retracted after a failed check. Fewer corrections (elided quotes) and reasoning effort (proposed A/B B) are the levers. |

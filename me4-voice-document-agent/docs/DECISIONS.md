@@ -13,6 +13,9 @@
 - Pin each benchmark collection's retrieval mode when its ingest reports. An ingest past the deadline answers with FTS5 for every question until the next `/ingest`, never switching to the hybrid mid-run; `/ingest` and `/health` declare the mode.
 - Accept an elided quote ("Third quarter ... 6,361") only when every piece occurs whole-word, in order, on one source line, with skips under 400 characters that hide no negation. A label and a value quoted separately are not tied to a row; one elided row quote is.
 - Keep the verified answer as one SSE delta. The answer field is about 25 of about 200 output tokens, so streaming it would save about 0.1–0.3 s and could not be retracted if a later figure fails. Reasoning effort and e2e page count are the real levers; each needs a paid A/B first.
+- Give grounded answers 1,200 tokens: reasoning counts against the cap, and 3 of 50 held-out calls that reasoned for 500–670 tokens were cut off at 700. Typical reasoning (about 110 tokens) did not change with the cap.
+- Never let a skip in an elided quote hide a qualifier (may, if, only, up to, approximately, at least, …) as well as a negation. Rejoin a sentence hard-wrapped across lines, but never table rows or list items. Ignore a text page that a reply lists as an image; pixel support comes only from attached images.
+- Keep 5 e2e pages until a paid A/B shows answers improve. Over every held-out question, removing near-duplicates, adding neighbouring pages and boosting one document were no better than more ranked pages. Depth alone gained, at 25–60% more prompt tokens.
 - Don't add a cross-encoder reranker. MiniLM-L-6 helped pharma (+1.9 to +4.4 nDCG@10) but hurt finance tables (49.3 → 39.6) and adds 1.2–2.8 s per question on the laptop. Larger embedders would multiply Pi ingest time.
 
 ## Baseline 3 release candidate (2026-11-28)
