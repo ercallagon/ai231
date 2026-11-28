@@ -24,6 +24,18 @@ Branch `codex/me4-bench-readiness` from Baseline 3+ `5d4d36a` adds a thin me4-ra
 | Regression | full suite with assets: 356 passed, 1 skipped, 267 s, 481 MiB peak | `full-suite.log` |
 | Spend | $0.070828 OpenRouter of the $0.0908 cumulative ceiling (63 calls); 0 Tavily; 0 Deepgram | `~/benchmarks/spend/openrouter-ledger.jsonl` |
 
+Round 2 (`b92cbc1`..`42067e7`, after reference candidate `f11262f`; no paid inference):
+
+| Gate | Result | Evidence |
+| --- | --- | --- |
+| Held-out page retrieval (score fusion + BGE query instruction) | pharma 56.7 → 58.9; finance 50.9 → 53.0; energy 25.2 → 28.0 (BM25 55.9, 53.1, 16.4); laptop p50 118–157 ms | `scratch/bench-readiness/retrieval-fusion-*.json` |
+| Gold page reaches the e2e answer call | pharma 83.8 → 84.9%; finance 80.3 → 82.8%; energy 40.9 → 42.9% | `e2e-coverage.txt` |
+| Recorded verification failures (4) | 2 faithful (elided prose, a row label with its cell) now verifiable when marked "..."; 2 correctly refused (misread figure, scrambled source) | `answers-heldout.jsonl`, ledger rejections |
+| Stable scored ranking | an ingest past its deadline pins FTS5 until the next `/ingest`; mutation-checked | `test_bench_adapter.py` |
+| crb preflight and smoke (mock upstream, no model) | `crb check --smoke` 0 failed; `crb run --smoke` 30/30, 0 errors, nDCG@10 83.3, 22/22 calls via the proxy, $0 | `~/benchmarks/mock-smoke/runs/0000000/20261128-131532` |
+| Regression | full suite with assets: 357 passed, 1 skipped, 480 MiB peak | `full-suite-r2.log` |
+| Answer accuracy and latency of round 2 | not measured live: no paid inference was authorised. Proposed A/B experiments, about $0.26 in total, are in BENCHMARK.md | — |
+
 ## Baseline 3+ laptop development (2026-11-28; laptop only, not deployed)
 
 Branch `codex/me4-baseline3-plus` from `2dbbb5c` (Baseline 3 candidate `803ec889517f`): commits `587edf2` (first-party research), `4cb76c4` (visual captions), `7ca51ac` (empty-index start) and this record. Codex built them; they were finished and qualified after Codex's run stopped at its usage limit. The Pi was offline and was not contacted. Evidence is in the ignored `scratch/baseline3-plus/`.

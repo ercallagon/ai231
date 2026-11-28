@@ -9,6 +9,10 @@
 - Prune common query words only above 20,000 passages. Held-out ViDoRe V3 packs lost up to 9.6 nDCG@10 to pruning at 2–3k passages, for about 10 ms saved.
 - Quote checks ignore table pipes, emphasis, typographic quotes and dashes, and sentence punctuation at word ends. Words and figures still match exactly.
 - Model calls go through `ME4_OPENROUTER_BASE` (crb's loopback proxy), with a cumulative ledger and ceiling (`ME4_BENCH_LEDGER`, `ME4_BENCH_BUDGET_USD`).
+- Fuse BGE and FTS5 by score, not rank: a convex combination of min-max-normalised cosine and bm25 at equal weight over each ranking's top 100 passages, with BGE's query instruction; heading matches still fuse by reciprocal rank. Held-out nDCG@10 +2.1 to +2.8 on three domains for about 20 ms per question; stored vectors are unchanged. The weight stays at an untuned 0.5 (finance moved 54.6/53.0/48.9 at 0.4/0.5/0.6).
+- Pin each benchmark collection's retrieval mode when its ingest reports. An ingest past the deadline answers with FTS5 for every question until the next `/ingest`, never switching to the hybrid mid-run; `/ingest` and `/health` declare the mode.
+- Accept an elided quote ("Third quarter ... 6,361") only when every piece occurs whole-word, in order, on one source line, with skips under 400 characters that hide no negation. A label and a value quoted separately are not tied to a row; one elided row quote is.
+- Keep the verified answer as one SSE delta. The answer field is about 25 of about 200 output tokens, so streaming it would save about 0.1–0.3 s and could not be retracted if a later figure fails. Reasoning effort and e2e page count are the real levers; each needs a paid A/B first.
 - Don't add a cross-encoder reranker. MiniLM-L-6 helped pharma (+1.9 to +4.4 nDCG@10) but hurt finance tables (49.3 → 39.6) and adds 1.2–2.8 s per question on the laptop. Larger embedders would multiply Pi ingest time.
 
 ## Baseline 3 release candidate (2026-11-28)
