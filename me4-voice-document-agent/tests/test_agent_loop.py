@@ -301,19 +301,12 @@ class LoopTests(unittest.TestCase):
         self.assertIn("indexed files trials.csv contain words from this request: search them first", system["content"])
         self.assertNotIn("indexed files", agent_loop.Loop(self.db).messages("Hi")[0]["content"])
 
-    def test_whether_documents_agree_goes_to_the_loop_without_the_router_and_names_the_files(self):
-        # Live round 5: the router sent "Do the documents agree?" questions to combined, or replied invalidly.
-        script = Script([call("search_documents", query="mileage rate in the policy")],
-                        "The policy pays 0.65 dollars per mile.")
-        with patch.object(agent.openrouter, "request_completion", side_effect=quote_selector) as structured, \
-                patch.object(agent.openrouter, "request_tools", side_effect=script):
-            result = agent.turn(self.db, "What is the mileage rate per mile? Do the documents agree?",
-                                desk=self.desk, devices=self.owner)
-        self.assertEqual((result["route"], result["status"], result["fast_route"]["kind"]), ("agent", "answered", "agent"))
-        self.assertNotIn("swift_route", [c.args[2] for c in structured.call_args_list])
-        self.assertIn("contain words from this request: search them first", script.seen[0][0]["content"])
-        with patch.object(agent.openrouter, "request_completion", side_effect=quote_selector):
-            self.assertIsNone(agent.fast_documents(self.db, "What is the average Yield? Do the tables agree?", []))
+    def test_whether_documents_agree_is_answered_from_one_document_retrieval_without_the_router(self):
+        # Live round 5: the router sent "Do the documents agree?" to combined or replied invalidly, and the agent
+        # searched the wrong file; one hybrid retrieval ranked both documents' passages first.
+        match = agent.fast_documents(self.db, "What is the mileage reimbursement rate per mile? Do the documents agree?", [])
+        self.assertEqual(match["kind"], "documents")
+        self.assertIsNone(agent.fast_documents(self.db, "Do the documents agree on the Orion launch date?", []))
 
     def test_a_comparison_that_needs_a_computed_figure_goes_to_the_loop(self):
         measured = {  # the router-only run of 2026-11-24 (6 replies each); the rule only reads the user's words

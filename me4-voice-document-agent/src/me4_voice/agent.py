@@ -438,10 +438,6 @@ FAST_EXCLUDE = re.compile(
     r"create|publish|push|commit|deploy|lights?|lamp|timers?|alarms?|remind(?:ers?)?|music|songs?|play|pause|volume|"
     r"weather|tasks?|cancel|resume|retry|your|yourself|swift|compare[sd]?|comparison|versus|vs|against|also|"
     r"you (?:think|feel|like|prefer|recommend|know))\b", re.I)
-# "Do the documents agree?": a check across sources. With a plain document match it goes straight to the agent, which
-# searches each matching file (live round 5: the router sent such questions to combined, or its reply was invalid).
-AGREEMENT = re.compile(r"\b(?:(?:dis)?agrees?|differ(?:s|ence|ences|ent)?|conflict(?:s|ing)?|contradict\w*|"
-                       r"(?:in)?consistent)\b", re.I)
 FAST_FUNCTION_WORDS = STOP_WORDS | set(
     "has have had many much any there their they them this these those its about into under over than then more "
     "most some all not yes our we you your us would could will may might must between if so such only very list "
@@ -458,9 +454,10 @@ def stems(words):
 
 def fast_documents(db_path, question, history):
     """The indexed passage that plainly answers this question's own terms, or None: the router decides. kind is data
-    when that passage is a table (the table executor computes; a calculation over prose goes to the router), and agent
-    when the question asks whether documents agree. A follow-up (continues) always goes to the router, which
-    resolves it against recent_turns."""
+    when that passage is a table (the table executor computes; a calculation over prose goes to the router). A
+    follow-up (continues) always goes to the router, which resolves it against recent_turns. "Do the documents
+    agree?" stays here: live round 5, the router sent it to combined or replied invalidly, and the agent (16.5 s)
+    searched the wrong deck, while one hybrid retrieval ranked both documents' passages first."""
     if (not FAST_FORM.search(question) or FAST_EXCLUDE.search(question) or research.requires_authority(question)
             or continues(question)):
         return None
@@ -481,10 +478,6 @@ def fast_documents(db_path, question, history):
     kind = "data" if Path(rows[0]["path"]).suffix.casefold() in TABULAR else "documents"
     if kind == "documents" and COMPUTED.search(question):
         return None
-    if AGREEMENT.search(question):
-        if kind == "data":
-            return None
-        kind = "agent"
     # The top passages of that kind (as the answer will see them); "U.S." also counts as "US".
     text = " ".join(row["text"] for row in rows
                     if (Path(row["path"]).suffix.casefold() in TABULAR) == (kind == "data")).casefold()
@@ -620,10 +613,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
     elif (visuals and LOCAL_VISUAL.search(question) and not (scoped_web or MIXED_VISUAL.search(question)
                                                            or COMPUTED.search(question))):
         route, result = "documents", ask_sync(db_path, question, bge_model)
-    elif (fast_match := fast_documents(db_path, question, history)) is not None and fast_match["kind"] == "agent":
-        route, result = "agent", compose(db_path, bge_model, question, history, web, tasks, devices, desk, operation_id,
-                                         cancelled, reads, document_probe(db_path, question)) | {"fast_route": fast_match}
-    elif (fast_match is not None
+    elif ((fast_match := fast_documents(db_path, question, history)) is not None
           and (fast := fast_answer(db_path, bge_model, question, fast_match["kind"])) is not None
           and fast["status"] == "answered"):
         route, result = fast_match["kind"], fast | {"fast_route": fast_match}
