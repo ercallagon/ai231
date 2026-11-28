@@ -152,3 +152,26 @@ class SeedReuseTests(unittest.TestCase):
         db.row_factory = sqlite3.Row
         progressive.publish_native(db, new, self.settings | {"root": str(new)})
         self.assertEqual(progressive.adopt_enrichment(db, package), (0, 0))
+
+    def test_incompatible_recipe_and_corrupt_vector_do_not_seed_work(self):
+        import numpy as np
+
+        old, seed = self.corpus("old", {"pump.pdf": "Pump restart waits 40 s."})
+        self.enrich(seed)
+        package = self.base / "package.sqlite"
+        progressive.export_package(self.base / "old.sqlite", package)
+        new = self.base / "new"
+        shutil.copytree(old, new)
+        db = self.enterContext(closing(sqlite3.connect(self.base / "new.sqlite")))
+        db.row_factory = sqlite3.Row
+        progressive.publish_native(db, new, self.settings | {"root": str(new)})
+        with closing(sqlite3.connect(package)) as altered, altered:
+            for key in ("version", "ocr", "model"):
+                altered.execute("UPDATE package_config SET value='different' WHERE key=?", (key,))
+                altered.commit()
+                self.assertEqual(progressive.adopt_enrichment(db, package), (0, 0))
+                altered.execute("UPDATE package_config SET value=? WHERE key=?", (self.settings[key], key))
+            altered.execute("UPDATE package_vectors SET vector=? WHERE locator='page 2'",
+                            (np.full(progressive.DIMENSIONS, np.nan, dtype="<f4").tobytes(),))
+        self.assertEqual(progressive.adopt_enrichment(db, package), (1, 1))
+        self.assertEqual(progressive.status(db)["state"], "enriching")

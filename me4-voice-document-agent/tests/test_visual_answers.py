@@ -38,7 +38,7 @@ class VisualAnswerTest(unittest.TestCase):
         return {"id": evidence_id(self.root, path, digest, locator), "path": str(path), "locator": locator,
                 "digest": digest, "text": text}
 
-    def ask_with(self, hit, *, enable=True):
+    def ask_with(self, hit, *, enable=True, question="What shape?"):
         with closing(sqlite3.connect(":memory:")) as db:
             db.row_factory = sqlite3.Row
             progressive.publish_native(db, self.root, {"root": str(self.root)})
@@ -51,7 +51,7 @@ class VisualAnswerTest(unittest.TestCase):
                 db.execute("CREATE TABLE progressive_visual_hints (id, description)")
                 db.execute("INSERT INTO progressive_visual_hints VALUES (?, ?)", (hit["id"], "derived hint only"))
             with patch.object(progressive, "retrieve_dense", return_value=[hit]):
-                return app.ask(db, "What shape?", self.root, visual_answers=enable)
+                return app.ask(db, question, self.root, visual_answers=enable)
 
     def test_opt_in_uses_exact_pdf_page_and_publishes_a_pixel_citation(self):
         with (patch.object(app, "complete_visual", return_value=(reply(), 1)) as model,
@@ -142,3 +142,11 @@ class VisualAnswerTest(unittest.TestCase):
             self.ask_with(self.hit, enable=False)
         model.assert_not_called()
         text_model.assert_called_once_with("What shape?", [self.hit])
+
+    def test_unrelated_visual_candidate_does_not_take_over_text_question(self):
+        question = "Who can authorize the inspection?"
+        with (patch.object(app, "complete_visual") as model,
+              patch.object(app, "complete", return_value=({}, 1)) as text_model):
+            self.ask_with(self.hit, question=question)
+        model.assert_not_called()
+        text_model.assert_called_once_with(question, [self.hit])

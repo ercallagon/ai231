@@ -4,9 +4,11 @@ import asyncio
 from collections import Counter
 from contextlib import closing, suppress
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import sys
@@ -39,6 +41,16 @@ def sync_directory(path):
 
 def load(path):
     return json.loads(path.read_text()) if path.is_file() else None
+
+
+def file_sha256(path):
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def trusted_package(digest):
+    approved = os.environ.get("ME4_TRUSTED_KNOWLEDGE_SHA256", "").strip().lower()
+    return bool(digest and re.fullmatch(r"[0-9a-f]{64}", approved) and digest == approved)
 
 
 def coverage(db_path):
@@ -120,6 +132,18 @@ class CorpusUpload:
     def busy(self):
         return self.record and self.record["phase"] in {"receiving", "extracting", "indexing"}
 
+    def reuse(self, digest, size):
+        if not self.active or not self.active.get("complete") or self.active.get("bytes") != size:
+            return False
+        if self.active.get("sha256") != digest:
+            return False
+        if package_digest := self.active.get("package_sha256"):
+            if trusted_package(package_digest) != (self.active["package"] == "approved"):
+                return False
+        snapshot = coverage(self.active_db)
+        return bool(snapshot and snapshot["state"] == "ready" and not snapshot["failures"]
+                    and snapshot["passages"])
+
     async def receive(self, request):
         if self.busy():
             return web.json_response({"error": "Wait for the current ZIP import to finish."}, status=409)
@@ -142,17 +166,28 @@ class CorpusUpload:
         part = folder / "archive.part"
         try:
             received = 0
+            digest = hashlib.sha256()
             with part.open("xb") as output:
                 async with asyncio.timeout(900):
                     async for chunk in request.content.iter_chunked(zip_intake.CHUNK_SIZE):
                         received += len(chunk)
                         if received > size:
                             raise ValueError("Upload exceeded its declared size.")
+                        digest.update(chunk)
                         await asyncio.to_thread(output.write, chunk)
                 await asyncio.to_thread(output.flush)
                 await asyncio.to_thread(os.fsync, output.fileno())
             if received != size:
                 raise ValueError("The ZIP transfer was incomplete.")
+            checksum = digest.hexdigest()
+            if await asyncio.to_thread(self.reuse, checksum, size):
+                part.unlink()
+                folder.rmdir()
+                self.record = self.active | {"name": name, "reused": True}
+                self.update("complete")
+                return web.json_response({"id": self.record["id"], "reused": True}, status=202)
+            self.record["sha256"] = checksum
+            self.update("receiving")
             part.rename(folder / "archive.zip")
             await asyncio.to_thread(sync_directory, folder)
         except (OSError, ValueError, RequestPayloadError, asyncio.TimeoutError, asyncio.CancelledError) as error:
@@ -218,9 +253,16 @@ class CorpusUpload:
                 result = await self.run_stage(("me4_voice.zip_intake", str(folder / "archive.zip"), str(originals)), folder)
                 save(report, result["files"])
             self.update("indexing")
-            # Seeds of OCR and vectors for files whose bytes did not change: a knowledge package shipped in the ZIP
-            # (built elsewhere with the same assets), then the corpus in use (a re-uploaded ZIP).
-            seeds = [folder / zip_intake.PACKAGE_FILE]
+            seeds = []
+            package = folder / zip_intake.PACKAGE_FILE
+            if package.is_file():
+                digest = await asyncio.to_thread(file_sha256, package)
+                trusted = trusted_package(digest)
+                self.record["package_sha256"] = digest
+                self.record["package"] = "approved" if trusted else "ignored_unapproved"
+                self.update("indexing")
+                if trusted:
+                    seeds.append(package)
             if self.active and self.active["id"] != folder.name:
                 seeds.append(self.root / self.active["id"] / "documents.sqlite")
             result = await self.run_stage(("me4_voice", "--db", str(db_path), "ingest", str(originals),
@@ -230,6 +272,11 @@ class CorpusUpload:
                                           folder, indexing=True)
             self.publish(folder, result)
             if result["passages"]:
+                if result.get("state") == "ready" and not result.get("failures") and "sha256" in self.record:
+                    self.active = self.active | {key: self.record[key] for key in
+                                                 ("bytes", "sha256", "package", "package_sha256") if key in self.record}
+                    self.active["complete"] = True
+                    save(self.root / "active.json", self.active)
                 self.update("complete")
             else:
                 self.update("failed", "This ZIP produced no searchable text. The previous index is still available.")

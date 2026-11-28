@@ -710,7 +710,10 @@ function renderUpload(record) {
   } else if (importRunning(record)) {
     messages.push("The previous index stays available until the new archive has searchable passages.");
   }
-  const skipped = Object.entries(record.formats || {}).filter(([key]) => !key.startsWith("ready_"))
+  if (record.reused) messages.push("Identical ZIP. Reopened the existing index.");
+  if (record.package === "ignored_unapproved") messages.push("The embedded knowledge package was not approved. The Pi processes the originals locally.");
+  if (record.package === "approved") messages.push("Approved knowledge package checked for reusable enrichment.");
+  const skipped = Object.entries(record.formats || {}).filter(([key]) => !key.startsWith("ready_") && key !== "knowledge_package")
     .reduce((total, [, count]) => total + count, 0);
   if (skipped) messages.push(`${skipped} skipped.`);
   if (snapshot?.failure_count) messages.push(`${snapshot.failure_count} indexing issues.`);
@@ -718,7 +721,8 @@ function renderUpload(record) {
   const summary = messages.join(" ");
   if ($("upload-summary").textContent !== summary) $("upload-summary").textContent = summary;
   const issues = [
-    ...(record.skipped || []).map((row) => `${row.path} · ${row.status === "skipped_hidden" ? "Hidden file" : "Unsupported format"}`),
+    ...(record.skipped || []).filter((row) => row.status !== "knowledge_package")
+      .map((row) => `${row.path} · ${row.status === "skipped_hidden" ? "Hidden file" : "Unsupported format"}`),
     ...(snapshot?.failures || []).map((row) => `${row.path} · ${row.native_error || row.ocr_error}`),
   ];
   $("upload-details").hidden = !issues.length;

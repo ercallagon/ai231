@@ -216,6 +216,44 @@ class AnswerTests(Corpus):
 
 
 class RobustnessTests(unittest.TestCase):
+    def test_progressive_table_row_lookup_and_unsupported_turns(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "sales.xlsx").write_bytes(xlsx(SALES, hidden={"Hidden"}))
+            (root / "manual.md").write_text("Wait 41 seconds before restart.\n")
+            db_path = root / "index.sqlite"
+            with closing(sqlite3.connect(db_path)) as db:
+                db.row_factory = sqlite3.Row
+                publish_native(db, root, {"root": str(root)})
+                match = db.execute("SELECT locator, embed FROM progressive_passages WHERE locator LIKE '%rows%'").fetchone()
+                self.assertEqual(tuple(match), ("sheet Q3, rows 2–5", 0))
+                table_id = db.execute("SELECT id FROM data_tables").fetchone()[0]
+
+            def provider(prompt, content, name, schema, **_):
+                question = json.loads(content)["question"]
+                if name == "swift_route":
+                    return plan_json({"route": "data" if "Q3" in question else "documents", "answer": "",
+                                      "document_query": question, "web_clause": 0, "task_goal": "",
+                                      "task_publish": False, "task_edit": False})
+                if name == "table_query":
+                    return plan(table=table_id, operation="list", column="Revenue",
+                                filters=[{"column": "Region", "op": "eq", "value": "South"}])
+                self.assertEqual(name, "grounded_quotes")
+                return plan_json({"abstain": True, "quotes": []})
+
+            def plan_json(body):
+                return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(body)}}]}, 1.0
+
+            with patch.object(agent.openrouter, "request_completion", side_effect=provider):
+                found = agent.turn(db_path, "What is the Q3 Revenue for South?", web=False)
+                missing_row = agent.turn(db_path, "What is the Q3 Revenue for Kelp?", web=False)
+                missing_doc = agent.turn(db_path, "Who signed the restart instruction in manual.md?", web=False)
+            self.assertEqual(found["status"], "answered")
+            self.assertIn("0.1 (row 3)", found["answer"])
+            self.assertEqual(found["sources"][0]["locator"], "sheet Q3, rows 3, column Revenue")
+            self.assertEqual([(row["status"], row["sources"]) for row in (missing_row, missing_doc)],
+                             [("abstained", []), ("abstained", [])])
+
     def test_zip_to_progressive_index_restarts_and_replaces_tables(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)

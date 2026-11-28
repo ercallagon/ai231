@@ -32,7 +32,8 @@ class VisualHintsTest(unittest.TestCase):
         self.model_path.mkdir()
         for name in progressive.MODEL_FILES:
             (self.model_path / name).write_bytes(b"test asset")
-        self.settings = {"root": str(self.root), "model": progressive.asset_digest(self.model_path, progressive.MODEL_FILES)}
+        self.settings = {"root": str(self.root), "version": progressive.VERSION, "ocr": "test OCR",
+                         "model": progressive.asset_digest(self.model_path, progressive.MODEL_FILES)}
         self.pymupdf = pymupdf
         self.db = self.enterContext(closing(sqlite3.connect(self.db_path)))
         self.db.row_factory = sqlite3.Row
@@ -139,3 +140,35 @@ class VisualHintsTest(unittest.TestCase):
         self.index("Service interval is 14 days.")
         self.assertEqual(self.db.execute("SELECT count(*) FROM progressive_visual_pages").fetchone()[0], 0)
         self.assertEqual(self.db.execute("SELECT count(*) FROM progressive_visual_hints").fetchone()[0], 0)
+
+    def test_portable_hints_remap_to_unchanged_original_and_skip_invalid_page(self):
+        self.index("Service interval is 12 days.")
+        original = self.hint(2, "Purple lighthouse.")
+        self.import_hints(original)
+        package = self.root / "package.sqlite"
+        progressive.export_package(self.db_path, package)
+        with closing(sqlite3.connect(package)) as damaged, damaged:
+            damaged.execute("INSERT INTO package_visual_hints SELECT digest, 'page 99', description, vector "
+                            "FROM package_visual_hints")
+        moved = self.root / "moved"
+        moved.mkdir()
+        path = moved / "renamed.pdf"
+        path.write_bytes(self.path.read_bytes())
+        with closing(sqlite3.connect(self.root / "moved.sqlite")) as db:
+            db.row_factory = sqlite3.Row
+            progressive.publish_native(db, moved, self.settings | {"root": str(moved)})
+            self.assertEqual(progressive.adopt_enrichment(db, package), (1, 1))
+            result = progressive.retrieve_dense(db, "lighthouse", self.model_path)
+            self.assertEqual((result[0]["path"], result[0]["locator"], result[0]["text"]), (str(path), "page 2", ""))
+            self.assertEqual(result[0]["id"], evidence_id(moved, path, original["digest"], "page 2"))
+            self.assertEqual(db.execute("SELECT count(*) FROM progressive_visual_hints").fetchone()[0], 1)
+
+    def test_linked_reference_requires_anchor_and_a_different_file(self):
+        (self.root / "record.txt").write_text("Item Otter-21 uses authorization CP-49 for inspections.\n")
+        (self.root / "duty.txt").write_text("Alex Rivera holds authority CP-49.\n")
+        (self.root / "decoy.txt").write_text("Case CP-490 is closed. CP 49 is a spacing example.\n")
+        progressive.publish_native(self.db, self.root, self.settings)
+        anchor = retrieve(self.db, "Otter-21")[:1]
+        question = "Who holds authorization for Otter-21?"
+        self.assertEqual(Path(progressive.linked_passage(self.db, question, anchor)["path"]).name, "duty.txt")
+        self.assertIsNone(progressive.linked_passage(self.db, "Who holds authorization for Finch-98?", anchor))

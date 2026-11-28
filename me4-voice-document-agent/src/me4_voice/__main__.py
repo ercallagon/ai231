@@ -124,7 +124,8 @@ def retrieve_evidence(db, question, bge_model=None, *, visual_hints=True, visual
 
 VISUAL_QUESTION = re.compile(
     r"\b(charts?|graphs?|plots?|diagrams?|figures?|photos?|pictures?|images?|drawings?|maps?|screenshots?|"
-    r"colou?rs?|look(?:s)? like|shown|depict\w*|visible|arrows?|bars?|trend|lines? on|pie|axis|legend)\b", re.I)
+    r"colou?rs?|look(?:s)? like|shown|depict\w*|visible|arrows?|bars?|trend|lines? on|pie|axis|legend|"
+    r"shapes?|circles?|squares?|diamonds?|triangles?|hexagons?|slide\s+[1-9][0-9]*)\b", re.I)
 PHOTO_ONLY_TEXT = ("I can only read the text in {name} (OCR). Answering about what the image shows needs visual "
                    "answers, which are off on this Swift.")
 
@@ -140,9 +141,9 @@ def label_provenance(result, evidence):
 
 def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False):
     started = perf_counter()
-    evidence, index, visual_rows = retrieve_evidence(
-        db, question, bge_model, visual_hints=visual_hints, visual_answers=visual_answers)
     visual_question = bool(VISUAL_QUESTION.search(question))
+    evidence, index, visual_rows = retrieve_evidence(
+        db, question, bge_model, visual_hints=visual_hints, visual_answers=visual_answers and visual_question)
     photos = [row for row in evidence[:3] if visual.is_photo(row)] if visual_question else []
     if visual_answers and photos and not visual_rows:
         visual_rows = photos[:2]  # interpret the original photo, not its OCR text

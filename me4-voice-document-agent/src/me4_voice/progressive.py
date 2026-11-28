@@ -396,6 +396,58 @@ class _Seed:
             "JOIN progressive_passages p ON p.id=v.id JOIN evidence e ON e.rowid=p.fts "
             "JOIN progressive_sources s ON s.path=p.path")}
 
+    def visual_hints(self):
+        if self.package:
+            if table_exists(self.conn, "package_visual_hints"):
+                yield from self.conn.execute("SELECT digest, locator, description, vector FROM package_visual_hints")
+        elif table_exists(self.conn, "progressive_visual_hints"):
+            yield from self.conn.execute(
+                "SELECT p.digest, p.locator, h.description, h.vector FROM progressive_visual_pages p "
+                "JOIN progressive_visual_hints h USING (id) JOIN progressive_sources s USING (path, digest)")
+
+
+def valid_vector(vector):
+    import numpy as np
+
+    return (isinstance(vector, bytes) and len(vector) == DIMENSIONS * 4
+            and np.isfinite(np.frombuffer(vector, dtype="<f4")).all())
+
+
+def adopt_visual_hints(db, seed, root):
+    from pptx.exc import PackageNotFoundError
+
+    by_digest = {}
+    try:
+        for digest, locator, description, vector in seed.visual_hints():
+            if isinstance(locator, str) and isinstance(description, str) and description.strip() and valid_vector(vector):
+                by_digest.setdefault(digest, []).append((locator, description, vector))
+    except sqlite3.Error:
+        return  # optional section in an older or damaged package
+    if not by_digest:
+        return
+    pages, hints = [], []
+    for name, digest in db.execute("SELECT path, digest FROM progressive_sources WHERE native_error IS NULL"):
+        path = Path(name)
+        unit = {".pdf": "page", ".pptx": "slide"}.get(path.suffix.lower())
+        if not unit or digest not in by_digest or not path.is_relative_to(root) or path.resolve() != path:
+            continue
+        try:
+            data = path.read_bytes()
+            if sha256(data).hexdigest() != digest:
+                continue
+            count = visual_page_count(path, data)
+        except (OSError, ValueError, RuntimeError, BadZipFile, PackageNotFoundError):
+            continue
+        for locator, description, vector in by_digest[digest]:
+            match = re.fullmatch(rf"{unit} ([1-9][0-9]{{0,8}})", locator)
+            if match and int(match[1]) <= count:
+                identity = evidence_id(root, path, digest, locator)
+                pages.append((identity, name, locator, digest))
+                hints.append((identity, description, vector))
+    if pages:
+        with db:
+            store_visual_hints(db, pages, hints, overwrite=False)
+
 
 def open_seed(path):
     seed = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
@@ -428,6 +480,10 @@ def adopt_enrichment(db, seed_path):
         mine = dict(db.execute("SELECT key, value FROM progressive_config"))
         if any(mine.get(key) != seed.config.get(key) for key in ("version", "ocr", "model")):
             return 0, 0  # different OCR or embedding assets: nothing is comparable
+        try:
+            seed_vectors = seed.vectors()
+        except sqlite3.Error:
+            return 0, 0
         root = Path(mine["root"])
         ocr_files = 0
         pending = db.execute("SELECT path, digest FROM progressive_sources WHERE ocr_done=0 AND native_error IS NULL"
@@ -438,7 +494,12 @@ def adopt_enrichment(db, seed_path):
             local = {row[0]: (row[1], row[2]) for row in db.execute(
                 "SELECT e.locator, e.rowid, e.text FROM evidence e WHERE e.rowid IN "
                 "(SELECT fts FROM progressive_passages WHERE path=?)", (name,))}
-            seeded = seed.ocr(digest)
+            try:
+                seeded = seed.ocr(digest)
+            except sqlite3.Error:
+                continue  # invalid package data cannot prevent Pi-native processing
+            if any(not isinstance(locator, str) or not isinstance(text, str) for locator, text in seeded.items()):
+                continue
             if any(locator not in seeded or not seeded[locator].startswith(text)
                    for locator, (_, text) in local.items()):
                 continue  # the seed's native text differs from this extraction: do the OCR here
@@ -452,7 +513,7 @@ def adopt_enrichment(db, seed_path):
                 db.execute("UPDATE progressive_sources SET ocr_done=1, ocr_error=NULL WHERE path=?", (name,))
             ocr_files += 1
         # Vectors: matched by content (digest, locator, exact text), so renamed or moved files reuse them too.
-        seed_vectors = seed.vectors()
+        adopt_visual_hints(db, seed, root)
         if not seed_vectors:
             return ocr_files, 0
         missing = db.execute("SELECT p.id, s.digest, p.locator, e.text FROM progressive_passages p "
@@ -461,7 +522,7 @@ def adopt_enrichment(db, seed_path):
                              "AND p.embed").fetchall()
         found = [(row[0], vector) for row in missing if (vector := seed_vectors.get(
             (row[1], row[2], sha256(row[3].encode()).digest()))) is not None
-                 and len(vector) == DIMENSIONS * 4]
+                 and valid_vector(vector)]
         with db:
             db.executemany("INSERT INTO progressive_vectors VALUES (?, ?)", found)
         return ocr_files, len(found)
@@ -500,6 +561,11 @@ def export_package(db_path, out_path):
                     "SELECT s.digest, p.locator, e.text, v.vector FROM progressive_vectors v "
                     "JOIN progressive_passages p ON p.id=v.id JOIN evidence e ON e.rowid=p.fts "
                     "JOIN progressive_sources s ON s.path=p.path")))
+            if table_exists(db, "progressive_visual_hints"):
+                out.execute("CREATE TABLE package_visual_hints (digest TEXT, locator TEXT, description TEXT, "
+                            "vector BLOB, PRIMARY KEY (digest, locator))")
+                out.executemany("INSERT OR IGNORE INTO package_visual_hints VALUES (?, ?, ?, ?)",
+                                _Seed(db).visual_hints())
         out.execute("VACUUM")
         counts = {"ocr_files": len(visual),
                   "ocr_passages": out.execute("SELECT count(*) FROM package_ocr").fetchone()[0],
@@ -570,6 +636,16 @@ def visual_page_count(path, data):
     return len(Presentation(BytesIO(data)).slides)
 
 
+def store_visual_hints(db, pages, hints, *, overwrite):
+    db.execute("CREATE TABLE IF NOT EXISTS progressive_visual_pages (id TEXT PRIMARY KEY, "
+               "path TEXT NOT NULL, locator TEXT NOT NULL, digest TEXT NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS progressive_visual_hints (id TEXT PRIMARY KEY "
+               "REFERENCES progressive_visual_pages(id), description TEXT NOT NULL, vector BLOB NOT NULL)")
+    db.executemany("INSERT OR IGNORE INTO progressive_visual_pages VALUES (?, ?, ?, ?)", pages)
+    conflict = "DO UPDATE SET description=excluded.description, vector=excluded.vector" if overwrite else "DO NOTHING"
+    db.executemany(f"INSERT INTO progressive_visual_hints VALUES (?, ?, ?) ON CONFLICT(id) {conflict}", hints)
+
+
 def import_visual_hints(db_path, records_path, model_path):
     """Import local JSONL descriptions keyed by original file, digest and page/slide."""
     import numpy as np
@@ -621,16 +697,10 @@ def import_visual_hints(db_path, records_path, model_path):
             raise ValueError("BGE returned invalid visual hint vectors.")
         with db:
             db.execute("BEGIN IMMEDIATE")
-            db.execute("CREATE TABLE IF NOT EXISTS progressive_visual_pages (id TEXT PRIMARY KEY, "
-                       "path TEXT NOT NULL, locator TEXT NOT NULL, digest TEXT NOT NULL)")
-            db.execute("CREATE TABLE IF NOT EXISTS progressive_visual_hints (id TEXT PRIMARY KEY "
-                       "REFERENCES progressive_visual_pages(id), description TEXT NOT NULL, vector BLOB NOT NULL)")
-            db.executemany("INSERT OR IGNORE INTO progressive_visual_pages VALUES (?, ?, ?, ?)", pages.values())
-            db.executemany("INSERT INTO progressive_visual_hints VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE "
-                           "SET description=excluded.description, vector=excluded.vector", (
+            store_visual_hints(db, pages.values(), (
                 (identity, description, vector.tobytes())
                 for identity, description, vector in zip(pages, descriptions, vectors, strict=True)
-            ))
+            ), overwrite=True)
     return {"visual_hints_imported": len(pages)}
 
 
@@ -684,6 +754,32 @@ def passages_by_id(db, identities):
     return {row["id"]: dict(row) for row in db.execute(sql, list(identities))}
 
 
+REFERENCE_QUERY = re.compile(r"\b(?:authori[sz]ation|reference|connects? the records|linked records)\b", re.I)
+REFERENCE_CODE = re.compile(r"\b[A-Z]{2,12}-[0-9]{2,12}\b")
+
+
+def linked_passage(db, question, ranked):
+    """Follow one exact identifier from an anchored passage to a different file."""
+    if not ranked or not REFERENCE_QUERY.search(question):
+        return None
+    anchor = ranked[0]
+    mentioned = set(REFERENCE_CODE.findall(question.upper()))
+    codes = set(REFERENCE_CODE.findall(anchor["text"].upper()))
+    if not mentioned.intersection(codes):
+        return None
+    candidates = codes - mentioned
+    if len(candidates) != 1:
+        return None
+    code = candidates.pop()
+    rows = db.execute("SELECT * FROM evidence WHERE evidence MATCH ? ORDER BY bm25(evidence), rowid LIMIT 12",
+                      (f'"{code}"',))
+    exact = re.compile(rf"(?<![\w-]){re.escape(code)}(?![\w-])", re.I)
+    for row in rows:
+        if row["path"] != anchor["path"] and exact.search(row["text"]):
+            return excerpt(dict(row))
+    return None
+
+
 def retrieve_dense(db, question, model_path, *, visual_hints=True):
     model = indexed_model(db, model_path)
     import numpy as np
@@ -722,4 +818,7 @@ def retrieve_dense(db, question, model_path, *, visual_hints=True):
             best_rank[identity] = min(rank, best_rank.get(identity, rank))
     # Break score ties by best rank, then by first appearance (FTS5 first).
     ranked = sorted(scores, key=lambda identity: (-scores[identity], best_rank[identity]))
-    return [candidates[identity] for identity in ranked[:6]]
+    rows = [candidates[identity] for identity in ranked[:6]]
+    if linked := linked_passage(db, question, rows):
+        rows = [rows[0], linked, *(row for row in rows[1:] if row["id"] != linked["id"])]
+    return rows[:6]

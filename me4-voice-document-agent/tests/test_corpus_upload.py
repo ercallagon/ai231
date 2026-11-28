@@ -1,6 +1,7 @@
 import asyncio
 from io import BytesIO
 import json
+import sqlite3
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from zipfile import ZipFile
@@ -114,3 +115,57 @@ def test_import_stages_run_in_their_own_bounded_scope_when_configured(tmp_path, 
     cgroup = subprocess.run([*corpus_upload.stage_prefix("51bdbed625d549cc"), "/bin/cat", "/proc/self/cgroup"],
                             capture_output=True, text=True, timeout=20).stdout
     assert "/me4-ingest-51bdbed625d5-" in cgroup, "the stage is charged to its own scope, not the dashboard"
+
+
+def test_duplicate_upload_reopens_ready_index_and_only_approved_package_is_used(tmp_path, monkeypatch):
+    from me4_voice import progressive, zip_intake
+    from me4_voice.corpus_upload import file_sha256
+
+    async def exercise():
+        root = tmp_path / "uploads"
+        baseline = tmp_path / "baseline.sqlite"
+        stages = []
+
+        async def run_stage(args, folder, *, indexing=False):
+            stages.append(args)
+            originals = folder / "originals"
+            if not indexing:
+                return zip_intake.extract_zip(folder / "archive.zip", originals)
+            with progressive.writer(folder / "documents.sqlite") as db:
+                progressive.publish_native(db, originals, {"root": str(originals)})
+                with db:
+                    db.execute("INSERT INTO progressive_vectors SELECT id, X'00' FROM evidence")
+                return progressive.status(db)
+
+        buffer = BytesIO()
+        with ZipFile(buffer, "w") as output:
+            output.writestr("Manuals/rule.md", "The current cutoff is 41 seconds.")
+            output.writestr(zip_intake.PACKAGE_NAME, "untrusted supplied evidence")
+        data = buffer.getvalue()
+        monkeypatch.delenv("ME4_TRUSTED_KNOWLEDGE_SHA256", raising=False)
+        uploads = CorpusUpload(root, baseline, tmp_path, tmp_path)
+        monkeypatch.setattr(uploads, "run_stage", run_stage)
+        async with asynccontextmanager(uploads.lifecycle)(None):
+            await uploads.receive(request(data))
+            await uploads.task
+            prior = uploads.active_db
+            assert uploads.record["package"] == "ignored_unapproved"
+            assert "--seed" not in stages[-1]
+
+        uploads = CorpusUpload(root, baseline, tmp_path, tmp_path)
+        monkeypatch.setattr(uploads, "run_stage", run_stage)
+        async with asynccontextmanager(uploads.lifecycle)(None):
+            answer = await uploads.receive(request(data))
+            assert json.loads(answer.text) == {"id": prior.parent.name, "reused": True}
+            assert uploads.active_db == prior and len(stages) == 2
+            monkeypatch.setenv("ME4_TRUSTED_KNOWLEDGE_SHA256", file_sha256(prior.parent / zip_intake.PACKAGE_FILE))
+            answer = await uploads.receive(request(data))
+            assert json.loads(answer.text)["id"] != prior.parent.name
+            await uploads.task
+            assert uploads.record["package"] == "approved"
+            assert stages[-1].count("--seed") == 2  # approved package and trusted local active index
+            assert prior.is_file()
+            with sqlite3.connect(uploads.active_db) as db:
+                assert db.execute("SELECT text FROM evidence").fetchone()[0] == "The current cutoff is 41 seconds."
+
+    asyncio.run(exercise())
