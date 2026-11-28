@@ -64,7 +64,8 @@ def checks(env):
         if value := env.get(key):
             path = Path(value).expanduser()
             if not path.exists():
-                yield key.lower(), False, "missing"
+                intake = key == "ME4_DB" and bool(env.get("ME4_UPLOADS_DIR"))
+                yield key.lower(), intake, "starts empty; upload a document ZIP" if intake else "missing"
             elif key in {"ME4_TLS_KEY", "ME4_UPLOADS_DIR"} and path.stat().st_mode & 0o077:
                 yield key.lower(), False, "not owner-only"
             else:

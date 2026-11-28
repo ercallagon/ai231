@@ -55,6 +55,10 @@ class PreflightTests(unittest.TestCase):
         self.assertIn("FAIL  github mcp binary", out, "a configured but missing binary is a failure, not a pass")
         self.assertNotIn("hidden", out)
 
+    def test_configured_upload_can_boot_without_a_baseline_index(self):
+        _, out = self.run_preflight("ME4_DB={tmp}/new.sqlite\nME4_UPLOADS_DIR={tmp}\n")
+        self.assertIn("starts empty; upload a document ZIP", out)
+
     def test_the_lan_dashboard_needs_its_access_token_in_the_service_environment(self):
         _, out = self.run_preflight("ME4_MICROPHONE=plughw:CARD=USBMic,DEV=0\n")
         self.assertIn("FAIL  dashboard access token             missing: the LAN dashboard will not start", out)

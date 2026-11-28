@@ -960,7 +960,7 @@ def main():
     parser.add_argument("--tls-cert", type=Path)
     parser.add_argument("--tls-key", type=Path)
     args = parser.parse_args()
-    if not args.db.is_file():
+    if not args.db.is_file() and not args.uploads_dir:
         parser.error("No document index. Run ingest first.")
     try:
         token = voice_token()
@@ -1005,7 +1005,8 @@ def main():
         except (OSError, ValueError) as error:
             parser.error(str(error))
     print(f"Client token: {'required on every request' if token else 'off (loopback only)'}", flush=True)
-    keyterms = list(dict.fromkeys(args.keyterm + ([] if args.no_index_keyterms else index_keyterms(args.db))))
+    indexed_terms = index_keyterms(args.db) if args.db.is_file() and not args.no_index_keyterms else []
+    keyterms = list(dict.fromkeys(args.keyterm + indexed_terms))
     print(f"Nova-3 keyterms ({len(keyterms)}): {', '.join(keyterms)}", flush=True)
     devices = device_actions.Devices(args.device_db)
     print(f"Device actions: {devices.backend}" + (f", durable at {args.device_db}" if args.device_db else ", in memory"),
