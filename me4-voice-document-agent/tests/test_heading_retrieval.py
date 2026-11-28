@@ -65,7 +65,7 @@ class CommonWordTests(unittest.TestCase):
         db = sqlite3.connect(":memory:")
         db.execute(index.EVIDENCE_SCHEMA)
         db.execute("CREATE TABLE progressive_passages (id TEXT)")
-        rows = [(f"E-{n}", "/c/ledger.csv", f"rows {n}", "d", f"record {n} shift log entry") for n in range(1200)]
+        rows = [(f"E-{n}", "/c/ledger.csv", f"rows {n}", "d", f"record {n} shift log entry") for n in range(index.PRUNE_FROM + 200)]
         rows.append(("E-x", "/c/manual.txt", "Drift check", "d", "The A-73 drift check lasts 28 minutes."))
         db.executemany("INSERT INTO evidence VALUES (?, ?, ?, ?, ?)", rows)
         db.executemany("INSERT INTO progressive_passages VALUES (?)", [(r[0],) for r in rows])

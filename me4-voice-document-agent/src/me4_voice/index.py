@@ -227,7 +227,9 @@ def heading_matches(db, tokens, limit=6):
 
 
 COMMON_SHARE = 0.05  # a word in more than 5% of passages adds little to bm25 but dominates its cost
-PRUNE_FROM = 1000  # passages
+# passages. Held-out ViDoRe V3 packs (2.2k-2.9k pages, 2026-11-28): pruning words in >5% of passages dropped topical
+# words and cost up to 9.6 nDCG@10 (finance 41.3 -> 50.9 unpruned) for 10 ms; only large indexes need the saving.
+PRUNE_FROM = 20_000
 
 
 def selective_tokens(db, tokens):
