@@ -116,7 +116,7 @@ def forget_source(db, path):
     tables.forget(db, path)
 
 
-def publish_native(db, root, settings):
+def publish_native(db, root, settings, include=None):
     from pptx.exc import PackageNotFoundError
 
     errors = (OSError, ValueError, RuntimeError, BadZipFile, PackageNotFoundError, ParseError, UnicodeDecodeError,
@@ -138,7 +138,7 @@ def publish_native(db, root, settings):
             db.executemany("INSERT INTO progressive_config VALUES (?, ?)", settings.items())
         ensure_passages(db)
         previous = {row["path"]: row for row in db.execute("SELECT * FROM progressive_sources")}
-        files = list(input_files(root))
+        files = [path for path in input_files(root) if include is None or include(path)]
         db.executemany("INSERT OR REPLACE INTO progressive_progress VALUES (?, ?)",
                        (("native_total", len(files)), ("native_done", 0)))
     # Each batch commits its files whole (sources, passages, tables), so readers see complete files as they land and
@@ -582,7 +582,8 @@ def export_package(db_path, out_path):
     return counts | {"bytes": out_path.stat().st_size}
 
 
-def ingest(db_path, root, tessdata, model_path, seed=None):
+def ingest(db_path, root, tessdata, model_path, seed=None, include=None):
+    """include(path) -> bool, when given, limits which files under root are indexed (others count as absent)."""
     root = index_root(root)
     tessdata, model_path = tessdata.resolve(strict=True), model_path.resolve(strict=True)
     settings = {"root": str(root), "version": VERSION, "ocr": asset_digest(tessdata, ("eng.traineddata",)),
@@ -593,7 +594,7 @@ def ingest(db_path, root, tessdata, model_path, seed=None):
         if db.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
             raise ValueError("Progressive ingest requires SQLite WAL on a local filesystem.")
         started = monotonic()
-        reused, indexed = publish_native(db, root, settings)
+        reused, indexed = publish_native(db, root, settings, include)
         native_s = monotonic() - started
         adopted_ocr = adopted_vectors = 0
         for source in ([seed] if isinstance(seed, (str, Path)) else seed or []):
@@ -789,17 +790,17 @@ def linked_passage(db, question, ranked):
     return None
 
 
-def retrieve_dense(db, question, model_path, *, visual_hints=True):
+def retrieve_dense(db, question, model_path, *, visual_hints=True, limit=6):
     model = indexed_model(db, model_path)
     import numpy as np
 
     (ids, hint_rows), vectors = vector_matrix(db, visual_hints)
     if not ids:
-        return retrieve(db, question)
+        return retrieve(db, question, limit)
     query = next(model.query_embed(question))
     if query.shape != (DIMENSIONS,) or not np.isfinite(query).all():
         raise ValueError("BGE returned an invalid query vector.")
-    hits = np.argsort(-(vectors @ query), kind="stable")[:6]
+    hits = np.argsort(-(vectors @ query), kind="stable")[:limit]
     picked = [ids[i] for i in hits]
     text = passages_by_id(db, {identity for identity in picked if not isinstance(identity, tuple)}
                           | {hint_rows[identity]["id"] for identity in picked if isinstance(identity, tuple)})
@@ -814,7 +815,7 @@ def retrieve_dense(db, question, model_path, *, visual_hints=True):
     candidates = {}
     scores = {}
     best_rank = {}
-    for ranking in (retrieve(db, question), semantic):
+    for ranking in (retrieve(db, question, limit), semantic):
         seen = set()
         for row in ranking:
             identity = row["id"]
@@ -827,7 +828,7 @@ def retrieve_dense(db, question, model_path, *, visual_hints=True):
             best_rank[identity] = min(rank, best_rank.get(identity, rank))
     # Break score ties by best rank, then by first appearance (FTS5 first).
     ranked = sorted(scores, key=lambda identity: (-scores[identity], best_rank[identity]))
-    rows = [candidates[identity] for identity in ranked[:6]]
+    rows = [candidates[identity] for identity in ranked[:limit]]
     if linked := linked_passage(db, question, rows):
         rows = [rows[0], linked, *(row for row in rows[1:] if row["id"] != linked["id"])]
-    return rows[:6]
+    return rows[:limit]

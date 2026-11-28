@@ -189,8 +189,8 @@ HEADING_SELECTIVE = 30  # a word in more section headings than this (a manual's 
 HEADING_POSITION = re.compile(r"\s*\([^)]*\)\s*$")  # "(lines 9–9)": where the passage is, not its title
 
 
-def heading_matches(db, tokens):
-    """Up to six passages whose section heading has the most selective asked words.
+def heading_matches(db, tokens, limit=6):
+    """Up to `limit` (six) passages whose section heading has the most selective asked words.
 
     Headings are stored as unindexed locators, so this is one plain LIKE scan to count how selective each word is,
     one more for the few candidates, and whole-word scoring of those candidates in Python.
@@ -222,7 +222,7 @@ def heading_matches(db, tokens):
         title = HEADING_POSITION.sub("", row["locator"] or "").casefold()
         return len(wanted & set(re.findall(r"[^\W_]+", title)))
 
-    ranked = sorted((row for row in rows if score(row)), key=lambda row: (-score(row), row["rowid"]))[:6]
+    ranked = sorted((row for row in rows if score(row)), key=lambda row: (-score(row), row["rowid"]))[:limit]
     return [{key: row[key] for key in row.keys() if key != "rowid"} for row in ranked]
 
 
@@ -250,7 +250,7 @@ def selective_tokens(db, tokens):
     return rare if any(frequency.get(token, 0) for token in rare) else tokens  # never only unmatched words
 
 
-def retrieve(db, question):
+def retrieve(db, question, limit=6):
     tokens = dict.fromkeys(
         token for token in re.findall(r"[^\W_]+", question.casefold()) if token not in STOP_WORDS
     )
@@ -260,10 +260,10 @@ def retrieve(db, question):
     query = " OR ".join(f'"{token}"' for token in selective_tokens(db, list(tokens)[:32]))
     try:
         rows = db.execute(
-            "SELECT * FROM evidence WHERE evidence MATCH ? ORDER BY bm25(evidence), rowid LIMIT 6",
-            (query,),
+            "SELECT * FROM evidence WHERE evidence MATCH ? ORDER BY bm25(evidence), rowid LIMIT ?",
+            (query, limit),
         ).fetchall()
-        headed = heading_matches(db, list(tokens)[:32])
+        headed = heading_matches(db, list(tokens)[:32], limit)
         if not headed:
             return [excerpt(row) for row in rows]
         # Reciprocal-rank fusion (as in the BGE hybrid): a section titled with the asked words is found even
@@ -276,7 +276,7 @@ def retrieve(db, question):
                 scores[row["id"]] = scores.get(row["id"], 0) + 1 / (60 + rank)
                 best[row["id"]] = min(best.get(row["id"], rank), rank)
         ranked = sorted(scores, key=lambda key: (-scores[key], best[key]))  # stable: FTS first on ties
-        return [excerpt(by_id[key]) for key in ranked[:6]]
+        return [excerpt(by_id[key]) for key in ranked[:limit]]
     except sqlite3.OperationalError as error:
         if "no such table: evidence" in str(error):
             raise ValueError("No document index. Run ingest first.") from None

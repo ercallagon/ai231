@@ -101,7 +101,7 @@ def verify_visual(data, images):
             "sources": [{key: row[key] for key in ("id", "path", "locator")} | {"evidence_kind": "pixels"}]}
 
 
-def retrieve_evidence(db, question, bge_model=None, *, visual_hints=True, visual_answers=False):
+def retrieve_evidence(db, question, bge_model=None, *, visual_hints=True, visual_answers=False, limit=6):
     index = None
     visual_rows = []
     if progressive.enabled(db):
@@ -110,15 +110,15 @@ def retrieve_evidence(db, question, bge_model=None, *, visual_hints=True, visual
             db.execute("BEGIN")
             index = progressive.status(db, visual_hints=visual_hints)
             dense = bge_model is not None and progressive.dense_ready(index)
-            evidence = (progressive.retrieve_dense(db, question, bge_model, visual_hints=visual_hints)
-                        if dense else retrieve(db, question))
+            evidence = (progressive.retrieve_dense(db, question, bge_model, visual_hints=visual_hints, limit=limit)
+                        if dense else retrieve(db, question, limit))
             if dense and visual_hints and visual_answers:
                 visual_rows = visual.candidates(db, evidence)
         index["retrieval"] = "bge" if dense else "fts5"
     elif bge_model is not None:
         raise ValueError("BGE questions require a progressive index.")
     else:
-        evidence = retrieve(db, question)
+        evidence = retrieve(db, question, limit)
     return [row for row in evidence if row["text"]], index, visual_rows
 
 

@@ -1,0 +1,250 @@
+"""Class RAG benchmark adapter contract (me4-rag-bench docs/ADAPTER.md), offline: model calls are doubles."""
+
+from contextlib import closing
+from http.client import HTTPConnection
+import json
+import os
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+import threading
+from http.server import ThreadingHTTPServer
+import unittest
+from unittest.mock import patch
+
+from me4_voice import bench_adapter, grounded, openrouter, progressive, research
+
+PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+                    "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082")
+
+
+def completion(payload):
+    return ({"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(payload)}}],
+             "usage": {"prompt_tokens": 100, "completion_tokens": 10, "cost": 0.0001}}, 5.0)
+
+
+def reply(answer="", quotes=(), images=(), calculation="", abstain=False, invalid_premise=False):
+    return {"abstain": abstain, "invalid_premise": invalid_premise,
+            "quotes": [{"id": i, "quote": q} for i, q in quotes], "images": list(images),
+            "calculation": calculation, "answer": answer}
+
+
+class GroundedCheckTest(unittest.TestCase):
+    evidence = grounded.Evidence([
+        {"id": "doc__p2", "text": "Finances. The harbor earned 12 million credits and spent 9 million credits."},
+        {"id": "doc__p4", "text": "| Dock | Ships |\n| A | 40 |\n| C | 60 |"}],
+        {"image:doc__p4": ({"label": "page"}, PNG)})
+
+    def run_reply(self, *replies, premise=False):
+        calls = iter(replies)
+        with patch.object(openrouter, "request_completion", side_effect=lambda *a, **k: completion(next(calls))):
+            return grounded.answer("What was the harbor's profit?", self.evidence, premise=premise)
+
+    def test_short_paraphrase_with_verbatim_quote_and_checked_calculation(self):
+        result = self.run_reply(reply("3 million credits", [("doc__p2", "earned 12 million credits and spent 9 "
+                                                             "million credits")], calculation="12 - 9"))
+        self.assertEqual((result["status"], result["answer"]), ("answered", "3 million credits"))
+        self.assertEqual(result["sources"][0]["id"], "doc__p2")
+
+    def test_unsupported_figure_is_corrected_once_then_abstains(self):
+        bad = reply("4 million credits", [("doc__p2", "earned 12 million credits")])
+        result = self.run_reply(bad, bad)
+        self.assertEqual((result["status"], result["answer"], result["reason"]),
+                         ("abstained", "I don't know", "unsupported_figure"))
+        self.assertEqual(result["model_requests"], 2)
+
+    def test_fabricated_quote_and_unknown_ids_are_refused(self):
+        for bad, reason in ((reply("12", [("doc__p2", "earned 12 billion")]), "unsupported_quote"),
+                            (reply("12", [("other", "earned 12 million")]), "unknown_evidence_id"),
+                            (reply("60", images=["image:other"]), "unknown_visual_evidence_id"),
+                            (reply("60"), "unsupported_answer")):
+            self.assertEqual(self.run_reply(bad, bad)["reason"], reason)
+
+    def test_small_numbers_are_not_free_answer_figures(self):
+        bad = reply("4 million credits", [("doc__p2", "earned 12 million credits")])
+        self.assertEqual(self.run_reply(bad, bad)["reason"], "unsupported_figure")
+        half = reply("6 million credits", [("doc__p2", "earned 12 million credits")], calculation="12 / 2")
+        self.assertEqual(self.run_reply(half)["answer"], "6 million credits")  # a unit factor as an operand
+
+    def test_operands_must_come_from_quotes(self):
+        bad = reply("-21", [("doc__p2", "earned 12 million credits")], calculation="12 - 33")
+        self.assertEqual(self.run_reply(bad, bad)["reason"], "unsupported_calculation")
+
+    def test_pixel_reading_needs_a_named_original_image(self):
+        result = self.run_reply(reply("Dock C", images=["image:doc__p4"]))
+        self.assertEqual(result["sources"], [{"id": "image:doc__p4", "evidence_kind": "pixels"}])
+
+    def test_abstention_is_final_and_false_premise_only_when_allowed(self):
+        self.assertEqual(self.run_reply(reply(abstain=True))["model_requests"], 1)
+        self.assertEqual(self.run_reply(reply(invalid_premise=True), premise=True)["answer"], "invalid question")
+        prompts = []
+        with patch.object(openrouter, "request_completion",
+                          side_effect=lambda prompt, *a, **k: prompts.append(prompt) or completion(reply(abstain=True))):
+            grounded.answer("q", self.evidence, premise=False)
+        self.assertIn("Set invalid_premise=false.", prompts[0])
+
+
+class EndpointTest(unittest.TestCase):
+    def test_proxy_base_is_loopback_http_or_https_only(self):
+        for base, expected in (("", openrouter.URL),
+                               ("http://127.0.0.1:8790/v1", "http://127.0.0.1:8790/v1/chat/completions"),
+                               ("https://example.org/api/v1/", "https://example.org/api/v1/chat/completions")):
+            with patch.dict(os.environ, {"ME4_OPENROUTER_BASE": base}):
+                self.assertEqual(openrouter.endpoint(), expected)
+        for base in ("http://192.168.1.5:8790/v1", "https://user:pw@example.org/v1", "ftp://127.0.0.1/v1"):
+            with patch.dict(os.environ, {"ME4_OPENROUTER_BASE": base}), self.assertRaises(ValueError):
+                openrouter.endpoint()
+
+
+class AdapterHttpTest(unittest.TestCase):
+    """The four calls over real HTTP, against real progressive indexes (FTS; BGE stubbed out)."""
+
+    def setUp(self):
+        self.tmp = TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.assets = base / "tessdata", base / "model"
+        self.assets[0].mkdir()
+        (self.assets[0] / "eng.traineddata").write_bytes(b"x")
+        self.assets[1].mkdir()
+        for name in progressive.MODEL_FILES:
+            (self.assets[1] / name).write_bytes(b"x")
+        self.packs = {}
+        for pack, pages in {"harbor": {"h__p0": "# Harbor\n\nThe harbor master is Mira Okonkwo.",
+                                       "h__p1": "# Traffic\n\nThe harbor handled 4,200 ships in 2023.",
+                                       "h__p2": ""},
+                            "lemons": {"l__p0": "# Soil\n\nLemon trees need a soil pH between 6.0 and 7.0."}}.items():
+            folder = base / pack
+            folder.mkdir()
+            for page_id, markdown in pages.items():
+                (folder / f"{page_id}.md").write_text(markdown)
+                (folder / f"{page_id}.png").write_bytes(PNG)
+            self.packs[pack] = folder
+        for target, value in (("enrich_bge", lambda db, model: 0), ("enrich_ocr", lambda db, root, tess: (0, 0))):
+            patcher = patch.object(progressive, target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.adapter = bench_adapter.Adapter(base / "state", *self.assets)
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), bench_adapter.handler(self.adapter))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def call(self, method, path, body=None):
+        connection = HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=10)
+        connection.request(method, path, json.dumps(body) if body is not None else None,
+                           {"Content-Type": "application/json"})
+        response = connection.getresponse()
+        data = response.read().decode()
+        connection.close()
+        if response.getheader("Content-Type") == "text/event-stream":
+            events = [json.loads(line[5:]) for line in data.splitlines() if line.startswith("data:")]
+            return response.status, events
+        return response.status, json.loads(data)
+
+    def ingest(self, pack):
+        return self.call("POST", "/ingest", {"collection": pack, "dir": str(self.packs[pack])})
+
+    def test_health_ingest_and_paired_pages(self):
+        status, health = self.call("GET", "/health")
+        self.assertEqual((status, health["ok"], health["name"]), (200, True, "swift-me4"))
+        status, result = self.ingest("harbor")
+        self.assertEqual((status, result["ok"], result["pages"]), (200, True, 3))
+        db_path = self.adapter.collections.get("harbor")["db"]
+        with closing(sqlite3.connect(db_path)) as db:
+            sources = sorted(Path(row[0]).name for row in db.execute("SELECT path FROM progressive_sources"))
+        # Each page's markdown is its text; only the page with empty markdown keeps its PNG for OCR.
+        self.assertEqual(sources, ["h__p0.md", "h__p1.md", "h__p2.md", "h__p2.png"])
+        self.assertEqual(self.ingest("harbor")[1]["pages"], 3)  # a repeated ingest reuses the index
+
+    def test_retrieve_returns_distinct_page_ids_per_collection(self):
+        self.assertEqual(self.call("POST", "/retrieve", {"collection": "harbor", "question": "harbor"})[1]["pages"],
+                         [])  # before ingest: an empty ranking, not an error
+        self.ingest("harbor")
+        self.ingest("lemons")
+        pages = self.call("POST", "/retrieve", {"collection": "harbor", "question": "Who is the harbor master?",
+                                                "k": 10})[1]["pages"]
+        self.assertEqual(pages[0], "h__p0")
+        self.assertEqual(len(pages), len(set(pages)))
+        self.assertTrue(all(page.startswith("h__") for page in pages))
+        self.assertEqual(self.call("POST", "/retrieve", {"collection": "lemons", "question": "harbor master",
+                                                         "k": 10})[1]["pages"], [])
+        self.assertEqual(len(self.call("POST", "/retrieve", {"collection": "harbor", "question": "harbor",
+                                                             "k": 1})[1]["pages"]), 1)
+
+    def test_e2e_answer_streams_verified_text_and_cites_pages(self):
+        self.ingest("harbor")
+        seen = []
+
+        def model(prompt, content, *args, **kwargs):
+            seen.append(json.loads(content[0]["text"]))
+            return completion(reply("4,200 ships", [("h__p1", "The harbor handled 4,200 ships in 2023.")]))
+
+        with patch.object(openrouter, "request_completion", side_effect=model):
+            status, events = self.call("POST", "/answer", {"collection": "harbor", "mode": "e2e",
+                                                           "question": "How many ships did the harbor handle?"})
+        self.assertEqual(status, 200)
+        self.assertEqual(events[0], {"delta": "4,200 ships"})
+        self.assertEqual((events[-1]["done"], events[-1]["cited"]), (True, ["h__p1"]))
+        self.assertIn("h__p1", [row["id"] for row in seen[0]["evidence"]])
+        usage = [json.loads(line) for line in (Path(self.tmp.name) / "state/usage.jsonl").read_text().splitlines()]
+        self.assertEqual(usage[-1]["usage"][0]["cost"], 0.0001)
+
+    def test_gold_answer_reads_only_supplied_context(self):
+        sent = []
+        with patch.object(bench_adapter, "ranked_pages", side_effect=AssertionError("gold mode searched")), \
+                patch.object(openrouter, "request_completion", side_effect=lambda p, content, *a, **k: sent.append(
+                    content) or completion(reply("Mira Okonkwo", [("g__p3", "harbor master is Mira Okonkwo")]))):
+            status, events = self.call("POST", "/answer", {
+                "collection": "probe", "mode": "gold", "question": "Who is the harbor master?",
+                "context": [{"page_id": "g__p3", "markdown": "The harbor master is Mira Okonkwo.",
+                             "image_path": None}]})
+        self.assertEqual((events[0]["delta"], events[-1]["cited"]), ("Mira Okonkwo", ["g__p3"]))
+        self.assertEqual([e["id"] for e in json.loads(sent[0][0]["text"])["evidence"]], ["g__p3"])
+        self.assertEqual(len(sent[0]), 1)  # no image: the probe sends image_path None
+
+    def test_web_answer_reads_local_html_as_of_query_time_without_search(self):
+        page = Path(self.tmp.name) / "0.html"
+        page.write_text("<html><head><title>T</title><script>var x='Fact: 99';</script></head><body>"
+                        "<h1>Acme</h1><p>Fact: Acme Widgets sells widgets.</p><table><tr><td>row</td><td>10</td>"
+                        "</tr></table></body></html>")
+        sent = []
+        with patch.object(research, "search", side_effect=AssertionError("web mode searched the internet")), \
+                patch.object(openrouter, "request_completion", side_effect=lambda prompt, content, *a, **k: sent.append(
+                    (prompt, json.loads(content[0]["text"]))) or completion(
+                    reply("widgets", [("W0-0", "Acme Widgets sells widgets.")]))):
+            status, events = self.call("POST", "/answer", {
+                "question": "What does Acme Widgets sell?", "mode": "web", "query_time": "03/01/2024, 12:00:00 PT",
+                "pages": [{"path": str(page), "page_name": "Acme", "page_url": "https://x.example/acme",
+                           "page_snippet": "", "page_last_modified": "Mon, 01 Jan 2024 00:00:00 GMT"}]})
+        self.assertEqual((events[0]["delta"], events[-1]["cited"]), ("widgets", []))
+        prompt, content = sent[0]
+        self.assertIn("invalid_premise=true", prompt)
+        self.assertIn("03/01/2024, 12:00:00 PT", content["context"])
+        self.assertNotIn("99", content["evidence"][0]["text"])  # script text is never evidence
+        self.assertIn("row | 10", content["evidence"][0]["text"])
+        self.assertIn("Mon, 01 Jan 2024", content["evidence"][0]["source"])
+
+    def test_false_premise_and_provider_failure(self):
+        page = Path(self.tmp.name) / "0.html"
+        page.write_text("<p>Zorbia is a dev city.</p>")
+        body = {"question": "When did Zorbia land on the moon?", "mode": "web", "pages": [{"path": str(page)}]}
+        with patch.object(openrouter, "request_completion",
+                          side_effect=lambda *a, **k: completion(reply(invalid_premise=True))):
+            self.assertEqual(self.call("POST", "/answer", body)[1][0], {"delta": "invalid question"})
+        with patch.object(openrouter, "request_completion", side_effect=RuntimeError("OpenRouter returned HTTP 429")):
+            events = self.call("POST", "/answer", body)[1]
+        self.assertEqual((events[0]["delta"], events[-1]["reason"]), ("I don't know", "provider_error"))
+
+    def test_spend_ceiling_stops_model_calls(self):
+        page = Path(self.tmp.name) / "0.html"
+        page.write_text("<p>Fact.</p>")
+        self.adapter.ledger.spent = 1.0
+        with patch.dict(os.environ, {"ME4_BENCH_BUDGET_USD": "0.5"}), \
+                patch.object(openrouter, "request_completion", side_effect=AssertionError("called")):
+            events = self.call("POST", "/answer", {"question": "q", "mode": "web", "pages": [{"path": str(page)}]})[1]
+        self.assertEqual(events[-1]["reason"], "budget_reached")
+
+
+if __name__ == "__main__":
+    unittest.main()

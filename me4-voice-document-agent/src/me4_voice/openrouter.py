@@ -11,6 +11,23 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 URL = "https://openrouter.ai/api/v1/chat/completions"
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+
+def endpoint():
+    """The chat completions URL. ME4_OPENROUTER_BASE (an OpenAI-compatible base ending in /v1) routes every call
+    through a metering proxy, such as the class benchmark's token proxy at http://127.0.0.1:8790/v1. Plain HTTP is
+    accepted only on loopback, so the key never crosses a network unencrypted."""
+    base = os.getenv("ME4_OPENROUTER_BASE", "").strip().rstrip("/")
+    if not base:
+        return URL
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(base)
+    if parts.username or parts.password or parts.query or parts.fragment or not parts.hostname or not (
+            parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in LOOPBACK)):
+        raise ValueError("ME4_OPENROUTER_BASE must be an https URL, or http on loopback.")
+    return base + "/chat/completions"
 FAILURES = ContextVar("openrouter_failures", default=None)  # agent.turn collects each failure's cause code here
 CAUSES = (("User location is not supported", "provider_location_refused"),
           ("cannot be relayed", "edge_refused"))  # matched in the error body; only the code is kept
@@ -150,7 +167,7 @@ def request_completion(prompt, content, name, schema, max_tokens=1024, effort="l
 def stream_completion(prompt, content, name, schema, on_content, max_tokens=1024, effort="low"):
     """request_completion's request streamed (server-sent events): on_content(text so far) runs as text arrives.
     Returns the same (completion, ms) shape, with the final usage (OpenRouter sends it, with cost, last)."""
-    request = Request(URL, json.dumps(completion_body(prompt, content, name, schema, max_tokens, effort) | {
+    request = Request(endpoint(), json.dumps(completion_body(prompt, content, name, schema, max_tokens, effort) | {
         "stream": True}).encode(), {"Authorization": f"Bearer {api_key()}", "Content-Type": "application/json",
                                     "Accept": "text/event-stream"})
     started, text, finish, usage, first, served = perf_counter(), "", None, None, None, None
@@ -194,7 +211,7 @@ def request_tools(messages, tools, max_tokens=1024):
 
 def post(body, timeout):
     request = Request(
-        URL, json.dumps(body).encode(),
+        endpoint(), json.dumps(body).encode(),
         {"Authorization": f"Bearer {api_key()}", "Content-Type": "application/json",
          "Accept": "application/json"},
     )
