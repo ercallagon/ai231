@@ -1,5 +1,12 @@
 # Architecture decisions
 
+## Baseline 3 release candidate (2026-11-28)
+
+- Keep Pi-native FTS5, BGE and selective OCR. Follow one exact reference code from the highest-ranked anchored record for an identified reference question. Optional hints can travel in the portable package and are verified against original file digests and page or slide positions. Only original text and pixels support answers.
+- Reopen the active index for byte-identical completed uploads with verified readiness. Keep Pi-local extraction and source hashes as the reference for new or changed files. A browser-supplied enrichment package is opt-in through an operator-approved SHA-256. Check the extraction recipe and BGE and Tesseract asset hashes. Parser versions remain pinned in the release lock separately from the package format.
+- Re-verify an ambiguous or direct response to an identified document follow-up before returning or streaming it. The agent reports abstention when its evidence tools return no verified sources. A typed HTTP turn shares one ID with the coordinator and diagnostics. Live combined first-party source selection still needs qualification.
+- Include active and in-flight corpus pointers and consistent SQLite snapshots in the existing installer backup. Checkpoint the corresponding stage scope first. Rollback keeps newer corpus snapshots separately and leaves originals and archives in place. The approved code-only candidate is ready for the Pi once LAN access is restored.
+
 | Decision | Behavior and qualification |
 | --- | --- |
 | Pi-hosted services | Aiohttp serves the dashboard on authenticated HTTPS. Chromium sends Start and Stop over the existing WebSocket. USB capture and playback stay on the Pi. Systemd runs the dashboard and research worker as lingering user services. A live voice turn and a real reboot were verified separately. |
