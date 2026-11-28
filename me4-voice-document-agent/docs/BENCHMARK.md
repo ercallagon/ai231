@@ -31,7 +31,7 @@ The matrix uses these labels:
 | `/answer` mode `gold` (no search) | Only the supplied `context` pages; the index is never touched. `image_path` None is accepted (the preflight probe). | met (mock, dev smoke) |
 | `/answer` mode `web` (5 HTML files and `query_time` only) | stdlib HTML text extraction (scripts, styles and head dropped; table cells kept apart), 1,500-character chunks, and Swift's lexical ranking in a throwaway in-memory index (top 8). Page name, URL and last-modified date label each passage, and `query_time` is in the prompt. No Tavily and no internet: a test fails if `research.search` is called. | met (mock, dev smoke) |
 | CRAG: "I don't know" and "invalid question" | Abstention returns "I don't know". "invalid question" is allowed only in web mode, only when the model flags a false premise. crb scores "invalid question" on a valid question as −1, so the premise prompt is conservative. | met (mock); untested on real CRAG |
-| Short answers, citations | `grounded.py`: a phrase answer plus 1–4 verbatim quotes by evidence ID. A quote may mark skipped words or table cells with "..." only when every piece occurs, in order, on one source line (one paragraph or table row), with bounded skips that never hide a negation or a qualifier (may, if, up to, approximately, …). A sentence hard-wrapped across lines counts as one line; table rows and list items never combine. A text page listed as an image is ignored and never grants pixel support. Every figure must appear in a quote or the question, or be the exact result of a stated calculation over quoted operands. A pixel reading must name an attached original image. One correction is allowed; otherwise it abstains. `cited` lists the page ids of the quotes and images; `[]` in web mode. | met |
+| Short answers, citations | `grounded.py`: a phrase answer plus 1–4 verbatim quotes by evidence ID. A quote may mark skipped words or table cells with "..." only when every piece occurs, in order, on one source line (one paragraph or table row), with bounded skips that never hide a negation or a qualifier (may, if, up to, approximately, …). A sentence hard-wrapped across lines counts as one line; table rows and list items never combine. A text page listed as an image is ignored and never grants pixel support. Every figure must appear in a quote (an accounting "(27)" also supports −27) or the question, or be the exact result of a stated calculation over quoted operands. A pixel reading must name an attached original image. One correction is allowed; otherwise it abstains. `cited` lists the page ids of the quotes and images; `[]` in web mode. | met |
 | Streaming (SSE `delta`, then `done`) | Genuine SSE, but the answer is released as one delta only after verification (Swift's verified-before-spoken rule). TTFT equals total answer time; crb scores this the same as JSON. Laptop dev smoke: TTFT p50 1.47 s, p90 1.99 s. | met; streaming the answer itself is a deliberate non-goal |
 | Token proxy `http://127.0.0.1:8790/v1` | `ME4_OPENROUTER_BASE` redirects every OpenRouter call (`openrouter.endpoint()`). Plain HTTP is accepted only on loopback; credentials in the URL are refused. | met: 22/22 smoke calls in `proxy.jsonl`, cost equal to the adapter ledger; round 2 re-checked with a mock upstream (22/22, $0) |
 | Resume (`crb run --resume`) | crb skips answered questions. Re-ingest reuses the index (2–4 s). | met (re-ingest); resume itself not exercised |
@@ -399,6 +399,116 @@ Using the latest measurement per case, the direct median is 3.39 s and the in-de
 - **Variance.** q11 was missing in 1 of 3 runs, and q10 varied between missing and partial.
 - **Benchmark finance.** Multi-page finance questions remain unanswered in Experiment C (0 of 4).
 - **Not independent evidence.** I authored the questions on a corpus I built, and the q04 and q07 fixes were developed against those failing cases. Experiment C's questions are fresh but few (14).
+- **No Pi performance is claimed.** All timings are laptop WSL.
+
+## Round 5: targeted live performance and reliability (after `1e85c7f`)
+
+Commits `b7777d5`..`054c41a`, laptop WSL only, Pi not contacted. OpenRouter spend $0.058352 of the further $0.08 (ledger $0.304897, ceiling $0.326545); 0 Tavily; 0 Deepgram. Evidence is in the ignored `scratch/` (`live-acceptance/`, `route-fast/`, `crossdoc/`, `bench-readiness/r5/`).
+
+### Live acceptance (frozen before any round-5 run)
+
+`scratch/live-acceptance/questions-r5.json` (SHA-256 `9f47029d…b7c7`): 9 fresh scenarios on the unchanged round-4 corpus, plus 7 regression cases. The fresh scenarios cover a lookup, a follow-up, a technical explanation, a contradiction across documents, a composed comparison, a section-qualified change, an average across years, a chart and an abstention. Expected answers came from the source text, the table rows and the original page image (2019 Update page 10). Settings: `ME4_VISUAL_ANSWERS=1`, web research refused, no visual captions. The index is a copy of the round-4 index, upgraded in place by the new spreadsheet stamp (1 workbook re-parsed, 0.9 s).
+
+**One uninterrupted final sequence at `3993058`** (`final-3993058.jsonl`, all 16 cases):
+
+| Group | Correct | Correct abstention | Partial | Missing | Wrong |
+| --- | --- | --- | --- | --- | --- |
+| Fresh (9) | 6 | 1 | 1 (f06) | 1 (f04) | 0 |
+| Regression (7) | 5 | 0 | 1 (q06) | 1 (q10) | 0 |
+| All (16) | 11 | 1 | 2 | 2 | 0 |
+
+The sequence made 30 model calls for $0.023597. Every answer carried citations, and 14 of 16 cases met the upper latency target.
+
+| Class | Median | Max | Target |
+| --- | --- | --- | --- |
+| Direct (8) | 1.89 s | 4.97 s (f01 through the router) | 1–3 s |
+| In-depth (4) | 3.26 s | 3.60 s | 3–6 s |
+| Complex (4) | 4.22 s | 10.96 s (q05, agent) | 5–10 s |
+
+**Regression cases, round 4 (latest measurement) → round 5 final.** Timings are seconds.
+
+| Case | Round 4 | Round 5 final |
+| --- | --- | --- |
+| q01 lookup | correct, 4.26 | correct, 2.39 (no router) |
+| q04 synthesis | correct, 4.37 | correct, 3.44 |
+| q05 comparison | correct, 13.50, 8 calls | correct, 10.96, 6 calls |
+| q06 chart | missing, says why | partial from pixels: 10 (2014) to 27 (2019), no 2018 peak, no mis-paired year |
+| q07 change | correct, 3.39 | correct, 1.24 (no router) |
+| q10 contradiction | partial/missing | missing |
+| q13 average over years | correct, 9.15 (agent, 7 calls) | correct, 1.50 (table `row_average`, 1 call) |
+
+**Targeted reruns after the final sequence** (reported separately, never merged into the pass rate):
+
+| Run | Case | Result |
+| --- | --- | --- |
+| `7fbee68` | f06 | correct: period-end only, −64,586, 2.31 s |
+| `7fbee68` | f04 | missing: invalid router reply, so Swift asked for clarification |
+| `eccfec9` (agreement questions straight to the agent) | f04 | missing after 16.5 s, $0.0077: the agent searched the wrong deck |
+| `eccfec9` | q10 | partial: four products, but it called the documents "consistent". Change superseded. |
+| `054c41a` (agreement questions on the documents path) | f04 | partial, 2.61 s: both years quoted from their own documents (2017; 2016), disagreement not stated |
+| `054c41a` | q10 | partial, 7.93 s: four products (2021 count); the 2017 page is not retrieved |
+
+Pre-checks before the final run (`precheck-2eaa13b`, `trace-*`):
+- q01 took 1.82 s without the router.
+- f08 was answered from the uncaptioned chart's pixels in 4.45 s.
+- The q05 trace showed three web searches in the agent's first step. That led to `3993058`, which cut q05 to 9.55 s, 5 calls and $0.0034.
+
+### Changes, each with an offline test
+
+- **Fast path for plain document questions (`b7777d5`, `ee2a7b9`, `054c41a`).**
+  - When a question's own terms are all in the top indexed passages (named words and figures included, at least 60% stem coverage), Swift answers it directly without the router.
+  - Tables go to the table executor.
+  - Questions about the web, the present, actions, tasks, comparisons, opinions, follow-ups, figures not in the passage, and prose calculations still go to the router.
+  - An abstention also falls back to the router, and is never asked twice.
+  - Labelled set (`scratch/route-fast/labelled.json`, 63 questions over two indexes):
+    - 13 of 15 plain document questions, 4 of 5 table questions and 2 of 2 agreement questions take the fast path;
+    - 0 of 36 router questions fire it, with 0 wrong kinds;
+    - the check takes at most 3.2 ms.
+- **Table `row_sum` / `row_average` (`b7777d5`).** A total or average across 2–24 year columns per row, in exact Decimal arithmetic, with the operands shown. q13 went from the agent (9.15 s, 7 calls) to one planner call (1.50 s).
+- **Named table section (`7fbee68`).** When the matched rows span two or more section headings and the question has a word that only one heading has, Swift uses that section. Calculation words ("average", "total") don't count.
+- **Accounting negatives (`12f2da8`).** A figure "(27)" in a quote supports "−27" in the answer.
+- **Uncaptioned figure pages (`811be14`).** With visual answers opted in, a visual question sends the top retrieved PDF page or picture slide whose original is a raster or vector figure, even without a paid caption.
+  - Slides with body text still answer from text.
+  - f08 and q06 read the chart pixels; no year–value pair was wrong.
+- **Spreadsheet re-parse (`939c7fb`).** Each spreadsheet's source row records `tables.PARSER`. The next ingest re-parses only stale spreadsheets; the progressive version is unchanged.
+  - Round-4 baseline index copy: 1 workbook re-parsed and 5 files reused, in 0.9 s against 91 s for a full ingest.
+- **Agent.**
+  - The prompt asks for independent lookups in one step (`2eaa13b`).
+  - The router's matched file names now reach the agent's prompt: search them first, and use the web only for what they don't answer (`3993058`). q05 was traced at 13.6 s with 3 wasted web calls; after the change it took 9.55–10.96 s.
+- **Combined without web (`7bcde78`).** A combined route answers from verified document quotes when web research is off, as the web route already did.
+
+### Investigated and rejected
+
+| Option | Evidence | Outcome |
+| --- | --- | --- |
+| Per-document cap, complementary co-occurrence retrieval, rare-term boost (q10) | 102 independent held-out multi-document questions (`scratch/crossdoc/variants-*.json`). Complementary retrieval lowered gold recall (pharma 36.8 → 34.0, finance 22.9 → 21.7). The cap gained 1–3 points of document coverage and cost single-document recall (pharma 64.4 → 61.9). | Rejected. Synonym lists cannot reach the 2017 page, which says "MJ". |
+| Agreement questions straight to the agent | targeted live: f04 missing, 16.5 s, $0.0077; q10 partial but called the documents consistent | Superseded by the documents path |
+| Agreement questions through the router | final run: f04 to combined, refused; rerun: invalid reply | Replaced |
+| `MAX_PIECES` 6 | finance replay | Reverted to 4: no recorded reply needed it |
+| Stronger generator | the remaining failures are retrieval (q10), router inconsistency and missing synthesis of a disagreement | Not run |
+
+### Benchmark failure analysis (Experiment C, recorded replies; no new benchmark calls)
+
+- **Retrieval:** finance-17 (0 of 2 gold pages shown), finance-6 (1 of 10), finance-1 at 5 pages.
+- **Scrambled source text:** pharma-21.
+- **Comprehension:** the model abstained with the gold page shown (pharma-1, pharma-26).
+- **Correct refusal:** finance-1 at 8 pages. Its elided quote would hide "at least three semi-annual … Dividend Periods".
+- **Verification too strict:** finance-11 rejected "(27)" as −27.
+  - Now fixed: both arms answer, giving a $4M gain at 5 pages and $25M at 8 pages.
+  - The gold answer's $545M is not on its gold page.
+- **Replay at round-5 code** (`bench-readiness/r5/replay-r5b-*`):
+  - Experiment C: 4 of 28 records change (pharma-31, pharma-36 and finance-11 ×2), all from abstained to answered.
+  - Experiment A: 0 of 12 change.
+  - Gold pages: 1 of 4 change.
+
+### Remaining weaknesses
+
+- **q10.** The 2017 page is ranked 46th dense and 22nd lexical, so the answer gives only the 2021 count.
+- **Disagreement not stated.** f04 shows both years with their sources, but the quote-only answer doesn't say they differ.
+- **Router-path latency.** Direct questions with "percentage" or other calculation words still use the router (f01, 4.97 s). Router replies for agreement questions vary.
+- **Agent comparisons.** These take 9.5–11 s: the searches run one at a time, about 1.5 s each.
+- **q06 trend summary.** It gave the endpoints without the 2018 peak.
+- **Not independent evidence.** I wrote the fresh scenarios on a corpus I built. The f04, f06 and agent fixes were made after the final run exposed them, so their reruns are targeted evidence only.
 - **No Pi performance is claimed.** All timings are laptop WSL.
 
 ## SOTA screen for the demonstrated gaps

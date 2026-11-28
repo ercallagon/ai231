@@ -34,7 +34,24 @@
   - A lookup across sections reports each section's value, never their total.
   - The progressive version is unchanged, so existing indexes keep their parse until a file is re-imported.
 - **Table `change` operation.** `change` subtracts `compare_column` from `column` per matching row with Decimal arithmetic. The planner sees every distinct label of a table's first column, up to 40.
-- **Router call stays.** Don't start the documents answer from the router's stream, or speculatively beside it. Recorded live streams end 84–148 ms after the first content, so neither saves enough to justify a second concurrency path or paying for unused answers.
+- **Router call stays** (superseded for plain document questions by the Round 5 fast path). Don't start the documents answer from the router's stream, or speculatively beside it. Recorded live streams end 84–148 ms after the first content, so neither saves enough to justify a second concurrency path or paying for unused answers.
+
+## Routing, tables and visuals (Round 5, 2026-11-29; laptop only)
+
+- **Local fast path for plain document questions.** This supersedes "Router call stays" for those questions.
+  - A plain question, whose own terms (names and figures included, at least 60% of stems) are all in the top indexed passages, skips the router. Table passages go to the table executor; documents get the normal verified answer.
+  - The router still decides anything involving the web or the present, an action, a task, a comparison, an opinion, a follow-up, an unindexed name or figure, or a calculation over prose. An abstained fast answer also goes to the router, and the documents are not asked the same question twice.
+  - Live: q01 1.82–2.39 s, against 4.26 s through the router.
+- **"Do the documents agree?" stays on the documents path.** One hybrid retrieval ranked both documents' passages first for f04. The router sent it to combined or replied invalidly, and the agent searched the wrong file (16.5 s).
+- **Combined falls back to documents when web is off,** like the web route.
+- **Agent hints.** The agent's system prompt names the router's matched indexed files: search them first, and use the web only for what they don't answer or when the user asks for public sources. It also asks for independent lookups in one step. Tools still run one at a time.
+- **Table row operations and named sections.**
+  - `row_sum` and `row_average` work across 2–24 numeric columns per row, with Decimal arithmetic and the operands shown.
+  - When matched rows span sections, a word only one heading has picks that section ("period-end", "end of"). Calculation words never pick one. Otherwise every section is listed.
+- **Spreadsheet re-parse by stamp.** `progressive_sources.parser` records `tables.PARSER` for each spreadsheet. An index from before the stamp gains the column, and the next ingest re-parses only spreadsheets with another stamp. Bump `PARSER` whenever the table parse changes. The progressive `VERSION` stays as it is, so no other file is re-read.
+- **Uncaptioned figure pages answer from pixels.** With visual answers opted in, a visual question sends the top two retrieved pages to the original-image path when the PDF page is a raster or vector figure, or the slide is a picture slide with no body text. Captions are no longer required.
+- **Accounting negatives.** A parenthesised figure in a quote, "(27)" or "($1,234)", supports its negative in the answer, and only that sign.
+- **Rejected for cross-document retrieval:** a per-document cap, complementary co-occurrence retrieval and rare-term boosts. On 102 held-out multi-document questions they lowered gold recall or cost single-document recall. q10's 2017 page says "MJ", which no synonym list reaches.
 
 ## Baseline 3 release candidate (2026-11-28)
 

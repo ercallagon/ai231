@@ -61,6 +61,20 @@ Round 4 (`85709a6`..`e33cd75`, after `f61a56a`; $0.142965 of a further $0.15 aut
 | Spend | $0.246545 OpenRouter cumulative, ceiling $0.25358; 0 Tavily; 0 Deepgram | `~/benchmarks/spend/openrouter-ledger.jsonl`, `budget-r4.env` |
 | Deployment candidate | `swift-me4-5544dbb4a8a7-aarch64.tar.gz`, code only on `57e7ecf065f2`, SHA-256 `fd7bad49…a7de`; not deployed (Pi offline). Existing Pi spreadsheets keep their old parse until re-imported. | `scratch/bench-readiness/release/` |
 
+Round 5 (`b7777d5`..`054c41a`, after `1e85c7f`; $0.058352 of a further $0.08; laptop only, Pi not contacted). Full record: [BENCHMARK.md](BENCHMARK.md#round-5-targeted-live-performance-and-reliability-after-1e85c7f).
+
+| Gate | Result | Evidence |
+| --- | --- | --- |
+| Final acceptance (live; one uninterrupted run at `3993058` of 16 frozen cases: 9 fresh, 7 regression) | 11 correct, 1 correct abstention, 2 partial, 2 missing, 0 wrong. Fresh 6/1/1/1/0. 30 model calls, $0.023597; every answer cited | `scratch/live-acceptance/final-3993058.jsonl`, `summary-r5.json` |
+| Latency (laptop WSL) | Medians: direct 1.89 s, in-depth 3.26 s, complex 4.22 s. 14 of 16 at or under the target. q01 4.26 → 2.39 s, q07 3.39 → 1.24 s, q13 9.15 → 1.50 s, q05 13.5 → 10.96 s. | same |
+| Targeted reruns (separate) | f06 correct after the named-section fix. f04 partial (both years, each cited, disagreement unstated) and q10 partial at `054c41a` | `targeted-*.jsonl` |
+| Changes | Router-free fast path for plain document and table questions; table `row_sum` and `row_average`; named table sections; accounting negatives; uncaptioned chart pixels; spreadsheet re-parse by parser stamp; agent file hints and batched lookups; combined-to-documents fallback | `test_agent_turn.py`, `test_tables.py`, `test_visual_answers.py`, `test_progressive_ingest.py`, `test_agent_loop.py`, `test_bench_adapter.py` |
+| Routing check (offline, 63 labelled questions) | 0 router questions fire the fast path; 0 wrong kinds; at most 3.2 ms | `scratch/route-fast/eval-6.json` |
+| Cross-document retrieval (offline, 102 held-out multi-document questions) | Cap, complementary and rare-term variants rejected: they lower gold recall or single-document recall. q10 stays a retrieval limit. | `scratch/crossdoc/variants-*.json` |
+| Regression | Full suite with assets at `054c41a`: 378 passed, 1 skipped, 203 subtests, 209 s, 490 MiB peak; 0 non-loopback connections | `scratch/bench-readiness/r5/suite-054c41a.log` |
+| Spend | $0.304897 OpenRouter cumulative, ceiling $0.326545; 0 Tavily; 0 Deepgram | `~/benchmarks/spend/openrouter-ledger.jsonl`, `budget-r5.env` |
+| Deployment candidate | see the release record commit after this one; not deployed (Pi not contacted). Existing spreadsheets are re-parsed on the next ingest. | `scratch/bench-readiness/release/` |
+
 ## Baseline 3+ laptop development (2026-11-28; laptop only, not deployed)
 
 Branch `codex/me4-baseline3-plus` from `2dbbb5c` (Baseline 3 candidate `803ec889517f`): commits `587edf2` (first-party research), `4cb76c4` (visual captions), `7ca51ac` (empty-index start) and this record. Codex built them; they were finished and qualified after Codex's run stopped at its usage limit. The Pi was offline and was not contacted. Evidence is in the ignored `scratch/baseline3-plus/`.
