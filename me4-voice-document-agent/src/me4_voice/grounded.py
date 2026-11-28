@@ -184,6 +184,16 @@ def quoted(quote, text):
     return None
 
 
+ACCOUNTING_NEGATIVE = re.compile(r"\(\s*[$\u20ac\u00a3]?\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*\)")
+
+
+def accounting_negatives(text):
+    """Financial tables write a negative as "(27)" or "$ (80)"; a quote showing one supports -27 as well as 27.
+    Experiment C (2026-11-28): "31 + (-27)" from "| Derivative liabilities (DVA) | (27) |" was refused as an
+    unsupported calculation in 2 of 4 replies, and the question went unanswered."""
+    return {"-" + format(Decimal(match.replace(",", "")).normalize(), "f") for match in ACCOUNTING_NEGATIVE.findall(text)}
+
+
 def check(result, evidence, question, limit=4):
     """(verified answer dict, None, None) or (None, reason, detail) for a parsed reply."""
     if not isinstance(result, dict) or any(key not in result for key in FIELDS[:-1]):
@@ -222,6 +232,7 @@ def check(result, evidence, question, limit=4):
         return None, "unsupported_answer", None
     pixels = any(source["evidence_kind"] == "pixels" for source in sources)
     allowed = set().union(*(figures(text) for text in support))  # an answer figure needs quoted support
+    allowed |= set().union(*(accounting_negatives(text) for text in support))
     calculated = None
     if expression := result["calculation"].strip():
         operands = figures(expression)

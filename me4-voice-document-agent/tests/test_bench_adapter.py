@@ -46,6 +46,21 @@ class GroundedCheckTest(unittest.TestCase):
         self.assertEqual((result["status"], result["answer"]), ("answered", "3 million credits"))
         self.assertEqual(result["sources"][0]["id"], "doc__p2")
 
+    def test_an_accounting_negative_in_parentheses_supports_its_negative_but_not_a_made_up_sign(self):
+        evidence = grounded.Evidence([{"id": "bank__p112", "text": "| Derivative assets (CVA) | 31 | $ 159 |\n"
+                                                                    "| Derivative liabilities (DVA) | (27) | (207) |\n"
+                                                                    "| Funding (FVA) | 21 | 33 |"}], {})
+        def run(*replies):
+            calls = iter(replies)
+            with patch.object(openrouter, "request_completion", side_effect=lambda *a, **k: completion(next(calls))):
+                return grounded.answer("Net valuation adjustment?", evidence)
+        net = reply("a $4 million gain", [("bank__p112", "Derivative assets (CVA) | 31"),
+                                           ("bank__p112", "Derivative liabilities (DVA) | (27)")], calculation="31 + (-27)")
+        self.assertEqual((run(net)["status"], run(net)["answer"]), ("answered", "a $4 million gain"))
+        made_up = reply("a $10 million gain", [("bank__p112", "Derivative assets (CVA) | 31"),
+                                               ("bank__p112", "Funding (FVA) | 21 | 33")], calculation="31 + (-21)")
+        self.assertEqual(run(made_up, made_up)["reason"], "unsupported_calculation", "21 is never shown negative")
+
     def test_unsupported_figure_is_corrected_once_then_abstains(self):
         bad = reply("4 million credits", [("doc__p2", "earned 12 million credits")])
         result = self.run_reply(bad, bad)
