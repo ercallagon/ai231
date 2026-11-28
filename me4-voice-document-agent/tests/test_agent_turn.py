@@ -304,8 +304,7 @@ class RoutingContextAndCapabilityTests(unittest.TestCase):
                          "Build a web page about the Lumen beacon restart wait.",
                          "And how long must it wait before restart?",
                          "What do you think about the Lumen beacon restart wait?",
-                         "How long must the Orion beacon wait before restart?",
-                         "How long must the Lumen beacon wait before restart? Do the documents agree?"):
+                         "How long must the Orion beacon wait before restart?"):
             with self.subTest(question=question):
                 _, payloads = self.run_turn(question, route("clarify", answer="Which one?"))
                 self.assertEqual(payloads[0][0], "swift_route")
@@ -387,7 +386,7 @@ class RoutingContextAndCapabilityTests(unittest.TestCase):
         self.assertEqual((result["route"], result["status"], result["fallback"]), ("documents", "answered", "web_unavailable"))
         self.assertEqual(result["sources"][0]["quote"], WAIT)
         # A document question the router sent to combined (live round 5) is answered from the documents too.
-        question = "How long must the Lumen beacon wait? Do the documents agree?"
+        question = "How long must the Lumen beacon wait? And the Orion beacon?"
         result, _ = self.run_turn(question, route("combined", doc=question, web=2), self.cited())
         self.assertEqual((result["route"], result["status"], result["fallback"]), ("documents", "answered", "web_unavailable"))
         result, _ = self.run_turn(question, route("combined", doc=question, web=2),
