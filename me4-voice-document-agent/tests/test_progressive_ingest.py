@@ -85,17 +85,24 @@ class ProgressiveRetrievalTest(unittest.TestCase):
             model.query_embed.side_effect = lambda question: iter([query])
         return rows
 
-    def test_rrf_strengthens_overlap_and_deduplicates_before_limiting(self):
+    def test_score_fusion_strengthens_overlap_and_deduplicates_before_limiting(self):
         lexical = "lexical.txt"
         shared = "shared.txt"
         dense = [f"dense-{number}.txt" for number in range(5)]
-        order = [dense[0], shared, *dense[1:], lexical]
+        order = [dense[0], shared, *dense[1:], lexical]  # cosine 7, 6, 5, 4, 3, 2, 1
         rows = self.index({name: name for name in order}, order)
-        with patch.object(progressive, "retrieve", return_value=[rows[lexical], rows[shared], rows[lexical]]):
+        asked = []
+        model = progressive.load_model.return_value
+        query_vector = next(model.query_embed.side_effect("x"))
+        model.query_embed.side_effect = lambda question: asked.append(question) or iter([query_vector])
+        scored = [(rows[lexical], 10.0), (rows[shared], 9.0), (rows[lexical], 10.0), (rows[dense[4]], 5.0)]
+        with patch.object(progressive, "lexical_scored", return_value=scored):
             hits = progressive.retrieve_dense(self.db, "test", self.model_path)
+        # shared: 0.5 * 5/6 + 0.5 * 0.8 leads; lexical and dense-0 tie at 0.5 and FTS5 order breaks the tie
         self.assertEqual([hit["id"] for hit in hits],
-                         [rows[name]["id"] for name in [shared, lexical, *dense[:4]]])
+                         [rows[name]["id"] for name in [shared, lexical, dense[0], dense[1], dense[2], dense[3]]])
         self.assertEqual(hits[0], rows[shared])
+        self.assertEqual(asked, [progressive.QUERY_INSTRUCTION + "test"])  # BGE's query instruction, passages bare
 
     def test_fts_recovers_second_document_outside_bge_top_six(self):
         delegation = "delegation.txt"

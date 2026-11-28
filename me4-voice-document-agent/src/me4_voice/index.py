@@ -252,33 +252,44 @@ def selective_tokens(db, tokens):
     return rare if any(frequency.get(token, 0) for token in rare) else tokens  # never only unmatched words
 
 
-def retrieve(db, question, limit=6):
-    tokens = dict.fromkeys(
+def question_tokens(question):
+    """The asked words, in order, without stop words (at most 32)."""
+    return list(dict.fromkeys(
         token for token in re.findall(r"[^\W_]+", question.casefold()) if token not in STOP_WORDS
-    )
+    ))[:32]
+
+
+def lexical_scored(db, tokens, limit):
+    """[(passage excerpt, bm25 relevance)] best first for the OR query over the selective asked words."""
+    query = " OR ".join(f'"{token}"' for token in selective_tokens(db, tokens))
+    rows = db.execute("SELECT *, bm25(evidence) AS relevance FROM evidence WHERE evidence MATCH ? "
+                      "ORDER BY relevance, rowid LIMIT ?", (query, limit)).fetchall()
+    return [(excerpt({key: row[key] for key in row.keys() if key != "relevance"}), -row["relevance"]) for row in rows]
+
+
+def fuse_headings(rows, headed, limit):
+    """Reciprocal-rank fusion of a ranking with heading matches: a section titled with the asked words is found even
+    when its own text lacks them. Live 2026-11-24: "pump manual safety" missed "## Safety / Isolate the supply before
+    opening the casing." because headings are stored as unindexed locators."""
+    scores, best, by_id = {}, {}, {}
+    for ranking in (rows, headed):
+        for rank, row in enumerate(ranking, 1):
+            by_id.setdefault(row["id"], row)
+            scores[row["id"]] = scores.get(row["id"], 0) + 1 / (60 + rank)
+            best[row["id"]] = min(best.get(row["id"], rank), rank)
+    ranked = sorted(scores, key=lambda key: (-scores[key], best[key]))  # stable: the ranking first on ties
+    return [excerpt(by_id[key]) for key in ranked[:limit]]
+
+
+def retrieve(db, question, limit=6):
+    tokens = question_tokens(question)
     if not tokens:
         return []
     db.row_factory = sqlite3.Row
-    query = " OR ".join(f'"{token}"' for token in selective_tokens(db, list(tokens)[:32]))
     try:
-        rows = db.execute(
-            "SELECT * FROM evidence WHERE evidence MATCH ? ORDER BY bm25(evidence), rowid LIMIT ?",
-            (query, limit),
-        ).fetchall()
-        headed = heading_matches(db, list(tokens)[:32], limit)
-        if not headed:
-            return [excerpt(row) for row in rows]
-        # Reciprocal-rank fusion (as in the BGE hybrid): a section titled with the asked words is found even
-        # when its own text lacks them. Live 2026-11-24: "pump manual safety" missed "## Safety / Isolate the
-        # supply before opening the casing." because headings are stored as unindexed locators.
-        scores, best, by_id = {}, {}, {}
-        for ranking in (rows, headed):
-            for rank, row in enumerate(ranking, 1):
-                by_id.setdefault(row["id"], row)
-                scores[row["id"]] = scores.get(row["id"], 0) + 1 / (60 + rank)
-                best[row["id"]] = min(best.get(row["id"], rank), rank)
-        ranked = sorted(scores, key=lambda key: (-scores[key], best[key]))  # stable: FTS first on ties
-        return [excerpt(by_id[key]) for key in ranked[:limit]]
+        rows = [row for row, _ in lexical_scored(db, tokens, limit)]
+        headed = heading_matches(db, tokens, limit)
+        return fuse_headings(rows, headed, limit) if headed else rows
     except sqlite3.OperationalError as error:
         if "no such table: evidence" in str(error):
             raise ValueError("No document index. Run ingest first.") from None

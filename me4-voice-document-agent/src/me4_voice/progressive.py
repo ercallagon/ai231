@@ -16,8 +16,8 @@ import csv
 
 from . import tables
 
-from .index import (EVIDENCE_SCHEMA, IMAGE_SUFFIXES, evidence_id, excerpt, extract, image_size, index_root,
-                    input_files, retrieve, table_exists)
+from .index import (EVIDENCE_SCHEMA, IMAGE_SUFFIXES, evidence_id, excerpt, extract, fuse_headings, heading_matches,
+                    image_size, index_root, input_files, lexical_scored, question_tokens, retrieve, table_exists)
 
 
 MODEL = "BAAI/bge-small-en-v1.5"
@@ -794,45 +794,59 @@ def linked_passage(db, question, ranked):
     return None
 
 
+# BGE v1.5's instruction for short retrieval queries (its model card; passages are embedded without one).
+QUERY_INSTRUCTION = "Represent this sentence for searching relevant passages: "
+FUSION_DEPTH = 100  # candidates scored from each ranking
+DENSE_WEIGHT = 0.5  # equal weight; untuned (held-out finance moved 54.6/53.0/48.9 at 0.4/0.5/0.6)
+
+
+def unit_scores(ranking):
+    """{id: score scaled to 0..1 within this ranking} for [(row, score)] (min-max normalisation)."""
+    if not ranking:
+        return {}
+    low, high = min(score for _, score in ranking), max(score for _, score in ranking)
+    return {row["id"]: (score - low) / (high - low) if high > low else 1.0 for row, score in ranking}
+
+
 def retrieve_dense(db, question, model_path, *, visual_hints=True, limit=6):
+    """Hybrid ranking: a convex combination of min-max-normalised BGE cosine and FTS5 bm25 over each ranking's top
+    FUSION_DEPTH passages, then heading matches by reciprocal rank as in FTS-only retrieval. Score fusion keeps how
+    far apart candidates are, which rank fusion discards (Bruch et al., ACM TOIS 2023). Held-out ViDoRe V3,
+    2026-11-28, nDCG@10 against RRF over `limit` candidates without the instruction: pharmaceuticals 56.7 -> 58.9,
+    finance 50.9 -> 53.0, energy (French pages, English questions) 25.2 -> 28.0; about 20 ms more per question."""
     model = indexed_model(db, model_path)
     import numpy as np
 
     (ids, hint_rows), vectors = vector_matrix(db, visual_hints)
     if not ids:
         return retrieve(db, question, limit)
-    query = next(model.query_embed(question))
+    query = next(model.query_embed(QUERY_INSTRUCTION + question))
     if query.shape != (DIMENSIONS,) or not np.isfinite(query).all():
         raise ValueError("BGE returned an invalid query vector.")
-    hits = np.argsort(-(vectors @ query), kind="stable")[:limit]
+    similarity = vectors @ query
+    depth = max(FUSION_DEPTH, limit)
+    hits = np.argsort(-similarity, kind="stable")[:depth]
     picked = [ids[i] for i in hits]
     text = passages_by_id(db, {identity for identity in picked if not isinstance(identity, tuple)}
                           | {hint_rows[identity]["id"] for identity in picked if isinstance(identity, tuple)})
     semantic = []
-    for identity in picked:
+    for i, identity in zip(hits, picked):
         if isinstance(identity, tuple):  # only the hint vector participates; the text comes from the original
             row = hint_rows[identity]
-            semantic.append(excerpt(row | {"text": text.get(row["id"], {}).get("text", "")}))
+            semantic.append((excerpt(row | {"text": text.get(row["id"], {}).get("text", "")}), float(similarity[i])))
         elif identity in text:
-            semantic.append(excerpt(text[identity]))
-
+            semantic.append((excerpt(text[identity]), float(similarity[i])))
+    tokens = question_tokens(question)
+    lexical = lexical_scored(db, tokens, depth) if tokens else []
+    dense_unit, lexical_unit = unit_scores(semantic), unit_scores(lexical)
     candidates = {}
-    scores = {}
-    best_rank = {}
-    for ranking in (retrieve(db, question, limit), semantic):
-        seen = set()
-        for row in ranking:
-            identity = row["id"]
-            if identity in seen:
-                continue
-            seen.add(identity)
-            rank = len(seen)
-            candidates[identity] = row
-            scores[identity] = scores.get(identity, 0) + 1 / (60 + rank)
-            best_rank[identity] = min(rank, best_rank.get(identity, rank))
-    # Break score ties by best rank, then by first appearance (FTS5 first).
-    ranked = sorted(scores, key=lambda identity: (-scores[identity], best_rank[identity]))
-    rows = [candidates[identity] for identity in ranked[:limit]]
+    for row, _ in lexical + semantic:  # FTS5 first, so ties keep its order
+        candidates.setdefault(row["id"], row)
+    fused = sorted(candidates, key=lambda identity: -(DENSE_WEIGHT * dense_unit.get(identity, 0.0)
+                                                      + (1 - DENSE_WEIGHT) * lexical_unit.get(identity, 0.0)))
+    rows = [candidates[identity] for identity in fused[:limit]]
+    if headed := (heading_matches(db, tokens, limit) if tokens else []):
+        rows = fuse_headings(rows, headed, limit)
     if linked := linked_passage(db, question, rows):
         rows = [rows[0], linked, *(row for row in rows[1:] if row["id"] != linked["id"])]
     return rows[:limit]
