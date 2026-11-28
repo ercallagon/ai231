@@ -200,6 +200,21 @@ class AdapterHttpTest(unittest.TestCase):
         release.set()
         self.assertTrue(self.adapter.collections.lock.acquire(timeout=5))  # the ingest ends and frees the lock
         self.adapter.collections.lock.release()
+        self.assertEqual(result["retrieval"], "lexical")
+        models, real_retrieve = [], bench_adapter.retrieve_evidence
+
+        def spy(db, question, model, **kwargs):
+            models.append(model)
+            return real_retrieve(db, question, None, **kwargs)  # the fixture has no real BGE model
+
+        with patch.object(bench_adapter, "retrieve_evidence", spy), patch.object(progressive, "dense_ready",
+                                                                                 lambda index: True):
+            self.call("POST", "/retrieve", {"collection": "harbor", "question": "harbor master"})
+            self.assertEqual(models, [None])  # pinned lexical: vectors that land later never join the scored run
+            self.assertEqual(self.call("GET", "/health")[1]["retrieval"], {"harbor": "lexical"})
+            self.assertEqual(self.ingest("harbor")[1]["retrieval"], "hybrid")  # a complete re-ingest re-pins
+            self.call("POST", "/retrieve", {"collection": "harbor", "question": "harbor master"})
+            self.assertEqual(models[-1], self.assets[1])
 
     def test_retrieve_returns_distinct_page_ids_per_collection(self):
         self.assertEqual(self.call("POST", "/retrieve", {"collection": "harbor", "question": "harbor"})[1]["pages"],

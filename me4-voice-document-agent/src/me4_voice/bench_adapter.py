@@ -133,30 +133,44 @@ class Collections:
                 self.lock.release()
                 done.set()
 
-        with self.lock_known:
-            self.known[collection] = {"db": str(db_path), "dir": str(root)}
-            self.pointer.write_text(json.dumps(self.known, indent=1))
+        self.pin(collection, db_path, root, "lexical")  # until this ingest reports, only committed text ranks
         threading.Thread(target=work, name=f"ingest-{name}", daemon=True).start()
         if not done.wait(deadline):
-            # Near the harness limit: committed text is searchable now (FTS5), and BGE joins the ranking by itself
-            # once every vector has landed, so the pack is answered rather than lost to a timeout.
-            return {"ok": True, "pages": len(pages), "complete": False,
-                    "seconds": round(time.monotonic() - started, 1), "note": "vectors still embedding"}
+            # Near the harness limit: answer with the declared lexical configuration rather than lose the pack to a
+            # timeout. The mode stays lexical for every question until the next /ingest of this collection, even
+            # after the background vectors land, so the scored ranking never changes between questions.
+            return {"ok": True, "pages": len(pages), "complete": False, "retrieval": "lexical",
+                    "seconds": round(time.monotonic() - started, 1),
+                    "note": "vectors still embedding; FTS5 ranking is fixed until the next /ingest"}
         if "error" in outcome:
             raise outcome["error"]
         report = outcome["report"]
-        return {"ok": True, "pages": len(pages), "complete": True, "seconds": round(time.monotonic() - started, 1),
-                "passages": report.get("passages"), "vectors": report.get("vectors"),
-                "stage_seconds": report.get("stage_seconds")}
+        mode = "hybrid" if progressive.dense_ready(report) else "lexical"
+        self.pin(collection, db_path, root, mode)
+        return {"ok": True, "pages": len(pages), "complete": True, "retrieval": mode,
+                "seconds": round(time.monotonic() - started, 1), "passages": report.get("passages"),
+                "vectors": report.get("vectors"), "stage_seconds": report.get("stage_seconds")}
+
+    def pin(self, collection, db_path, root, mode):
+        """Record the collection's index and its fixed retrieval mode ('hybrid' or 'lexical')."""
+        with self.lock_known:
+            self.known[collection] = {"db": str(db_path), "dir": str(root), "retrieval": mode}
+            self.pointer.write_text(json.dumps(self.known, indent=1))
 
     def get(self, collection):
         return self.known.get(collection)
 
 
+def retrieval_model(entry, model):
+    """The BGE model only for a collection pinned 'hybrid' (entries from before pinning were complete ingests)."""
+    return model if entry.get("retrieval", "hybrid") == "hybrid" else None
+
+
 def ranked_pages(entry, question, model, k):
-    """Distinct page ids, best first, from Swift's hybrid passage ranking."""
+    """Distinct page ids, best first, from Swift's ranking in the collection's pinned mode: hybrid only when the
+    ingest reported every vector ready, otherwise FTS5 alone, never a mix that changes between questions."""
     with closing(sqlite3.connect(Path(entry["db"]).as_uri() + "?mode=ro", uri=True)) as db:
-        evidence, _, _ = retrieve_evidence(db, question, model, limit=max(3 * k, 24))
+        evidence, _, _ = retrieve_evidence(db, question, retrieval_model(entry, model), limit=max(3 * k, 24))
     return list(dict.fromkeys(Path(row["path"]).stem for row in evidence))[:k]
 
 
@@ -347,8 +361,9 @@ def handler(adapter):
 
         def do_GET(self):
             if self.path.split("?")[0] == "/health":
+                modes = {name: entry.get("retrieval", "hybrid") for name, entry in adapter.collections.known.items()}
                 return self.reply(200, {"ok": True, "name": NAME, "version": adapter.version,
-                                        "model": openrouter.MODEL})
+                                        "model": openrouter.MODEL, "retrieval": modes})
             self.reply(404, {"error": "not found"})
 
         def do_POST(self):
