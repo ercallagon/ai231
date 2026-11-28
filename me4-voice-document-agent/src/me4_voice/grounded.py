@@ -93,6 +93,10 @@ def comparable(text):
 ELISION = re.compile(r"\s*(?:\[\s*(?:\.{3}|\u2026)\s*\]|\.{2,}|\u2026)\s*")  # "...", "..", "…", "[...]"
 NEGATION = re.compile(r"(?<!\w)(?:not|no|never|nor|neither|none|without|except|unless|cannot|excluding)(?!\w)|n't",
                       re.I)
+QUALIFIER = re.compile(  # hedges, modals, bounds and conditions that change what the quoted words or figures claim
+    r"(?<!\w)(?:may|might|could|would|if|only|about|around|approximately|roughly|nearly|almost|up to|at least|at most|"
+    r"less than|more than|fewer than|greater than|in excess of|estimated|expected|projected|likely|unlikely|"
+    r"subject to|assuming)(?!\w)", re.I)
 MAX_PIECES = 4
 MAX_ELIDED = 400  # comparable characters one "..." may stand for
 
@@ -102,7 +106,7 @@ def whole(piece):
 
 
 def in_order(pieces, line, start=0, after=None):
-    """True when the pieces occur whole-word in order in line, each skip short and free of a negation."""
+    """True when the pieces occur whole-word in order in line, each skip short and free of a negation or qualifier."""
     if not pieces:
         return True
     for match in whole(pieces[0]).finditer(line, start):
@@ -110,26 +114,42 @@ def in_order(pieces, line, start=0, after=None):
             gap = line[after:match.start()]
             if len(gap) > MAX_ELIDED:
                 return False  # later occurrences only skip more
-            if NEGATION.search(gap):
+            if NEGATION.search(gap) or QUALIFIER.search(gap):
                 continue
         if in_order(pieces[1:], line, match.end(), match.end()):
             return True
     return False
 
 
+def source_lines(text):
+    """Lines of the source, with a sentence hard-wrapped across lines rejoined: a line without closing punctuation
+    continues when the next starts in lower case. Table rows and list items stay apart. About 38% of held-out pages
+    wrap sentences (2026-11-28), and a quote spanning the wrap was refused as two lines."""
+    out = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if (out and stripped[:1].islower() and out[-1] and not out[-1].startswith("|")
+                and not out[-1].endswith((".", ";", ":", "!", "?"))):
+            out[-1] += " " + stripped
+        else:
+            out.append(stripped)
+    return out
+
+
 def quoted(quote, text):
     """The quote in comparable form when the text supports it, else None. A plain quote must occur whole-word in the
     text. A quote that marks skipped words or cells with "..." must have every piece, in order, on one line of the
-    source (one paragraph or one table row, so a cell never pairs with another row's label), with no skip hiding a
-    negation ("did not rise" never supports "did ... rise"). Held-out finance (2026-11-28): faithful row references
-    ("Third quarter ... 6,361") and elided prose made 2 of 12 answers unverifiable."""
+    source (one sentence, paragraph or table row, so a cell never pairs with another row's label), with no skip hiding a
+    negation or qualifier ("did not rise" never supports "did ... rise", nor "may rise by up to 12%" "rise ... 12%").
+    Figures count only from the verbatim pieces, never from a skip. Held-out finance (2026-11-28): faithful row
+    references ("Third quarter ... 6,361") and elided prose made 2 of 12 answers unverifiable."""
     pieces = [piece for piece in (comparable(part) for part in ELISION.split(quote)) if piece]
     joined = " ... ".join(pieces)
     if not pieces or len(pieces) > MAX_PIECES or len(joined) > 400:
         return None
     if len(pieces) == 1:
         return joined if whole(joined).search(comparable(text)) else None
-    return joined if any(in_order(pieces, comparable(line)) for line in text.splitlines()) else None
+    return joined if any(in_order(pieces, comparable(line)) for line in source_lines(text)) else None
 
 
 def check(result, evidence, question):
@@ -161,23 +181,26 @@ def check(result, evidence, question):
             return None, "invalid_model_response", None
         if identity not in evidence.images and f"image:{identity}" in evidence.images:
             identity = f"image:{identity}"  # the page ID of an attached image names that image
+        if identity not in evidence.images and identity.removeprefix("image:") in evidence.passages:
+            continue  # a text page listed as an image (3 of 16 live replies, 2026-11-28): no pixels, no source
         if identity not in evidence.images:
             return None, "unknown_visual_evidence_id", {"id": identity[:80]}
         sources.append({"id": identity, "evidence_kind": "pixels"})
     if not sources:
         return None, "unsupported_answer", None
+    pixels = any(source["evidence_kind"] == "pixels" for source in sources)
     allowed = set().union(*(figures(text) for text in support))  # an answer figure needs quoted support
     calculated = None
     if expression := result["calculation"].strip():
         operands = figures(expression)
-        if not operands <= allowed | UNIT_CONSTANTS and not result["images"]:  # unit factors may be operands
+        if not operands <= allowed | UNIT_CONSTANTS and not pixels:  # unit factors may be operands
             return None, "unsupported_calculation", None
         try:
             calculated = Decimal(arithmetic(expression.replace(",", "")))  # arithmetic returns exact text
         except (ValueError, ArithmeticError, SyntaxError):
             return None, "invalid_calculation", None
     return {"status": "answered", "sources": sources, "allowed": allowed, "calculated": calculated,
-            "pixels": bool(result["images"])}, None, None
+            "pixels": pixels}, None, None
 
 
 def figures_supported(answer, verdict):
@@ -199,9 +222,11 @@ def figures_supported(answer, verdict):
     return True
 
 
-def answer(question, evidence, *, context="", premise=False, max_tokens=700):
+def answer(question, evidence, *, context="", premise=False, max_tokens=1200):
     """Verified short answer: {"status", "answer", "sources", "reason", "usage", "model_requests", "replies"}, where
-    replies are the parsed model replies (None when unparseable), for offline re-verification."""
+    replies are the parsed model replies (None when unparseable), for offline re-verification.
+    max_tokens counts reasoning: 7 of 50 held-out e2e calls reasoned for 488-672 tokens, and 3 were cut off at the
+    old 700 (2026-11-28); the usual reasoning (median about 110 tokens) did not change with the cap."""
     usages, feedback, reason, rejections, replies = [], "", None, [], []
     for attempt in range(2):
         prompt = PROMPT.format(premise=PREMISE[premise]) + (f"\n{feedback}" if feedback else "")

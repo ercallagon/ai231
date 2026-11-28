@@ -12,7 +12,7 @@ from http.server import ThreadingHTTPServer
 import unittest
 from unittest.mock import patch
 
-from me4_voice import bench_adapter, grounded, openrouter, progressive, research
+from me4_voice import agent_loop, bench_adapter, grounded, openrouter, progressive, research
 
 PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
                     "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082")
@@ -108,6 +108,57 @@ class GroundedCheckTest(unittest.TestCase):
         self.assertFalse(grounded.figures_supported("30,343,933", verdict))  # only the quoted pieces support figures
         long_gap = grounded.Evidence([{"id": "g", "text": "Alpha begins " + "filler words " * 40 + "omega ends."}])
         self.assertIsNone(grounded.check(reply("x", [("g", "Alpha begins ... omega ends")]), long_gap, "q")[0])
+
+    def test_elisions_never_skip_a_qualifier_and_figures_come_only_from_the_pieces(self):
+        evidence = grounded.Evidence([{"id": "q", "text": (
+            "Net revenue may rise by up to 12% in 2025 if rates fall, to approximately 61.8 billion.\n"
+            "| Fourth quarter | 18,485,627 | 233.37 | 4,313 | 19,326 |")}])
+        for quote, ok in (("Net revenue may rise by up to 12% in 2025", True),  # verbatim: the qualifiers stay
+                          ("Net revenue ... rise by up to 12%", False),  # hides "may"
+                          ("Net revenue may rise by ... 12%", False),  # hides "up to"
+                          ("Net revenue may rise by up to 12% ... rates fall", False),  # hides "if"
+                          ("rates fall ... 61.8 billion", False),  # hides "approximately"
+                          ("Fourth quarter ... 4,313", True)):  # table cells are no qualifier
+            verdict, _, _ = grounded.check(reply("x", [("q", quote)]), evidence, "q")
+            self.assertEqual(verdict is not None, ok, quote)
+        for pieces in (["1", "5"], ["rose 5", "1% in 2024"], ["$1", "000"], ["-", "5"], ["2023", "12-31"]):
+            joined = " ... ".join(pieces)
+            self.assertEqual(agent_loop.figures(joined), set().union(*map(agent_loop.figures, pieces)), joined)
+        verdict, _, _ = grounded.check(reply("x", [("q", "Fourth quarter ... 4,313")]), evidence, "q")
+        self.assertFalse(grounded.figures_supported("18,485,627", verdict))  # a skipped cell supports nothing
+
+    def test_an_elision_may_cross_a_hard_wrapped_sentence_but_not_rows_or_list_items(self):
+        evidence = grounded.Evidence([{"id": "w", "text": (
+            "and there are no clinically\nmeaningful differences in safety, purity, and potency\n"
+            "The product is biosimilar to a reference product;\nthe facility meets standards; and\n"
+            "| Revenue 2023 | 54.1 |\n| revenue 2024 | 61.8 |\nRevenue 2023: 54.1\nRevenue 2024: 61.8")}])
+        for quote, ok in (("there are no clinically ... meaningful differences in safety", True),
+                          ("there are no clinically meaningful differences", True),  # a plain quote always could
+                          ("biosimilar to a reference product ... the facility meets standards", False),  # two items
+                          ("Revenue 2023 ... 61.8", False)):  # neither table rows nor lines with figures merge
+            verdict, _, _ = grounded.check(reply("x", [("w", quote)]), evidence, "q")
+            self.assertEqual(verdict is not None, ok, quote)
+
+    def test_a_text_page_listed_as_an_image_is_ignored_and_grants_no_pixels(self):
+        quoted = [("doc__p2", "earned 12 million credits")]
+        for images in (["doc__p2"], ["image:doc__p2"]):
+            verdict, reason, _ = grounded.check(reply("12 million credits", quoted, images=images), self.evidence, "q")
+            self.assertEqual((verdict["status"], reason), ("answered", None))
+            self.assertEqual([s["evidence_kind"] for s in verdict["sources"]], ["text"])
+            self.assertFalse(verdict["pixels"])
+            self.assertFalse(grounded.figures_supported("15 million credits", verdict))  # still needs support
+        result = self.run_reply(reply("15 million credits", quoted, images=["doc__p2"], calculation="30 / 2"),
+                                reply(abstain=True))
+        self.assertEqual(result["rejections"][0]["reason"], "unsupported_calculation")
+        self.assertEqual(self.run_reply(reply("60", images=["image:other"]), reply(abstain=True))["rejections"][0]
+                         ["reason"], "unknown_visual_evidence_id")
+
+    def test_answers_leave_room_for_long_reasoning(self):
+        seen = []
+        with patch.object(openrouter, "request_completion",
+                          side_effect=lambda *a, **k: seen.append(a[4]) or completion(reply(abstain=True))):
+            grounded.answer("q", self.evidence)
+        self.assertGreaterEqual(seen[0], 1200)  # reasoning tokens count against the cap
 
     def test_retry_feedback_names_the_rejected_quote(self):
         prompts, calls = [], iter([reply("12", [("doc__p2", "earned 12 billion")]), reply(abstain=True)])
