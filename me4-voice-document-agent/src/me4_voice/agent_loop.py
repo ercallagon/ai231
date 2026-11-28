@@ -142,8 +142,9 @@ class Loop:
     """One agent turn's tool state; harness.run drives it."""
 
     def __init__(self, db_path, bge_model=None, *, history=(), web=True, submit=None, devices=None, desk=None,
-                 operation_id=None, request_tools=None, cancelled=None, reads=None):
+                 operation_id=None, request_tools=None, cancelled=None, reads=None, documents=()):
         self.db_path, self.bge_model, self.web, self.submit = db_path, bge_model, web, submit
+        self.documents = list(dict.fromkeys(documents))  # indexed files containing the request's words
         self.reads = reads  # mcp_reads.Reads: read-only GitHub tools
         self.cancelled = cancelled  # a threading.Event the server sets when the turn is interrupted
         self.devices, self.desk, self.operation_id = devices, desk, operation_id
@@ -278,7 +279,12 @@ class Loop:
                            "interrupted", started, usage, model_ms, rounds)
 
     def messages(self, question):
-        out = [{"role": "system", "content": PROMPT.format(today=self.today)}]
+        # Live round 5 q05: with no hint that the user's files held the answer, the agent's first step was three web
+        # searches for figures two indexed decks state. File names only, as the router sees them.
+        found = (f" The user's indexed files {', '.join(self.documents)} contain words from this request: search "
+                 "them first, and use web_research only for what they do not answer or when the user asks for "
+                 "public, current or official sources.") if self.documents else ""
+        out = [{"role": "system", "content": PROMPT.format(today=self.today) + found}]
         for turn in self.history:
             out += [{"role": "user", "content": turn["user"]}, {"role": "assistant", "content": turn["swift"]}]
         return out + [{"role": "user", "content": question}]

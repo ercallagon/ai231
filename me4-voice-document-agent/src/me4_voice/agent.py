@@ -546,12 +546,13 @@ def start_task(task, submit):
 
 
 def compose(db_path, bge_model, question, history, web, tasks, devices, desk, operation_id, cancelled=None,
-            reads=None):
+            reads=None, probe=()):
     """The agent route: LangChain's create_agent loop (harness.py) over Swift's tools and guards."""
     from . import agent_loop, harness
 
     state = agent_loop.Loop(db_path, bge_model, history=history, web=web, submit=tasks, devices=devices, desk=desk,
-                            operation_id=operation_id, cancelled=cancelled, reads=reads)
+                            operation_id=operation_id, cancelled=cancelled, reads=reads,
+                            documents=[match["file"] for match in probe])
     return harness.run(state, question)
 
 
@@ -716,7 +717,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             result = run_action(devices, operation_id, task["action"], task["value"])
         elif route == "agent":  # several capabilities in one request: the bounded tool loop composes them
             result = compose(db_path, bge_model, question, history, web, tasks, devices, desk, operation_id,
-                             cancelled, reads)
+                             cancelled, reads, probe)
         elif route == "task_status" and desk is not None and task["op"] == "cancel" and not desk.explicit_cancel(
                 question):
             # Live A/B (2026-11-24): with a build just requested, the router cancelled it for "Okay, stop.",
@@ -730,7 +731,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             result = outcome("abstained", answer, "route_uncertain")
         if route in ESCALATE and result["status"] != "answered" and result.get("reason") in ESCALATE[route]:
             escalated = compose(db_path, bge_model, question, history, web, tasks, devices, desk, operation_id,
-                                cancelled, reads)
+                                cancelled, reads, probe)
             if escalated["status"] == "answered":  # else keep the single route's more specific abstention
                 route, result = "agent", escalated | {"escalated_from": route, "usage": {
                     "agent": escalated.get("usage"), route: result.get("usage")}}  # both attempts were paid for

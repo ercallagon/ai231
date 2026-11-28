@@ -296,6 +296,10 @@ class LoopTests(unittest.TestCase):
         self.assertEqual((result["route"], result["status"]), ("agent", "answered"), result)
         self.assertIn("4.5", result["answer"])
         self.assertTrue(all(Path(s["path"]).name == "trials.csv" for s in result["sources"]))
+        system = script.seen[0][0]
+        self.assertEqual(system["role"], "system")
+        self.assertIn("indexed files trials.csv contain words from this request: search them first", system["content"])
+        self.assertNotIn("indexed files", agent_loop.Loop(self.db).messages("Hi")[0]["content"])
 
     def test_a_comparison_that_needs_a_computed_figure_goes_to_the_loop(self):
         measured = {  # the router-only run of 2026-11-24 (6 replies each); the rule only reads the user's words
