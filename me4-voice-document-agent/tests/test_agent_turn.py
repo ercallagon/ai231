@@ -304,7 +304,8 @@ class RoutingContextAndCapabilityTests(unittest.TestCase):
                          "Build a web page about the Lumen beacon restart wait.",
                          "And how long must it wait before restart?",
                          "What do you think about the Lumen beacon restart wait?",
-                         "How long must the Orion beacon wait before restart?"):
+                         "How long must the Orion beacon wait before restart?",
+                         "How long must the Lumen beacon wait before restart? Do the documents agree?"):
             with self.subTest(question=question):
                 _, payloads = self.run_turn(question, route("clarify", answer="Which one?"))
                 self.assertEqual(payloads[0][0], "swift_route")

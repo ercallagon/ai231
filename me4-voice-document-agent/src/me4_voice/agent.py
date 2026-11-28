@@ -436,7 +436,8 @@ FAST_EXCLUDE = re.compile(
     r"\b(?:latest|current(?:ly)?|today|tonight|tomorrow|yesterday|now|recent(?:ly)?|news|this (?:week|month|year)|"
     r"online|internet|web|websites?|search|google|public(?:ly)?|official|github|repo(?:sitor(?:y|ies))?|build|make|"
     r"create|publish|push|commit|deploy|lights?|lamp|timers?|alarms?|remind(?:ers?)?|music|songs?|play|pause|volume|"
-    r"weather|tasks?|cancel|resume|retry|your|yourself|swift|compare[sd]?|comparison|versus|vs|against|also|"
+    r"weather|tasks?|cancel|resume|retry|your|yourself|swift|compare[sd]?|comparison|versus|vs|against|"
+    r"(?:dis)?agrees?|differ(?:s|ence|ences|ent)?|conflict(?:s|ing)?|contradict\w*|(?:in)?consistent|also|"
     r"you (?:think|feel|like|prefer|recommend|know))\b", re.I)
 FAST_FUNCTION_WORDS = STOP_WORDS | set(
     "has have had many much any there their they them this these those its about into under over than then more "
