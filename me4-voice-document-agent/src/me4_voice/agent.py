@@ -703,7 +703,9 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             if result["status"] != "answered" and probe and not scoped_web:
                 result = fallback("web_" + str(result["reason"])) or result
         elif route == "combined" and not web:
-            result = outcome("abstained", WEB_UNAVAILABLE, "web_unavailable")
+            # Live round 5 f04: "When did the FDA approve Syndros? Do the documents agree?" was routed to combined
+            # on a Swift without web research and refused outright; the documents answer it, as on the web route.
+            result = (probe and fallback("web_unavailable")) or outcome("abstained", WEB_UNAVAILABLE, "web_unavailable")
         elif route == "combined":
             try:  # a provider failure is said plainly, as on the web route, never raised as a generic error
                 result = combined(db_path, bge_model, question, doc, web_query)

@@ -386,8 +386,13 @@ class RoutingContextAndCapabilityTests(unittest.TestCase):
         result, payloads = self.run_turn(question, route("web", web=1), self.cited())
         self.assertEqual((result["route"], result["status"], result["fallback"]), ("documents", "answered", "web_unavailable"))
         self.assertEqual(result["sources"][0]["quote"], WAIT)
-        result, _ = self.run_turn(COMBINED_QUESTION, route("combined", doc=DOCUMENT_QUESTION, web=3))
-        self.assertEqual(result["reason"], "web_unavailable")
+        # A document question the router sent to combined (live round 5) is answered from the documents too.
+        question = "How long must the Lumen beacon wait? Do the documents agree?"
+        result, _ = self.run_turn(question, route("combined", doc=question, web=2), self.cited())
+        self.assertEqual((result["route"], result["status"], result["fallback"]), ("documents", "answered", "web_unavailable"))
+        result, _ = self.run_turn(question, route("combined", doc=question, web=2),
+                                  completion({"abstain": True, "quotes": []}))
+        self.assertEqual((result["route"], result["reason"]), ("combined", "web_unavailable"))
         self.search.assert_not_called()
 
     def test_a_web_provider_failure_is_an_abstention_not_an_error(self):
