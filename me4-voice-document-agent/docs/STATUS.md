@@ -59,6 +59,7 @@ Round 4 (`85709a6`..`e33cd75`, after `f61a56a`; $0.142965 of a further $0.15 aut
 | Replay of recorded replies | 2 abstentions become correct answers and 2 need no correction; no other outcome changes | `scratch/bench-readiness/r4/replay-new4-*.txt` |
 | Regression | Full suite with assets at `e33cd75`: 372 passed, 1 skipped, 188 subtests, 169 s, 490 MiB peak | `scratch/bench-readiness/r4/full-suite-r4.log` |
 | Spend | $0.246545 OpenRouter cumulative, ceiling $0.25358; 0 Tavily; 0 Deepgram | `~/benchmarks/spend/openrouter-ledger.jsonl`, `budget-r4.env` |
+| Deployment candidate | `swift-me4-5544dbb4a8a7-aarch64.tar.gz`, code only on `57e7ecf065f2`, SHA-256 `fd7bad49…a7de`; not deployed (Pi offline). Existing Pi spreadsheets keep their old parse until re-imported. | `scratch/bench-readiness/release/` |
 
 ## Baseline 3+ laptop development (2026-11-28; laptop only, not deployed)
 
