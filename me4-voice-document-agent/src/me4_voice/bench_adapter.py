@@ -41,6 +41,7 @@ WEB_CHUNK = 1_500
 WEB_CHUNKS = 8
 MAX_HTML = 3_000_000
 SAFE = re.compile(r"[^A-Za-z0-9_.-]+")
+INGEST_DEADLINE = 3_300  # seconds; crb waits 3,600 s for /ingest
 PRICE_GUARD = "ME4_BENCH_BUDGET_USD"  # optional ceiling on this adapter's summed OpenRouter cost
 
 
@@ -83,9 +84,10 @@ class Collections:
         self.state, self.tessdata, self.model = state, tessdata, model
         self.pointer = state / "collections.json"
         self.known = json.loads(self.pointer.read_text()) if self.pointer.exists() else {}
-        self.lock = threading.Lock()
+        self.lock, self.lock_known = threading.Lock(), threading.Lock()
 
-    def ingest(self, collection, directory):
+    def ingest(self, collection, directory, deadline=None):
+        deadline = deadline or float(os.getenv("ME4_BENCH_INGEST_DEADLINE_S") or INGEST_DEADLINE)
         root = Path(directory).resolve(strict=True)
         if not root.is_dir():
             raise ValueError("dir is not a folder")
@@ -99,14 +101,35 @@ class Collections:
             markdown = path.with_suffix(".md")
             return not markdown.exists() or not markdown.read_text(errors="replace").strip()
 
-        with self.lock:  # one ingest at a time; reads of other collections continue
-            started = time.monotonic()
-            report = progressive.ingest(db_path, root, self.tessdata, self.model, include=include)
-            pages |= {path.stem for path in root.iterdir() if path.suffix.lower() == ".png"}
+        pages |= {path.stem for path in root.iterdir() if path.suffix.lower() == ".png"}
+        if not self.lock.acquire(timeout=deadline):
+            raise ValueError("another ingest is still running")
+        started, done, outcome = time.monotonic(), threading.Event(), {}
+
+        def work():  # owns the lock until the ingest ends, even after the request has been answered
+            try:
+                outcome["report"] = progressive.ingest(db_path, root, self.tessdata, self.model, include=include)
+            except Exception as error:  # noqa: BLE001  (reported to the waiting request, or logged)
+                outcome["error"] = error
+            finally:
+                self.lock.release()
+                done.set()
+
+        with self.lock_known:
             self.known[collection] = {"db": str(db_path), "dir": str(root)}
             self.pointer.write_text(json.dumps(self.known, indent=1))
-        return {"ok": True, "pages": len(pages), "seconds": round(time.monotonic() - started, 1),
-                "passages": report.get("passages"), "vectors": report.get("vectors")}
+        threading.Thread(target=work, name=f"ingest-{name}", daemon=True).start()
+        if not done.wait(deadline):
+            # Near the harness limit: committed text is searchable now (FTS5), and BGE joins the ranking by itself
+            # once every vector has landed, so the pack is answered rather than lost to a timeout.
+            return {"ok": True, "pages": len(pages), "complete": False,
+                    "seconds": round(time.monotonic() - started, 1), "note": "vectors still embedding"}
+        if "error" in outcome:
+            raise outcome["error"]
+        report = outcome["report"]
+        return {"ok": True, "pages": len(pages), "complete": True, "seconds": round(time.monotonic() - started, 1),
+                "passages": report.get("passages"), "vectors": report.get("vectors"),
+                "stage_seconds": report.get("stage_seconds")}
 
     def get(self, collection):
         return self.known.get(collection)

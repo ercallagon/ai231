@@ -157,6 +157,18 @@ class AdapterHttpTest(unittest.TestCase):
         self.assertEqual(sources, ["h__p0.md", "h__p1.md", "h__p2.md", "h__p2.png"])
         self.assertEqual(self.ingest("harbor")[1]["pages"], 3)  # a repeated ingest reuses the index
 
+    def test_ingest_near_the_deadline_answers_and_finishes_in_the_background(self):
+        release, real = threading.Event(), progressive.enrich_bge
+        progressive.enrich_bge = lambda db, model: release.wait(10) and 0  # BGE still running at the deadline
+        self.addCleanup(setattr, progressive, "enrich_bge", real)
+        result = self.adapter.collections.ingest("harbor", str(self.packs["harbor"]), deadline=0.5)
+        self.assertEqual((result["ok"], result["complete"], result["pages"]), (True, False, 3))
+        pages = self.call("POST", "/retrieve", {"collection": "harbor", "question": "harbor master"})[1]["pages"]
+        self.assertEqual(pages[0], "h__p0")  # committed text is searchable before the vectors finish
+        release.set()
+        self.assertTrue(self.adapter.collections.lock.acquire(timeout=5))  # the ingest ends and frees the lock
+        self.adapter.collections.lock.release()
+
     def test_retrieve_returns_distinct_page_ids_per_collection(self):
         self.assertEqual(self.call("POST", "/retrieve", {"collection": "harbor", "question": "harbor"})[1]["pages"],
                          [])  # before ingest: an empty ranking, not an error

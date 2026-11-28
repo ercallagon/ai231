@@ -4,6 +4,7 @@ from contextlib import closing, contextmanager
 from hashlib import sha256
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -277,8 +278,11 @@ def load_model(path):
         from fastembed import TextEmbedding
     except ImportError:
         raise ValueError("Install FastEmbed in the progressive ingest environment.") from None
+    # Two threads leave the Pi's other cores to voice and the dashboard; a dedicated run may set ME4_BGE_THREADS.
+    threads = os.getenv("ME4_BGE_THREADS", "").strip()
+    threads = int(threads) if threads.isdigit() and 1 <= int(threads) <= 8 else 2
     return TextEmbedding(
-        model_name=MODEL, threads=2, providers=["CPUExecutionProvider"],
+        model_name=MODEL, threads=threads, providers=["CPUExecutionProvider"],
         specific_model_path=str(path), local_files_only=True,
     )
 
