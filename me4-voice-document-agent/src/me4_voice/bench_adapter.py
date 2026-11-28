@@ -54,27 +54,45 @@ def version():
 
 
 class Ledger:
-    """Every model call's usage, appended to <state>/usage.jsonl, with an optional spend ceiling."""
+    """Every model call's usage, appended to a JSONL ledger (default <state>/usage.jsonl).
+
+    ME4_BENCH_LEDGER names one ledger shared by every adapter process, state folder and experiment, so
+    ME4_BENCH_BUDGET_USD is a cumulative ceiling. The total is re-read from the file before each answer, and an
+    answer is admitted only while spent + ME4_BENCH_CALL_RESERVE_USD (default $0.005, above one answer's two
+    attempts) stays within the ceiling, so no call can carry the total past it.
+    """
 
     def __init__(self, path):
-        self.path, self.lock, self.spent = path, threading.Lock(), 0.0
-        if path.exists():
-            for line in path.read_text().splitlines():
-                try:
-                    self.spent += float((json.loads(line).get("usage") or {}).get("cost") or 0)
-                except ValueError:
-                    continue
+        self.path, self.lock = Path(os.getenv("ME4_BENCH_LEDGER") or path), threading.Lock()
+
+    @staticmethod
+    def cost(entry):
+        return sum(float(usage.get("cost") or 0) for usage in entry.get("usage") or [] if isinstance(usage, dict))
+
+    @property
+    def spent(self):
+        if not self.path.exists():
+            return 0.0
+        total = 0.0
+        for line in self.path.read_text().splitlines():
+            try:
+                total += self.cost(json.loads(line))
+            except (ValueError, AttributeError, TypeError):
+                continue
+        return total
 
     def allowed(self):
         ceiling = os.getenv(PRICE_GUARD)
-        return not ceiling or self.spent < float(ceiling)
+        if not ceiling:
+            return True
+        return self.spent + float(os.getenv("ME4_BENCH_CALL_RESERVE_USD") or 0.005) <= float(ceiling)
 
     def record(self, entry):
-        with self.lock:
-            for usage in entry.get("usage") or []:
-                self.spent += float((usage or {}).get("cost") or 0)
-            with self.path.open("a") as f:
-                f.write(json.dumps(entry) + "\n")
+        import fcntl
+
+        with self.lock, self.path.open("a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            f.write(json.dumps(entry | {"t": round(time.time(), 3)}) + "\n")
 
 
 class Collections:

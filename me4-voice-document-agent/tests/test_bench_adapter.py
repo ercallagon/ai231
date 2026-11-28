@@ -251,11 +251,23 @@ class AdapterHttpTest(unittest.TestCase):
     def test_spend_ceiling_stops_model_calls(self):
         page = Path(self.tmp.name) / "0.html"
         page.write_text("<p>Fact.</p>")
-        self.adapter.ledger.spent = 1.0
+        self.adapter.ledger.record({"usage": [{"cost": 0.497}]})  # 0.497 + the 0.005 reserve passes 0.5
         with patch.dict(os.environ, {"ME4_BENCH_BUDGET_USD": "0.5"}), \
                 patch.object(openrouter, "request_completion", side_effect=AssertionError("called")):
             events = self.call("POST", "/answer", {"question": "q", "mode": "web", "pages": [{"path": str(page)}]})[1]
         self.assertEqual(events[-1]["reason"], "budget_reached")
+
+    def test_shared_ledger_is_cumulative_across_adapters(self):
+        shared = Path(self.tmp.name) / "shared.jsonl"
+        with patch.dict(os.environ, {"ME4_BENCH_LEDGER": str(shared), "ME4_BENCH_BUDGET_USD": "0.01"}):
+            first = bench_adapter.Ledger(Path(self.tmp.name) / "a.jsonl")
+            second = bench_adapter.Ledger(Path(self.tmp.name) / "b.jsonl")
+            first.record({"usage": [{"cost": 0.003}, {"cost": 0.001}]})
+            self.assertAlmostEqual(second.spent, 0.004)
+            self.assertTrue(second.allowed())  # 0.004 + 0.005 <= 0.01
+            second.record({"usage": [{"cost": 0.002}], "error": None})
+            self.assertFalse(first.allowed())  # 0.006 + 0.005 > 0.01
+            bench_adapter.Ledger(Path(self.tmp.name) / "c.jsonl")  # a restart reads the existing ledger
 
 
 if __name__ == "__main__":
