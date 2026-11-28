@@ -62,7 +62,7 @@ class Evidence:
     def content(self, question, context=""):
         parts = [{"type": "text", "text": json.dumps({"question": question, "context": context, "evidence": [
             {"id": identity, "source": row.get("label", ""), "text": row["text"]}
-            for identity, row in self.passages.items()]}, ensure_ascii=False)}]
+            for identity, row in self.passages.items()], "image_ids": list(self.images)}, ensure_ascii=False)}]
         for identity, (row, pixels) in self.images.items():
             mime = "image/jpeg" if pixels[:2] == b"\xff\xd8" else "image/png"
             parts += [{"type": "text", "text": f"Image ID {identity} · {row.get('label', '')}"},
@@ -74,49 +74,63 @@ def normalized(text):
     return " ".join(text.split())
 
 
+MARKUP = str.maketrans({"|": " ", "*": " ", "#": " ", "`": " ", "\u2018": "'", "\u2019": "'", "\u201c": '"',
+                        "\u201d": '"', "\u2013": "-", "\u2014": "-", "\u00a0": " "})
+
+
+def comparable(text):
+    """Text with markdown table and emphasis marks and typographic quotes or dashes made plain, whitespace collapsed:
+    a quote copied from a table row ("Repurchase (91.7)") drops the cell pipes, but its words must still match exactly.
+    Held-out finance pages (2026-11-28) are mostly '| cell | cell |' tables, so pipes made 3 of 12 quotes unverifiable."""
+    return normalized(text.translate(MARKUP))
+
+
 def check(result, evidence, question):
-    """(verified answer dict, None) or (None, reason) for a parsed reply. Partial replies (no answer yet) are
-    """
+    """(verified answer dict, None, None) or (None, reason, detail) for a parsed reply."""
     if not isinstance(result, dict) or any(key not in result for key in FIELDS[:-1]):
-        return None, "invalid_model_response"
+        return None, "invalid_model_response", None
     if type(result["abstain"]) is not bool or type(result["invalid_premise"]) is not bool or not isinstance(
             result["quotes"], list) or not isinstance(result["images"], list) or not isinstance(
             result["calculation"], str):
-        return None, "invalid_model_response"
+        return None, "invalid_model_response", None
     if result["invalid_premise"]:
-        return {"status": "invalid_premise", "sources": []}, None
+        return {"status": "invalid_premise", "sources": []}, None, None
     if result["abstain"]:
-        return None, "insufficient_evidence"
+        return None, "insufficient_evidence", None
     sources, support = [], [question]
     for selection in result["quotes"][:4]:
         if not isinstance(selection, dict) or not isinstance(selection.get("quote"), str):
-            return None, "invalid_model_response"
+            return None, "invalid_model_response", None
         row = evidence.passages.get(selection.get("id"))
         if row is None:
-            return None, "unknown_evidence_id"
-        quote = normalized(selection["quote"])
-        if not 1 <= len(quote) <= 400 or not re.search(rf"(?<!\w){re.escape(quote)}(?!\w)", normalized(row["text"])):
-            return None, "unsupported_quote"
+            return None, "unknown_evidence_id", None
+        quote = comparable(selection["quote"])
+        if not 1 <= len(quote) <= 400 or not re.search(rf"(?<!\w){re.escape(quote)}(?!\w)", comparable(row["text"])):
+            return None, "unsupported_quote", {"id": row["id"], "quote": quote[:160]}
         sources.append({"id": row["id"], "quote": quote, "evidence_kind": "text"})
         support.append(quote)
     for identity in result["images"][:4]:
+        if not isinstance(identity, str):
+            return None, "invalid_model_response", None
+        if identity not in evidence.images and f"image:{identity}" in evidence.images:
+            identity = f"image:{identity}"  # the page ID of an attached image names that image
         if identity not in evidence.images:
-            return None, "unknown_visual_evidence_id"
+            return None, "unknown_visual_evidence_id", {"id": identity[:80]}
         sources.append({"id": identity, "evidence_kind": "pixels"})
     if not sources:
-        return None, "unsupported_answer"
+        return None, "unsupported_answer", None
     allowed = set().union(*(figures(text) for text in support))  # an answer figure needs quoted support
     calculated = None
     if expression := result["calculation"].strip():
         operands = figures(expression)
         if not operands <= allowed | UNIT_CONSTANTS and not result["images"]:  # unit factors may be operands
-            return None, "unsupported_calculation"
+            return None, "unsupported_calculation", None
         try:
             calculated = Decimal(arithmetic(expression.replace(",", "")))  # arithmetic returns exact text
         except (ValueError, ArithmeticError, SyntaxError):
-            return None, "invalid_calculation"
+            return None, "invalid_calculation", None
     return {"status": "answered", "sources": sources, "allowed": allowed, "calculated": calculated,
-            "pixels": bool(result["images"])}, None
+            "pixels": bool(result["images"])}, None, None
 
 
 def figures_supported(answer, verdict):
@@ -140,7 +154,7 @@ def figures_supported(answer, verdict):
 
 def answer(question, evidence, *, context="", premise=False, max_tokens=700):
     """Verified short answer: {"status", "answer", "sources", "reason", "usage", "model_requests"}."""
-    usages, feedback, reason = [], "", None
+    usages, feedback, reason, rejections = [], "", None, []
     for attempt in range(2):
         prompt = PROMPT.format(premise=PREMISE[premise]) + (f"\n{feedback}" if feedback else "")
         data, _ = openrouter.request_completion(prompt, evidence.content(question, context), "grounded_answer",
@@ -151,22 +165,25 @@ def answer(question, evidence, *, context="", premise=False, max_tokens=700):
             result = json.loads(choice["message"]["content"]) if choice["finish_reason"] == "stop" else None
         except (KeyError, IndexError, TypeError, ValueError):
             result = None
-        verdict, reason = check(result, evidence, question) if result is not None else (None, "invalid_model_response")
+        verdict, reason, detail = (check(result, evidence, question) if result is not None else
+                                   (None, "invalid_model_response", {"finish_reason": (data.get("choices") or [{}])[0]
+                                                                     .get("finish_reason")}))
         text = normalized(result.get("answer", "")) if isinstance(result, dict) and isinstance(
             result.get("answer"), str) else ""
         if verdict and verdict["status"] == "invalid_premise":
             return {"status": "invalid_premise", "answer": "invalid question", "sources": [], "reason": None,
                     "usage": usages, "model_requests": attempt + 1}
         if verdict and not 1 <= len(text) <= MAX_ANSWER:
-            verdict, reason = None, "invalid_model_response"
+            verdict, reason, detail = None, "invalid_model_response", {"answer_chars": len(text)}
         if verdict and not figures_supported(text, verdict):
-            verdict, reason = None, "unsupported_figure"
+            verdict, reason, detail = None, "unsupported_figure", {"answer": text[:160]}
         if verdict:
             return {"status": "answered", "answer": text, "sources": verdict["sources"], "reason": None,
                     "usage": usages, "model_requests": attempt + 1}
+        rejections.append({"reason": reason, **(detail or {})})
         if reason == "insufficient_evidence":
             break  # an honest abstention is final
         feedback = (f"Your previous reply was rejected ({reason}). Copy quotes exactly from the named evidence, "
                     "and put every derived figure's arithmetic in calculation.")
     return {"status": "abstained", "answer": "I don't know", "sources": [], "reason": reason, "usage": usages,
-            "model_requests": len(usages)}
+            "model_requests": len(usages), "rejections": rejections}

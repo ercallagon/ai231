@@ -324,7 +324,7 @@ class Adapter:
             self.ledger.record({"mode": mode, "error": str(error)[:200]})
             return {"answer": "I don't know", "cited": [], "status": "abstained", "reason": "provider_error"}
         self.ledger.record({"mode": mode, "status": result["status"], "reason": result["reason"],
-                            "usage": result["usage"]})
+                            "rejections": result.get("rejections") or [], "usage": result["usage"]})
         cited = [] if mode == "web" else list(dict.fromkeys(
             source["id"].removeprefix("image:") for source in result["sources"]))
         return {"answer": result["answer"], "cited": cited, "status": result["status"], "reason": result["reason"]}

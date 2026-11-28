@@ -66,6 +66,23 @@ class GroundedCheckTest(unittest.TestCase):
         half = reply("6 million credits", [("doc__p2", "earned 12 million credits")], calculation="12 / 2")
         self.assertEqual(self.run_reply(half)["answer"], "6 million credits")  # a unit factor as an operand
 
+    def test_table_row_quotes_match_without_cell_pipes_but_words_must_match(self):
+        result = self.run_reply(reply("Dock C, 60 ships", [("doc__p4", "C 60")]))
+        self.assertEqual(result["status"], "answered")  # the table row "| C | 60 |" without its pipes
+        bad = reply("Dock C, 61 ships", [("doc__p4", "C 61")])
+        result = self.run_reply(bad, bad)
+        self.assertEqual(result["reason"], "unsupported_quote")
+        self.assertEqual(result["rejections"][0], {"reason": "unsupported_quote", "id": "doc__p4", "quote": "C 61"})
+        evidence = grounded.Evidence([{"id": "p", "text": "The firm\u2019s **net income** rose \u2014 sharply."}])
+        verdict, _, _ = grounded.check(reply("rose", [("p", "The firm's net income rose - sharply.")]), evidence, "q")
+        self.assertEqual(verdict["status"], "answered")  # typographic quotes, dashes and emphasis made plain
+
+    def test_attached_image_may_be_named_by_its_page_id(self):
+        result = self.run_reply(reply("Dock C", images=["doc__p4"]))
+        self.assertEqual(result["sources"], [{"id": "image:doc__p4", "evidence_kind": "pixels"}])
+        content = self.evidence.content("q")
+        self.assertEqual(json.loads(content[0]["text"])["image_ids"], ["image:doc__p4"])
+
     def test_operands_must_come_from_quotes(self):
         bad = reply("-21", [("doc__p2", "earned 12 million credits")], calculation="12 - 33")
         self.assertEqual(self.run_reply(bad, bad)["reason"], "unsupported_calculation")
