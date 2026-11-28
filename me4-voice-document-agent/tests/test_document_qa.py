@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from me4_voice import openrouter
-from me4_voice.__main__ import ask, in_depth, verify
+from me4_voice.__main__ import UNALIGNED_SERIES, ask, in_depth, verify
 from me4_voice.index import ingest, retrieve
 
 
@@ -87,6 +87,11 @@ class WrittenAnswerTest(unittest.TestCase):
                 quoted = ask(db, "How long does the Juniper pump wait?")
             self.assertEqual((model.call_args[0][2], quoted["answer"]),
                              ("grounded_quotes", "The Juniper pump waits 45 seconds."))
+            with patch.object(openrouter, "request_completion", return_value=(completion, 9.0)), \
+                    patch("me4_voice.grounded.paired_series", return_value=True):
+                unaligned = ask(db, "Explain how the Juniper pump restart works.")
+            self.assertEqual((unaligned["reason"], unaligned["answer"]), ("unaligned_series", UNALIGNED_SERIES),
+                             "a refused chart pairing says why instead of a generic abstention")
             source.write_text("The Juniper pump waits 54 seconds.\n")
             with patch.object(openrouter, "request_completion", return_value=(completion, 9.0)):
                 stale = ask(db, "Explain how the Juniper pump restart works.")

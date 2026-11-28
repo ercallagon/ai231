@@ -193,6 +193,25 @@ class GroundedCheckTest(unittest.TestCase):
                                     "invented": ("abstained", "unsupported_figure", 2),
                                     "unbounded": ("abstained", "dropped_qualifier", 2)})
 
+    def test_a_chart_text_layer_never_lets_the_model_pair_its_labels_with_its_values(self):
+        axis = "Approvals by FY Fiscal Year 2014 2015 2016 2017 2018 2019 36 32 27 25 17 10"
+        self.assertEqual(grounded.unaligned_series(axis), ({"2014", "2015", "2016", "2017", "2018", "2019"},
+                                                           {"36", "32", "27", "25", "17", "10"}))
+        for text, paired in (("36 approvals in fiscal year 2014 and 10 in 2019", True),  # the live mistake
+                             ("The chart covers fiscal years 2014 to 2019.", False),  # labels only
+                             ("Values range from 10 to 36.", False)):  # values only
+            self.assertEqual(grounded.paired_series(text, [axis]), paired, text)
+        for quote in ("Fiscal Year 2014 Approvals 10 2015 Approvals 17 2016 Approvals 25",  # pairs stated in text
+                      "Revenue 10 17 25 32 36 27", "Years 2019 2017 2018 36 32 27"):  # no evenly stepped labels
+            self.assertIsNone(grounded.unaligned_series(quote), quote)
+        evidence = grounded.Evidence([{"id": "c", "text": axis}])
+        completion = {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(reply(
+            "36 approvals in fiscal year 2014 and 10 in 2019", [("c", axis)]))}}], "usage": {"cost": 0.001}}
+        with patch.object(grounded.openrouter, "request_completion", return_value=(completion, 5.0)) as model:
+            result = grounded.answer("How did approvals change from 2014 to 2019?", evidence, style="complete")
+        self.assertEqual((result["status"], result["reason"], model.call_count), ("abstained", "unaligned_series", 2))
+        self.assertIn("never pair them", model.call_args[0][0])
+
     def test_a_text_page_listed_as_an_image_is_ignored_and_grants_no_pixels(self):
         quoted = [("doc__p2", "earned 12 million credits")]
         for images in (["doc__p2"], ["image:doc__p2"]):

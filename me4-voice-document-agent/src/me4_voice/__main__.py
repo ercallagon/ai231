@@ -142,6 +142,10 @@ IN_DEPTH_WORDS = 12
 IN_DEPTH_PASSAGES = 8  # Experiment C (2026-11-28): deeper evidence helped only in-depth questions
 
 
+UNALIGNED_SERIES = ("The chart's text lists its values apart from its labels, so I can't verify which value belongs "
+                    "to which label. Visual answers can read the chart itself.")
+
+
 def in_depth(question):
     """Judged on the current question: a follow-up's query also carries the prior question (agent.routed_turn)."""
     current = question.rpartition("Current question:")[2]
@@ -159,7 +163,8 @@ def written(question, evidence):
     result = grounded.answer(question, grounded.Evidence(passages), style="complete")
     usage = {"calls": result["usage"]}
     if result["status"] != "answered":
-        return abstain(result["reason"] or "insufficient_evidence") | {
+        return abstain(result["reason"] or "insufficient_evidence") | ({"answer": UNALIGNED_SERIES} if result[
+            "reason"] == "unaligned_series" else {}) | {
             "usage": usage, "model_requests": result["model_requests"], "rejections": result.get("rejections")}
     cited = [source for source in result["sources"] if source["evidence_kind"] == "text"]
     if any(not source_current(rows[source["id"]]) for source in cited):
