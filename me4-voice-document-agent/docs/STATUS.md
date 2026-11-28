@@ -11,6 +11,29 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 | Polished dashboard | Chromium verified desktop and mobile layout, source citations, tasks, and Pi Start/Stop. A simulated service restart reconnected without replaying the interrupted turn. |
 | Web research | Prior live Tavily qualification returned verified quotes on two scoped questions and abstained on a missing fact. The Pi worker uses the same SQLite job state and retry rules. |
 
+## Baseline 3+ laptop development (2026-11-28; laptop only, not deployed)
+
+Branch `codex/me4-baseline3-plus` from `2dbbb5c` (Baseline 3 candidate `803ec889517f`): commits `587edf2` (first-party research), `4cb76c4` (visual captions), `7ca51ac` (empty-index start) and this record. Codex built them; they were finished and qualified after Codex's run stopped at its usage limit. The Pi was offline and was not contacted. Evidence is in the ignored `scratch/baseline3-plus/`.
+
+| Gate | Baseline 3 | Baseline 3+ | Evidence |
+| --- | --- | --- | --- |
+| Execution placement | Pi-hosted runtime, but the dashboard refused to start without a prebuilt index | starts empty with uploads enabled; legacy laptop thin client marked superseded; Pi check written (ACCEPTANCE step 1a) | code review, `test_preflight.py` |
+| Unfamiliar visuals, no prepared hints (held-out, 4 questions) | top-3 retrieval 0/4 | 4/4; original-pixel answers 4/4; missing case abstains | `retrieval-results.json`, `answer-results.jsonl` |
+| Warm retrieval on that packet | p50 11.7 ms | p50 11.8 ms (captions are local BGE hints) | `retrieval-results.json` |
+| Caption cost and reuse | — | 8 images $0.0052 (16.9 s provider time); re-run reuses 8, $0 | `caption-run.json`, `caption-reuse.json` |
+| Package restore of captions | — | fresh index from an 80 KiB package in 0.82 s wall, 92 MiB peak, zero new OCR, BGE or caption work | `package-restore.json` |
+| Browser cold start (HTTPS ZIP, Chromium) | router said no uploaded chart was available | first searchable 0.9 s; ready with captions 7.9 s ($0.0014); cited pixel answer "purple" 2.5 s; zero page errors | `visual-dashboard.jsonl` |
+| Frozen site-24 retrieval | 22/22 with prepared hints | 22/22, all citations valid | `retained-24.json` |
+| First-party research | combined answer cited a reseller | web-only: docs.python.org; combined: local note and raspberrypi.com; offline tests cover reseller-only results and abstention | `research-results.jsonl`, `test_research_authority.py` |
+
+Regression: the consolidated suite passed with assets (335 passed, 1 skipped, 188 subtests, 222 s, 490 MiB peak RSS). Provider usage for Baseline 3+ was $0.0292 OpenRouter and 2 Tavily credits (of $0.12 and 16), with no Deepgram. Requirements are unchanged since the deployed `57e7ecf065f2`, so a code-only bundle applies.
+
+**Not measured, Pi only:**
+- ARM64 OCR, BGE and caption throughput, and site-360 time to ready;
+- import-scope memory;
+- the execution-placement check with the laptop off;
+- physical voice, wakeword, AEC, barge-in and Smart Turn.
+
 ## Baseline 3 release qualification (2026-11-28)
 
 Started at `714ad5e2da979363b92b09b1f56366c9b64ce365` on `codex/me4-baseline3`. Candidate `803ec889517f` is built locally as a 0.6 MiB code-only ARM64 bundle using Baseline 2's unchanged dependency lock. **Pi deployment blocked.** The saved address `192.168.100.103` returned no route from WSL, timed out on TCP/22 from Windows, and the saved LAN name did not resolve. The current Pi import state and live release could not be inspected. The latest verified Pi deployment is still Baseline 2 `57e7ecf065f2`. Baseline 1 `55f81e1` and the earlier qualification artifacts remain preserved. No Pi state was changed.

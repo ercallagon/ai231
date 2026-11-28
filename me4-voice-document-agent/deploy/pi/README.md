@@ -1,5 +1,7 @@
 # ME4 Pi voice client: deployment package
 
+> **Superseded legacy package; not installed by `setup.py`.** Production Swift is standalone on the Pi: `me4-pi-lan` (dashboard, Pipecat voice, LangGraph turns, ZIP intake, OCR, BGE and the persistent index) and `me4-pi-lan-jobs` (durable tasks). See [UPGRADE.md](UPGRADE.md) and [README-lan.md](README-lan.md). This thin client of a laptop server is kept only for reference; do not install it.
+
 The Pi is a thin client. It opens a WebSocket to the laptop's `me4_voice.voice_server` and streams recorded speech. It receives the transcript, the grounded answer with its citation, and the spoken reply audio. Documents, provider keys and all model calls stay on the laptop.
 
 **Not installed or tested on a Pi yet.** The software was tested on the laptop with recorded speech only. No microphone, speaker, button or wake word is part of this package.

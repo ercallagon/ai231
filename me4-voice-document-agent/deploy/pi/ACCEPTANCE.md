@@ -36,6 +36,16 @@ The dashboard's spend card is the running meter. Stop if a ceiling is reached.
 - `journalctl --user -u me4-pi-lan -u me4-pi-lan-jobs --since <install>` has no traceback.
 - **Pass:** all of the above.
 
+## 1a. Execution placement (pass/fail; laptop powered off or disconnected)
+
+Confirms that the Pi owns the runtime and that nothing ordinary needs the laptop. Run it with the laptop off the LAN; a phone or another browser is the only client.
+- **Processes.** `systemctl --user status me4-pi-lan me4-pi-lan-jobs` shows both active. Their cgroups (`systemd-cgls --user`) hold the voice server (Pipecat, LangGraph/LangChain, speech MCP children) and the jobs worker. `me4-pi-client` is not installed.
+- **Outbound connections.** During one document turn, one web turn and one upload, `ss -tnp` for the two services' PIDs shows only OpenRouter, Tavily and Deepgram (when voice is armed) plus GitHub for approved tasks. No connection goes to a LAN host other than the browser client.
+- **Fresh state.** With `ME4_UPLOADS_DIR` set and no `documents.sqlite`, preflight reports "starts empty; upload a document ZIP" and the dashboard starts. A ZIP with no `.swift-index.sqlite` package becomes searchable from Pi-native extraction, OCR and BGE alone (`progressive_config` and `stage_seconds` in the upload record).
+- **Pi-orchestrated cloud enrichment.** Only with `ME4_VISUAL_CAPTION_BUDGET_USD` set and the upload's visual box ticked: the import scope makes the caption requests, results land in `visual_caption_cache` in the Pi's index, and a repeat upload of the same ZIP makes zero caption calls.
+- **Persistence.** After `systemctl --user restart me4-pi-lan me4-pi-lan-jobs`, the same corpus, conversation, tasks and spend are served without any laptop step.
+- **Fail** if any ordinary turn, upload or restart needs a laptop service, a laptop-built index or a package.
+
 ## 2. Resource baseline, idle and armed
 
 Sample once per second for 5 min, idle and then armed hands-free with no speech: cgroup `memory.current`, CPU per service and temperature.
