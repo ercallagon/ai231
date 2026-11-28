@@ -499,12 +499,15 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             clauses[joined] = f"{str(history[-1]['user']).strip()[:MAX_QUESTION]} {question}"
         probe = document_probe(db_path, question)
         last = history[-1] if history else {}
-        if not probe and continues(question) and last.get("route") in EVIDENCE_ROUTES and last.get("user") and \
-                last.get("status") == "answered":
+        continued_document = (continues(question) and last.get("route") in EVIDENCE_ROUTES and last.get("user")
+                              and last.get("status") == "answered")
+        prior_question = str(last["user"]).strip()[:MAX_QUESTION] if continued_document else ""
+        if not probe and prior_question:
             # Live 2026-11-26: "And how long is it held?" after a cited pump-manual answer shares no words with the
             # manual, so the router saw no match and chose web. The follow-up is probed with the question it
             # continues (both are the user's own words).
-            probe = document_probe(db_path, f"{str(last['user']).strip()[:MAX_QUESTION]} {question}")
+            probe = document_probe(db_path, f"{prior_question} {question}")
+        local_followup = bool(prior_question and last.get("route") == "documents")
         indexed_tables = table_summary(db_path)
         request = (ROUTE_PROMPT, json.dumps({
             "question": question, "recent_turns": recent_context(history), "document_matches": probe,
@@ -514,7 +517,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             # did not know the official MCP read tools were connected.
             "github_reads": sorted(getattr(reads, "tools", None) or []),
         }, ensure_ascii=False), "swift_route", ROUTE_SCHEMA)
-        if on_text is None or COMPUTED.search(question):  # a computed question is never answered directly
+        if on_text is None or local_followup or COMPUTED.search(question):
             completion, routing_ms = openrouter.request_completion(*request, effort=ROUTE_EFFORT)
         else:
             streamed = ["", False]
@@ -529,6 +532,9 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
         routing_usage, routed_by = completion.get("usage"), completion.get("provider")  # AI Studio or its fallback
         route, answer, doc, web_query, task = decision(completion, clauses, bool(COMPUTED.search(question))) or (
             "clarify", "I could not choose a reliable source. Try naming the document or public topic.", "", "", None)
+        if route in {"clarify", "direct"} and local_followup:
+            # Follow-ups to a cited answer must verify it again instead of repeating an uncited fact from history.
+            route, doc = "documents", f"Prior question: {prior_question}\nCurrent question: {question}"
         if (route == "web" and joined and web_query == question and continues(question)):
             # Live 2026-11-24, router only: for "And when is the launch planned?" and "What about 2018?" after a
             # web question, 9 of 12 replies chose the bare clause, which names no subject to search for.

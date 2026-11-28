@@ -25,6 +25,7 @@ from . import agent, openrouter, research
 
 MAX_ROUNDS, MAX_TOOL_CALLS, MAX_SECONDS, MAX_TOKENS = 8, 12, 90, 80_000
 STATE_TOOLS = {"device_action", "start_site_task", "task_status"}
+EVIDENCE_TOOLS = {"search_documents", "table_calculation", "web_research"}
 WORD = re.compile(r"[^\W_]+(?:[.,'-][^\W_]+)*")
 STOP = agent.STOP_WORDS | {"this", "these", "those", "there", "our", "your", "their", "all", "each", "if", "not"}
 NUMBER = re.compile(r"(?<![\w.])-?\d+(?:,\d{3})*(?:\.\d+)?(?![\w])")
@@ -273,6 +274,11 @@ class Loop:
             pass  # interrupted() already said what happened, in the receipts
         elif not info and self.receipts:  # devices and tasks only: Swift's own receipts, never a paraphrase
             answer, status, reason = " ".join(self.receipts), "answered", None
+        elif status == "answered" and not self.sources and any(call["name"] in EVIDENCE_TOOLS for call in info):
+            answer = "I couldn't verify an answer from the available evidence."
+            if self.receipts:
+                answer = f"{answer} {' '.join(self.receipts)}"
+            status, reason = "abstained", "insufficient_evidence"
         elif self.receipts:
             answer = f"{answer} {' '.join(self.receipts)}".strip()
         elif status == "answered" and not self.calls and agent.ACTION_CLAIM.search(answer):

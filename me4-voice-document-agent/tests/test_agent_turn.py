@@ -312,6 +312,20 @@ class RoutingContextAndCapabilityTests(unittest.TestCase):
                                     history=[prior])
         self.assertEqual(payloads[0][1]["document_matches"], [], "a new question is probed on its own words")
 
+    def test_ambiguous_router_can_still_ground_a_document_followup(self):
+        prior = {"user": DOCUMENT_QUESTION, "swift": WAIT, "status": "answered", "route": "documents"}
+        question = "Can you repeat how long to wait before restarting it?"
+        for choice in (route("clarify", answer="Which one?"), route("direct", answer="12 seconds.")):
+            with self.subTest(choice=choice):
+                voiced = []
+                result, payloads = self.run_turn(question, choice, self.cited(), history=[prior],
+                                                on_text=lambda *items: voiced.append(items))
+                self.assertEqual((result["status"], result["answer"]), ("answered", WAIT))
+                self.assertEqual(result["sources"][0]["locator"], "Restart (lines 3–3)")
+                self.assertIn(question, payloads[1][1]["question"])
+                self.assertIn(DOCUMENT_QUESTION, payloads[1][1]["question"])
+                self.assertEqual(voiced, [], "the unchecked direct reply never reaches audio")
+
     def test_without_web_credentials_swift_reports_the_limit_or_answers_from_cited_documents(self):
         self.web.return_value = False
         result, payloads = self.run_turn("Who won the 2026 World Cup?", route("web", web=1))

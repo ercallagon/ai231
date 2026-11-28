@@ -348,7 +348,7 @@ class VoiceApp:
             return web.json_response({"error": "Invalid conversation context."}, status=400)
         request_id, started = request.get(REQUEST_ID) or uuid4().hex[:16], perf_counter()
         try:
-            result = await self.agent_turn(question, previous, conversation)
+            result = await self.agent_turn(question, previous, conversation, request_id=request_id)
         except (OSError, sqlite3.Error, ValueError, RuntimeError) as error:
             request[DIAGNOSED] = True
             diagnose("turn_failed", request_id, started, error, path=request.path,

@@ -50,6 +50,12 @@ class DiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((line["error_type"], line["error"]), ("ValueError", None))
         self.assertNotIn("Lark", json.dumps(line))
 
+    async def test_successful_turn_uses_the_http_identifier_for_execution(self):
+        with patch.object(agent, "turn", return_value=agent.outcome("answered", "OK")) as turn:
+            response = await self.client.post("/api/turn", json={"question": "Hello Swift"})
+            self.assertEqual(response.status, 200)
+        self.assertEqual(turn.call_args.kwargs["operation_id"], response.headers["X-Request-ID"])
+
     async def test_an_unhandled_error_is_a_diagnosed_500(self):
         response, body, [line] = await self.post(KeyError("boom"))
         self.assertEqual((response.status, line["diag"], line["error_type"], line["path"]),

@@ -238,7 +238,8 @@ class LoopTests(unittest.TestCase):
             result = self.loop(script).run("What's the latest Artemis news and when is the next launch?")
         self.assertEqual(script.tool_outputs(), [{"error": "The web_research tool failed (RuntimeError); it was not "
                                                            "verified."}])
-        self.assertEqual((result["status"], result["sources"]), ("answered", []))
+        self.assertEqual((result["status"], result["reason"], result["sources"]),
+                         ("abstained", "insufficient_evidence", []))
 
         def down(messages, tools):
             raise RuntimeError("OpenRouter returned HTTP 503.")
