@@ -26,3 +26,7 @@ test_openrouter_stream
 test_mcp_reads
 test_speech_mcp
 test_voice_pipeline
+test_visual_captions
+test_research_authority
+test_seed_reuse
+test_diagnostics
