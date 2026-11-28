@@ -18,6 +18,24 @@
 - Keep 5 e2e pages until a paid A/B shows answers improve. Over every held-out question, removing near-duplicates, adding neighbouring pages and boosting one document were no better than more ranked pages. Depth alone gained, at 25–60% more prompt tokens.
 - Don't add a cross-encoder reranker. MiniLM-L-6 helped pharma (+1.9 to +4.4 nDCG@10) but hurt finance tables (49.3 → 39.6) and adds 1.2–2.8 s per question on the laptop. Larger embedders would multiply Pi ingest time.
 
+## Document answers and tables (Round 4, 2026-11-28; laptop only)
+
+- **Written answers for in-depth questions.** Answer in-depth document questions with a written answer verified like the benchmark's (`grounded.answer`, `complete` style). In-depth means explain, describe, why, compare, list, summarise or differ; "how" followed by a verb; or 12+ words, judged on a follow-up's current question.
+  - The answer has at most 120 words and six verbatim quotes, each cited by file and locator and rechecked against the original. Every figure must be quoted or calculated, and there is one correction.
+  - Lookups ("how many", "how long") keep one or two exact quotes.
+  - Quotes cannot hold a six-item list or a comparison: live acceptance abstained on both.
+- **Retrieval depth.** Retrieve 8 passages for in-depth questions and 6 for lookups. The benchmark keeps 5 e2e pages: Experiment C's 8-page arm answered no more questions for +42% prompt tokens.
+- **Elided quotes across lines.** An elided quote may join whole source lines, or continue across lines when no piece after the first holds a figure. That is the same support as separate quotes, with the same guarded skips. A row label is never joined to another line's figure.
+- **Kept bounds.** A figure every supporting quote bounds ("up to", "about", "at least", …) must keep a bound in the answer.
+- **Unaligned chart series.** A quote with an evenly stepped label run followed directly by as many values is a chart's unaligned text. An answer pairing its labels with its values is refused unless it was read from an attached image. A prompt rule alone failed live.
+- **Spreadsheet headers and sections.**
+  - The header is the first row with two or more filled cells; lone-cell rows above it are the title.
+  - A lone text label that no full row repeats is a section heading. It labels the rows beneath it in a derived Section column and ends at its total row.
+  - A lookup across sections reports each section's value, never their total.
+  - The progressive version is unchanged, so existing indexes keep their parse until a file is re-imported.
+- **Table `change` operation.** `change` subtracts `compare_column` from `column` per matching row with Decimal arithmetic. The planner sees every distinct label of a table's first column, up to 40.
+- **Router call stays.** Don't start the documents answer from the router's stream, or speculatively beside it. Recorded live streams end 84–148 ms after the first content, so neither saves enough to justify a second concurrency path or paying for unused answers.
+
 ## Baseline 3 release candidate (2026-11-28)
 
 - Keep Pi-native FTS5, BGE and selective OCR. Follow one exact reference code from the highest-ranked anchored record for an identified reference question. Optional hints can travel in the portable package and are verified against original file digests and page or slide positions. Only original text and pixels support answers.

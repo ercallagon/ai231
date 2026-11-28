@@ -280,6 +280,127 @@ Its effect on answers (distraction, corrections, latency) is unmeasured, so it r
 | B. Reasoning effort, minimal vs low | **Yes, second.** Latency is dominated by corrections (4 of 16 calls) and by the 14% of calls that reason for 500+ tokens (finance-5: 5.3 s). Quote accuracy at minimal effort is the risk. | The same 24 picks: about $0.09. Adopt minimal only if answered and wrong are no worse and p50 drops by at least 0.2 s. |
 | Alternative generator | **Not yet.** No answer was wrong, and only 2 of the remaining failures are misreads that a stronger model might fix. | Run it after B and C, on the same 24 picks, priced per model before approval. |
 
+## Round 4: live document intelligence (after `f61a56a`)
+
+Authorised: a further $0.15 OpenRouter on the shared ledger (ceiling $0.25358). Spent: **$0.142965** (Experiment C $0.047341; acceptance $0.095624, including a $0.000516 runner bug). 0 Tavily, 0 Deepgram. Laptop (WSL x86) only; the Pi was offline and not contacted. Grades are an agent's reading against the gold answer (Experiment C) or the frozen pass criteria (acceptance), not crb's judge.
+
+### Experiment C: 5 vs 8 e2e pages (live, bench adapter at `f61a56a`, paired, arm order alternating)
+
+14 fresh held-out questions fixed before any answer was seen (pharma 1, 6, … 36, 38, 41; finance 1, 6, 11, 17), 10 of them multi-page. Replies recorded (`scratch/bench-readiness/r4/exp-c*.jsonl`, `exp-c-summary.json`).
+
+| Arm | Correct | Partial | Incorrect | Missing | Calls (corrections) | Prompt tokens | Median / max total | Gold pages in evidence | Cost |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 5 pages | 2 | 3 | 2 | 7 | 18 (4) | 48,941 | 1.93 / 5.29 s | 23 of 69 | $0.020206 |
+| 8 pages | 2 | 5 | 0 | 7 | 20 (6) | 69,654 | 2.05 / 6.61 s | 25 of 69 | $0.027135 |
+| Adaptive (post hoc, rule fixed in advance: in-depth wording or 12+ words → 8) | 2 | 4 | 2 | 6 | 19 (5) | 63,181 | 2.02 / 6.61 s | 23 of 69 | $0.025085 |
+
+Single-page: 5 pages 1/0/1/2, 8 pages 1/0/0/3. Multi-page: 5 pages 1/3/1/5, 8 pages 1/5/0/4. First SSE delta equals the total (the verified answer is one delta).
+
+**Decision: keep 5 pages for the benchmark; do not adopt 8.** It turned the 2 incorrect answers into partial ones but answered nothing more, for +42% prompt tokens and +34% cost. Extra pages added a gold page in only 2 of 14 questions. 5 of the 14 pairs differ: 3 better at 8 pages, 1 better at 5, and 1 incorrect answer that became an abstention. 4 of those 5 differences came with the same gold pages in both arms, so they reflect generation and verifier variance rather than context. Extra context does not help because depth is not the binding constraint.
+
+Of the 14 missing answers (7 per arm), 7 were refused replies:
+- 2 slide lists quoted across lines (both now accepted, below);
+- 2 on a scrambled OCR page;
+- 2 finance calculations;
+- 1 elided legal passage.
+
+The other 7 were the model's own abstentions. In 2 of them no gold page was retrieved.
+
+The production in-depth path uses 8 passages (weak evidence, below).
+
+### Live production acceptance (`/api/turn` through `voice_server.build_app`, as the dashboard calls it)
+
+- **Corpus.** Six unfamiliar mixed-format files built from public ViDoRe V3 pages (CC BY 4.0) with no answer hints (`scratch/live-acceptance/build_corpus.py`):
+  - a 33-page PDF of slide images with a text layer;
+  - a 25-slide PPTX of text and picture;
+  - a DOCX brief;
+  - a two-page scanned PDF (OCR);
+  - a text-only 2017 PDF that contradicts the 2021 brief;
+  - an XLSX with titled statement sheets.
+- **Ingest.** Progressive, with BGE and OCR: 102 passages in 91 s.
+- **Questions.** 14 scenarios (direct, explanation, synthesis, cross-document comparison, chart, calculation, table qualifier, conditions and exceptions, contradiction, OCR list, abstention, two follow-ups). Expected answers and pass criteria were frozen before any run (`questions.json`, `frozen.sha256`).
+- **Settings.** Web disabled. `ME4_VISUAL_ANSWERS=1`, without the paid visual-hint step.
+- **Ledger.** Every call was admitted and recorded by the shared ledger.
+
+| Run | Correct | Partial | Incorrect | Missing | Calls | Prompt / completion tokens | Cost |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Baseline `f61a56a` (round-3 release) | 7 | 1 | 2 | 4 | 52 | 76,778 / 9,708 | $0.033757 |
+| Candidate `a440663` (one full run) | 9 | 0 | 1 | 4 | 53 | 93,117 / 12,036 | $0.041333 |
+| Latest measurement per case (`a440663`, reruns at `841f113` and `e33cd75`) | 12 | 1 | 0 | 1 | — | — | — |
+
+The last row combines runs. q01–q03, q05, q08, q09 and q12–q14 were last measured at `a440663`. Their in-depth answers predate two later prompt sentences (each list item its own quote; the chart rule), and they were not re-measured.
+
+| Case | Baseline | Latest | Seconds (baseline → latest) | What changed |
+| --- | --- | --- | --- | --- |
+| q01 lookup, q02 follow-up | correct | correct | 4.31 → 4.26; 3.32 → 5.00 | written sentence instead of raw slide text (q02 needed one correction) |
+| q03 explanation | correct (two raw quotes) | correct, complete | 3.61 → 3.70 | all PDUFA V features and all PDUFA VI changes, five cited lines |
+| q04 synthesis | missing | correct | 3.62 → 4.37 | written answer; figure-free list quotes may span lines |
+| q05 cross-document comparison | missing (agent, 11.3 s) | correct (agent) | 11.34 → 13.50 | 40 (CY 2017 so far) vs 45 (FY 2019), "not directly comparable" |
+| q06 chart | incorrect (raw axis text) | missing, says why | 3.24 → 4.97 | a label paired with a value from an unaligned series is refused |
+| q07 change between columns | missing (24.4 s, 15 calls) | correct | 24.44 → 3.39 | titled-sheet header, `change` operation, every row label shown to the planner |
+| q08 period-end vs average | incorrect (summed both) | correct | 3.17 → 2.30 | section rows; values reported per section |
+| q09 conditions and exceptions | correct (two quotes) | correct, complete | 3.12 → 3.69 | adds rulemaking, no approved food additive, no GRAS basis |
+| q10 contradiction | partial ("documents consistently identify four") | partial (one document's four); missing in the full run | 5.89 → 2.78 | the 2017 page is never retrieved (below) |
+| q11 OCR list | missing | correct (2 of 3 runs) | 2.45 → 3.21 | all seven uncertainties |
+| q12 abstention | correct | correct | 3.95 → 2.64 | — |
+| q13 average across columns | correct (agent) | correct (agent) | 10.35 → 9.15 | — |
+| q14 follow-up | correct | correct | 3.13 → 3.24 | — |
+
+**Latency.** Medians, baseline → candidate full run:
+
+| Class | Baseline | Candidate | Target |
+| --- | --- | --- | --- |
+| Direct | 3.95 s | 4.26 s | 1–3 s |
+| In-depth | 3.24 s | 3.87 s | 3–6 s |
+| Complex | 8.62 s | 9.53 s | 5–10 s |
+
+Using the latest measurement per case, the direct median is 3.39 s and the in-depth median 3.70 s.
+- **Direct lookups miss the 1–3 s target.** Every documents turn makes two sequential model calls: the router (median 1.1 s, 0.9–1.7 s) and the answer (median 1.7 s). Only table answers (2.3 s) and abstentions (2.6 s) fall inside 3 s. A correction adds another answer call (q02, 5.0 s).
+- **In-depth answers are within 3–6 s.**
+- **Agent-composed comparisons take 9–13.5 s** (5–7 tool calls). q05 exceeds the 10 s target.
+
+### Changes, each with an offline fixture
+
+- **Tables (`85709a6`, `af2b105`, `e33cd75`):**
+  - titled sheets get their real header;
+  - section rows label the rows beneath them, and a section closes at its total row;
+  - a lookup across sections reports each section's value;
+  - a `change` operation computes column minus `compare_column` per row with Decimal arithmetic, both values and the percentage;
+  - the planner sees every row label of tables with up to 40 labels.
+  Existing indexes keep their parse until a workbook is re-imported; the progressive version is unchanged.
+- **Written answers (`a440663`).** In-depth questions get `grounded.answer` in a new `complete` style over 8 passages. In-depth means explain, describe, why, compare, list, summarise or differ; "how" followed by a verb ("how does", "how is", "how to"); or 12 or more words, judged on a follow-up's current question.
+  - The answer has at most 120 words and up to six verbatim quotes, each cited by file and locator and rechecked against the original. Every figure must be quoted or calculated, and there is one correction.
+  - "How many", "how long" and "how much" lookups keep exact quotes.
+  - The benchmark prompt is byte-identical.
+- **Verification, all styles:**
+  - **Whole lines.** An elided quote may join whole lines (slide bullets, rows), or continue across lines when the pieces after the first hold no figure. Skips stay guarded against negations and qualifiers, and a later line's figure is never joined to an earlier label.
+  - **Bounds.** A figure every quote bounds ("up to 12%") must keep a bound in the answer.
+  - **Charts (`841f113`).** An answer pairing a label and a value from a chart's unaligned text runs ("2014 … 2019 36 32 27 25 17 10") is refused unless it was read from an attached image.
+- **Replay of every recorded reply** (Rounds 3 and 4; `r4/replay-new4-*.txt`): 2 of the 28 Experiment C records change, both from abstained to the correct answer (pharma-31 at 5 pages, pharma-36 at 8 pages). 2 more answers no longer need a correction. No other outcome changes, and the two new refusal rules affect no recorded reply.
+
+### Alternatives investigated
+
+| Option | Evidence | Outcome |
+| --- | --- | --- |
+| Fixed 8 e2e pages | Experiment C | Not adopted for the benchmark (above). Production uses 8 only for in-depth questions, on weak evidence: q04's second page ranks 7th, and the adaptive rule gained 1 answer post hoc. |
+| Start the documents answer while the router reply streams | recorded live router streams (`scratch/acceptance/framework/f2b-route-stream-probe.json`): first content 1,384–1,933 ms, complete 84–148 ms later | **Rejected:** under about 0.1 s saved, for a second concurrency path and refitting 26 test doubles. Implemented, measured offline, reverted. |
+| Speculative documents answer in parallel with the router | design review | Rejected: it pays for an answer on every non-document turn with document matches, and the router may rewrite the query |
+| Prompt-only rule against pairing chart labels and values | live q06 | Failed: the model paired them anyway. Replaced by the deterministic `unaligned_series` check. |
+| Visual chart reading | `visual.candidates` needs owner-built visual hints | Not run: hints are a paid captioning step (about $0.01–0.02 for the 33-page PDF). Without them Swift now says why it cannot pair the values. |
+| Stronger or alternative generator | — | **Not run (budget).** A paired run of the 14 acceptance and 14 Experiment C questions costs about $0.05 on Gemini 3.1 Flash Lite, and about $0.15–0.25 for a model priced 3–5× higher. The remaining failures are retrieval (q10), router latency and agent latency, which a stronger generator would not fix. |
+| LangGraph / LangChain for the documents path | the agent route already runs on LangChain `create_agent` | No change: the documents path is one retrieval and one verified call, and a framework would add latency without capability |
+
+### Remaining weaknesses
+
+- **Router latency** keeps direct document lookups at 2.3–5.0 s on the laptop, against the 1–3 s target.
+- **Agent latency.** Agent-composed comparisons take 9–13.5 s.
+- **Cross-document retrieval.** For q10 the 2017 page is never in the top 12: the question says "cannabis", the older deck says "marijuana", and 10 of the 12 passages come from one document. The answer then reports one document's count without the contradiction.
+- **Charts** need visual hints (paid) before their values can be read.
+- **Variance.** q11 was missing in 1 of 3 runs, and q10 varied between missing and partial.
+- **Benchmark finance.** Multi-page finance questions remain unanswered in Experiment C (0 of 4).
+- **Not independent evidence.** I authored the questions on a corpus I built, and the q04 and q07 fixes were developed against those failing cases. Experiment C's questions are fresh but few (14).
+- **No Pi performance is claimed.** All timings are laptop WSL.
+
 ## SOTA screen for the demonstrated gaps
 
 | Gap | Candidate | Label | Outcome |

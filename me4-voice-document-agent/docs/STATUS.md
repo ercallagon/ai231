@@ -48,6 +48,18 @@ Round 3 (`4cccb4b`, after `2357c9c`; $0.032752 of a further $0.04 authorisation)
 | Spend | $0.10358 OpenRouter cumulative (85 calls), ceiling $0.110828; 0 Tavily; 0 Deepgram | `~/benchmarks/spend/openrouter-ledger.jsonl`, `budget-r3.env` |
 | Deployment candidate | `swift-me4-95789df6cbc1-aarch64.tar.gz`, code only on `57e7ecf065f2`, SHA-256 `23405c08…ef2c`; not deployed (Pi offline) | `scratch/bench-readiness/release/` |
 
+Round 4 (`85709a6`..`e33cd75`, after `f61a56a`; $0.142965 of a further $0.15 authorisation; laptop only, Pi offline). Full record: [BENCHMARK.md](BENCHMARK.md#round-4-live-document-intelligence-after-f61a56a).
+
+| Gate | Result | Evidence |
+| --- | --- | --- |
+| Experiment C (live; 14 fresh held-out questions, 5 vs 8 e2e pages, paired) | 5 pages: 2 correct, 3 partial, 2 incorrect, 7 missing, $0.020206. 8 pages: 2/5/0/7, +42% prompt tokens, $0.027135. Medians 1.93 and 2.05 s. Benchmark keeps 5 pages. | `scratch/bench-readiness/r4/exp-c*.json*` |
+| Production acceptance (live; `/api/turn`, six unfamiliar mixed-format files, 14 frozen scenarios) | Baseline `f61a56a`: 7 correct, 1 partial, 2 incorrect, 4 missing. Candidate `a440663` full run: 9/0/1/4. Latest per case through `e33cd75`: 12/1/0/1, the missing case being a chart Swift now declines to mis-pair. | `scratch/live-acceptance/summary-r4.json` |
+| Latency (laptop WSL) | Medians: direct 3.39 s, in-depth 3.70 s, latest per case. Agent comparisons take 9.2–13.5 s. Router 1.1 s and answer 1.7 s are sequential, so direct lookups miss the 1–3 s target. | same |
+| Changes | Titled and sectioned spreadsheets; an exact `change` operation; every row label shown to the planner. Verified written answers for in-depth questions (8 passages, six quotes, 120 words). Whole-line and figure-free cross-line list quotes; kept bounds; unaligned chart series refused. Benchmark prompt byte-identical. | `test_tables.py`, `test_bench_adapter.py`, `test_document_qa.py` |
+| Replay of recorded replies | 2 abstentions become correct answers and 2 need no correction; no other outcome changes | `scratch/bench-readiness/r4/replay-new4-*.txt` |
+| Regression | Full suite with assets at `e33cd75`: 372 passed, 1 skipped, 188 subtests, 169 s, 490 MiB peak | `scratch/bench-readiness/r4/full-suite-r4.log` |
+| Spend | $0.246545 OpenRouter cumulative, ceiling $0.25358; 0 Tavily; 0 Deepgram | `~/benchmarks/spend/openrouter-ledger.jsonl`, `budget-r4.env` |
+
 ## Baseline 3+ laptop development (2026-11-28; laptop only, not deployed)
 
 Branch `codex/me4-baseline3-plus` from `2dbbb5c` (Baseline 3 candidate `803ec889517f`): commits `587edf2` (first-party research), `4cb76c4` (visual captions), `7ca51ac` (empty-index start) and this record. Codex built them; they were finished and qualified after Codex's run stopped at its usage limit. The Pi was offline and was not contacted. Evidence is in the ignored `scratch/baseline3-plus/`.
