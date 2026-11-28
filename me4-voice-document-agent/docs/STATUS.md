@@ -11,6 +11,19 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 | Polished dashboard | Chromium verified desktop and mobile layout, source citations, tasks, and Pi Start/Stop. A simulated service restart reconnected without replaying the interrupted turn. |
 | Web research | Prior live Tavily qualification returned verified quotes on two scoped questions and abstained on a missing fact. The Pi worker uses the same SQLite job state and retry rules. |
 
+## Class RAG benchmark readiness (2026-11-28; laptop only, not deployed)
+
+Branch `codex/me4-bench-readiness` from Baseline 3+ `5d4d36a` adds a thin me4-rag-bench adapter (`bench_adapter.py`) and verified short answers (`grounded.py`) over Swift's own ingest, retrieval and OpenRouter route. Full record: [BENCHMARK.md](BENCHMARK.md). The Pi was offline and was not contacted.
+
+| Gate | Result | Evidence |
+| --- | --- | --- |
+| Contract (offline) | 21 adapter tests: four calls, page pairing, isolation, gold without search, web without search, false premise, SSE, proxy base, deadline, cumulative spend | `test_bench_adapter.py` |
+| crb preflight and dev smoke (live laptop, no judge) | `crb check --smoke` 0 failed; `crb run --smoke` 30/30, 0 errors; retrieval nDCG@10 81.7; TTFT p90 1.99 s; proxy cost equals the adapter ledger | `~/benchmarks/runs/0000000/20261128-100553` |
+| Held-out page retrieval (ViDoRe V3, not class packs; crb metric) | pharma 56.7 against BM25 55.9; finance 50.9 against 53.1; energy (French) 25.2 against 16.4 | `scratch/bench-readiness/retrieval-final-*.json` |
+| Held-out answers (12 picks, agent-assessed) | adapter 7/12 answered, 0 clearly wrong; Baseline 3+ 8/12 answered, 1 wrong, long quote fragments | `answers-heldout.jsonl` |
+| Regression | full suite with assets: 356 passed, 1 skipped, 267 s, 481 MiB peak | `full-suite.log` |
+| Spend | $0.070828 OpenRouter of the $0.0908 cumulative ceiling (63 calls); 0 Tavily; 0 Deepgram | `~/benchmarks/spend/openrouter-ledger.jsonl` |
+
 ## Baseline 3+ laptop development (2026-11-28; laptop only, not deployed)
 
 Branch `codex/me4-baseline3-plus` from `2dbbb5c` (Baseline 3 candidate `803ec889517f`): commits `587edf2` (first-party research), `4cb76c4` (visual captions), `7ca51ac` (empty-index start) and this record. Codex built them; they were finished and qualified after Codex's run stopped at its usage limit. The Pi was offline and was not contacted. Evidence is in the ignored `scratch/baseline3-plus/`.

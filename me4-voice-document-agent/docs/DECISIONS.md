@@ -1,5 +1,16 @@
 # Architecture decisions
 
+## Class RAG benchmark adapter (2026-11-28; laptop only)
+
+- Serve me4-rag-bench through `bench_adapter.py`, a stdlib HTTP adapter over Swift's progressive ingest, hybrid retrieval and pinned OpenRouter route, with one index per collection. A page's markdown is its text and its PNG is its original image; OCR runs only for empty markdown. No benchmark-only retriever or framework was added.
+- Answer with `grounded.py`: a short phrase, accepted only with verbatim quotes by evidence ID. Every figure must be quoted or computed from quoted operands; a pixel reading must name an attached original image. Otherwise Swift says "I don't know". "invalid question" is allowed only in web mode (CRAG scores it −1 on a valid question).
+- Stream the verified answer as one SSE delta. crb's answer is the concatenation of deltas, so unverified text cannot be retracted.
+- Web mode reads only the five supplied HTML files and `query_time`. It never uses Tavily; a test enforces this.
+- Prune common query words only above 20,000 passages. Held-out ViDoRe V3 packs lost up to 9.6 nDCG@10 to pruning at 2–3k passages, for about 10 ms saved.
+- Quote checks ignore table pipes, emphasis, typographic quotes and dashes, and sentence punctuation at word ends. Words and figures still match exactly.
+- Model calls go through `ME4_OPENROUTER_BASE` (crb's loopback proxy), with a cumulative ledger and ceiling (`ME4_BENCH_LEDGER`, `ME4_BENCH_BUDGET_USD`).
+- Don't add a cross-encoder reranker. MiniLM-L-6 helped pharma (+1.9 to +4.4 nDCG@10) but hurt finance tables (49.3 → 39.6) and adds 1.2–2.8 s per question on the laptop. Larger embedders would multiply Pi ingest time.
+
 ## Baseline 3 release candidate (2026-11-28)
 
 - Keep Pi-native FTS5, BGE and selective OCR. Follow one exact reference code from the highest-ranked anchored record for an identified reference question. Optional hints can travel in the portable package and are verified against original file digests and page or slide positions. Only original text and pixels support answers.
