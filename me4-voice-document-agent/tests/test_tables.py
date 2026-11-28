@@ -106,7 +106,7 @@ class StatementTests(unittest.TestCase):
                       "(period-end)", self.text)
 
     def test_a_lookup_that_matches_rows_in_different_sections_reports_each_section(self):
-        both = self.ask("What were total assets at the end of 2024?", operation="sum",
+        both = self.ask("What were total assets in 2024?", operation="sum",
                         filters=[{"column": "Line item", "op": "eq", "value": "Total assets"}])
         self.assertEqual(both["answer"], "The total of 2024 where Line item is Total assets, by Section: Selected data "
                          "(average): 652024 (1 rows); Selected data (period-end): 633799 (1 rows).",
@@ -116,6 +116,14 @@ class StatementTests(unittest.TestCase):
                                    {"column": "Section", "op": "contains", "value": "period-end"}])
         self.assertEqual(chosen["answer"], "The values of 2024 where Line item is Total assets and Section contains "
                          "period-end is 633799 (row 9) (1 matching row).")
+        # Live round 5: the planner left out the section the user named; a word only one heading has picks it.
+        for question in ("What were total assets at the end of 2024?", "What were period-end total assets in 2024?"):
+            named = self.ask(question, filters=[{"column": "Line item", "op": "eq", "value": "Total assets"}])
+            self.assertEqual(named["answer"], "The values of 2024 where Line item is Total assets and Section is "
+                             "Selected data (period-end) is 633799 (row 9) (1 matching row).")
+        for question in ("What were the average total assets in 2024?", "What was the total of total assets in 2024?"):
+            either = self.ask(question, filters=[{"column": "Line item", "op": "eq", "value": "Total assets"}])
+            self.assertIn("(average): 652024", either["answer"], "a calculation word never picks a section")
         one_section = self.ask("Total deposits on average in 2024", operation="sum",
                                filters=[{"column": "Section", "op": "contains", "value": "average"}])
         self.assertEqual(one_section["calculation"]["results"][0]["value"], "750869")
@@ -131,6 +139,11 @@ class StatementTests(unittest.TestCase):
         self.assertEqual((one["sources"][0]["quote"], one["calculation"]["results"][0]["value"]),
                          ("2024 - 2023 where Line item is Total deposits and Section contains period-end over 1 of 4 "
                           "rows", "-64586"))
+        named = self.ask("By how much did period-end total deposits change from 2023 to 2024?", operation="change",
+                         column="2024", compare_column="2023",
+                         filters=[{"column": "Line item", "op": "eq", "value": "Total deposits"}])
+        self.assertEqual(named["calculation"]["results"][0]["value"], "-64586")
+        self.assertEqual(len(named["calculation"]["results"]), 1)
         both = self.ask("How did total assets change from 2023 to 2024?", operation="change", column="2024",
                         compare_column="2023", filters=[{"column": "Line item", "op": "eq", "value": "Total assets"}])
         self.assertEqual(both["answer"], "From 2023 to 2024 where Line item is Total assets, Total assets (Selected "

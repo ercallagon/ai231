@@ -489,13 +489,39 @@ def sections_of(table, plan, picked):
     return derived if len({cells[index] for _, cells in picked}) > 1 else None
 
 
-def execute(db, table, plan):
+CALCULATION_WORDS = {"average", "averages", "averaged", "mean", "median", "total", "totals", "sum", "count",
+                     "minimum", "maximum", "min", "max", "change", "difference"}
+
+
+def named_section(table, plan, picked, question):
+    """The one section the user's own words name among the matched rows' sections, or None. A word counts only when
+    it is in that section's heading and no other's: "period-end" picks "... (period-end)" over "... (average)"."""
+    if not question or not (derived := sections_of(table, plan, picked)):
+        return None
+    index = [c["name"] for c in table["columns"]].index(derived)
+    labels = {cells[index] for _, cells in picked if cells[index]}
+    if len(labels) < 2:  # rows outside any section are not an alternative the user could name
+        return None
+    # Words that can name the calculation itself never pick a section: "the average of total assets" is not
+    # necessarily the "(average)" balances.
+    said = set(re.findall(r"[^\W_]+", question.casefold())) - CALCULATION_WORDS
+    words = {label: set(re.findall(r"[^\W_]+", label.casefold())) for label in labels}
+    named = [label for label in labels if said & (words[label] - set().union(*(words[other] for other in labels
+                                                                                  if other != label)))]
+    return {"column": derived, "op": "eq", "value": named[0]} if len(named) == 1 else None
+
+
+def execute(db, table, plan, question=""):
     columns = [c["name"] for c in table["columns"]]
     types = {c["name"]: c["type"] for c in table["columns"]}
     rows = [(n, json.loads(cells)) for n, cells in db.execute(
         "SELECT row_number, cells FROM data_rows WHERE table_id=? ORDER BY row_number", (table["id"],))]
     picked = [(n, cells) for n, cells in rows if all(
         matches(cells[columns.index(f["column"])], types[f["column"]], f["op"], f["value"]) for f in plan["filters"])]
+    if section := named_section(table, plan, picked, question):
+        # Live round 5 f06: "period-end total deposits" was answered for both sections, the average one first.
+        plan["filters"].append(section)
+        picked = [(n, cells) for n, cells in picked if cells[columns.index(section["column"])] == section["value"]]
     target = columns.index(plan["column"]) if plan["column"] else None
     cell = (lambda cells: cells[target]) if target is not None else (lambda cells: "row")
     groups = {}
@@ -604,7 +630,7 @@ def answer(db, question):
     if table["truncated"] and plan["operation"] != "list":
         return outcome("abstained", f"This table has more rows than Swift indexes ({MAX_ROWS:,}), so I can't give "
                        "an exact result.", "table_truncated", usage=completion.get("usage"), timings=timings)
-    picked, results, group_count = execute(db, table, plan)
+    picked, results, group_count = execute(db, table, plan, question)
     if not picked and plan["filters"] and (plan["group_by"] or plan["operation"] not in {"count", "list"}):
         # Live 2026-11-24: "Variety is Rex and Variety is Nova, by Variety" matched nothing and was spoken as an
         # answer with no values. A count or lookup of zero is a result; an aggregate over no rows is not.
