@@ -32,7 +32,7 @@ SALES = {"Q3": [(1, ["Region", "Month", "Revenue", "Closed", "Note"]),
 
 
 def plan(**values):
-    body = {"abstain": False, "table": "", "operation": "sum", "column": "", "filters": [], "group_by": ""} | values
+    body = {"abstain": False, "table": "", "operation": "sum", "column": "", "filters": [], "group_by": "", "compare_column": ""} | values
     return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(body)}}], "usage": {"cost": 0.0001}}, 3.0
 
 
@@ -119,6 +119,26 @@ class StatementTests(unittest.TestCase):
         one_section = self.ask("Total deposits on average in 2024", operation="sum",
                                filters=[{"column": "Section", "op": "contains", "value": "average"}])
         self.assertEqual(one_section["calculation"]["results"][0]["value"], "750869")
+
+    def test_a_change_between_two_columns_is_exact_per_row_and_names_each_section(self):
+        one = self.ask("By how much did period-end total deposits change from 2023 to 2024?", operation="change",
+                       column="2024", compare_column="2023",
+                       filters=[{"column": "Line item", "op": "eq", "value": "Total deposits"},
+                                {"column": "Section", "op": "contains", "value": "period-end"}])
+        self.assertEqual(one["answer"], "From 2023 to 2024 where Line item is Total deposits and Section contains "
+                         "period-end, Total deposits (Selected data (period-end)): a decrease of 64586 (51.96%), from "
+                         "124294 to 59708 (row 10).")
+        self.assertEqual((one["sources"][0]["quote"], one["calculation"]["results"][0]["value"]),
+                         ("2024 - 2023 where Line item is Total deposits and Section contains period-end over 1 of 4 "
+                          "rows", "-64586"))
+        both = self.ask("How did total assets change from 2023 to 2024?", operation="change", column="2024",
+                        compare_column="2023", filters=[{"column": "Line item", "op": "eq", "value": "Total assets"}])
+        self.assertEqual(both["answer"], "From 2023 to 2024 where Line item is Total assets, Total assets (Selected "
+                         "data (average)): an increase of 33022 (5.33%), from 619002 to 652024 (row 6); Total assets "
+                         "(Selected data (period-end)): a decrease of 40276 (5.98%), from 674075 to 633799 (row 9).")
+        for values in ({"compare_column": "2024"}, {"compare_column": "Line item"}, {"compare_column": "Missing"}):
+            refused = self.ask("Change in total assets", operation="change", column="2024", **values)
+            self.assertEqual((refused["status"], refused["reason"]), ("abstained", "plan_refused"), values)
 
     def test_a_plain_csv_keeps_its_first_row_header_and_gets_no_section_column(self):
         rows = [(1, ["Region", "Units", "Price"]), (2, ["North", "4", "1.5"]), (3, ["South", None, None]),

@@ -53,7 +53,7 @@ def quote_selector(prompt, content, name, schema, **kwargs):
     if name == "table_query":
         question, table = body["question"], body["tables"][0]["id"]
         plan = {"abstain": False, "table": table, "operation": "average", "column": "Yield", "filters": [],
-                "group_by": ""}
+                "group_by": "", "compare_column": ""}
         if "A2" in question:
             plan |= {"operation": "list", "filters": [{"column": "Plot", "op": "eq", "value": "A2"}]}
         return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(plan)}}],
@@ -337,7 +337,7 @@ class LoopTests(unittest.TestCase):
             return ({"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(route)}}],
                      "usage": {"total_tokens": 300}}, 4.0)
 
-        refused = {"abstain": True, "table": "", "operation": "list", "column": "", "filters": [], "group_by": ""}
+        refused = {"abstain": True, "table": "", "operation": "list", "column": "", "filters": [], "group_by": "", "compare_column": ""}
 
         def structured(prompt, content, name, schema, **k):
             if name == "swift_route":

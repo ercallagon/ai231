@@ -75,7 +75,7 @@ class Models:
         if name == "table_query":
             table = next(t for t in body["tables"] if t["sheet"] == "Trials")
             return self.reply({"abstain": False, "table": table["id"], "operation": "average", "column": "Yield",
-                               "filters": [{"column": "Site", "op": "eq", "value": "Harbour"}], "group_by": ""})
+                               "filters": [{"column": "Site", "op": "eq", "value": "Harbour"}], "group_by": "", "compare_column": ""})
         raise AssertionError(name)
 
     @staticmethod

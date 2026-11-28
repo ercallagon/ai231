@@ -32,7 +32,7 @@ FACTS = {  # question -> (file, exact locator)
 
 
 def plan(**values):
-    body = {"abstain": False, "table": "", "operation": "sum", "column": "", "filters": [], "group_by": ""} | values
+    body = {"abstain": False, "table": "", "operation": "sum", "column": "", "filters": [], "group_by": "", "compare_column": ""} | values
     return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(body)}}], "usage": {}}, 3.0
 
 

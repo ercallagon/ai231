@@ -80,7 +80,7 @@ CASES = [
     {"id": "calculation", "question": "What is the average yield across all trial plots?",
      "expect": {"route": ["data"], "status": "answered", "contains": [expected_average()], "sources": "documents"},
      "router": {"route": "data", "document_query": "average Yield across all trial plots"},
-     "plan": {"abstain": False, "operation": "average", "column": "Yield", "filters": [], "group_by": ""}},
+     "plan": {"abstain": False, "operation": "average", "column": "Yield", "filters": [], "group_by": "", "compare_column": ""}},
     {"id": "task_status", "question": "Is that tide clock thing finished yet?",
      "expect": {"route": ["task_status"], "status": "answered", "contains": ["Tide clock", "running"],
                 "fields": {"task_op": ["status"], "task_ref~": ["tide"]}},
