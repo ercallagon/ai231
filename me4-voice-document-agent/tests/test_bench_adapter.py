@@ -127,14 +127,15 @@ class GroundedCheckTest(unittest.TestCase):
         verdict, _, _ = grounded.check(reply("x", [("q", "Fourth quarter ... 4,313")]), evidence, "q")
         self.assertFalse(grounded.figures_supported("18,485,627", verdict))  # a skipped cell supports nothing
 
-    def test_an_elision_may_cross_a_hard_wrapped_sentence_but_not_rows_or_list_items(self):
+    def test_an_elision_may_cross_a_hard_wrapped_sentence_but_never_pairs_rows(self):
         evidence = grounded.Evidence([{"id": "w", "text": (
             "and there are no clinically\nmeaningful differences in safety, purity, and potency\n"
             "The product is biosimilar to a reference product;\nthe facility meets standards; and\n"
             "| Revenue 2023 | 54.1 |\n| revenue 2024 | 61.8 |\nRevenue 2023: 54.1\nRevenue 2024: 61.8")}])
         for quote, ok in (("there are no clinically ... meaningful differences in safety", True),
                           ("there are no clinically meaningful differences", True),  # a plain quote always could
-                          ("biosimilar to a reference product ... the facility meets standards", False),  # two items
+                          # two items, figure-free and in order: the same support as quoting each (Round 4)
+                          ("biosimilar to a reference product ... the facility meets standards", True),
                           ("Revenue 2023 ... 61.8", False)):  # neither table rows nor lines with figures merge
             verdict, _, _ = grounded.check(reply("x", [("w", quote)]), evidence, "q")
             self.assertEqual(verdict is not None, ok, quote)
@@ -152,7 +153,12 @@ class GroundedCheckTest(unittest.TestCase):
                 ("Revenue 2023 ... 61.8", False),  # a label and another row's value
                 ("Real world evidence ... Drug development tools", False),  # parts of lines
                 ("The fee ... rise by up to 12%", False),  # a skip inside one line still hides "may"
-                (" ... ".join(["21st Century Cures Implementation"] * 9), False)):  # at most eight lines
+                (" ... ".join(["21st Century Cures Implementation"] * 9), False),  # at most eight lines
+                # figure-free pieces may continue across lines, in order: the same support as separate quotes
+                ("Real world evidence ... Patient-focused drug development", True),
+                ("Patient-focused drug development ... Real world evidence", False),  # out of order
+                ("Implementation ... Drug development tools program", False),  # the skip hides "Not funded"
+                ("Revenue 2023 ... 61.8", False)):  # a later line's figure never joins an earlier label
             verdict, _, _ = grounded.check(reply("x", [("s", quote)]), evidence, "q")
             self.assertEqual(verdict is not None, ok, quote)
 

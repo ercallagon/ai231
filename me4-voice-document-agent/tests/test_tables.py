@@ -140,6 +140,23 @@ class StatementTests(unittest.TestCase):
             refused = self.ask("Change in total assets", operation="change", column="2024", **values)
             self.assertEqual((refused["status"], refused["reason"]), ("abstained", "plan_refused"), values)
 
+    def test_a_section_ends_at_its_total_row_and_the_planner_sees_every_row_label(self):
+        rows = [(1, ["Item", "2024", "2023"]), (2, ["Net income", "19965", "19029"]),
+                (3, ["Other income, after tax:"]), (4, ["Debt securities", "-292", "1271"]),
+                (5, ["Other", "-196", "34"]), (6, ["Other income, after tax", "-596", "1784"]),
+                *[(7 + i, [f"Line {i}", str(i), str(i)]) for i in range(8)],
+                (15, ["Wells Fargo comprehensive income", "19126", "20924"])]
+        table = tables.build_table(rows, False)
+        self.assertEqual([cells[-1] for _, cells in table["rows"][:5]],
+                         [None, "Other income, after tax:", "Other income, after tax:", "Other income, after tax:", None],
+                         "the section's total row closes it")
+        with closing(sqlite3.connect(":memory:")) as db:
+            tables.store(db, Path("/x/income.csv"), "d", [table], lambda locator: "T1")
+            stored = tables.catalog(db)[0]
+            self.assertNotIn("Wells Fargo comprehensive income", stored["columns"][0]["examples"])
+            self.assertEqual(tables.row_labels(db, stored, 0)[-1], "Wells Fargo comprehensive income")
+            self.assertIsNone(tables.row_labels(db, stored, 1), "only the label column, never figures")
+
     def test_a_plain_csv_keeps_its_first_row_header_and_gets_no_section_column(self):
         rows = [(1, ["Region", "Units", "Price"]), (2, ["North", "4", "1.5"]), (3, ["South", None, None]),
                 (4, ["East", "2", "3"]), (5, ["South", "5", "1"])]

@@ -173,7 +173,15 @@ def quoted(quote, text):
     if len(pieces) <= MAX_PIECES and any(in_order(pieces, line) for line in lines):
         return joined
     unmarked = {LIST_MARK.sub("", line) for line in lines}
-    return joined if {LIST_MARK.sub("", piece) for piece in pieces} <= unmarked else None
+    if {LIST_MARK.sub("", piece) for piece in pieces} <= unmarked:
+        return joined
+    # Figure-free pieces after the first may continue across lines, in order and with guarded skips: no later line's
+    # figure can then be read as an earlier label's. Live 2026-11-28: a slide's flattened text layer split its list
+    # of six initiatives over two lines, and the quote "...6 active initiatives ... IND Review Management ...
+    # Post-Market Safety Management ..." was refused in four of four replies.
+    if not any(figures(piece) for piece in pieces[1:]) and in_order(pieces, " ".join(lines)):
+        return joined
+    return None
 
 
 def check(result, evidence, question, limit=4):

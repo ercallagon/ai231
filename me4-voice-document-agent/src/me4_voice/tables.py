@@ -126,8 +126,11 @@ def build_table(rows, truncated, sheet=None):
         for n, cells in body:
             if heading(cells):
                 section = cells[0].strip()
-            else:
-                sectioned.append((n, cells + [section]))
+                continue
+            sectioned.append((n, cells + [section]))
+            if section and cells[0] is not None and cells[0].strip().casefold() in {
+                    section.rstrip(":").strip().casefold(), "total " + section.rstrip(":").strip().casefold()}:
+                section = None  # "Other income, after tax:" ends at its total row "Other income, after tax"
         body, name = sectioned, "Section"
         while name.casefold() in seen:
             name += " heading"
@@ -496,13 +499,31 @@ def sentence(plan, results, group_count):
     return f"{subject}{condition} is {value_text(result)} ({result['rows']} matching row{'s' * (result['rows'] != 1)}{notes(result)})."
 
 
+LABELS = 40  # every row label of a statement-sized table (examples keep the first 8 values)
+
+
+def row_labels(db, table, index):
+    """All distinct values of a small table's first text column, so a lookup can name its row exactly. Live
+    2026-11-28: "Wells Fargo comprehensive income" was the 10th row label, unseen among the 8 examples, and the plan
+    took another row."""
+    column = table["columns"][index]
+    if index != 0 or column["type"] not in {"text", "mixed"} or column["distinct"] <= len(column["examples"]) or (
+            column["distinct"] > LABELS):
+        return None
+    values = (json.loads(cells)[0] for (cells,) in db.execute(
+        "SELECT cells FROM data_rows WHERE table_id=? ORDER BY row_number", (table["id"],)))
+    return list(dict.fromkeys(value[:80] for value in values if value is not None))[:LABELS]
+
+
 def answer(db, question):
     started = perf_counter()
     tables = relevant(catalog(db), question)
     if not tables:
         return outcome("abstained", "I couldn't find an indexed table for that calculation.", "no_matching_table")
     offered = [{"id": t["id"], "file": t["path"].rsplit("/", 1)[-1], "sheet": t["sheet"], "rows": t["row_count"],
-                "columns": [{k: c[k] for k in ("name", "type", "nulls", "examples")} for c in t["columns"]]}
+                "columns": [{k: c[k] for k in ("name", "type", "nulls", "examples")}
+                            | ({"examples": labels} if (labels := row_labels(db, t, index)) else {})
+                            for index, c in enumerate(t["columns"])]}
                for t in tables]
     completion, model_ms = openrouter.request_completion(
         PLAN_PROMPT, json.dumps({"question": question, "tables": offered}, ensure_ascii=False), "table_query",
