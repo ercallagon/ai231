@@ -138,6 +138,8 @@ def publish_native(db, root, settings, include=None):
             db.execute("CREATE TABLE progressive_vectors (id TEXT PRIMARY KEY, vector BLOB NOT NULL)")
             db.executemany("INSERT INTO progressive_config VALUES (?, ?)", settings.items())
         ensure_passages(db)
+        if "parser" not in {row[1] for row in db.execute("PRAGMA table_info(progressive_sources)")}:
+            db.execute("ALTER TABLE progressive_sources ADD COLUMN parser TEXT")  # an index from before the stamp
         previous = {row["path"]: row for row in db.execute("SELECT * FROM progressive_sources")}
         files = [path for path in input_files(root) if include is None or include(path)]
         db.executemany("INSERT OR REPLACE INTO progressive_progress VALUES (?, ?)",
@@ -155,7 +157,9 @@ def publish_native(db, root, settings, include=None):
             try:
                 data = path.read_bytes()
                 digest = sha256(data).hexdigest()
-                if old is not None and digest == old["digest"] and old["native_error"] is None:
+                stale_table = path.suffix.lower() in tables.TABLE_SUFFIXES and (
+                    old is None or old["parser"] != tables.PARSER)
+                if old is not None and digest == old["digest"] and old["native_error"] is None and not stale_table:
                     reused += 1
                     chunks = None
                 else:
@@ -167,8 +171,10 @@ def publish_native(db, root, settings, include=None):
                 if old is not None:
                     forget_source(db, name)
                 needs_ocr = path.suffix.lower() in VISION_SUFFIXES and failure is None
-                db.execute("INSERT INTO progressive_sources VALUES (?, ?, ?, ?, NULL)",
-                           (name, digest, int(not needs_ocr), failure))
+                db.execute("INSERT INTO progressive_sources (path, digest, ocr_done, native_error, ocr_error, parser) "
+                           "VALUES (?, ?, ?, ?, NULL, ?)", (name, digest, int(not needs_ocr), failure,
+                                                             tables.PARSER if path.suffix.lower() in
+                                                             tables.TABLE_SUFFIXES else None))
                 for locator, body in chunks:
                     add_passage(db, evidence_id(root, path, digest, locator), name, locator, digest, body)
                 tables.store(db, path, digest, found, lambda locator, path=path, digest=digest:

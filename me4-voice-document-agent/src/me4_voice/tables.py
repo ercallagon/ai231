@@ -17,6 +17,10 @@ from . import ooxml, openrouter
 
 MAX_ROWS, MAX_COLUMNS, ROW_GROUP = 50_000, 200, 25
 TABLE_SUFFIXES = {".csv", ".xlsx"}
+# The table parse a progressive index records per spreadsheet. A file parsed by an older parser is parsed again on
+# the next ingest (its digest alone would reuse it); nothing else is re-read. 2: title rows, section rows that end at
+# their total, every row label for the planner (round 4).
+PARSER = "2"
 OPERATIONS = ("sum", "average", "min", "max", "count", "count_distinct", "list", "change", "row_sum", "row_average")
 ROW_OPERATIONS, MAX_ACROSS = {"row_sum", "row_average"}, 24
 FILTER_OPS = ("eq", "ne", "gt", "ge", "lt", "le", "contains")

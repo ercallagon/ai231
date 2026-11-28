@@ -41,6 +41,28 @@ class ProgressiveCheckpointTest(unittest.TestCase):
             self.assertEqual(status(db)["state"], "enriching")
             self.assertEqual(status(db)["passages"], 2)
 
+    def test_a_spreadsheet_from_an_older_table_parser_is_parsed_again_and_nothing_else_is(self):
+        from me4_voice import tables
+
+        with TemporaryDirectory() as directory, closing(sqlite3.connect(":memory:")) as db:
+            root = Path(directory)
+            db.row_factory = sqlite3.Row
+            settings = {"root": directory}
+            (root / "memo.txt").write_text("Test probe passage.")
+            (root / "statement.csv").write_text("Statement of income\nItem,2024,2023\nNet income,19965,19029\n")
+            self.assertEqual(publish_native(db, root, settings), (0, 2))
+            self.assertEqual(dict(db.execute("SELECT path, parser FROM progressive_sources")),
+                             {str(root / "memo.txt"): None, str(root / "statement.csv"): tables.PARSER})
+            self.assertEqual(publish_native(db, root, settings), (2, 0), "a current parse is reused")
+            memo = db.execute("SELECT id FROM evidence WHERE path LIKE '%memo.txt'").fetchone()[0]
+            with db:  # an index written before the stamp: no parser column, and the old header row
+                db.execute("ALTER TABLE progressive_sources DROP COLUMN parser")
+                db.execute("UPDATE data_tables SET header_row=1")
+            self.assertEqual(publish_native(db, root, settings), (1, 1), "only the spreadsheet is parsed again")
+            self.assertEqual(db.execute("SELECT header_row FROM data_tables").fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT id FROM evidence WHERE path LIKE '%memo.txt'").fetchone()[0], memo)
+            self.assertEqual(publish_native(db, root, settings), (2, 0))
+
     def test_default_ingest_preserves_existing_progressive_checkpoint(self):
         with TemporaryDirectory() as directory, closing(sqlite3.connect(":memory:")) as db:
             root = Path(directory)
