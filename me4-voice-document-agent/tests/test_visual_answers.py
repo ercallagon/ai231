@@ -117,6 +117,40 @@ class VisualAnswerTest(unittest.TestCase):
 
         self.assertFalse(visual.title_raster_slide(title_and_raster | {"digest": "stale"}))
 
+    def test_a_found_figure_page_answers_a_visual_question_without_a_caption(self):
+        # Live round 4: the chart page was retrieved by its text, but only captioned pages could send pixels.
+        raster = self.root / "chart.pdf"
+        with self.pdf.open() as document:  # a slide exported as a picture, with its labels as a text layer
+            page = document.new_page(width=80, height=80)
+            page.insert_image(page.rect, stream=visual.original_pixels(self.hit))
+            page.insert_text((4, 20), "2014 2015 36 32", fontsize=6)
+            raster.write_bytes(document.tobytes())
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.row_factory = sqlite3.Row
+            progressive.publish_native(db, self.root, {"root": str(self.root)})
+            figure, text_only = self.row(raster, "page 1", "2014 2015 36 32"), self.row(self.path, "page 9", "x")
+            for hits, question, pixels in (([figure], "What does the chart show for 2018?", True),
+                                           ([figure], "Who can authorize the inspection?", False),
+                                           ([text_only, figure], "What does the chart show for 2018?", True),
+                                           ([text_only], "What does the chart show?", False)):
+                with (self.subTest(question=question, hits=len(hits)),
+                      patch.object(progressive, "retrieve_dense", return_value=hits),
+                      patch.object(app, "complete_visual", return_value=(reply(answer="36", count=-1), 1)) as model,
+                      patch.object(app, "complete", return_value=({}, 1)) as text_model):
+                    with db:
+                        db.execute("UPDATE progressive_sources SET ocr_done=1")
+                        db.execute("INSERT OR IGNORE INTO progressive_vectors SELECT id, X'00' FROM evidence")
+                    answer = app.ask(db, question, self.root, visual_answers=True)
+                    self.assertEqual(model.called, pixels)
+                    self.assertEqual(text_model.called, not pixels)
+                    if pixels:
+                        self.assertEqual(model.call_args.args[1]["I1"][0], figure)
+                        self.assertEqual(answer["sources"][0]["evidence_kind"], "pixels")
+            with (patch.object(progressive, "retrieve_dense", return_value=[figure]),
+                  patch.object(app, "complete_visual") as model, patch.object(app, "complete", return_value=({}, 1))):
+                app.ask(db, "What does the chart show for 2018?", self.root, visual_answers=False)
+            model.assert_not_called()
+
     def test_rejects_unbound_citations_and_invalid_counts(self):
         images = {"I1": (self.hit, visual.original_pixels(self.hit))}
         for selected, reason in ((reply(source_id="I2"), "unknown_visual_evidence_id"),

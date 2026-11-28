@@ -147,6 +147,39 @@ def selected_images(path, data, known):
                     yield locator, photo_pixels(blob, 1280)
 
 
+def figure_rows(rows, limit=2):
+    """Retrieved PDF pages and PPTX slides whose original is a picture or chart, by the same local test the caption
+    step uses to choose pages (no caption needed): text retrieval already found them, so their pixels can answer a
+    visual question. Live round 4: a chart page whose text layer lists values out of order could not be read."""
+    import pymupdf
+    from pptx.exc import PackageNotFoundError
+
+    out = []
+    for row in rows:
+        suffix = Path(row["path"]).suffix.lower()
+        try:
+            if suffix == ".pdf":
+                position = position_for(row["locator"], "page")
+                with pymupdf.open(stream=verified_data(row), filetype="pdf") as pdf:
+                    page = pdf[position]
+                    area = abs(page.rect)
+                    figure = (any(abs(pymupdf.Rect(item["bbox"]) & page.rect) >= area * IMAGE_COVERAGE
+                                  for item in page.get_image_info()) or vector_figure(page, area))
+            elif suffix == ".pptx":  # as candidates(): a slide whose native text goes beyond a title answers in text
+                slide, area = exact_slide(verified_data(row), position_for(row["locator"], "slide"))
+                figure = slide_picture(slide, area) is not None and (
+                    len(row["text"].split()) <= 2 or title_raster_slide(row))
+            else:
+                figure = False
+        except (OSError, ValueError, RuntimeError, IndexError, BadZipFile, PackageNotFoundError):
+            figure = False
+        if figure:
+            out.append(row)
+        if len(out) == limit:
+            break
+    return out
+
+
 def vector_figure(page, page_area):
     # Multiple substantial marks are a useful signal on sparse native vector charts and diagrams.
     if not page_area or len(page.get_text().split()) > 100:

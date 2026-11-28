@@ -193,6 +193,8 @@ def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False
     photos = [row for row in evidence[:3] if visual.is_photo(row)] if visual_question else []
     if visual_answers and photos and not visual_rows:
         visual_rows = photos[:2]  # interpret the original photo, not its OCR text
+    if visual_answers and visual_question and not visual_rows:
+        visual_rows = visual.figure_rows(evidence[:2])  # the found page's chart or picture, without a caption
     retrieval_ms = (perf_counter() - started) * 1_000
     model_ms = None
     metadata = {}
