@@ -6,8 +6,8 @@ from pathlib import Path
 import re
 from zipfile import BadZipFile
 
-from .index import IMAGE_SUFFIXES, table_exists
-from .progressive import slide_picture
+from .index import IMAGE_SUFFIXES, image_size, table_exists
+from .progressive import IMAGE_COVERAGE, slide_picture
 
 
 MAX_IMAGE_BYTES = 6 * 1024 * 1024
@@ -21,7 +21,7 @@ class SourceChanged(ValueError):
 def candidates(db, hits):
     if not table_exists(db, "progressive_visual_pages"):
         return []
-    possible = [row for row in hits if len(row["text"].split()) <= 2 or Path(row["path"]).suffix.lower() == ".pptx"]
+    possible = hits  # Storage is the eligibility list. An opt-in PDF chart can also have native labels.
     if not possible:
         return []
     placeholders = ",".join("?" for _ in possible)
@@ -30,7 +30,8 @@ def candidates(db, hits):
         [row["id"] for row in possible],
     )}
     return [row for row in possible if (row["id"], row["path"], row["locator"], row["digest"]) in originals
-            and (len(row["text"].split()) <= 2 or title_raster_slide(row))]
+            and (Path(row["path"]).suffix.lower() != ".pptx" or len(row["text"].split()) <= 2
+                 or title_raster_slide(row))]
 
 
 def position_for(locator, unit):
@@ -106,6 +107,54 @@ def photo_pixels(data, long_side=2048):
     raise ValueError("The photo is too detailed to send within the image budget.")
 
 
+def page_pixels(page, long_side=2048):
+    import pymupdf
+
+    scale = min(2, long_side / max(page.rect.width, page.rect.height))
+    return page.get_pixmap(matrix=pymupdf.Matrix(scale, scale)).tobytes("png")
+
+
+def selected_images(path, data, known):
+    """Yield bounded, original visual candidates without re-rendering known positions."""
+    import pymupdf
+    from pptx import Presentation
+
+    suffix = path.suffix.lower()
+    if suffix in IMAGE_SUFFIXES:
+        if "image" not in known:
+            image_size(data)
+            yield "image", photo_pixels(data, 1280)
+    elif suffix == ".pdf":
+        with pymupdf.open(stream=data, filetype="pdf") as pdf:
+            for number, page in enumerate(pdf, 1):
+                locator = f"page {number}"
+                if locator in known:
+                    continue
+                page_area = abs(page.rect)
+                raster = any(abs(pymupdf.Rect(item["bbox"]) & page.rect) >= page_area * IMAGE_COVERAGE
+                             for item in page.get_image_info())
+                if raster or vector_figure(page, page_area):
+                    yield locator, page_pixels(page, 1280)
+    elif suffix == ".pptx":
+        deck = Presentation(BytesIO(data))
+        area = deck.slide_width * deck.slide_height
+        for number, slide in enumerate(deck.slides, 1):
+            locator = f"slide {number}"
+            if locator not in known and (picture := slide_picture(slide, area)):
+                if picture.image.content_type in {"image/png", "image/jpeg"}:
+                    blob = picture.image.blob
+                    image_size(blob)
+                    yield locator, photo_pixels(blob, 1280)
+
+
+def vector_figure(page, page_area):
+    # Multiple substantial marks are a useful signal on sparse native vector charts and diagrams.
+    if not page_area or len(page.get_text().split()) > 100:
+        return False
+    return sum(abs(path["rect"][2] - path["rect"][0]) * abs(path["rect"][3] - path["rect"][1]) >= page_area * .003
+               for path in page.get_cdrawings() if path.get("rect")) >= 3
+
+
 def original_pixels(row):
     import pymupdf
 
@@ -119,9 +168,7 @@ def original_pixels(row):
         with pymupdf.open(stream=data, filetype="pdf") as pdf:
             if position >= len(pdf):
                 raise ValueError("PDF page is out of range.")
-            page = pdf[position]
-            scale = min(2, 2048 / max(page.rect.width, page.rect.height))
-            return page.get_pixmap(matrix=pymupdf.Matrix(scale, scale)).tobytes("png")
+            return page_pixels(pdf[position])
 
     slide, area = exact_slide(data, position)
     picture = slide_picture(slide, area)

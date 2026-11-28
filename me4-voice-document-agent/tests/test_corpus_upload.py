@@ -169,3 +169,31 @@ def test_duplicate_upload_reopens_ready_index_and_only_approved_package_is_used(
                 assert db.execute("SELECT text FROM evidence").fetchone()[0] == "The current cutoff is 41 seconds."
 
     asyncio.run(exercise())
+
+
+def test_visual_upload_requires_opt_in_and_configured_budget(tmp_path, monkeypatch):
+    async def exercise():
+        uploads = CorpusUpload(tmp_path / "uploads", tmp_path / "none.sqlite", tmp_path, tmp_path)
+        stages = []
+
+        async def run_stage(args, folder, *, indexing=False):
+            stages.append(args)
+            return {"files": [], "passages": 1} if not indexing else {"state": "ready", "passages": 1}
+
+        monkeypatch.setattr(uploads, "run_stage", run_stage)
+        opted_in = request(archive())
+        opted_in.headers["X-ME4-Visual-Captions"] = "1"
+        monkeypatch.delenv("ME4_VISUAL_CAPTION_BUDGET_USD", raising=False)
+        async with asynccontextmanager(uploads.lifecycle)(None):
+            assert (await uploads.receive(opted_in)).status == 403
+            assert not stages
+            monkeypatch.setenv("ME4_VISUAL_CAPTION_BUDGET_USD", ".1")
+            assert (await uploads.receive(request(archive()))).status == 202
+            await uploads.task
+            assert len(stages) == 2 and all("caption" not in stage for stage in stages)
+            assert (await uploads.receive(opted_in)).status == 202
+            await uploads.task
+            assert stages[-1][3] == "caption"
+            assert stages[-1][-2:] == ("--budget-usd", "0.1")
+
+    asyncio.run(exercise())

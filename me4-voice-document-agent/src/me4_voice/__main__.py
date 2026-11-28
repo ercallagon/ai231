@@ -214,6 +214,9 @@ def main():
     import_options = commands.add_parser("import-visual-hints", help="import local JSONL descriptions for retrieval")
     import_options.add_argument("records", type=Path)
     import_options.add_argument("--bge-model", required=True, type=Path)
+    caption_options = commands.add_parser("caption", help="send selected original images to OpenRouter for retrieval hints")
+    caption_options.add_argument("--bge-model", required=True, type=Path)
+    caption_options.add_argument("--budget-usd", required=True, type=float)
     commands.add_parser("status", help="show progressive index coverage")
     args = parser.parse_args()
     if args.db.suffix not in {".sqlite", ".sqlite3"}:
@@ -235,6 +238,10 @@ def main():
             result["ingest_ms"] = round((perf_counter() - start) * 1_000, 3)
         elif args.command == "import-visual-hints":
             result = progressive.import_visual_hints(args.db, args.records, args.bge_model)
+        elif args.command == "caption":
+            from .visual_captions import enrich
+
+            result = enrich(args.db, args.bge_model, args.budget_usd)
         else:
             if not args.db.is_file():
                 raise ValueError("No document index. Run ingest first.")

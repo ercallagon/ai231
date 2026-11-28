@@ -329,6 +329,8 @@ def status(db, *, visual_hints=True):
         "SELECT path, native_error, ocr_error FROM progressive_sources "
         "WHERE native_error IS NOT NULL OR ocr_error IS NOT NULL ORDER BY path",
     )]
+    visual_count = (db.execute("SELECT count(*) FROM progressive_visual_hints").fetchone()[0]
+                    if visual_hints and table_exists(db, "progressive_visual_hints") else 0)
     if native_pending:
         state = "indexing"  # native text is still arriving: a missing answer may simply not be indexed yet
     elif failures:
@@ -336,12 +338,10 @@ def status(db, *, visual_hints=True):
     elif pending or vectors < embeddable:
         state = "enriching"
     else:
-        searchable_hints = (not passages and visual_hints and table_exists(db, "progressive_visual_hints")
-                            and db.execute("SELECT 1 FROM progressive_visual_hints LIMIT 1").fetchone())
-        state = "ready" if passages or searchable_hints else "empty"
+        state = "ready" if passages or visual_count else "empty"
     return {"state": state, "files": files, "ocr_pending": pending, "passages": passages,
             "vectors": vectors, "embeddable": embeddable, "failures": failures, "native_total": native_total,
-            "native_pending": native_pending}
+            "native_pending": native_pending, "visual_pages": visual_count}
 
 
 def dense_ready(index):
@@ -428,19 +428,24 @@ def adopt_visual_hints(db, seed, root):
     pages, hints = [], []
     for name, digest in db.execute("SELECT path, digest FROM progressive_sources WHERE native_error IS NULL"):
         path = Path(name)
-        unit = {".pdf": "page", ".pptx": "slide"}.get(path.suffix.lower())
+        suffix = path.suffix.lower()
+        unit = "image" if suffix in IMAGE_SUFFIXES else {".pdf": "page", ".pptx": "slide"}.get(suffix)
         if not unit or digest not in by_digest or not path.is_relative_to(root) or path.resolve() != path:
             continue
         try:
             data = path.read_bytes()
             if sha256(data).hexdigest() != digest:
                 continue
-            count = visual_page_count(path, data)
+            if unit == "image":
+                image_size(data)
+                count = 1
+            else:
+                count = visual_page_count(path, data)
         except (OSError, ValueError, RuntimeError, BadZipFile, PackageNotFoundError):
             continue
         for locator, description, vector in by_digest[digest]:
             match = re.fullmatch(rf"{unit} ([1-9][0-9]{{0,8}})", locator)
-            if match and int(match[1]) <= count:
+            if (unit == "image" and locator == "image") or (match and int(match[1]) <= count):
                 identity = evidence_id(root, path, digest, locator)
                 pages.append((identity, name, locator, digest))
                 hints.append((identity, description, vector))
@@ -514,6 +519,10 @@ def adopt_enrichment(db, seed_path):
             ocr_files += 1
         # Vectors: matched by content (digest, locator, exact text), so renamed or moved files reuse them too.
         adopt_visual_hints(db, seed, root)
+        if not seed.package and table_exists(conn, "visual_caption_cache"):
+            from .visual_captions import adopt_cache
+
+            adopt_cache(db, conn)
         if not seed_vectors:
             return ocr_files, 0
         missing = db.execute("SELECT p.id, s.digest, p.locator, e.text FROM progressive_passages p "

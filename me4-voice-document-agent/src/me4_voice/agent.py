@@ -12,14 +12,16 @@ import sqlite3
 from time import perf_counter
 from uuid import uuid4
 
-from . import devices, openrouter, research, tables, task_status
-from .__main__ import ask, retrieve_evidence, verify
+from . import devices, openrouter, progressive, research, tables, task_status
+from .__main__ import VISUAL_QUESTION, ask, retrieve_evidence, verify
 from .devices import fast_command
-from .index import STOP_WORDS, retrieve, source_current
+from .index import STOP_WORDS, retrieve, source_current, table_exists
 
 MAX_QUESTION = 400
 CONTEXT_TURNS, CONTEXT_ANSWER_CHARS = 3, 200  # bounded conversation context sent to the router
 PROBE_FILES = 3
+LOCAL_VISUAL = re.compile(r"\b(?:uploaded|indexed|attached|in (?:my|our) (?:documents?|files?|slides?|charts?|diagrams?))\b", re.I)
+MIXED_VISUAL = re.compile(r"\b(?:also|and then|compare|versus|web|online|build|publish|github)\b", re.I)
 WEB_UNAVAILABLE = ("I can't check public sources because web research isn't configured on this Swift. "
                    "I can answer from your indexed documents or general knowledge.")
 ROUTES = ("direct", "documents", "data", "web", "combined", "clarify", "task", "action", "task_status", "agent")
@@ -61,8 +63,9 @@ ROUTE_PROMPT = (
     "Keep the publisher name or website in the selected public clause. "
     "document_matches lists indexed files whose text contains the user's own words. Use documents for "
     "questions about the user's indexed material, including subjects that match those files, even when "
-    "the user does not mention documents, and for document follow-ups. Use web for public facts needing "
-    "verification or current information, even if web_research_available is false. When the user "
+    "the user does not mention documents, and for document follow-ups. If indexed_visuals_available is true, "
+    "Swift can inspect the original document images even when document_matches is empty. "
+    "Use web for public facts needing verification or current information, even if web_research_available is false. When the user "
     "corrects or refines an earlier request, route the corrected request. "
     "Use combined only when the user needs both their indexed material and public evidence for one comparison "
     "without arithmetic; any how much, total, difference or percentage that needs figures from more than one "
@@ -304,6 +307,20 @@ def ask_sync(db_path, question, bge_model):
         return ask(db, question, bge_model, visual_answers=visual_answers_enabled())
 
 
+def ready_visuals(db_path, question, bge_model):
+    if not bge_model or not visual_answers_enabled() or not VISUAL_QUESTION.search(question):
+        return False
+    try:
+        with open_index(db_path) as db:
+            db.row_factory = sqlite3.Row
+            if not table_exists(db, "progressive_visual_hints") or not progressive.enabled(db):
+                return False
+            index = progressive.status(db)
+            return bool(index["visual_pages"] and progressive.dense_ready(index))
+    except (OSError, sqlite3.Error, ValueError):
+        return False
+
+
 COMBINED_MODEL_FAILED = "The language model was unavailable, so I couldn't compare the sources."
 
 
@@ -498,6 +515,8 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
         history = [{"user": previous_question, "status": "answered"}] if previous_question else []
     web = web_available() if web is None else web
     route, routing_ms, routing_usage, probe, routed_by = None, None, None, [], None
+    scoped_web = research.requires_authority(question)
+    visuals = ready_visuals(db_path, question, bge_model) if 1 <= len(question) <= MAX_QUESTION else False
     if not 1 <= len(question) <= MAX_QUESTION:
         route = "clarify"
         result = outcome("abstained", f"Ask a question of up to {MAX_QUESTION} characters.", "question_length")
@@ -512,6 +531,9 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
     elif desk is not None and (command := task_status.command(question)) and (
             answer := desk.run(*command, fast=True)) is not None:  # no model call; unknown references fall through
         route, result = "task_status", answer
+    elif (visuals and LOCAL_VISUAL.search(question) and not (scoped_web or MIXED_VISUAL.search(question)
+                                                           or COMPUTED.search(question))):
+        route, result = "documents", ask_sync(db_path, question, bge_model)
     else:
         clauses, joined = web_clauses(question), None
         if history and history[-1].get("route") == "web" and history[-1].get("user"):
@@ -538,8 +560,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             # Pi 2026-11-27: "latest commits in my <repo>" went to web (4 search credits, abstained): the router
             # did not know the official MCP read tools were connected.
             "github_reads": sorted(getattr(reads, "tools", None) or []),
-        }, ensure_ascii=False), "swift_route", ROUTE_SCHEMA)
-        scoped_web = research.requires_authority(question)
+        } | ({"indexed_visuals_available": True} if visuals else {}), ensure_ascii=False), "swift_route", ROUTE_SCHEMA)
         if on_text is None or local_followup or scoped_web or COMPUTED.search(question):
             completion, routing_ms = openrouter.request_completion(*request, effort=ROUTE_EFFORT)
         else:

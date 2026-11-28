@@ -109,6 +109,11 @@
             <button class="button primary" id="upload-zip" type="submit" disabled>Upload and index</button>
             <button class="button" id="cancel-zip" type="button" hidden>Cancel upload</button>
           </div>
+          <label id="visual-caption-option" class="upload-note" hidden>
+            <input id="visual-captions" type="checkbox">
+            Make diagrams searchable with cloud vision. Sends eligible images to OpenRouter, up to
+            <span id="visual-caption-budget"></span> per ZIP. Enable only for documents approved for cloud processing.
+          </label>
         </form>
         <p class="muted upload-note">The Pi starts using the new archive when its first passages are searchable.</p>
         <div class="upload-status" id="upload-status" hidden>

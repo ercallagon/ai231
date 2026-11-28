@@ -862,6 +862,7 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
             return {
                 "documents": {**documents,
                               "retrieval": "bge" if bge_model and documents.pop("dense_ready", False) else "fts5",
+                              "caption_budget_usd": uploads.caption_budget if uploads else 0,
                               "uploads_enabled": uploads is not None, "archive": active["name"] if active else None},
                 "speech": {"provider": "Deepgram", "stt": dg.STT_MODEL, "tts": dg.TTS_MODEL,
                            "keyterms": len(keyterms), "voice_clients": len(voice.sockets),

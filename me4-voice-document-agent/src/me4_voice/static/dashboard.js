@@ -623,6 +623,9 @@ async function refreshStatus() {
     lastDevices = await api("/api/devices").catch(() => null);
     statusCurrent = true;
     $("upload-panel").hidden = !lastStatus.documents.uploads_enabled;
+    const captionBudget = lastStatus.documents.caption_budget_usd || 0;
+    $("visual-caption-option").hidden = !captionBudget;
+    $("visual-caption-budget").textContent = `$${captionBudget}`;
     if (currentView === "documents" && !uploadTimer && !uploadPolling) pollUpload();
     const mode = lastStatus.speech.mode || "browser";
     handsfreeButton.hidden = mode !== "pi" || !lastStatus.speech.handsfree?.available;
@@ -659,6 +662,7 @@ function uploadControls() {
   const busy = !!transfer || importRunning(uploadRecord);
   zipDrop.disabled = busy;
   $("upload-zip").disabled = busy || !pickedZip;
+  $("visual-captions").disabled = busy;
   $("cancel-zip").hidden = !transfer;
 }
 
@@ -711,6 +715,9 @@ function renderUpload(record) {
     messages.push("The previous index stays available until the new archive has searchable passages.");
   }
   if (record.reused) messages.push("Identical ZIP. Reopened the existing index.");
+  if (record.visual?.state === "running") messages.push("Indexing selected visuals. Published evidence stays searchable.");
+  else if (record.visual?.state === "complete") messages.push(`${snapshot?.visual_pages ?? 0} visual pages searchable.`);
+  else if (record.visual) messages.push(`Visual indexing stopped (${record.visual.state.replaceAll("_", " ")}). Published evidence stays searchable.`);
   if (record.package === "ignored_unapproved") messages.push("The embedded knowledge package was not approved. The Pi processes the originals locally.");
   if (record.package === "approved") messages.push("Approved knowledge package checked for reusable enrichment.");
   const skipped = Object.entries(record.formats || {}).filter(([key]) => !key.startsWith("ready_") && key !== "knowledge_package")
@@ -777,6 +784,7 @@ $("upload-form").addEventListener("submit", (event) => {
     transfer = null;
     if (xhr.status === 202) {
       pickedZip = null;
+      $("visual-captions").checked = false;
       $("selected-zip").textContent = "No file selected";
       $("upload-phase").textContent = "Checking archive";
     } else {
@@ -789,6 +797,9 @@ $("upload-form").addEventListener("submit", (event) => {
   xhr.responseType = "json";
   xhr.setRequestHeader("Content-Type", "application/zip");
   xhr.setRequestHeader("X-ME4-Filename", encodeURIComponent(file.name));
+  if (!$("visual-caption-option").hidden && $("visual-captions").checked) {
+    xhr.setRequestHeader("X-ME4-Visual-Captions", "1");
+  }
   xhr.send(file);
 });
 $("cancel-zip").addEventListener("click", () => transfer?.abort());

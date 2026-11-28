@@ -18,7 +18,7 @@ from uuid import uuid4
 from aiohttp import web
 from aiohttp.web_protocol import RequestPayloadError
 
-from . import progressive, zip_intake
+from . import progressive, visual_captions, zip_intake
 
 
 def save(path, value):
@@ -101,6 +101,10 @@ class CorpusUpload:
     def active_db(self):
         return self.root / self.active["id"] / "documents.sqlite" if self.active else self.baseline_db
 
+    @property
+    def caption_budget(self):
+        return visual_captions.upload_budget()
+
     def update(self, phase, error=None):
         record = self.record | {"phase": phase, "error": error}
         save(self.root / "upload.json", record)
@@ -132,23 +136,28 @@ class CorpusUpload:
     def busy(self):
         return self.record and self.record["phase"] in {"receiving", "extracting", "indexing"}
 
-    def reuse(self, digest, size):
+    def reuse(self, digest, size, caption):
         if not self.active or not self.active.get("complete") or self.active.get("bytes") != size:
             return False
         if self.active.get("sha256") != digest:
+            return False
+        if caption and "visual" not in self.active:
             return False
         if package_digest := self.active.get("package_sha256"):
             if trusted_package(package_digest) != (self.active["package"] == "approved"):
                 return False
         snapshot = coverage(self.active_db)
         return bool(snapshot and snapshot["state"] == "ready" and not snapshot["failures"]
-                    and snapshot["passages"])
+                    and (snapshot["passages"] or snapshot["visual_pages"]))
 
     async def receive(self, request):
         if self.busy():
             return web.json_response({"error": "Wait for the current ZIP import to finish."}, status=409)
         if request.content_type != "application/zip" or request.headers.get("Content-Encoding", "identity") != "identity":
             return web.json_response({"error": "Choose a ZIP file."}, status=415)
+        caption = request.headers.get("X-ME4-Visual-Captions") == "1"
+        if caption and not self.caption_budget:
+            return web.json_response({"error": "Cloud visual indexing is unavailable on this Swift."}, status=403)
         name = unquote(request.headers.get("X-ME4-Filename", ""))
         if (not name.lower().endswith(".zip") or len(name) > 255 or "/" in name or "\\" in name
                 or any(ord(char) < 32 for char in name)):
@@ -161,7 +170,7 @@ class CorpusUpload:
         identity = uuid4().hex
         folder = self.root / identity
         folder.mkdir(mode=0o700)
-        self.record = {"id": identity, "name": name, "bytes": size}
+        self.record = {"id": identity, "name": name, "bytes": size, "caption_requested": caption}
         self.update("receiving")
         part = folder / "archive.part"
         try:
@@ -180,7 +189,7 @@ class CorpusUpload:
             if received != size:
                 raise ValueError("The ZIP transfer was incomplete.")
             checksum = digest.hexdigest()
-            if await asyncio.to_thread(self.reuse, checksum, size):
+            if await asyncio.to_thread(self.reuse, checksum, size, caption):
                 part.unlink()
                 folder.rmdir()
                 self.record = self.active | {"name": name, "reused": True}
@@ -213,7 +222,8 @@ class CorpusUpload:
         return web.json_response({"id": self.record["id"]}, status=202)
 
     def publish(self, folder, snapshot):
-        if snapshot and snapshot["passages"] and (not self.active or self.active["id"] != folder.name):
+        if (snapshot and (snapshot["passages"] or snapshot.get("visual_pages"))
+                and (not self.active or self.active["id"] != folder.name)):
             active = {"id": folder.name, "name": self.record["name"]}
             save(self.root / "active.json", active)
             self.active = active
@@ -271,10 +281,26 @@ class CorpusUpload:
                                            *(arg for seed in seeds if seed.is_file() for arg in ("--seed", str(seed)))),
                                           folder, indexing=True)
             self.publish(folder, result)
-            if result["passages"]:
+            if self.record.get("caption_requested"):
+                budget = self.caption_budget
+                if budget:
+                    self.record["visual"] = {"state": "running"}
+                    self.update("indexing")
+                    try:
+                        self.record["visual"] = await self.run_stage((
+                            "me4_voice", "--db", str(db_path), "caption", "--bge-model", str(self.bge_model),
+                            "--budget-usd", str(budget)), folder, indexing=True)
+                    except (OSError, ValueError):
+                        self.record["visual"] = {"state": "stopped"}
+                else:
+                    self.record["visual"] = {"state": "disabled"}
+                result = await asyncio.to_thread(coverage, db_path) or result
+                self.publish(folder, result)
+            if result["passages"] or result.get("visual_pages"):
                 if result.get("state") == "ready" and not result.get("failures") and "sha256" in self.record:
                     self.active = self.active | {key: self.record[key] for key in
-                                                 ("bytes", "sha256", "package", "package_sha256") if key in self.record}
+                                                 ("bytes", "sha256", "package", "package_sha256", "visual")
+                                                 if key in self.record}
                     self.active["complete"] = True
                     save(self.root / "active.json", self.active)
                 self.update("complete")
