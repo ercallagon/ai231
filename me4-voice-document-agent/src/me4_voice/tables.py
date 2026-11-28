@@ -84,10 +84,24 @@ def column_type(values):
     return "mixed" if numeric else "text"
 
 
+def filled(cells):
+    return sum(cell is not None for cell in cells)
+
+
 def build_table(rows, truncated, sheet=None):
-    """First non-empty row is the header; later rows keep their original row numbers."""
+    """The header is the first row with two or more filled cells; lone-cell rows above it are the table's title
+    ("Consolidated Statement of Income (in millions)"), not its column names. Later rows keep their original row
+    numbers. A body row with only its first cell filled is a section heading ("Balance sheet (average)", then
+    "(period-end)"): it is not data, and the rows under it carry it in a derived Section column, so a lookup can
+    tell the sections apart. Live 2026-11-28: a titled workbook gave "Column 2" for 2024, and "total assets at the
+    end of 2024" summed the average and period-end rows."""
     if not rows:
         return None
+    start = next((i for i, (_, cells) in enumerate(rows) if filled(cells) >= 2), 0)
+    if len(rows) - start < 2:
+        start = 0
+    title = [next(c for c in cells if c is not None) for _, cells in rows[:start]]
+    rows = rows[start:]
     header_row, header = rows[0]
     if len(rows) == 1:  # a single row (e.g. "sample | 17") is content, not a header: text only, no calculations
         return {"sheet": sheet, "header_row": header_row, "columns": [], "rows": [], "truncated": truncated,
@@ -99,13 +113,30 @@ def build_table(rows, truncated, sheet=None):
         seen[name.casefold()] = seen.get(name.casefold(), 0) + 1
         names.append(name if seen[name.casefold()] == 1 else f"{name} ({seen[name.casefold()]})")
     body = [(n, [(cells[i] if i < len(cells) else None) for i in range(width)]) for n, cells in rows[1:]]
+    labels = {cells[0].strip().casefold() for _, cells in body if cells[0] is not None and filled(cells) >= 2}
+    heading = lambda cells: (width >= 3 and cells[0] is not None and filled(cells) == 1 and number(cells[0]) is None
+                             and not ooxml.parse_date(cells[0]) and cells[0].strip().casefold() not in labels)
+    # A sparse data row ("South,,") repeats a label that full rows use, so it stays data.
+    if width < MAX_COLUMNS and any(heading(cells) for _, cells in body[:-1]) and not all(
+            heading(cells) for _, cells in body):
+        section, sectioned = None, []
+        for n, cells in body:
+            if heading(cells):
+                section = cells[0].strip()
+            else:
+                sectioned.append((n, cells + [section]))
+        body, name = sectioned, "Section"
+        while name.casefold() in seen:
+            name += " heading"
+        names.append(name)
     columns = []
     for index, name in enumerate(names):
         values = [cells[index] for _, cells in body]
         examples = list(dict.fromkeys(v for v in values if v is not None))
         columns.append({"name": name, "type": column_type(values), "nulls": sum(v is None for v in values),
-                        "examples": [e[:40] for e in examples[:8]], "distinct": min(len(examples), 10_000)})
-    return {"sheet": sheet, "header_row": header_row, "columns": columns, "rows": body,
+                        "examples": [e[:40] for e in examples[:8]], "distinct": min(len(examples), 10_000)}
+                       | ({"section": True} if index == width else {}))
+    return {"sheet": sheet, "header_row": header_row, "columns": columns, "rows": body, "title": title,
             "truncated": truncated or width < max(len(cells) for _, cells in rows)}
 
 
@@ -164,7 +195,8 @@ def passages(tables):
         names = [c["name"] for c in table["columns"]]
         summary = "; ".join(f"{c['name']} ({c['type']})" for c in table["columns"])
         cut = " The table was cut at the row limit." if table["truncated"] else ""
-        yield f"{where(table)}columns", f"{len(table['rows'])} data rows. Columns: {summary}.{cut}"
+        title = "".join(f"{line}. " for line in table.get("title") or [])
+        yield f"{where(table)}columns", f"{title}{len(table['rows'])} data rows. Columns: {summary}.{cut}"
         rows = table["rows"]
         for first in range(0, len(rows), ROW_GROUP):
             group = rows[first:first + ROW_GROUP]
@@ -356,6 +388,16 @@ def ranges(numbers):
     return text + (", …" if len(spans) > 12 else "")
 
 
+def sections_of(table, plan, picked):
+    """The derived Section column, when the matched rows lie under different section headings: one value per
+    section (average vs period-end) is the answer, and their total is not."""
+    derived = next((c["name"] for c in table["columns"] if c.get("section")), None)
+    if derived is None or any(f["column"] == derived for f in plan["filters"]):
+        return None
+    index = [c["name"] for c in table["columns"]].index(derived)
+    return derived if len({cells[index] for _, cells in picked}) > 1 else None
+
+
 def execute(db, table, plan):
     columns = [c["name"] for c in table["columns"]]
     types = {c["name"]: c["type"] for c in table["columns"]}
@@ -366,6 +408,8 @@ def execute(db, table, plan):
     target = columns.index(plan["column"]) if plan["column"] else None
     cell = (lambda cells: cells[target]) if target is not None else (lambda cells: "row")
     groups = {}
+    if not plan["group_by"] and (derived := sections_of(table, plan, picked)):
+        plan["group_by"] = derived  # reported like a requested grouping, so every value names its section
     if plan["group_by"]:
         key = columns.index(plan["group_by"])
         for n, cells in picked:

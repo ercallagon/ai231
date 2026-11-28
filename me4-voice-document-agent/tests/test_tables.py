@@ -68,6 +68,73 @@ class Corpus(unittest.TestCase):
                               (f"%{name}", sheet or "")).fetchone()[0]
 
 
+STATEMENT = {"Balance": [(1, ["Harbor Bank and Subsidiaries"]), (2, ["Corporate balance sheet ($ in millions)"]),
+                         (4, ["Line item", 2024, 2023, "% Change"]),
+                         (5, ["Selected data (average)"]), (6, ["Total assets", 652024, 619002, 5]),
+                         (7, ["Total deposits", 98845, 95825, 3]),
+                         (8, ["Selected data (period-end)"]), (9, ["Total assets", 633799, 674075, -6]),
+                         (10, ["Total deposits", 59708, 124294, -52])]}
+
+
+class StatementTests(unittest.TestCase):
+    """Financial statements put titles above the header and section headings between rows."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name) / "docs"
+        root.mkdir()
+        (root / "statements.xlsx").write_bytes(xlsx(STATEMENT))
+        self.db_path = Path(self.tmp.name) / "documents.sqlite"
+        with closing(sqlite3.connect(self.db_path)) as db:
+            ingest(db, root)
+            self.table = tables.catalog(db)[0]
+            self.text = "\n".join(row[0] for row in db.execute("SELECT text FROM evidence ORDER BY locator"))
+
+    def ask(self, question, **values):
+        body = {"table": self.table["id"], "operation": "list", "column": "2024"} | values
+        with patch.object(tables.openrouter, "request_completion", return_value=plan(**body)), \
+                closing(sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)) as db:
+            return tables.answer(db, question)
+
+    def test_title_rows_are_not_the_header_and_section_rows_label_the_rows_beneath(self):
+        self.assertEqual(self.table["header_row"], 4)
+        self.assertEqual([c["name"] for c in self.table["columns"]], ["Line item", "2024", "2023", "% Change", "Section"])
+        self.assertEqual(self.table["row_count"], 4, "section headings are not data rows")
+        self.assertIn("Harbor Bank and Subsidiaries. Corporate balance sheet ($ in millions). 4 data rows.", self.text)
+        self.assertIn("row 9: Line item Total assets; 2024 633799; 2023 674075; % Change -6; Section Selected data "
+                      "(period-end)", self.text)
+
+    def test_a_lookup_that_matches_rows_in_different_sections_reports_each_section(self):
+        both = self.ask("What were total assets at the end of 2024?", operation="sum",
+                        filters=[{"column": "Line item", "op": "eq", "value": "Total assets"}])
+        self.assertEqual(both["answer"], "The total of 2024 where Line item is Total assets, by Section: Selected data "
+                         "(average): 652024 (1 rows); Selected data (period-end): 633799 (1 rows).",
+                         "never 1285823: the average and period-end rows are different measures")
+        chosen = self.ask("What were period-end total assets in 2024?",
+                          filters=[{"column": "Line item", "op": "eq", "value": "Total assets"},
+                                   {"column": "Section", "op": "contains", "value": "period-end"}])
+        self.assertEqual(chosen["answer"], "The values of 2024 where Line item is Total assets and Section contains "
+                         "period-end is 633799 (row 9) (1 matching row).")
+        one_section = self.ask("Total deposits on average in 2024", operation="sum",
+                               filters=[{"column": "Section", "op": "contains", "value": "average"}])
+        self.assertEqual(one_section["calculation"]["results"][0]["value"], "750869")
+
+    def test_a_plain_csv_keeps_its_first_row_header_and_gets_no_section_column(self):
+        rows = [(1, ["Region", "Units", "Price"]), (2, ["North", "4", "1.5"]), (3, ["South", None, None]),
+                (4, ["East", "2", "3"]), (5, ["South", "5", "1"])]
+        table = tables.build_table(rows, False)
+        self.assertEqual(([c["name"] for c in table["columns"]], len(table["rows"])),
+                         (["Region", "Units", "Price"], 4), "a sparse data row repeats a data label: still data")
+        dated = tables.build_table([(1, ["Day", "Units", "Price"]), (2, ["2024-07-01", None, None]),
+                                    (3, ["2024-07-02", "4", "1"])], False)
+        self.assertEqual(len(dated["columns"]), 3, "a date or number alone is a sparse row, not a heading")
+        flat = tables.build_table([(1, ["Region", "Units"]), (2, ["North", "4"]), (3, ["South", None])], False)
+        self.assertEqual([c["name"] for c in flat["columns"]], ["Region", "Units"], "two columns: never a section")
+        single = tables.build_table([(1, ["Only a title"]), (2, ["sample", "17"])], False)
+        self.assertEqual(single["header_row"], 1, "a title with one row under it is not stripped")
+
+
 class IngestTests(Corpus):
     def test_partial_ingestion_keeps_good_files_and_reports_malformed_ones(self):
         self.assertEqual(self.report["files_indexed"], 3)
