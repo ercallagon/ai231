@@ -412,6 +412,105 @@
    "label": "live",
    "revision": "5e23e61",
    "source": "evidence/live-github-qualification.json"
+  },
+  {
+   "stage": "Pi live batch 1 (1.2.0)",
+   "metric": "commands passed (of 10)",
+   "value": 3,
+   "unit": "",
+   "label": "pi",
+   "revision": "dab8827acca5",
+   "source": "evidence/pi-live-batch1.json"
+  },
+  {
+   "stage": "Pi live batch 1 (1.2.0)",
+   "metric": "commands partial (of 10)",
+   "value": 6,
+   "unit": "",
+   "label": "pi",
+   "revision": "dab8827acca5",
+   "source": "evidence/pi-live-batch1.json"
+  },
+  {
+   "stage": "Pi live batch 1 (1.2.0)",
+   "metric": "first audio, direct answer (C01)",
+   "value": 3148.8,
+   "unit": "ms",
+   "label": "pi",
+   "revision": "dab8827acca5",
+   "source": "evidence/pi-live-batch1.json"
+  },
+  {
+   "stage": "Pi live batch 1 (1.2.0)",
+   "metric": "first audio, local action (C05 timer)",
+   "value": 939.8,
+   "unit": "ms",
+   "label": "pi",
+   "revision": "dab8827acca5",
+   "source": "evidence/pi-live-batch1.json"
+  },
+  {
+   "stage": "Pi live batch 1 (1.2.0)",
+   "metric": "first audio, cited document answer (C09)",
+   "value": 2901.7,
+   "unit": "ms",
+   "label": "pi",
+   "revision": "dab8827acca5",
+   "source": "evidence/pi-live-batch1.json"
+  },
+  {
+   "stage": "Pi live batch 1 (1.2.0)",
+   "metric": "first audio, cited web answer (C06)",
+   "value": 12079.6,
+   "unit": "ms",
+   "label": "pi",
+   "revision": "dab8827acca5",
+   "source": "evidence/pi-live-batch1.json"
+  },
+  {
+   "stage": "Pi live batch 1 (1.2.0)",
+   "metric": "first audio, background-task acknowledgement (C07)",
+   "value": 12656.7,
+   "unit": "ms",
+   "label": "pi",
+   "revision": "dab8827acca5",
+   "source": "evidence/pi-live-batch1.json"
+  },
+  {
+   "stage": "Pi live batch 1 (1.2.0)",
+   "metric": "barge-in speaker stop (software)",
+   "value": 8.7,
+   "unit": "ms",
+   "label": "pi",
+   "revision": "dab8827acca5",
+   "source": "evidence/pi-live-batch1.json"
+  },
+  {
+   "stage": "Pi live batch 1 (1.2.0)",
+   "metric": "STT finalize, typical",
+   "value": "164-209",
+   "unit": "ms",
+   "label": "pi",
+   "revision": "dab8827acca5",
+   "source": "evidence/pi-live-batch1.json"
+  },
+  {
+   "stage": "Pi live batch 1 (1.2.0)",
+   "metric": "OpenRouter spend",
+   "value": 0.018575,
+   "unit": "USD",
+   "label": "pi",
+   "revision": "dab8827acca5",
+   "source": "evidence/pi-live-batch1.json"
+  },
+  {
+   "stage": "Pi live batch 1 (1.2.0)",
+   "metric": "Tavily credits",
+   "value": 4,
+   "unit": "credits",
+   "label": "pi",
+   "revision": "dab8827acca5",
+   "source": "evidence/pi-live-batch1.json"
   }
  ]
 }

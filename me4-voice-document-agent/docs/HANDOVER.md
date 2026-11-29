@@ -77,6 +77,58 @@ No system unit, timer, cron entry, desktop autostart or PipeWire drop-in was inv
 
 Release `1549fb1d588d` was then staged from GitHub on the Pi (since superseded by `153c8a96e48b`, Swift 1.0.0). The bundle SHA-256 matched and all 125 files passed `SHA256SUMS`. It is not installed or started.
 
+## Pi live acceptance, batch 1 (2026-11-29, Swift 1.2.0)
+
+Ten spoken commands on the reference Pi 5 (release `dab8827acca5`, hands-free through the echo canceller, Harbor test documents, simulated device backend). Each was observed in the voice log (`var/log/voice-turns.jsonl`), the journal, the task database and the device database, with nothing changed between commands. Evidence is in [evidence/pi-live-batch1.json](evidence/pi-live-batch1.json); raw captures are in `scratch/acceptance/live-batch1/`. "Software" means what Swift logged; "physical" means what the owner heard or saw. Spend was OpenRouter $0.0186 and 4 Tavily credits.
+
+| # | Command | Route | First audio | Software | Physical | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| C01 | "Hey Swift … What can you help me with?" | direct | 3.15 s | wake detected, answered | answer heard; **no wake acknowledgement** | PARTIAL |
+| C02 | capital of Australia, then "how many people live there?" | web, web | 6.4 s, 6.2 s | follow-up resolved without a second wake | heard; **citation domains and IPA markup spoken** | PARTIAL |
+| C03 | long story, interrupted: "Stop. What's two plus two?" | control, direct | 3.5 s | barge-in, speaker stop 8.7 ms, recovered | stopped at once, no stale audio, "four" heard; **story request answered with the clarify refusal** | PARTIAL |
+| C04 | "Turn the light green." | action | 1.08 s | receipt `set_color green`, simulated | no LED change (backend simulated) | PASS (software); physical UNTESTED |
+| C05 | "Set a timer for 20 seconds." | action | 0.94 s | fired on time (+0.17 s) | **nothing audible at expiry** | PARTIAL |
+| C06 | "Latest news about the Raspberry Pi 5?" | web | **12.1 s** | dated, cited (engadget, 2026-11-22) | heard | PARTIAL |
+| C07 | "Build a simple one-page website about the Kestrel-64 relay." | agent → task | **12.7 s** | task completed in 3.9 s, browser test passed, not published | heard; **confirmation repeated itself** | PARTIAL |
+| C08 | "How's that website task going?" | task_status | 1.13 s | correct status, local | heard | PASS |
+| C09 | "How long must the Kestrel-64 relay cool before reset?" | documents | 2.90 s | "73 seconds", handbook page 2 | heard | PASS |
+| C10 | absent fact (mounting-bolt torque) | documents | 4.00 s | abstained, no invented figure | heard | PASS |
+
+Targets for comparison: transcript finalized ≤ 0.8 s p50 (measured 0.16–0.21 s, and 0.80 s once right after a barge-in); first audio ≤ 2.5 s for direct answers and ≤ 4.5 s for cited ones. No turn logged an error. The journal had one ERROR/WARNING pair at the barge-in. Temperature stayed at 47–51 °C with no throttling.
+
+### Failures and suspected code locations
+
+1. **A long creative request is refused** (C03). The dashboard showed "I could not choose a reliable source. Try naming the document or public topic." This is the fallback at `src/me4_voice/agent.py:716-718`, used when `decision(completion, …)` returns `None`, meaning the router's structured reply was rejected. Most likely the router put the whole story in its direct-answer field and that reply was truncated or failed `decision()`'s validation (`agent.py:236-300`). The interrupted turn also left **no record in the voice log** (`voice_server.py`, around lines 630-710 and the barge-in path), so its route and cost are not recorded.
+2. **Spoken citations and verbatim quotes** (C02, C06). `voice_server.py:222-237` (`spoken_text`) appends "That is from <hostname>" for up to two sources, without removing duplicates ("en.wikipedia.org and en.wikipedia.org"). Web answers are verbatim page quotes, so markup such as IPA and "ⓘ" is spoken. A general fact (capital of Australia) was routed to web instead of direct.
+3. **Slow cited web and agent answers** (C06 12.1 s, C07 12.7 s, C02 6.4 s, against 4.5 s). Research took 11.1 s, with 2 searches and 3 model calls including 748 reasoning tokens. Cited answers are not streamed (`streamed_sentences` 0). The task acknowledgement waits for the full agent run before speaking.
+4. **No wake acknowledgement** (C01). There is no earcon or chime in `voice_server.py`, `wake.py` or `speech.py`, and the LED is simulated, so nothing shows that "Hey Swift" was heard.
+5. **A finished timer is silent** (C05). `devices.py` `tick()` (around line 420) only records a dashboard event and drives the display and LED, both simulated here. Nothing is spoken or played through the speaker.
+6. **Physical LED and display can't be reached from setup** (C04). `ME4_DEVICE_BACKEND` is unset, so `devices.py:205` picks the simulated backend. `swift setup` and `swift configure` neither detect nor offer the GPIO hardware or the `gpio` group.
+7. **Redundant task confirmation** (C07). The agent's sentence and the fixed text from `agent.py:574-584` are both spoken, then a citation.
+8. **A stopped playback is logged as an error** (C03). Pipecat logs `ERROR Playback#0 exception (asyncio/streams.py:172)` and then `WARNING … ErrorFrame (fatal: False)` when barge-in stops playback (the `voice_pipeline.py` playback processor writing to a closed `pw-play` pipe).
+9. Minor: the status answer reads the task goal cut off mid-sentence and says "1 files" (C08). `document_matches` is 0 on a cited document answer (C09). STT gives "Kestrel-64" and "Kestrel-sixty four" inconsistently (C09, C10). The abstention (C10) is generic and does not offer a web search.
+
+### Prioritized offline follow-ups for Codex (no Pi or paid calls needed to start)
+
+1. **Creative and long answers.** Reproduce C03 offline with a recorded router reply for "tell me a long story about lighthouses" and find why `decision()` rejects it. Then let long direct answers pass, or route them to a streamed direct-answer path. Log every turn, including interrupted ones, with route, cost and `interrupted: true`. Add a test.
+2. **Spoken form of cited answers.** Remove duplicate hostnames, speak one short attribution such as "according to Wikipedia", and strip IPA, "ⓘ", brackets and markup from the spoken text only (keep the cited quote unchanged). Use the router prompt or examples to keep well-known facts on `direct`. Add unit tests on `spoken_text`.
+3. **Latency of cited and agent turns.** Speak a short acknowledgement within about 1.2 s on web, agent and task routes (the F2b design rule: only when nothing substantive has played 0.65 s after the endpoint). Stream verified cited sentences. Cap search rounds and reasoning effort on the web route. Measure with the recorded C06 and C07 inputs.
+4. **Wake acknowledgement and timer alerts.** Play a short local earcon on `wake_detected`, with no provider call and below the echo-canceller threshold. Speak "Your 20 seconds timer is done" through the speaker when `tick()` fires and the audio is idle (queue it after a turn otherwise). Add tests in `test_speech_mcp` and `test_devices`.
+5. **Physical devices from setup.** In `swift setup` and `swift configure --devices`, detect the GPIO LED and TM1637, offer `ME4_DEVICE_BACKEND=pi`, and print the one `sudo usermod -aG gpio` step. Keep simulated as the default when nothing is attached.
+6. **Task confirmation wording.** Speak one sentence when a task starts. Report status with a short task title rather than the truncated goal, and pluralize correctly.
+7. **Barge-in logging.** Treat a cancelled `pw-play` write as a normal stop in the playback processor instead of an ErrorFrame.
+
+### Not covered by batch 1
+
+These need batch 2 or need the owner present:
+- publishing the site (a public GitHub repository; needs approval, and its name `swift-build-a-simple-one` should be fixed first);
+- physical LED and display (needs `ME4_DEVICE_BACKEND=pi`);
+- Spotify and Home Assistant (not configured);
+- an unfamiliar ZIP upload;
+- the large-archive ingest;
+- the lifecycle resource gates;
+- the wake rate and false-wake counts.
+
 ## Rules for the next agent
 
 - **Authorization comes from the owner, per action class:**
@@ -163,7 +215,7 @@ Each gate has a procedure in [../deploy/pi/ACCEPTANCE.md](../deploy/pi/ACCEPTANC
 
 | Kind | Examples | Where |
 | --- | --- | --- |
-| Verified on the Pi (`pi`) | Baseline 2: boot 8 s, memory, SIGKILL resume, rollback 1.1 s, unfamiliar 7-file ZIP, push-to-talk 4.32 s; room barge-in 0.5–0.7 s (`c0ffee8`) | STATUS, evidence/results.json |
+| Verified on the Pi (`pi`) | Live batch 1 (1.2.0, ten spoken commands: [evidence/pi-live-batch1.json](evidence/pi-live-batch1.json)); Baseline 2: boot 8 s, memory, SIGKILL resume, rollback 1.1 s, unfamiliar 7-file ZIP, push-to-talk 4.32 s; room barge-in 0.5–0.7 s (`c0ffee8`) | STATUS, evidence/results.json |
 | Pi recordings replayed (`pi_replay`) | ERLE 36.8 / 34.8 dB; 0 false interruptions | STATUS |
 | Live on the laptop (`live`) | Rounds 3–5 acceptance; router A/B; GitHub lifecycle on a disposable repository | BENCHMARK, evidence/live-github-qualification.json |
 | Offline, doubles or official binary (`offline`) | the suites; Home Assistant and Spotify doubles; MCP tool-schema sizes; `setup.py init` sandbox | tests/, evidence/mcp-tool-selection.json |

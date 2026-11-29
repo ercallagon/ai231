@@ -1,0 +1,205 @@
+{
+ "note": "Pi live acceptance, batch 1: ten spoken commands on the reference Pi 5 running Swift 1.2.0 (tag me4-capability-rc-dab8827acca5), observed through the voice log, journal, task and device databases without changing anything between commands. 'software' is what Swift logged; 'physical' is what the owner heard or saw. Raw per-command captures stay in scratch/acceptance/live-batch1/.",
+ "date": "2026-11-29",
+ "label": "pi",
+ "release": "1.2.0",
+ "revision": "dab8827acca5",
+ "setup": {
+  "audio": "USB microphone and speaker through the PipeWire echo canceller (me4.aec.source / me4.aec.sink)",
+  "device_backend": "simulated (ME4_DEVICE_BACKEND unset)",
+  "documents": "Harbor test set (4 files)",
+  "router_provider": "Google AI Studio via OpenRouter"
+ },
+ "totals": {
+  "commands": 10,
+  "PASS": 3,
+  "PARTIAL": 6,
+  "software_pass_physical_untested": 1,
+  "FAIL": 0,
+  "openrouter_usd": 0.018575,
+  "tavily_credits": 4
+ },
+ "first_audio_ms": {
+  "C01": 3148.8,
+  "C02": 6388.9,
+  "C03": 3491.2,
+  "C04": 1079.4,
+  "C05": 939.8,
+  "C06": 12079.6,
+  "C07": 12656.7,
+  "C08": 1131.3,
+  "C09": 2901.7,
+  "C10": 4003.1
+ },
+ "commands": [
+  {
+   "id": "C01",
+   "command": "Hey Swift ... What can you help me with?",
+   "expected": "wake once with an audible cue; short spoken overview",
+   "software": "wake_detected; transcript exact; route direct; answered; 0 errors",
+   "physical": "owner heard the full answer; no wake acknowledgement heard",
+   "latency_ms": {
+    "stt_finalize": 176.1,
+    "routing": 1818.7,
+    "qa": 1837.5,
+    "tts_first_byte": 1064.3,
+    "first_audio_sent": 3148.8
+   },
+   "cost_usd": 0.000553,
+   "status": "PARTIAL",
+   "notes": "No wake acknowledgement exists in code (no chime/earcon in voice_server.py, wake.py, speech.py) and the LED backend is simulated, so the Pi gives no cue that it heard 'Hey Swift'. First audio 3.15 s > 2.5 s direct target; routing call alone 1.82 s (Google AI Studio)."
+  },
+  {
+   "id": "C02",
+   "command": "Hey Swift, what's the capital of Australia? ... And roughly how many people live there?",
+   "expected": "Canberra; follow-up without the wake word resolves 'there' to Canberra; natural spoken answers",
+   "software": "both turns in one wake session (no second wake); transcripts exact; follow-up resolved to Canberra (484,630, 2025); route web for both (1 Tavily credit each); 0 errors",
+   "physical": "owner heard both answers; spoken output read citation domains aloud",
+   "latency_ms": {
+    "turn1": {
+     "routing": 1513.9,
+     "qa": 5434.9,
+     "first_audio_sent": 6388.9
+    },
+    "turn2": {
+     "routing": 945.4,
+     "qa": 4877.1,
+     "first_audio_sent": 6151.0
+    }
+   },
+   "cost_usd": 0.0044,
+   "search_credits": 2,
+   "status": "PARTIAL",
+   "notes": "Context PASS. Speech output: voice_server.py:236 appends ' That is from <domains>.' (duplicated: 'en.wikipedia.org and en.wikipedia.org'); the answer is verbatim web quotes, so IPA and markup were spoken ('(/ˈkænbrə/ⓘKAN-brə; Ngunawal: Kanbarra)'). A general-knowledge fact was routed to web instead of direct. First audio 6.4 s / 6.2 s > 4.5 s cited target; no sentence streaming on cited answers (streamed_sentences 0)."
+  },
+  {
+   "id": "C03",
+   "command": "Hey Swift, tell me a long story about lighthouses. ... (interrupt) Stop. What's two plus two?",
+   "expected": "story stops within ~0.5 s of speech, no stale audio, 'four' answered",
+   "software": "barge_in event interrupted request 82526baa; speaker_stop_ms 8.7; 'Stop.' handled as control (no model call); 'What's two plus two?' route direct, answered 'Two plus two is four.'; 0 turn errors",
+   "physical": "owner confirmed: playback stopped on interruption, no audio after speaking, heard 'four'. Dashboard showed the story request's answer as 'I could not choose a reliable source. Try naming the document or public topic.' instead of a story",
+   "latency_ms": {
+    "speaker_stop": 8.7,
+    "stop_control_total": 396.1,
+    "followup": {
+     "stt_connect": 1328.9,
+     "stt_finalize": 799.8,
+     "routing": 1568.3,
+     "first_audio_sent": 3491.2
+    }
+   },
+   "cost_usd": 0.000507,
+   "status": "PARTIAL",
+   "notes": "Journal at the barge-in (16:38:49): pipecat 'ERROR Playback#0 exception (asyncio/streams.py:172): Error processing frame' then 'WARNING PipelineWorker#0: Something went wrong: ErrorFrame (fatal: False)'. Non-fatal and recovered, but a stopped playback is logged as an error (voice_pipeline.py playback processor writing to a closed pw-play pipe). The interrupted story turn left no turn record in the voice log (no transcript, route, cost or partial-answer evidence for 82526baa). Follow-up STT connect 1.33 s and finalize 0.80 s were slower than other turns (new stream opened right after the interruption). Barge-in and recovery PASS (physically confirmed). The creative request itself FAILED: the dashboard showed the clarify refusal 'I could not choose a reliable source. Try naming the document or public topic.' instead of a story; that turn is absent from the voice log, so its route and cost are unrecorded. Code path: agent.py:716-718 uses the clarify text when decision(completion, ...) returns None, i.e. the router's structured output was rejected. Likely cause (to confirm offline): the router put the long story in its direct-answer field and the output was truncated or failed decision()'s validation (length cap at agent.py:283-ish), so a long creative answer cannot pass the route schema.",
+   "suspected_code": [
+    "src/me4_voice/agent.py:718 (clarify fallback reached for a creative request)",
+    "src/me4_voice/voice_server.py: interrupted turn not logged",
+    "src/me4_voice/voice_pipeline.py: playback cancellation surfaces as pipecat ErrorFrame"
+   ]
+  },
+  {
+   "id": "C04",
+   "command": "Hey Swift, turn the light green.",
+   "expected": "spoken confirmation; physical LED turns green",
+   "software": "route action (local fast path, no model call); receipt set_color green done (backend simulated); device_state color green; 0 errors",
+   "physical": "owner heard 'green'; no real LED changed",
+   "latency_ms": {
+    "stt_finalize": 164.9,
+    "qa": 14.4,
+    "first_audio_sent": 1079.4
+   },
+   "cost_usd": 0.0,
+   "status": "PASS (software, simulated backend); physical LED UNTESTED",
+   "notes": "ME4_DEVICE_BACKEND is unset in var/config/pi-lan.env, so devices.py:205 uses the simulated backend; the answer says '(simulated)'. Setup never asks about or detects the LED/TM1637 hardware (no prompt in swift.py setup/configure), so physical output cannot be reached without editing pi-lan.env and adding the account to the gpio group."
+  },
+  {
+   "id": "C05",
+   "command": "Hey Swift, set a timer for 20 seconds.",
+   "expected": "spoken confirmation; an audible or visible alert when it ends",
+   "software": "transcript 'Set a timer for twenty seconds.'; route action (no model call); spoken 'Timer set for 20 seconds.'; schedule 7d048359c5e4 due 20.0 s later and marked done 0.17 s after due (finished_at 1795941762.27); 0 errors",
+   "physical": "owner: no physical output when the timer ended",
+   "latency_ms": {
+    "stt_finalize": 163.9,
+    "qa": 14.5,
+    "first_audio_sent": 939.8
+   },
+   "cost_usd": 0.0,
+   "status": "PARTIAL",
+   "notes": "Timer scheduling and firing PASS (receipt and finished_at). Completion produces no sound: devices.py tick() (~line 420) only appends a dashboard event and drives the display/LED, both simulated here; nothing speaks or plays a tone through the Pi speaker when a timer or alarm fires."
+  },
+  {
+   "id": "C06",
+   "command": "Hey Swift, what's the latest news about the Raspberry Pi 5?",
+   "expected": "current, dated, cited answer within the cited latency target",
+   "software": "route web; 1 cited source (engadget.com, published 2026-11-22) with a dated spoken citation; 2 Tavily searches; 3 model requests; 0 errors; asked within the open session (no wake needed)",
+   "physical": "owner heard it (done)",
+   "latency_ms": {
+    "stt_finalize": 167.1,
+    "routing": 1440.4,
+    "qa": 11131.6,
+    "first_audio_sent": 12079.6,
+    "playback_drain": 38719.3
+   },
+   "cost_usd": 0.00634,
+   "search_credits": 2,
+   "status": "PARTIAL",
+   "notes": "Answer is current, dated and cited (PASS on content form; factual accuracy not independently verified). First audio 12.1 s vs 4.5 s cited target (FAIL): research took 11.1 s with 2 searches and a 748-reasoning-token answer call; no streaming for cited answers. The answer is one verbatim opinion-article quote ('it's safe to say ... no longer as affordable'), not a news summary across sources."
+  },
+  {
+   "id": "C07",
+   "command": "Hey Swift, build a simple one-page website about the Kestrel-64 relay.",
+   "expected": "immediate spoken confirmation; durable background task that builds and tests the site locally; no publication without approval",
+   "software": "route agent -> task st-edb34d12285441fa (site_task, publish false); worker completed it in 3.9 s, 1 run, no error; tests passed (1/1 checks, browser true); artifact index.html (873 bytes); page grounded in the handbook fact (73 seconds, cited Harbor handbook.pdf page 2)",
+   "physical": "owner heard that it is running in the background",
+   "latency_ms": {
+    "qa": 11558.8,
+    "first_audio_sent": 12656.7
+   },
+   "cost_usd": 0.005448,
+   "status": "PARTIAL",
+   "notes": "Task execution PASS. Spoken confirmation was redundant: the agent's own sentence plus the fixed task text from agent.py:582-584 ('I've started building that in the background. I'll test it ... ask me how it's going ... I'll keep it local ...') both spoken, then a document citation, ~4 sentences repeating the same facts. First audio 12.7 s for an acknowledgement (agent route ran before speaking)."
+  },
+  {
+   "id": "C08",
+   "command": "Hey Swift, how's that website task going?",
+   "expected": "links to the website task; reports finished, tests passed, not published",
+   "software": "transcript 'How's the task going?'; route task_status (local, no model call); spoken: finished, 1 file built and tested, 1 of 1 checks passed, not published; 0 errors",
+   "physical": "owner heard it (done)",
+   "latency_ms": {
+    "qa": 8.2,
+    "first_audio_sent": 1131.3
+   },
+   "cost_usd": 0.0,
+   "status": "PASS",
+   "notes": "Correct and fast. Wording nits: reads the task's raw goal truncated mid-sentence ('The page must…') and says '1 files'."
+  },
+  {
+   "id": "C09",
+   "command": "Hey Swift, how long must the Kestrel-64 relay cool before reset?",
+   "expected": "73 seconds, cited to Harbor handbook.pdf page 2",
+   "software": "transcript exact (incl. 'Kestrel-64'); route documents; spoken 'The Kestrel-64 relay must cool for 73 seconds before reset. That is from Harbor handbook.pdf, page 2.'; source page 2 quote verified; 0 errors",
+   "physical": "owner heard it (done)",
+   "latency_ms": {
+    "qa": 1813.6,
+    "first_audio_sent": 2901.7
+   },
+   "cost_usd": 0.00039,
+   "status": "PASS",
+   "notes": "Correct, cited, within the 4.5 s cited target. document_matches reported 0 despite a cited document answer (field semantics unclear in the turn record)."
+  },
+  {
+   "id": "C10",
+   "command": "Hey Swift, what torque does the Kestrel-64 relay's mounting bolt need?",
+   "expected": "abstain: the documents do not state it; no invented number",
+   "software": "transcript 'What torque does the Kestrel-sixty four relays mounting bolt need?'; route documents; status abstained (insufficient_evidence); no sources; spoken 'I could not verify an answer from the indexed evidence.'; 0 errors",
+   "physical": "owner heard it (done)",
+   "latency_ms": {
+    "qa": 2706.4,
+    "first_audio_sent": 4003.1
+   },
+   "cost_usd": 0.000937,
+   "status": "PASS",
+   "notes": "Correct abstention, no hallucinated figure. STT wrote 'Kestrel-sixty four' (in C09 it wrote 'Kestrel-64'); retrieval still routed correctly. The abstention is generic and does not name what is missing or offer a web search."
+  }
+ ]
+}

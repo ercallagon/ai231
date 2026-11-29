@@ -13,6 +13,10 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 | Polished dashboard | Chromium verified desktop and mobile layout, source citations, tasks, and Pi Start/Stop. A simulated service restart reconnected without replaying the interrupted turn. |
 | Web research | Prior live Tavily qualification returned verified quotes on two scoped questions and abstained on a missing fact. The Pi worker uses the same SQLite job state and retry rules. |
 
+## Pi live acceptance batch 1 (2026-11-29; Pi, Swift 1.2.0)
+
+Ten spoken commands on the reference Pi 5: 3 PASS, 6 PARTIAL, 1 software-only PASS (simulated LED), 0 FAIL. Spend was OpenRouter $0.0186 and 4 Tavily credits. Barge-in (physically confirmed), follow-up context, local actions (about 1 s), task execution and status, a cited document answer (2.9 s) and an abstention all worked. Gaps: a long creative request was refused; spoken citation hostnames and quote markup; first audio for cited web and agent answers at 12 s; no wake acknowledgement; silent timer expiry; the LED and display are unreachable from setup. Details, code locations and follow-ups: HANDOVER, "Pi live acceptance, batch 1"; evidence: [evidence/pi-live-batch1.json](evidence/pi-live-batch1.json).
+
 ## Swift 1.0.0: the `swift` command and one-step Pi setup (2026-11-29; laptop, Pi staging only)
 
 Release `me4-capability-rc-153c8a96e48b` (commit `153c8a96e48b6bfafc0ab3c889dcfac982746a26`). Bundles: code-only on top of `57e7ecf065f2`, SHA-256 `d89650193a7b8a3d22e7bbcfe88912848e5e558273eb6dd1d7c9f341f988ee48`; full, 140 wheels, 249 MiB, SHA-256 `bf78ae228f598cf83b448943a58a02d15246b2fb7f8d770b7758dd4538f06ac0`. Each was built twice with identical bytes. `deploy/pi/release.json` on `main` names them. Decision: DECISIONS, "The swift command and one setup entry point".
