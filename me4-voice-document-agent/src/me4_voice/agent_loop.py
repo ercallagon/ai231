@@ -350,7 +350,7 @@ class Loop:
         elif status == "answered" and not self.calls and agent.ACTION_CLAIM.search(answer):
             answer = agent.NO_ACTION  # nothing ran, so nothing may be reported as done
         result = agent.outcome(status, answer, reason) | {
-            "sources": self.sources if status == "answered" and not self.task else [],  # never partial citations
+            "sources": self.sources if status == "answered" else [],  # never partial citations
             "tools": [{"name": c["name"], "ok": c["ok"]} for c in self.calls],
             "timings": {"model_ms": round(model_ms, 1), "loop_ms": round((perf_counter() - started) * 1000, 1)},
             "usage": {"openrouter": usage, "rounds": rounds, "tools": self.tool_usage}}

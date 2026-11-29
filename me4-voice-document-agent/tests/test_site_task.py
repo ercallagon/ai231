@@ -490,7 +490,7 @@ class SiteTaskAgentTests(unittest.IsolatedAsyncioTestCase):
                          "task_repository": "swift-test/notes-site"}]
         named = await self.turn("Add a footer to my notes-site repo and push it")
         self.assertIn("I queued", named["answer"])
-        self.assertIn("publishing subject to your approval in Tasks", named["answer"])
+        self.assertIn("for swift-test/notes-site. Nothing is pushed until you approve", named["answer"])
         request = jobs.get(self.jobs_db, named["task"]["id"])["request"]
         self.assertEqual((request["source_repository"], request["repository"]), ("swift-test/notes-site", "notes-site"))
         for bad in ("../../etc", "notes site", "https://evil.example/x"):

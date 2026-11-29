@@ -69,6 +69,8 @@ def site_title(goal):
             text = re.sub(r"^(?:an? |the )", "", topic[1], flags=re.I)
         text = re.split(r"[.;]|\s+(?:with|using|based on|that)\s+", text, maxsplit=1, flags=re.I)[0]
     text = re.sub(r"^(?:(?:an?|the|simple|one-page|single-page)\s+)+", "", text, flags=re.I)
+    if len(text) > 80:  # a long goal usually names its subject first; a shared name would share a repository
+        text = re.split(r"[:;.,]\s", text, maxsplit=1)[0]
     if len(text) > 80:
         return "Site build"
     return text[:1].upper() + text[1:] if text else "Site build"

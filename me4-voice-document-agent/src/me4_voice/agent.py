@@ -593,8 +593,14 @@ def start_task(task, submit):
         return outcome("abstained", str(error), "task_refused")
     title = task_status.label(job | {"request": {"goal": task["goal"]} | job.get("request", {})})
     state = "I started" if job["status"] == "running" else "I queued"
-    suffix = ", with publishing subject to your approval in Tasks" if (
-        task["publish"] and not job.get("request", {}).get("authorized")) else ""
+    # An external write is always said: what is written, where, and whether it still waits for approval.
+    authorized, repository = job.get("request", {}).get("authorized"), task.get("repository")
+    suffix = f" for {repository}" if repository else ""
+    if repository or task["publish"]:
+        what = "I'll push only the changed files" if repository else "I'll publish it to GitHub as you asked"
+        suffix += (f". {what} once it passes its tests" if authorized else
+                   ". Nothing is pushed until you approve the exact changed files in Tasks" if repository else
+                   ", with publishing subject to your approval in Tasks")
     when = " to follow the current build" if job.get("waits_for_base") else ""
     return outcome("answered", f"{state} “{title}”{when}{suffix}.") | {
         "task": {"id": job["id"], "kind": job["kind"], "status": job["status"]}}

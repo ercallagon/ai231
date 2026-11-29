@@ -408,7 +408,10 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
                 start = original_pcm.find(segment)
                 self.assertGreaterEqual(start, 0, "ASR must receive unchanged source PCM from the command")
                 print(f"ASR {name}: start={start / 32000:.3f}s, duration={len(segment) / 32000:.3f}s")
-            self.assertEqual(bytes(played), OUTPUT * 2)
+            from me4_voice import voice_pipeline
+            cues = bytes(played).count(voice_pipeline.WAKE_CUE)
+            self.assertEqual(cues, 2, "one wake cue per detected wake, and none on the follow-up")
+            self.assertEqual(bytes(played), voice_pipeline.WAKE_CUE * cues + OUTPUT * 2, "only cues before the replies")
             health = (await (await client.get("/api/status")).json())["speech"]
             self.assertEqual((health["handsfree"]["state"], health["microphone_owner"]), ("speech", "handsfree"))
             answering, cancelled = asyncio.Event(), asyncio.Event()

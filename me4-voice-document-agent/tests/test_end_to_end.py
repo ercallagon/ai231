@@ -167,7 +167,8 @@ class EndToEndTests(unittest.IsolatedAsyncioTestCase):
                                             "the glove rule, and publish it")
         self.assertEqual((build["route"], build["status"]), ("agent", "answered"), build)
         self.assertEqual(sorted(Path(s["path"]).name for s in build["sources"]), ["annual-review.pdf", "handbook.docx"])
-        self.assertIn("Publishing to GitHub waits for your approval in Tasks.", build["answer"])
+        self.assertNotIn("That is from", voice_server.spoken(build), "the sources are kept, not read out")
+        self.assertIn("“Kestrel safety page”, with publishing subject to your approval in Tasks.", build["answer"])
         task_id = build["task"]["id"]
         self.assertIn("4.2 bar", jobs.get(self.jobs_db, task_id)["request"]["goal"])
         self.assertEqual([t["name"] for t in build["tools"]], ["search_documents", "search_documents", "start_site_task"])
@@ -236,7 +237,7 @@ class EndToEndTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(build["route"], "task")
         self.assertNotIn("published", build["answer"].replace("Publishing", ""), "no success claimed at start")
         steer = await self.turn(client, "Also add the Kestrel line's pressure to the page")
-        self.assertIn("as soon as the current build finishes", steer["answer"])
+        self.assertIn("to follow the current build", steer["answer"])
         first, second = build["task"]["id"], steer["task"]["id"]
 
         await self.work()  # builds and tests the first site; the steered edit waits behind it
@@ -286,7 +287,7 @@ class EndToEndTests(unittest.IsolatedAsyncioTestCase):
 
         finished = await self.turn(client, "What did you finish?")
         self.assertIn("is finished and published at", finished["answer"])
-        self.assertIn("“An unrelated recipe card” was cancelled and is not finished", finished["answer"])
+        self.assertIn("“Unrelated recipe card” was cancelled and is not finished", finished["answer"])
         self.assertEqual(len(jobs.overview(self.jobs_db)), 3, "no duplicate jobs")
         for text in (json.dumps(view), json.dumps(listed), finished["answer"]):
             self.assertNotIn(TOKEN, text)

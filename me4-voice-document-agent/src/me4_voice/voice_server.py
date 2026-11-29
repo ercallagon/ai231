@@ -263,7 +263,7 @@ def spoken(result):
     answer = speakable_quote(result["answer"]) if result.get("sources") else result["answer"]
     if citations and answer and answer[-1] not in ".!?":
         answer += "."
-    suffix = f" That is from {' and '.join(citations)}." if citations else ""
+    suffix = f" That is from {' and '.join(citations)}." if citations and not result.get("task") else ""
     return answer + suffix
 
 
