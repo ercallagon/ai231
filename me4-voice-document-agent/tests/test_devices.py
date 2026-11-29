@@ -61,6 +61,12 @@ class Services:
                     ok = parse_qs(body).get("refresh_token") == ["refresh-secret-value"]
                     return self.answer(200 if ok else 400, {"access_token": "spotify-access-secret", "expires_in": 3600}
                                        if ok else {"error": "invalid_grant"})
+                if parts.path == "/search":
+                    kind = query["type"]
+                    items = {"track": [{"name": "Clair de Lune", "uri": "spotify:track:1",
+                                        "artists": [{"name": "Claude Debussy"}]}],
+                             "playlist": [{"name": "Deep Focus", "uri": "spotify:playlist:2"}]}[kind]
+                    return self.answer(200, {kind + "s": {"items": items if "nothing" not in query["q"] else []}})
                 if parts.path.startswith("/me/player"):
                     if self.headers.get("Authorization") != "Bearer spotify-access-secret":
                         return self.answer(401)
@@ -250,6 +256,19 @@ class DeviceTests(unittest.TestCase):
         with patch.dict("os.environ", {"ME4_SPOTIFY_REFRESH_TOKEN": ""}):
             unconfigured = devices.Devices(output=devices.SimulatedOutput(), clock=self.clock)
         self.assertIn("isn't configured", unconfigured.run("m-1", "media_play")["summary"])
+
+    def test_a_named_song_or_playlist_is_searched_and_played_with_spotify_s_own_name(self):
+        self.assertEqual(self.say("play Clair de Lune by Debussy")["summary"],
+                         "Playing Clair de Lune by Claude Debussy on Spotify.")
+        self.assertEqual(self.devices.run("m-2", "media_play", "the Deep Focus playlist")["summary"],
+                         "Playing Deep Focus on Spotify.")
+        plays = [(q, json.loads(b)) for m, p, q, _, b in self.services.log if p == "/me/player/play"]
+        self.assertEqual(plays, [({}, {"uris": ["spotify:track:1"]}), ({}, {"context_uri": "spotify:playlist:2"})])
+        searches = [q for m, p, q, *_ in self.services.log if p == "/search"]
+        self.assertEqual([(q["q"], q["type"]) for q in searches], [("Clair de Lune by Debussy", "track"),
+                                                                   ("Deep Focus", "playlist")])
+        self.assertIn("found no track", self.devices.run("m-3", "media_play", "nothing at all")["summary"])
+        self.assertIsNone(devices.fast_command("play a game of chess"), "only clearly musical phrases are local")
 
     def test_calls_and_messages_are_never_executed(self):
         with self.assertRaises(devices.ActionError):

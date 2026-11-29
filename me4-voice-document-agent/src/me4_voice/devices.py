@@ -292,18 +292,45 @@ class Spotify:
         self._token, self._expires = value["access_token"], time() + int(value.get("expires_in", 3600))
         return self._token
 
-    def control(self, action, value=None):
-        method, path = self.PATHS.get(action, ("PUT", "/me/player/volume"))
-        if action == "media_volume":
-            path += "?" + urlencode({"volume_percent": value})
-        status, _ = fetch_json(self.api + path, method=method, headers={"Authorization": f"Bearer {self.token()}"},
-                               body=b"" if method in {"PUT", "POST"} else None)
+    def play(self, query):
+        """Search Spotify for what was asked (a playlist when the words say so, else a track) and play the top
+        result on the active device. Returns Spotify's own name for what plays (ME3's named-music request)."""
+        kind = "playlist" if re.search(r"\bplaylist\b", query, re.I) else "track"
+        words = re.sub(r"\b(?:playlist|song|track)\b|\bon spotify\b", " ", query, flags=re.I)
+        words = re.sub(r"^\s*(?:the|my|a)\s+", "", " ".join(words.split()), flags=re.I).strip(" ,.")
+        if not words:
+            raise ActionError("Say what to play.")
+        auth = {"Authorization": f"Bearer {self.token()}"}
+        status, found = fetch_json(f"{self.api}/search?" + urlencode({"q": words, "type": kind, "limit": 1}),
+                                   headers=auth)
+        if status != 200:
+            raise ActionError(f"Spotify search returned HTTP {status}.")
+        items = [i for i in ((found or {}).get(kind + "s") or {}).get("items") or [] if i and i.get("uri")]
+        if not items:
+            raise ActionError(f"Spotify found no {kind} for {words}.")
+        item = items[0]
+        body = {"context_uri": item["uri"]} if kind == "playlist" else {"uris": [item["uri"]]}
+        status, _ = fetch_json(f"{self.api}/me/player/play", method="PUT", headers=auth | {
+            "Content-Type": "application/json"}, body=json.dumps(body).encode())
+        self.check(status)
+        artists = ", ".join(a["name"] for a in item.get("artists") or [] if a.get("name"))
+        return f"Playing {item.get('name') or words}" + (f" by {artists}" if artists else "") + " on Spotify."
+
+    def check(self, status):
         if status == 404:
             raise ActionError("Spotify has no active device. Start Spotify on a speaker or phone first.")
         if status == 403:
             raise ActionError("Spotify refused playback control (Premium is required).")
         if status not in {200, 202, 204}:
             raise ActionError(f"Spotify returned HTTP {status}.")
+
+    def control(self, action, value=None):
+        method, path = self.PATHS.get(action, ("PUT", "/me/player/volume"))
+        if action == "media_volume":
+            path += "?" + urlencode({"volume_percent": value})
+        status, _ = fetch_json(self.api + path, method=method, headers={"Authorization": f"Bearer {self.token()}"},
+                               body=b"" if method in {"PUT", "POST"} else None)
+        self.check(status)
 
 
 # ---------- The owner ----------
@@ -488,6 +515,9 @@ class Devices:
                 value = match[0]
             if not self.media.configured:
                 raise ActionError("Music control isn't configured on this Swift (Spotify credentials are missing).")
+            wanted = re.sub(r"^(?:some\s+|the\s+)?music$", "", (value or "").strip(), flags=re.I)
+            if action == "media_play" and wanted:
+                return self.media.play(wanted)
             self.media.control(action, value)
             return {"media_play": "Playing.", "media_pause": "Paused.", "media_next": "Skipped to the next track.",
                     "media_previous": "Back to the previous track."}.get(action, f"Volume set to {value}%.")
@@ -570,6 +600,7 @@ FAST = [
      lambda m: ("get_weather", m[1])),
     (r"^(?:pause|stop)\s+(?:the\s+)?music$", lambda m: ("media_pause", None)),
     (r"^(?:play|resume)\s+(?:the\s+)?music$", lambda m: ("media_play", None)),
+    (r"^play\s+((?:the\s+)?(?:song|track|playlist)\s+.+|.+\s+on\s+spotify|.+\s+by\s+.+)$", lambda m: ("media_play", m[1])),
     (r"^(?:next|skip)\s+(?:song|track)$|^skip\s+(?:this\s+)?(?:song|track)$", lambda m: ("media_next", None)),
     (r"^previous\s+(?:song|track)$", lambda m: ("media_previous", None)),
     (r"^(?:set\s+)?(?:the\s+)?(?:music\s+)?volume\s+(?:to\s+)?(\d{1,3})\s*(?:%|percent)?$", lambda m: ("media_volume", m[1])),
