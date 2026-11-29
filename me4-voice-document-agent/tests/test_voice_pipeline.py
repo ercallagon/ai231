@@ -38,6 +38,27 @@ class Sink:
 
 @unittest.skipUnless(PIPECAT, "Pipecat is not installed in this environment")
 class PlaybackTests(unittest.IsolatedAsyncioTestCase):
+    async def test_local_cues_use_one_speaker_and_alerts_wait_until_idle(self):
+        from me4_voice import voice_pipeline as vp
+
+        session = SimpleNamespace(devices=("mic", "speaker"), stop=asyncio.Event(), quiet=False,
+                                  detector=SimpleNamespace(state="answering"), app=SimpleNamespace(duplex=True))
+        playback = vp.Playback(session)
+        sink = Sink()
+        with patch.object(vp.pi_ptt, "Speaker", return_value=sink), \
+                patch.object(vp.FrameProcessor, "process_frame", lambda *args: _none()):
+            self.assertFalse(await playback.idle_alert(vp.pi_ptt.SCHEDULE_CUES["timer"]))
+            await playback.process_frame(vp.WakeCue(), vp.DOWN)
+        self.assertEqual(bytes(sink.played), vp.WAKE_CUE)
+        self.assertTrue(sink.stopped)
+        session.detector.state = "wake"
+        alert = Sink()
+        with patch.object(vp.pi_ptt, "Speaker", return_value=alert):
+            self.assertTrue(await playback.idle_alert(vp.pi_ptt.SCHEDULE_CUES["alarm"]))
+        self.assertEqual(bytes(alert.played), vp.pi_ptt.SCHEDULE_CUES["alarm"])
+        self.assertIsNone(playback.speaker)
+        self.assertFalse(session.quiet)
+
     async def test_a_barge_in_fences_the_speaker_before_the_interruption_arrives(self):
         from pipecat.frames.frames import TTSAudioRawFrame
 

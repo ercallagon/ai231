@@ -44,6 +44,30 @@ async function api(url, body) {
   return data;
 }
 
+let speakerBusy = false;
+async function refreshSpeaker(change) {
+  if (speakerBusy) return;
+  speakerBusy = true;
+  const slider = $("speaker-volume"), mute = $("speaker-mute"), message = $("speaker-status");
+  slider.disabled = mute.disabled = true;
+  try {
+    const state = await api("/api/speaker", change);
+    slider.value = state.volume;
+    $("speaker-level").textContent = state.volume + "%";
+    mute.textContent = state.muted ? "Unmute" : "Mute";
+    mute.dataset.muted = String(state.muted);
+    slider.disabled = mute.disabled = false;
+    message.textContent = state.muted ? "Speaker muted" : "";
+  } catch (error) {
+    slider.disabled = mute.disabled = true;
+    message.textContent = error.message;
+  } finally {
+    speakerBusy = false;
+  }
+}
+$("speaker-volume").addEventListener("change", (event) => refreshSpeaker({volume: Number(event.target.value)}));
+$("speaker-mute").addEventListener("click", () => refreshSpeaker({muted: $("speaker-mute").dataset.muted !== "true"}));
+
 /* ---------- Theme and navigation ---------- */
 const theme = $("theme");
 theme.value = store((s) => s.getItem("me4-theme")) || "system";
@@ -65,6 +89,7 @@ function route(focus) {
   if (currentView === "tasks") refreshJobs();
   if (currentView === "documents" || currentView === "system") refreshStatus();
   if (currentView === "documents") pollUpload();
+  if (currentView === "system") refreshSpeaker();
   if (focus) {
     window.scrollTo(0, 0);
     $("main").focus({ preventScroll: true });
@@ -656,7 +681,7 @@ async function refreshStatus() {
   }
   renderStatus();
 }
-$("refresh-status").addEventListener("click", refreshStatus);
+$("refresh-status").addEventListener("click", () => { refreshStatus(); refreshSpeaker(); });
 $("refresh-documents").addEventListener("click", () => { refreshStatus(); pollUpload(); });
 
 /* ---------- Professor ZIP intake ---------- */

@@ -13,6 +13,10 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 | Polished dashboard | Chromium verified desktop and mobile layout, source citations, tasks, and Pi Start/Stop. A simulated service restart reconnected without replaying the interrupted turn. |
 | Web research | Prior live Tavily qualification returned verified quotes on two scoped questions and abstained on a missing fact. The Pi worker uses the same SQLite job state and retry rules. |
 
+## G6–G8 and speaker controls (offline, unreleased)
+
+Focused tests verified wake-cue playback, timer and alarm dispatch, the existing barge-in path, authenticated speaker control and configured sink readback. GPIO selection was verified in the configuration tests. Physical acoustic, mixer and GPIO checks are pending for Batch 2. See HANDOVER.
+
 ## G4 contextual follow-up (2026-11-29, live items on laptop, unreleased)
 
 Five frozen route checks passed with OpenRouter. C02 used the direct Canberra reply to scope the population follow-up and verified an exact synthetic quote and URL. Seven calls cost $0.00320 with zero Tavily or Deepgram usage. Offline: 24 tests and 47 subtests passed, with zero non-loopback connection attempts. G5 web selection is unchanged and substantive latency remains open. See HANDOVER for replay boundaries.

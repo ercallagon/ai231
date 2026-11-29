@@ -11,6 +11,7 @@ WebSocket /ws protocol (one utterance at a time):
 
 import argparse
 import asyncio
+from collections import deque
 from contextlib import aclosing, closing, suppress
 import hmac
 import ipaddress
@@ -377,6 +378,8 @@ class VoiceApp:
         # "disarmed": a dashboard tab arms it and owns it; "text": no Pi audio at all.
         self.start_mode = "disarmed"
         self.unattended = Unattended(self)
+        self.handsfree_playback = None
+        self.idle_speaker = asyncio.Lock()
 
     @property
     def duplex(self):
@@ -617,6 +620,8 @@ class VoiceApp:
     async def pi_turn(self, ws, stop, devices, session_id, *, previous="", conversation=""):
         transcriber = self.transcriber(ws, session_id)
         try:
+            async with self.idle_speaker:
+                pass  # let a short idle alert finish before recording
             await transcriber.start()
 
             async def listening():
@@ -652,6 +657,8 @@ class VoiceApp:
         """Own the same ALSA capture once while the local gate admits successive turns, on the Pipecat pipeline."""
         from . import voice_pipeline
 
+        async with self.idle_speaker:
+            pass
         return await voice_pipeline.handsfree(self, ws, stop, devices, session_id)
 
     async def turn(self, ws, transcriber, *, speaker=None, stop=None, previous="", conversation="", handsfree=False,
@@ -1121,11 +1128,55 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
     job_routes = JobRoutes(jobs_db)
 
     async def device_clock(app):
-        ticking = asyncio.create_task(devices.run_clock())
-        yield
-        ticking.cancel()
-        await asyncio.gather(ticking, return_exceptions=True)
-        devices.close()
+        pending = deque(maxlen=20)
+
+        async def alert(due):
+            pending.extend(row["kind"] for row in due)
+            if not pending:
+                return
+            audio = pi_ptt.SCHEDULE_CUES[pending[0]]
+            try:
+                if voice.handsfree_playback is not None:
+                    if not await voice.handsfree_playback.idle_alert(audio):
+                        return
+                elif voice.pi_owner is None:
+                    async with voice.idle_speaker:
+                        await pi_ptt.schedule_cue(pi_devices[1], audio)
+                else:
+                    return
+            except (OSError, TimeoutError) as error:
+                voice.log({"at": time(), "errors": [{"stage": "schedule_cue", "error": type(error).__name__}]})
+            pending.popleft()
+
+        ticking = asyncio.create_task(devices.run_clock(
+            alert if pi_devices and voice.start_mode != "text" else None))
+        try:
+            yield
+        finally:
+            ticking.cancel()
+            await asyncio.gather(ticking, return_exceptions=True)
+            devices.close()
+
+    volume_lock = asyncio.Lock()
+
+    async def speaker_volume(request):
+        from . import speaker_volume as volume
+        if not pi_devices:
+            return web.json_response({"error": "Pi speaker is not configured."}, status=503)
+        if request.method == "POST":
+            try:
+                action, value = volume.setting(await request.json())
+            except (ValueError, UnicodeDecodeError) as error:
+                return web.json_response({"error": str(error)}, status=400)
+        try:
+            async with volume_lock:
+                if request.method == "GET":
+                    result = await asyncio.to_thread(volume.status, pi_devices[1])
+                else:
+                    result = await asyncio.to_thread(volume.update, pi_devices[1], action, value)
+            return web.json_response(result)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return web.json_response({"error": "The configured Pi speaker is unavailable."}, status=503)
 
     async def device_status(request):
         return web.json_response(await asyncio.to_thread(devices.snapshot))
@@ -1222,6 +1273,7 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
                     web.post("/api/jobs/{job_id}/approval", job_routes.approval),
                     web.get("/api/jobs/{job_id}/files/{path:.+}", job_routes.file),
                     web.post("/api/tasks", job_routes.submit_task), web.get("/api/tools", job_routes.tools),
+                    web.get("/api/speaker", speaker_volume), web.post("/api/speaker", speaker_volume),
                     web.get("/api/devices", device_status), web.post("/api/devices/action", device_action),
                     web.get("/api/conversations/{conversation_id}", voice.conversation_view),
                     web.delete("/api/conversations/{conversation_id}", voice.conversation_clear)])

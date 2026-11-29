@@ -43,9 +43,13 @@ Commits on `main` after `6a090fb`. They are **not in a release yet**: the Pi sti
 - **Substantive latency remains open.** The full laptop speech harness stalled before producing a timed turn. In the segmented replay, the production coordinator emitted the local chime frame and live Aura returned the first substantive PCM. Ten turns used recorded search duration: one captured Tavily result and nine synthetic responses. Chime enqueue p50 was 1.14 s. Substantive first-PCM p50 was 5.08 s, with 0/10 at or below 4.5 s. The captured C06-style turn took 1.71 s to enqueue the chime and 11.59 s to receive first PCM, including 5.50 s of search. Batch 1 C06 took 12.08 s to first substantive audio and had no chime. The historical comparison used a different search snapshot and measurement boundary. End-to-end playback, C07 latency and Pi timing remain unverified.
 - **Verification and usage.** 49 focused tests and 68 subtests passed with zero non-loopback connections. Live qualification used $0.02459 across 53 OpenRouter calls and 2 Tavily credits. Aura reported 893 characters on successful requests. The 980 submitted characters including a disconnected request imply an upper list-price estimate of $0.02940. Raw captures and the rejected router adjustment are local in `scratch/g4g5-live/`.
 
-## GPIO configuration checkpoint (2026-11-29)
+## G6–G8 and Pi speaker controls
 
-`swift configure --devices pi` selects the physical RGB LED and TM1637 backend. `--devices simulated` restores simulation. Configuration reports the BCM wiring and GPIO group step. Offline configuration tests passed. The Pi wiring, permissions and physical LED/display remain to be verified. Wake acknowledgement, timer/alarm sound and dashboard speaker volume remain open.
+`swift configure --devices pi` selects the physical RGB LED and TM1637 backend. `--devices simulated` restores simulation. Configuration reports the BCM wiring and GPIO group step. Offline configuration tests passed. The Pi wiring, permissions and physical LED/display remain to be verified. Wake acknowledgement uses a short local cue through the Pipecat playback processor. Timers and alarms use distinct local sounds, wait for voice playback to finish, and pause idle wake detection during the alert and its short audio tail. Alerts due while Swift is stopped keep the existing missed-schedule behavior.
+
+System → Pi speaker sets volume or mute through WirePlumber and displays the physical sink readback. With AEC configured it resolves the hardware sink behind Swift’s echo-cancel route. The control requires a PipeWire speaker. Focused offline replay covered wake audio, existing barge-in, timer/alarm dispatch, authenticated volume requests and mixer readback with doubles.
+
+Batch 2 physical checks are to hear the wake cue while speaking naturally, verify no false wake or interruption and confirm real barge-in, let one timer and one alarm fire including an alert deferred during speech, adjust volume and toggle mute/unmute while listening, and confirm the RGB LED and TM1637 operate in physical mode.
 
 ## Pi cleanup and root cause of the unintended start (2026-11-29)
 
@@ -187,10 +191,7 @@ Venue: **offline** (laptop, no providers: recorded replies, doubles, unit tests)
 3. **G3 + G4: natural spoken answers.**
    - Speak one attribution such as "according to Wikipedia", de-duplicated, and strip IPA, "ⓘ", bracketed pronunciations and markup from the spoken text only (the cited quote stays verbatim in `sources`). Keep stable general knowledge on `direct` in the router prompt.
    - The laptop tests and live router replay passed. Confirm on the Pi that C02 answers the capital directly and speaks the contextual population answer with one attribution.
-4. **G6 + G7 + G8: physical feedback.**
-   - A local wake earcon on `wake_detected` (no provider call; check it does not self-trigger through the echo canceller). A spoken "Your 20 seconds timer is done" through the speaker when `tick()` fires and audio is idle, queued otherwise. `swift configure --devices` detects the GPIO LED and TM1637, sets `ME4_DEVICE_BACKEND=pi` and prints the single `sudo usermod -aG gpio $USER` step.
-   - Accept: tests in `test_devices` and `test_speech_mcp`; on the Pi, the owner hears the earcon and the timer alert, and sees the LED change colour.
-   - Venue: offline, then Pi.
+4. **G6 + G7 + G8 and speaker controls.** The implementation passed focused laptop checks. Complete the Batch 2 physical checks listed in “G6–G8 and Pi speaker controls” above.
 5. **G9 + G10 + G12: task wording and naming.**
    - One sentence when a task starts. A short title instead of the truncated goal. Correct plurals. Repository names derived from the subject (for example `kestrel-64-relay-site`), private by default, confirmed before publishing.
    - Accept: unit tests; then one live publish to a repository the owner names (owner approval required: a GitHub write).

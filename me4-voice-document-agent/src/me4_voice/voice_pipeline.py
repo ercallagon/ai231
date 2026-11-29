@@ -18,9 +18,7 @@ the agent turn is cancelled (its question stays context, the unheard reply is dr
 speaker is silenced. Capture never waits on MCP: audio is queued to the turn's stream, which was opened ahead.
 """
 
-import array
 import asyncio
-import math
 from contextlib import aclosing
 from dataclasses import dataclass
 import sys
@@ -87,18 +85,14 @@ class Played(SystemFrame):
     cue: float | None = None
 
 
-def cue_pcm(rate=24000):
-    """A soft rising two-note chime (0.24 s, 24 kHz mono s16le), made locally: no provider call, no TTS queue."""
-    samples = array.array("h")
-    for freq in (660.0, 880.0):
-        count = int(rate * .12)
-        for i in range(count):
-            envelope = math.sin(math.pi * i / count)  # fades in and out: no clicks
-            samples.append(int(5500 * envelope * math.sin(2 * math.pi * freq * i / rate)))
-    return samples.tobytes()
+CUE = pi_ptt.cue_pcm()
+WAKE_CUE = pi_ptt.cue_pcm((440, 550), duration=.07)
 
 
-CUE = cue_pcm()
+@dataclass
+class WakeCue(DataFrame):
+    """Local wake acknowledgement, carried through the interruptible playback queue."""
+    audio: bytes = WAKE_CUE
 
 
 @dataclass
@@ -113,6 +107,7 @@ class Session:
     def __init__(self, app, ws, stop, devices, session_id):
         self.app, self.ws, self.stop, self.devices, self.session_id = app, ws, stop, devices, session_id
         self.detector, self.active_trace = app.wake, None
+        self.quiet = False
 
     async def event(self, state, *, reason=None, sample=None, trace=None):
         self.app.wake_state = state
@@ -139,6 +134,8 @@ class WakeGate(FrameProcessor):
     async def process_frame(self, frame, direction):
         await super().process_frame(frame, direction)
         if isinstance(frame, InputAudioRawFrame) and direction == DOWN:
+            if self.s.quiet:
+                return
             for kind, sample, segment in self.s.detector.feed(frame.audio):
                 await self.gate(kind, sample, segment)
         elif isinstance(frame, TurnDone):
@@ -162,6 +159,7 @@ class WakeGate(FrameProcessor):
         elif kind == "wake":
             s.session_id = uuid4().hex
             await self.push_frame(Wake())  # an immediate command streams into the queue while this opens
+            await self.push_frame(WakeCue())
             await s.event("speech", reason="wake_detected", sample=sample)
         elif kind == "barge_in":
             await self.barge_in(sample)
@@ -550,6 +548,9 @@ class Playback(FrameProcessor):
         if isinstance(frame, OpenSpeaker):
             await self.close()
             self.speaker, self.fenced = await pi_ptt.Speaker(self.s.devices[1]).__aenter__(), False
+        elif isinstance(frame, WakeCue):
+            if self.speaker is None:
+                await self.local_cue(frame.audio, quiet=not self.s.app.duplex)
         elif isinstance(frame, Cue):
             if self.speaker is not None and not self.fenced and self.first is None:
                 self.cue = perf_counter()
@@ -571,6 +572,31 @@ class Playback(FrameProcessor):
             await self.close()
         else:
             await self.push_frame(frame, direction)
+
+    async def local_cue(self, audio, *, quiet):
+        self.s.quiet = quiet
+        self.fenced = False
+        try:
+            async with asyncio.timeout(3):
+                self.speaker = await pi_ptt.Speaker(self.s.devices[1]).__aenter__()
+                await self.speaker.write(audio)
+                await self.speaker.finish()
+        except (OSError, TimeoutError) as error:
+            if not self.fenced:
+                self.s.app.log({"at": time(), "errors": [{"stage": "local_cue", "error": type(error).__name__}]})
+        finally:
+            try:
+                await self.close()
+                if quiet:
+                    await asyncio.sleep(.12)
+            finally:
+                self.s.quiet = False
+
+    async def idle_alert(self, audio):
+        if self.s.stop.is_set() or self.s.detector.state != "wake" or self.speaker is not None:
+            return False
+        await self.local_cue(audio, quiet=True)
+        return True
 
     async def silence(self):
         """A barge-in: stop the speaker now and write nothing more until the next reply opens one."""
@@ -606,8 +632,11 @@ async def handsfree(app, ws, stop, devices, session_id):
     try:
         await asyncio.wait_for(gate.started.wait(), 10)
 
+        app.handsfree_playback = playback
+
         async def on_pcm(pcm):
-            await mic.push_audio_frame(InputAudioRawFrame(pcm, 16000, 1))
+            if not s.quiet:
+                await mic.push_audio_frame(InputAudioRawFrame(pcm, 16000, 1))
 
         await pi_ptt.capture(on_pcm, stop.wait, devices[0], lambda: s.event("wake", reason="armed"), continuous=True)
     except (OSError, RuntimeError, TimeoutError) as error:
@@ -616,6 +645,7 @@ async def handsfree(app, ws, stop, devices, session_id):
         if not ws.closed:
             await ws.send_json({"type": "error", **failure})
     finally:
+        app.handsfree_playback = None
         await worker.cancel()
         await asyncio.gather(running, return_exceptions=True)
         s.detector.reset()

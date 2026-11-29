@@ -107,6 +107,24 @@ def playback_command(speaker):
             "-r", str(OUT_RATE), "-c", "1")
 
 
+def cue_pcm(notes=(660, 880), duration=.12):
+    samples = []
+    count = round(OUT_RATE * duration)
+    for frequency in notes:
+        samples.extend(int(5500 * math.sin(math.pi * i / count)
+                           * math.sin(2 * math.pi * frequency * i / OUT_RATE)) for i in range(count))
+    return struct.pack(f"<{len(samples)}h", *samples)
+
+
+SCHEDULE_CUES = {"timer": cue_pcm((880, 660, 880)), "alarm": cue_pcm((880, 440, 880, 440), .15)}
+
+
+async def schedule_cue(device, audio):
+    async with asyncio.timeout(3), Speaker(device) as speaker:
+        await speaker.write(audio)
+        await speaker.finish()
+
+
 async def cue(speaker):
     samples = [int(6500 * math.sin(2 * math.pi * 880 * i / OUT_RATE))
                for i in range(OUT_RATE // 6)]
@@ -193,6 +211,9 @@ class Speaker:
         if self.player is None:
             self.player = await asyncio.create_subprocess_exec(
                 *playback_command(self.device), stdin=asyncio.subprocess.PIPE)
+        if self.stopped:
+            await self.stop()  # a barge-in may have arrived while the playback process was starting
+            return
         self.player.stdin.write(pcm)
         await self.player.stdin.drain()
         self.count += len(pcm)

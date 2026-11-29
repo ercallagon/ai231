@@ -438,9 +438,11 @@ class Devices:
             pass
         return [dict(row) for row in due]
 
-    async def run_clock(self):
+    async def run_clock(self, on_tick=None):
         while True:
-            await asyncio.to_thread(self.tick)
+            due = await asyncio.to_thread(self.tick)
+            if on_tick is not None:
+                await on_tick(due)
             await asyncio.sleep(0.5)
 
     # ----- the action entry point -----

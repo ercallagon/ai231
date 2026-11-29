@@ -191,6 +191,31 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(login.status, 303)
         return client, headers
 
+    async def test_dashboard_speaker_readback_and_scheduled_pi_audio(self):
+        from unittest.mock import AsyncMock
+        from me4_voice import speaker_volume
+
+        output = AsyncMock()
+        with patch.object(voice_server.pi_ptt, "schedule_cue", output), \
+                patch.object(speaker_volume, "status", return_value={"volume": 41, "muted": False}), \
+                patch.object(speaker_volume, "update", return_value={"volume": 41, "muted": True}) as update:
+            client, headers = await self.pi_https_client(self.root / "none.sqlite")
+            current = await client.get("/api/speaker")
+            self.assertEqual(await current.json(), {"volume": 41, "muted": False})
+            self.assertEqual((await client.post("/api/speaker", json={"muted": True})).status, 403)
+            self.assertEqual((await client.post("/api/speaker", headers=headers, json={"volume": 101})).status, 400)
+            changed = await client.post("/api/speaker", headers=headers, json={"muted": True})
+            self.assertEqual(await changed.json(), {"volume": 41, "muted": True})
+            update.assert_called_once_with("fixture speaker", "set-mute", "1")
+
+            devices = client.server.app[voice_server.VOICE].devices
+            for kind in ("timer", "alarm"):
+                devices.schedule(kind, kind, devices.clock())
+                async with asyncio.timeout(4):
+                    while output.await_count < (1 if kind == "timer" else 2):
+                        await asyncio.sleep(.05)
+                self.assertEqual(output.await_args.args, ("fixture speaker", voice_server.pi_ptt.SCHEDULE_CUES[kind]))
+
     async def replay(self, pi=False):
         db, original = await self.grounded_fixture()
         log = self.root / "voice.jsonl"
@@ -568,6 +593,10 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
                 await self.stop()
 
             async def write(self, pcm):
+                from me4_voice.voice_pipeline import WAKE_CUE
+                if pcm == WAKE_CUE:
+                    session.sinks.remove(self)
+                    return
                 (self.stale if self.stopped else self.played).extend(pcm)
 
             async def finish(self):

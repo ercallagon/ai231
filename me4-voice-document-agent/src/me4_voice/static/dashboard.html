@@ -177,6 +177,13 @@
       </div>
       <p class="muted service-note" id="status-note" role="status">Checking server status…</p>
       <div class="services" id="services"></div>
+      <section class="panel" aria-labelledby="speaker-title">
+        <h2 id="speaker-title">Pi speaker</h2>
+        <label for="speaker-volume">Volume <span id="speaker-level">—</span></label>
+        <input id="speaker-volume" type="range" min="0" max="100" disabled>
+        <button id="speaker-mute" class="button" type="button" disabled>Mute</button>
+        <p id="speaker-status" role="status"></p>
+      </section>
       <section class="panel" aria-labelledby="timings-title">
         <h2 id="timings-title">Latest voice turn</h2>
         <table id="timings"><tbody><tr><td class="muted empty">No voice turn yet.</td></tr></tbody></table>
