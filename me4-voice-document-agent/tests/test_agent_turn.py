@@ -73,8 +73,16 @@ class AgentTurnTests(unittest.TestCase):
         self.assertIsNone(agent.decision(completion(fields | {"route": "direct", "answer": "x" * 3001}), {1: "q"}))
         with patch.object(agent.openrouter, "request_completion",
                           return_value=(completion(fields | {"route": "direct", "answer": story}), 5.0)) as router:
-            result = agent.turn(self.db, "Tell me a long story about a lighthouse keeper.", web=False)
+            routes = []
+            result = agent.turn(self.db, "Tell me a long story about a lighthouse keeper.", web=False,
+                                on_route=routes.append)
         self.assertEqual(result["answer"], story.strip())
+        self.assertEqual(routes, [], "a direct answer gets no acknowledgement chime")
+        with patch.object(agent.openrouter, "request_completion", return_value=(completion(
+                fields | {"route": "web", "web_clause": 1}), 5.0)), patch.object(
+                agent.research, "research", return_value=agent.research.abstain("insufficient_evidence") | {"timing_ms": {}}):
+            agent.turn(self.db, PUBLIC_QUESTION, web=True, on_route=routes.append)
+        self.assertEqual(routes, ["web"])
         self.assertGreaterEqual(router.call_args.kwargs["max_tokens"], 2048, "the router has room to finish a story")
 
     def test_an_interruption_during_routing_runs_no_device_action_but_keeps_the_task(self):

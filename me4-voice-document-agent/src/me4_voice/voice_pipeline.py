@@ -18,7 +18,9 @@ the agent turn is cancelled (its question stays context, the unheard reply is dr
 speaker is silenced. Capture never waits on MCP: audio is queued to the turn's stream, which was opened ahead.
 """
 
+import array
 import asyncio
+import math
 from contextlib import aclosing
 from dataclasses import dataclass
 import sys
@@ -29,7 +31,7 @@ import aiohttp
 from loguru import logger
 from pipecat.frames.frames import (InputAudioRawFrame, InterimTranscriptionFrame, InterruptionFrame,
                                    LLMFullResponseEndFrame, LLMFullResponseStartFrame, LLMTextFrame, StartFrame,
-                                   SystemFrame, TranscriptionFrame, TTSAudioRawFrame, VADUserStartedSpeakingFrame,
+                                   DataFrame, SystemFrame, TranscriptionFrame, TTSAudioRawFrame, VADUserStartedSpeakingFrame,
                                    VADUserStoppedSpeakingFrame)
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
@@ -82,6 +84,27 @@ class Played(SystemFrame):
     """Upstream: the reply's audio drained (or there was none)."""
     first_audio: float | None = None
     drained: float | None = None
+    cue: float | None = None
+
+
+def cue_pcm(rate=24000):
+    """A soft rising two-note chime (0.24 s, 24 kHz mono s16le), made locally: no provider call, no TTS queue."""
+    samples = array.array("h")
+    for freq in (660.0, 880.0):
+        count = int(rate * .12)
+        for i in range(count):
+            envelope = math.sin(math.pi * i / count)  # fades in and out: no clicks
+            samples.append(int(5500 * envelope * math.sin(2 * math.pi * freq * i / rate)))
+    return samples.tobytes()
+
+
+CUE = cue_pcm()
+
+
+@dataclass
+class Cue(DataFrame):
+    """Downstream: the "working on it" chime for a slow route. A DataFrame, so an interruption drops it."""
+    audio: bytes = CUE
 
 
 class Session:
@@ -357,6 +380,14 @@ class Reply:
     def __init__(self, question):
         self.gate, self.texts, self.started = SpeakGate(question), asyncio.Queue(), False
         self.loop, self.played, self.consumer = asyncio.get_running_loop(), asyncio.Future(), None
+        self.slow = asyncio.Event()
+
+    def on_route(self, route):
+        """agent.turn's on_route (a slow route was chosen), called from the agent's worker thread."""
+        try:
+            self.loop.call_soon_threadsafe(self.slow.set)
+        except RuntimeError:
+            pass
 
     def on_text(self, text, closed=False):
         """agent.turn's on_text, called from the agent's worker thread."""
@@ -399,13 +430,14 @@ class SwiftTurn(FrameProcessor):
         self.reply = reply = Reply(text)
         self.tts.reply = {"trace": transcriber.trace, "usage": None, "error": None}
         reply.consumer = asyncio.create_task(self.stream(reply))
+        cue = asyncio.create_task(self.acknowledge(reply))
         try:
             await self.push_frame(OpenSpeaker())
             await s.ws.send_json({"type": "pi_answering", **transcriber.trace})
             async with asyncio.timeout(120):
                 await app.turn(s.ws, transcriber, stop=transcriber.endpoint_at, conversation=s.session_id,
                                handsfree=True, context=context, transcript=text, speak=self.speak,
-                               on_text=reply.on_text)
+                               on_text=reply.on_text, on_route=reply.on_route)
         except asyncio.CancelledError:
             # ME3 keeps the user's finalized question as context; the interrupted reply is dropped.
             app.conversations.interrupted(s.session_id, transcriber.trace["request_id"], context.get("question"))
@@ -418,6 +450,7 @@ class SwiftTurn(FrameProcessor):
             if not s.ws.closed:
                 await s.ws.send_json({"type": "error", **failure})
         finally:
+            cue.cancel()
             reply.consumer.cancel()
             closing = asyncio.ensure_future(transcriber.close())  # the ASR operation closes even when cancelled
             try:
@@ -427,6 +460,14 @@ class SwiftTurn(FrameProcessor):
                 raise
         await self.push_frame(CloseSpeaker())
         await self.push_frame(TurnDone(context.get("control")), UP)
+
+    async def acknowledge(self, reply):
+        """Pi 2026-11-29: web and agent turns were silent for 6-12.7 s. When the router picks a slow route and
+        nothing has been said yet, play the local chime. The spoken "Let me check." was measured and removed
+        (2026-11-26): it waited for an Aura round trip (p50 2.95 s) and held the answer 0.66 s behind it."""
+        await reply.slow.wait()
+        if not reply.started:
+            await self.push_frame(Cue())
 
     async def stream(self, reply):
         while (item := await reply.texts.get()) is not None:
@@ -454,6 +495,8 @@ class SwiftTurn(FrameProcessor):
         if reply.started:
             await self.push_frame(LLMFullResponseEndFrame())
             played = await reply.played
+            if played.cue is not None:
+                timings["acknowledgement_ms"] = round((played.cue - stop) * 1000, 1)
             if played.first_audio is not None:
                 timings["first_audio_sent_ms"] = round((played.first_audio - stop) * 1000, 1)
                 timings["playback_drain_ms"] = round((played.drained - stop) * 1000, 1)
@@ -500,13 +543,17 @@ class Playback(FrameProcessor):
 
     def __init__(self, session):
         super().__init__()
-        self.s, self.speaker, self.first, self.fenced = session, None, None, False
+        self.s, self.speaker, self.first, self.fenced, self.cue = session, None, None, False, None
 
     async def process_frame(self, frame, direction):
         await super().process_frame(frame, direction)  # an interruption has already dropped queued audio
         if isinstance(frame, OpenSpeaker):
             await self.close()
             self.speaker, self.fenced = await pi_ptt.Speaker(self.s.devices[1]).__aenter__(), False
+        elif isinstance(frame, Cue):
+            if self.speaker is not None and not self.fenced and self.first is None:
+                self.cue = perf_counter()
+                await self.speaker.write(frame.audio)
         elif isinstance(frame, TTSAudioRawFrame):
             if self.speaker is not None and not self.fenced:
                 self.first = self.first or perf_counter()
@@ -516,8 +563,8 @@ class Playback(FrameProcessor):
             # end: it also follows 3 s without audio, as while a held sentence waits for the model.)
             if self.speaker is not None and self.first is not None:
                 await self.speaker.finish()
-            await self.push_frame(Played(self.first, perf_counter()), UP)
-            self.first = None
+            await self.push_frame(Played(self.first, perf_counter(), self.cue), UP)
+            self.first = self.cue = None
         elif isinstance(frame, CloseSpeaker):
             await self.close()
         elif isinstance(frame, InterruptionFrame):

@@ -174,6 +174,8 @@ ROUTE_EFFORT = "minimal"
 # over 600 characters (or one cut off by the 1,024-token limit) failed decision(). Creative direct answers may run
 # to about 250 words; the router gets room to finish one.
 MAX_DIRECT_ANSWER = 3000
+# Pi 2026-11-29 (batch 1, C02/C06/C07): first audio 6-12.7 s on these routes, silent until the answer.
+SLOW_ROUTES = frozenset({"web", "combined", "agent"})
 ROUTE_MAX_TOKENS = 2048
 ESCALATE = {"data": {"plan_refused", "plan_invalid", "no_matching_rows", "subject_not_in_table"},
             "documents": {"no_retrieval_matches"}}
@@ -641,8 +643,8 @@ def turn(*args, **kwargs):
 
 
 def routed_turn(db_path, question, bge_model=None, *, previous_question="", history=None, web=None, tasks=None,
-                devices=None, operation_id=None, desk=None, cancelled=None, reads=None, on_text=None, services=None):
-    """One typed or spoken turn. on_text(new text, closed), when given, receives a direct answer while it streams
+                devices=None, operation_id=None, desk=None, cancelled=None, reads=None, on_text=None, services=None, on_route=None):
+    """One typed or spoken turn. on_route(route), when given, hears once that the router chose a slow route (SLOW_ROUTES), so a voice host can acknowledge before the answer is ready. on_text(new text, closed), when given, receives a direct answer while it streams
     (a voice host speaks it as it arrives; closed once the answer is complete, before the rest of the router's reply
     arrives); every other route, and the checked result, are unchanged."""
     started = perf_counter()
@@ -731,6 +733,8 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             web_query = clauses[joined]
         if route in {"direct", "clarify"} and ACTION_CLAIM.search(answer):
             answer = NO_ACTION if route == "direct" else "Which do you mean? I haven't changed anything."
+        if on_route is not None and route in SLOW_ROUTES and not (cancelled is not None and cancelled.is_set()):
+            on_route(route)
         if cancelled is not None and cancelled.is_set() and route in {"action", "agent"}:
             # The user interrupted while the router decided: no device changes and no agent run starts. A routed
             # task still starts (interruption never cancels work), as does an explicit task request.

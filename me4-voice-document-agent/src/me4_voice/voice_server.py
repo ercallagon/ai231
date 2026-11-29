@@ -381,7 +381,8 @@ class VoiceApp:
                                      status=502)
         return web.json_response({k: result.get(k) for k in ANSWER_FIELDS})
 
-    async def agent_turn(self, question, previous="", conversation="", request_id=None, on_text=None, origin="voice"):
+    async def agent_turn(self, question, previous="", conversation="", request_id=None, on_text=None, origin="voice",
+                         on_route=None):
         """One shared agent turn. A conversation ID supplies server-held context and records the turn. origin is
         "typed" only for an authenticated dashboard request: it authorizes the steps a task needs (github_task)."""
         history = self.conversations.history(conversation) if conversation else None
@@ -396,7 +397,7 @@ class VoiceApp:
                                              desk=task_status.Desk(jobs_db, conversation) if jobs_db else None,
                                              cancelled=cancelled, reads=getattr(self, "reads", None),
                                              services=getattr(self, "services", None),
-                                             on_text=on_text)
+                                             on_text=on_text, **({"on_route": on_route} if on_route else {}))
         except asyncio.CancelledError:
             cancelled.set()
             raise
@@ -625,7 +626,7 @@ class VoiceApp:
         return await voice_pipeline.handsfree(self, ws, stop, devices, session_id)
 
     async def turn(self, ws, transcriber, *, speaker=None, stop=None, previous="", conversation="", handsfree=False,
-                   context=None, transcript=None, speak=None, on_text=None):
+                   context=None, transcript=None, speak=None, on_text=None, on_route=None):
         """One spoken turn. A host that already finalized the transcript passes it; a host with its own speech
         output (the Pipecat pipeline) passes speak(text, trace, timings, stop) -> (usage, error), and may pass
         on_text to receive a direct answer while it streams (called from the agent's thread)."""
@@ -636,7 +637,8 @@ class VoiceApp:
         try:
             return await self.turn_steps(ws, transcriber, record, timings, speaker=speaker, stop=stop,
                                          previous=previous, conversation=conversation, handsfree=handsfree,
-                                         context=context, transcript=transcript, speak=speak, on_text=on_text)
+                                         context=context, transcript=transcript, speak=speak, on_text=on_text,
+                                         on_route=on_route)
         except asyncio.CancelledError:
             # Pi 2026-11-29 (batch 1, C03): a barge-in cancelled the turn before it was logged, so its transcript,
             # route and cost were lost. The record keeps whatever the turn had reached.
@@ -646,7 +648,7 @@ class VoiceApp:
             raise
 
     async def turn_steps(self, ws, transcriber, record, timings, *, speaker, stop, previous, conversation,
-                         handsfree, context, transcript, speak, on_text):
+                         handsfree, context, transcript, speak, on_text, on_route):
         trace = transcriber.trace
         transcript = await transcriber.finish() if transcript is None else transcript
         if handsfree:
@@ -674,7 +676,8 @@ class VoiceApp:
             qa_start = perf_counter()
             try:
                 result = await self.agent_turn(transcript, previous, conversation, trace["request_id"],
-                                               **({"on_text": on_text} if on_text else {}))
+                                               **({"on_text": on_text} if on_text else {}),
+                                               **({"on_route": on_route} if on_route else {}))
             except (OSError, sqlite3.Error, ValueError, RuntimeError) as error:
                 diagnose("voice_turn_failed", trace["request_id"], qa_start, error)
                 result = {"status": "error", "answer": "Swift could not answer. Check the index and providers.",

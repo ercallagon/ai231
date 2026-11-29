@@ -10,6 +10,7 @@ import sqlite3
 import ssl
 import subprocess
 import sys
+import time
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -640,6 +641,28 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
         await ws.send_json({"type": "arm"})
         await receive("pi_handsfree", state="wake")
         return session
+
+    async def test_a_slow_route_plays_the_local_chime_before_its_answer_and_a_direct_one_does_not(self):
+        from me4_voice import voice_pipeline
+
+        def slow_turn(db_path, question, *args, on_route=None, **options):
+            on_route("web")  # the router chose web research: Swift acknowledges, then the answer follows
+            time.sleep(.3)
+            return {"status": "answered", "route": "web", "answer": "The square is open.", "sources": []}
+
+        s = await self.scripted_session()
+        self.transcripts = ["Hey Swift, Is the public square open today?"]
+        with patch.object(voice_server.agent, "turn", side_effect=slow_turn):
+            await s.feed(b"W")
+            await s.receive("pi_handsfree", reason="wake_detected")
+            await s.feed(b"U")
+            _, result, done = await s.finished_turn("Is the public square open today?")
+        played = bytes(s.sinks[0].played)
+        self.assertTrue(played.startswith(voice_pipeline.CUE), "the chime plays first")
+        self.assertEqual(played[len(voice_pipeline.CUE):], OUTPUT, "then the whole answer, unchanged")
+        self.assertLess(done["timings"]["acknowledgement_ms"], done["timings"]["first_audio_sent_ms"])
+        await s.ws.send_json({"type": "disarm"})
+        await s.receive("pi_handsfree", state="idle")
 
     async def test_speech_barge_in_stops_reply_fences_stale_audio_and_keeps_question_context(self):
         s = await self.scripted_session()
