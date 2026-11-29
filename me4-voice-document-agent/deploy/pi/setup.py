@@ -167,7 +167,7 @@ def release():
     folder = Path(__file__).resolve().parents[2]
     marker = folder / "RELEASE"
     sha = marker.read_text().strip() if marker.is_file() else ""
-    if not re.fullmatch(r"[0-9a-f]{7,40}", sha) or folder.name != sha or folder.parent != ROOT / "releases":
+    if not re.fullmatch(r"[0-9a-f]{7,40}", sha) or folder.name != sha or folder.parent != (ROOT / "releases").resolve():  # ROOT may be a link
         raise SystemExit(f"Run this from a release staged as {ROOT}/releases/<commit> with a matching RELEASE file.")
     return folder, sha
 
