@@ -1,22 +1,60 @@
 # Handover: Swift ME4 after the first Pi live acceptance
 
-Current as of 2026-11-29 (Swift 1.3.1 published; last known on the Pi: 1.2.0. Start with "Release 1.3.1" and "Release 1.3.0 and Batch 2"; sections below it that say "unreleased" predate it.). This file is the entry point for the next agent (Codex): current deployment, what the live test showed, the gap register, the backlog with acceptance criteria, outstanding qualification, and repository continuity. Read it with [../AGENTS.md](../AGENTS.md), [STATUS.md](STATUS.md) (dated measurements), [DECISIONS.md](DECISIONS.md) (choices and why) and [HISTORY.md](HISTORY.md) (ME3 to now, rejected alternatives). Do not repeat what these files record as settled.
+Current as of 2026-11-29 (Swift 1.3.1 runs on the Pi; batch 2 done: 3 PASS, 5 PARTIAL, 1 FAIL. Start with "Pi live acceptance, batch 2", then "Release 1.3.1" and "Release 1.3.0 and Batch 2"; sections below it that say "unreleased" predate it.). This file is the entry point for the next agent (Codex): current deployment, what the live test showed, the gap register, the backlog with acceptance criteria, outstanding qualification, and repository continuity. Read it with [../AGENTS.md](../AGENTS.md), [STATUS.md](STATUS.md) (dated measurements), [DECISIONS.md](DECISIONS.md) (choices and why) and [HISTORY.md](HISTORY.md) (ME3 to now, rejected alternatives). Do not repeat what these files record as settled.
 
 ## Current state
 
 | Item | Value |
 | --- | --- |
 | Source of truth | `main` of `https://github.com/ercallagon/ai231`, folder `me4-voice-document-agent/` |
-| Installed release | **Swift 1.2.0**, tag `me4-capability-rc-dab8827acca5`, commit `dab8827acca5ce036a269695e068895869bd2932`. Code-only bundle on `57e7ecf065f2` SHA-256 `e043437b409201d93bbf95d97704f9970cf7684d34c707f73bd37cfd8b1c3205`; full bundle (140 wheels) `19e9afca0f2b91ca62fab3302b0738c424f99ee103a143da113521f6ef3a2a86`. `deploy/pi/release.json` on `main` names them; `swift update` refuses anything else. |
+| Installed release | **Swift 1.3.1**, tag `me4-capability-rc-3ca82a135356` (hashes in "Release 1.3.1"), installed by the owner and reported by `swift --version` on the Pi. `deploy/pi/release.json` on `main` names it. Visual answers: **on** (`ME4_VISUAL_ANSWERS=1`, enabled for batch 2; backup `var/config/pi-lan.env.before-batch2`). Captions: off. Active corpus: the Lumenford upload (6 files), no longer Harbor. Speaker 92%. |
 | Pi | Raspberry Pi 5 `rpi5`, Debian 13 / Python 3.13, USB microphone and speaker through the PipeWire echo canceller (`me4.aec.source` / `me4.aec.sink`). The address depends on the Wi-Fi it joins; ask the owner. The owner installed 1.2.0 personally; it was running for batch 1. |
 | One folder | `~/ai231/me4-voice-document-agent` on the Pi: `swift` (the command; linked as `~/.local/bin/swift`), `var/runtime` (releases, Python environment `venvs/0cd02c79fa39`, models in `data/models` and `data/wake`, GitHub MCP binary in `bin/`, backups), `var/config` (`pi-lan.env`, `credentials/*.env` mode 600, `tls/`, `echo-cancel.conf`), `var/data` (documents index with originals, uploads, `jobs.sqlite`), `var/log/voice-turns.jsonl`. Outside it: only the systemd units in `~/.config/systemd/user` and the command link. `scratch/pi-document-qualification/` on the Pi holds the pre-1.2 data copies (rollback source; deletable once 1.2 is accepted). |
 | Services | `me4-pi-lan` (HTTPS dashboard on 8765, Pipecat voice host, router, LangChain agent, speech MCP children), `me4-pi-lan-jobs` (LangGraph tasks over SQLite), `me4-echo-cancel`, grouped by `me4.target`. No `[Install]` on the services; boot start only through `swift configure --boot on` (off). Linger is on, so a started Swift survives logout. |
 | Models and providers | Router and answers: OpenRouter, Gemini 3.1 Flash Lite (served by Google AI Studio). Speech: Deepgram nova-3 (STT) and aura-2-thalia (TTS) through Swift's own speech MCP servers. Web: Tavily. Wake: Sherpa-ONNX KWS gigaspeech 3.3M plus Silero VAD (0.7 / 0.85). Retrieval: FTS5 plus BGE-small (local ONNX), Tesseract OCR. GitHub: official GitHub MCP server v2.1.0. Spotify and Home Assistant: supported, not configured on this Pi. Device backend: simulated (`ME4_DEVICE_BACKEND` unset). |
 | Install and update contract | First time: `mkdir -p ~/ai231/me4-voice-document-agent && cd ~/ai231/me4-voice-document-agent`, `curl -fsSL -o swift https://raw.githubusercontent.com/ercallagon/ai231/main/me4-voice-document-agent/deploy/pi/swift.py`, `chmod +x swift && ./swift setup`. Later: `swift update`. Keys and integrations: `swift configure` (`--spotify`, `--home-assistant`). Lifecycle: `swift start / stop / status / restart / rollback / doctor / --version`. Setup and update run preflight only (no regression suite), never enable boot, and restart Swift only if it was running. See AGENTS.md, "Pi installation contract". |
 | Rollback and resources | `swift rollback` restores the configuration, units and databases from `var/runtime/backups/latest`; an update keeps only the installed release, its rollback target and their environments. `swift stop` leaves no Swift process or unit and frees the audio devices. Batch 1 recorded 46-51 °C; it recorded no memory or throttle readings. |
-| Laptop qualification | Full suites last run for 1.0.0: 456 passed, 1 skipped (with assets); 411 passed, 46 skipped (without); 0 non-loopback connections. 1.1.0-1.2.0 changed only the installer, paths and the dashboard cookie; their focused installer and app tests passed (52, 2 skipped) plus the isolated fresh-init check. A full suite has not been rerun since 1.0.0. |
-| Spend | OpenRouter cumulative about $0.37 (ledger `~/benchmarks/spend/openrouter-ledger.jsonl` on the laptop, plus $0.0186 in batch 1 on the Pi's own key); Tavily 4 credits in batch 1. |
+| Laptop qualification | Full suites last run for 1.0.0: 456 passed, 1 skipped (with assets); 411 passed, 46 skipped (without); 0 non-loopback connections. 1.1.0-1.2.0 changed only the installer, paths and the dashboard cookie; their focused installer and app tests passed (52, 2 skipped) plus the isolated fresh-init check. The 1.3.0 suite later gave 485 passed, 1 skipped; 1.3.1 had focused checks only. |
+| Spend | OpenRouter cumulative about $0.37 (ledger `~/benchmarks/spend/openrouter-ledger.jsonl` on the laptop, plus $0.0186 in batch 1 on the Pi's own key); Tavily 4 credits in batch 1. Batch 2: $0.0302 recorded plus 3 Tavily credits, on the Pi's own keys. |
 | Licence | unassigned, pending the owner's review ([LICENSING.md](LICENSING.md); PyMuPDF is AGPL) |
+
+## Pi live acceptance, batch 2 (2026-11-29, Swift 1.3.1)
+
+Owner present; no code or deployment; evidence in [evidence/pi-live-batch2.json](evidence/pi-live-batch2.json) (raw captures in ignored `scratch/acceptance/live-batch2/`). Answer keys frozen before the first question. Single runs: not a latency distribution. **3 PASS, 5 PARTIAL, 1 FAIL.**
+
+| # | Result | Acknowledgement ms | `answer_held_ms` | Answer first audio ms (target) | What happened |
+| --- | --- | --- | --- | --- | --- |
+| 1 | PASS | n/a | n/a | n/a | 6 files, 51,597 bytes: inventory 0.23 s, searchable about 1.4 s, all vectors within 5.9 s, 0 failures. Far too small to qualify scale |
+| 2a | PASS | none | none | 4,097 (4,500) | 17 April 2023, exact citation; first verified answer 111 s after the ZIP was stored, mostly waiting for the owner |
+| 2b | PARTIAL | 2,511 | 0 | 6,467 (4,500) | 2,730 trips, correct with exact rows; 31.7 s of speech |
+| 3 | PARTIAL | 2,312 | 0 | 7,703 (4,500) | 18 against 16, both attributed and cited. **Agent route:** the G15 comparison path was not exercised |
+| 4 | **FAIL** | 2,306 | 0 | 13,110 (4,500) | Said 14 to **41** MWh in 2025, increase 27; the chart shows **32**, increase 18, peak 41 in 2022 |
+| 5 | PASS | none | none | 4,238 (4,500) | No budget amount given; nothing invented; both citations exact |
+| 6 | PARTIAL | none, then 1,571 | 0 | 2,680 (2,500), 7,262 (4,500) | Direct, then web with Canberra carried over and one attribution (G3, G4 hold) |
+| 7 | PASS | none | none | story unrecorded; 1,948 (2,500) | Story started, stopped on speech, interrupted record present, no leftover audio (owner), no ERROR |
+| 8 | PARTIAL | none | none | 2,734 (2,500); timer 1,190 | Wake chime heard, no self-interruption; timer alert probably about 42 s late (G19). Volume and mute PASS |
+| 9 | PARTIAL | 2,025 | 0 | 13,876 (4,500) | "Let me check that." heard, no overlap; cited and dated 22 November 2026, accuracy not checked elsewhere |
+
+- **Acknowledgements:** 5 recorded, 1.57-2.51 s, `answer_held_ms` 0 each time. The owner heard the phrase in steps 4, 6 and 9 with no overlap; 2b and 3 were not asked successfully. Zero hold means the answers were not delayed by it; it also means the mid-phrase handoff was never exercised on the Pi.
+- **Unsupported physical claim:** in step 9 the owner reported the chime working, but no `wake_detected` was logged: the session was open from step 8. Do not count step 9 as wake or single-chime evidence.
+- **Resources:** 45.8-51.6 °C at the readings, `throttled=0x0` at every one; dashboard 499 MiB at the end, 0 restarts. The only journal errors were GitHub MCP shutdowns at `swift restart`.
+- **ME3 comparison (existing evidence, ME3 not rerun; not controlled, no speed-up claimed):** ME3's web answer was cut off and lost its citation; ME4 step 9 completed with one, at 13.9 s against ME3's 8.28-12.30 s backend replay to packet (different start points). ME3 direct first PCM 4.74 s after text injection, no ASR; ME4 1.95-2.73 s from speech end in steps 6-8, one 3.83 s. ME3 barge-in to silence unavailable; ME4 owner-confirmed, software 2.4 ms. Not comparable: document tasks, WER, acoustic latency.
+
+### Material gaps from batch 2 (nothing investigated or fixed)
+
+| ID | Severity | Gap | Confirmed | Hypothesis, to reproduce offline first |
+| --- | --- | --- | --- | --- |
+| G18 | **Release-blocking** | A confident wrong chart figure with a citation that does not support it | Router chose `data`, escalated to `agent`; OCR text with ticks, values and years in separate runs was cited; no pixel source although visual answers were on | The agent loop accepts any figure present in the quote and does not refuse unpaired series; chart questions outside `documents` never reach the pixel path |
+| G15 | High | Not qualified on the Pi | Steps 3 and 4 both took the agent route | Routing, as in G18. "breaking" for "braking" may have contributed |
+| G19 | High | Timer sound held while a session is open | `idle_alert` requires detector state `wake` (`voice_pipeline.py:632`); timer fired 0.46 s late; session closed 62.8 s after it was set | The chime the owner heard came at session close; success is not logged. Owner saw no timer in the UI (view not confirmed open) |
+| G5 | High | Latency | Cited answers on target only for 2a and 5; 6.5-13.9 s otherwise. Direct: 1 of 6 answers within 2.5 s | Web `qa_ms` 12.7 s dominates step 9; about 11.9 s between phrase and answer |
+| G20 | Medium | "Hey Swift" in an open session | An empty `no_speech` turn came just before the question in steps 6 and 9; no wake event in either | It is sent to recognition as a turn of its own. The owner cannot tell whether a session is open |
+| G21 | Medium | Spoken output too long and repetitive | Every document answer ends "That is from <file name>", reading raw names; 17.6-31.7 s for figures (2b, 3, 4) | None needed |
+| G22 | Medium | STT on corpus terms | "Lumen Ford", "Moss Gate come", "Fern market", "breaking" | Keyterms did not help (G14) |
+| G23 | Low | Dashboard Mute is speaker-only | Microphone stayed at 1.00; the owner expected otherwise | Label it, or add a microphone control |
+| G24 | Low | Records | Interrupted turns lack first-audio timing and store the full answer as spoken text; whole-table locator "rows 2-13" | None |
+
+**Suggested order for Codex:** G18 offline first (a fixture with separated chart runs through `data` to `agent`; pass = the pixel path or an abstention, never an unsupported figure), then G15 by forcing steps 3 and 4 through their intended paths, G19, G5, G20. Fix and release only when the owner asks. **Still unqualified:** large-archive ingest, wake and false-wake rates, WER, acoustic latency, physical LED and display, Spotify, Home Assistant, publishing, and everything else under "Outstanding qualification".
 
 ## Release 1.3.1: spoken acknowledgements (2026-11-29)
 

@@ -13,6 +13,10 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 | Polished dashboard | Chromium verified desktop and mobile layout, source citations, tasks, and Pi Start/Stop. A simulated service restart reconnected without replaying the interrupted turn. |
 | Web research | Prior live Tavily qualification returned verified quotes on two scoped questions and abstained on a missing fact. The Pi worker uses the same SQLite job state and retry rules. |
 
+## Pi live acceptance batch 2 (2026-11-29; Pi, Swift 1.3.1)
+
+Nine steps with the owner: 3 PASS, 5 PARTIAL, 1 FAIL. A chart question returned a confident wrong figure with an unsupporting citation (step 4, G18, release-blocking). Exact facts, abstention, barge-in, volume and mute passed; spoken acknowledgements came at 1.57-2.51 s with `answer_held_ms` 0; most cited answers missed 4.5 s (4.1-13.9 s). Settings: `ME4_VISUAL_ANSWERS=1`, captions off. OpenRouter $0.0302 recorded, Tavily 3. Details and gaps in HANDOVER; evidence in [evidence/pi-live-batch2.json](evidence/pi-live-batch2.json).
+
 ## G6–G8 and speaker controls (offline, unreleased)
 
 Focused tests verified wake-cue playback, timer and alarm dispatch, the existing barge-in path, authenticated speaker control and configured sink readback. GPIO selection was verified in the configuration tests. Physical acoustic, mixer and GPIO checks are pending for Batch 2. See HANDOVER.

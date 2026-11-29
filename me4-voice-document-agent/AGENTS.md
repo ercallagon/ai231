@@ -75,7 +75,7 @@ These are settled. Each has its evidence in HISTORY and DECISIONS. Reopen one on
    ```
 4. On the Pi, follow UPGRADE.md step 1 ("From GitHub"): it fetches the tag, rebuilds, and checks that SHA-256. Then `setup.py check` and `setup.py credentials` (both read-only). The owner runs `setup.py install` (gated; Swift stays stopped) and `setup.py start`; `setup.py rollback` undoes an install.
 
-**Current:** Swift 1.3.1, tag `me4-capability-rc-3ca82a135356`, code-only bundle SHA-256 `15c54a031f3d9d71a0b9b2a2af36b85eb1413a801a79a4fcb4393cbfa35f1ad6` (full `e97f66a43cff578f5965bf37ac886069f439e2982069b65400e7de2547228818`): published. Last known on the Pi: 1.2.0 (`dab8827acca5`), until the owner runs `swift update`.
+**Current:** Swift 1.3.1, tag `me4-capability-rc-3ca82a135356`, code-only bundle SHA-256 `15c54a031f3d9d71a0b9b2a2af36b85eb1413a801a79a4fcb4393cbfa35f1ad6` (full `e97f66a43cff578f5965bf37ac886069f439e2982069b65400e7de2547228818`): published and running on the Pi (2026-11-29).
 
 A code-only bundle refuses if any requirements file changed since the deployed revision. A first install, or new wheels, needs the full bundle (about 252 MiB, built on a Linux computer).
 
@@ -94,7 +94,8 @@ Optional assets enable more tests: `ME4_TEST_GITHUB_MCP`, `ME4_TEST_CHROMIUM`, `
 ## Known limitations and what is unverified
 
 - **Pi live acceptance, batch 1 (2026-11-29, 1.2.0):** 3 PASS, 6 PARTIAL, 1 software-only PASS, 0 FAIL ([docs/evidence/pi-live-batch1.json](docs/evidence/pi-live-batch1.json); gap register G1-G17 and the backlog in HANDOVER). Verified on the Pi: wake, follow-up context, barge-in (physically), local actions, background site task and status, a cited document answer and an abstention.
-- **Still not qualified on the Pi:** wake rate and false wakes, WER, lifecycle resource gates, laptop-independent operation, the 1,553-file archive ingest (failed on Baseline 2; fixed on the laptop only), an unfamiliar ZIP upload, visual answers, publishing, physical LED and display, Spotify, Home Assistant, and the class benchmark.
+- **Pi live acceptance, batch 2 (2026-11-29, 1.3.1):** 3 PASS, 5 PARTIAL, 1 FAIL ([docs/evidence/pi-live-batch2.json](docs/evidence/pi-live-batch2.json); gaps G18-G24 in HANDOVER). A chart answer gave a wrong figure with a citation (G18, release-blocking). Verified: a small unfamiliar ZIP from the owner, exact fact and table figure, abstention, barge-in, volume and mute, spoken acknowledgements.
+- **Still not qualified on the Pi:** wake rate and false wakes, WER, lifecycle resource gates, laptop-independent operation, the 1,553-file archive ingest (failed on Baseline 2; fixed on the laptop only), visual answers (failed in batch 2), publishing, physical LED and display, Spotify, Home Assistant, and the class benchmark.
 - **Not verified live:**
   - GitHub Pages enablement (the token lacks `pages=write`);
   - merged pull requests;

@@ -1,0 +1,278 @@
+{
+ "note": "Pi live acceptance, batch 2: the nine HANDOVER steps on the reference Pi 5 running Swift 1.3.1, observed read-only. The only change was ME4_VISUAL_ANSWERS=1 and one restart before step 1. Answer keys and corpus checksums were frozen before the first question. 'software' is what Swift logged; 'physical' is what the owner reported. Later *-addendum and *-correction rows supersede earlier notes. first_audio_sent_ms runs from speech end to the first answer bytes written, not sound in the room.",
+ "date": "2026-11-29",
+ "label": "pi",
+ "release": "1.3.1",
+ "revision": "3ca82a135356",
+ "steps": {
+  "1": "PASS",
+  "2": "PARTIAL",
+  "3": "PARTIAL",
+  "4": "FAIL",
+  "5": "PASS",
+  "6": "PARTIAL",
+  "7": "PASS",
+  "8": "PARTIAL",
+  "9": "PARTIAL"
+ },
+ "totals": {
+  "PASS": 3,
+  "PARTIAL": 5,
+  "FAIL": 1
+ },
+ "openrouter_usd_recorded": 0.030173,
+ "tavily_credits": 3,
+ "spend_caveat": "interrupted muted turn has no recorded cost",
+ "results": [
+  {
+   "id": "B2-setup",
+   "visual_answers": "enabled (ME4_VISUAL_ANSWERS=1, pi-lan.env)",
+   "captions": "disabled (no ME4_VISUAL_CAPTION_BUDGET_USD in the process)",
+   "independent": "yes: separate variables; confirmed in code and the running environment",
+   "restart": "stop 0.8 s, ready 5.0 s (internal 1.6 s)",
+   "acknowledgements_cached": 3,
+   "throttled": "0x0",
+   "temp_c": 51.6,
+   "change": "one line added to pi-lan.env; private backup pi-lan.env.before-batch2"
+  },
+  {
+   "id": "B2-1",
+   "status": "PASS",
+   "zip": "Swift_ME4_Lumenford_unfamiliar_documents.zip",
+   "sha256": "40b066360f8f363d5fa087090675a596aec3dff0fdeaa6a275cab065d6c893a8",
+   "zip_bytes": 51597,
+   "files": 6,
+   "types": "3 PDF, 1 CSV, 1 MD, 1 TXT",
+   "passages": 13,
+   "measured_from": "archive written on the Pi (1795951210.88)",
+   "inventory_s": 0.23,
+   "first_searchable_s": "1.4 (seen at; 0.5 s sampling; not searchable at 0.9)",
+   "ocr_done_s": 1.9,
+   "all_vectors_s": "<=5.9",
+   "failures": 0,
+   "captions": false,
+   "throttled": "0x0",
+   "temp_c_peak": 50.7,
+   "notes": "Transfer time not captured. Tiny archive: proves unfamiliar-content intake, not scale; the 60 s/3 min/15 min limits are not stressed."
+  },
+  {
+   "id": "B2-2a",
+   "status": "PASS",
+   "route": "documents",
+   "answer": "17 April 2023",
+   "citation": "01_operations_review.pdf page 1, exact quote",
+   "stt_finalize_ms": 256.7,
+   "qa_ms": 2875.8,
+   "acknowledgement_ms": null,
+   "answer_held_ms": null,
+   "first_audio_sent_ms": 4097.3,
+   "playback_s": 10.4,
+   "cost_usd": 0.001185,
+   "first_verified_answer": "4.10 s from speech end; about 111 s after ZIP stored, mostly waiting for the question",
+   "notes": "STT wrote Lumen Ford for Lumenford: no keyterm effect seen; fast path not used, router called. File name with 01_ and .pdf read aloud."
+  },
+  {
+   "id": "B2-2b",
+   "status": "PARTIAL",
+   "accuracy": "PASS",
+   "route": "documents",
+   "answer": "2,730 (840+910+980), Q4 definition applied, January excluded",
+   "citation": "05_reporting_notes.md line 5; 04_monthly_corridor_activity.csv rows 2-13, quotes are rows 3, 6, 9: exact",
+   "stt_finalize_ms": 221.7,
+   "qa_ms": 5415.3,
+   "acknowledgement_ms": 2510.6,
+   "answer_held_ms": 0.0,
+   "first_audio_sent_ms": 6467.1,
+   "playback_s": 31.7,
+   "cost_usd": 0.001913,
+   "notes": "Latency misses 4.5 s. STT: Moss Gate come for Mossgate complete; recovered. 31.7 s spoken for a one-number question. Cited locator rows 2-13 is the whole table."
+  },
+  {
+   "id": "B2-3",
+   "status": "PARTIAL",
+   "accuracy": "PASS",
+   "route": "agent",
+   "answer": "disagree: operations 18, assurance 16, both as of 31 December 2025",
+   "citation": "01 page 1 and 02 page 1, both exact quotes",
+   "stt_finalize_ms": 180.2,
+   "acknowledgement_ms": 2311.5,
+   "answer_held_ms": 0.0,
+   "qa_ms": 6605.7,
+   "first_audio_sent_ms": 7702.9,
+   "playback_s": 21.9,
+   "cost_usd": 0.003254,
+   "physical": "acknowledgement audibility not answered (owner said done)",
+   "notes": "Latency misses 4.5 s. Agent route, so the G15 comparison path (written, two-document rule) was NOT exercised; the result comes from the agent loop. Does not say why they differ (eligibility rules) or that no reconciled count is approved; neither was asked. STT: Lumen Ford, 12/31/2025."
+  },
+  {
+   "id": "B2-4",
+   "status": "FAIL",
+   "severity": "release-blocking: confident wrong figure with a citation",
+   "route": "data, escalated to agent",
+   "answer": "14 MWh in 2020 to 41 MWh in 2025, increase 27",
+   "expected": "14 (2020) to 32 (2025), peak 41 (2022); true increase 18",
+   "citation": "03_energy_performance.pdf page 1 is the right page, but the quoted OCR text lists axis ticks, values and years in separate runs and does not support the pairing",
+   "visual_answers": "enabled, but no pixel source was used",
+   "stt_finalize_ms": 225.2,
+   "qa_ms": 11737.1,
+   "acknowledgement_ms": 2305.9,
+   "answer_held_ms": 0.0,
+   "first_audio_sent_ms": 13109.5,
+   "playback_s": 17.6,
+   "cost_usd": 0.006079,
+   "physical": "not answered (owner said done)",
+   "confirmed": "router chose data, then escalated to agent; agent cited OCR text; G15 chart path not exercised",
+   "hypotheses": [
+    "the agent loop figure check accepts any figure present in the quote and has no unpaired-series guard",
+    "OCR noise (stray s, =) and axis ticks would also defeat the RUN pattern",
+    "chart questions reach the pixel path only through documents"
+   ],
+   "notes": "STT heard breaking for braking; whether that steered the router is unknown."
+  },
+  {
+   "id": "B2-5",
+   "status": "PASS",
+   "route": "documents",
+   "answer": "no budget amount announced; report does not specify it; no figure invented",
+   "citation": "06_service_bulletin.txt line 6; 01_operations_review.pdf page 1; both exact",
+   "stt_finalize_ms": 253.0,
+   "qa_ms": 3204.9,
+   "acknowledgement_ms": null,
+   "answer_held_ms": null,
+   "first_audio_sent_ms": 4237.7,
+   "playback_s": 22.7,
+   "cost_usd": 0.001174,
+   "physical": "owner: no filler, as designed for a plain fact",
+   "notes": "After an idle timeout: the wake worked again. STT: Fern market. Speaks two verbatim sentences, the first with a dangling this bulletin."
+  },
+  {
+   "id": "B2-physical-1",
+   "confirmed": "owner heard Let me look through the documents on test 4; no overlap or clipping mentioned",
+   "unconfirmed": "tests 2b and 3 phrases",
+   "owner_feedback": "every answer ends with That is from ...; consistent with spoken() in all five turns"
+  },
+  {
+   "id": "B2-6",
+   "status": "PARTIAL",
+   "functional": "PASS on all planned criteria: direct, then web, one attribution, Canberra resolved",
+   "turn1": {
+    "route": "direct",
+    "first_audio_sent_ms": 2680.2,
+    "streamed_sentences": 1,
+    "stt_finalize_ms": 178.3,
+    "cost_usd": 0.000546
+   },
+   "turn2": {
+    "route": "web",
+    "acknowledgement_ms": 1571.1,
+    "answer_held_ms": 0.0,
+    "first_audio_sent_ms": 7261.8,
+    "qa_ms": 6335.8,
+    "stt_finalize_ms": 170.6,
+    "cost_usd": 0.00792,
+    "tavily": 1,
+    "source": "en.wikipedia.org/wiki/Canberra, exact quote"
+   },
+   "physical": "owner heard Let me check that, then the answer, no overlap",
+   "notes": "Latency misses: 2.68 s vs 2.5 direct; 7.26 s vs 4.5 cited. Versus batch 1 C02 (6.4 s, 6.2 s): turn 1 faster and now direct; turn 2 about 1 s slower, single runs. G4 and G3 hold on the Pi: no IPA, one site. The figure is dated 2025 and said so; whether a newer estimate exists was not checked. The answer is a sentence fragment (With an estimated population of...). A 0.5 s sound with no words opened one empty turn first (false speech start), harmless."
+  },
+  {
+   "id": "B2-7",
+   "status": "PASS",
+   "route": "direct, then direct",
+   "story": "started, 9 sentences streamed, about 12-13 s after endpoint interrupted",
+   "speaker_stop_ms_software": 2.4,
+   "turn2": {
+    "transcript": "What is two plus two? (leading Stop absent)",
+    "first_audio_sent_ms": 1948.1,
+    "answer": "four"
+   },
+   "acknowledgement_ms": null,
+   "answer_held_ms": null,
+   "cost_usd": 0.001534,
+   "physical": "owner: story started, stopped when told, no leftover audio, 2+2 answered",
+   "notes": "Story first audio not recorded on the interrupted turn, so its 2.5 s target is unmeasured. 2.4 ms is the software stop, not acoustic. spoken_text stores the whole story though only part was heard."
+  },
+  {
+   "id": "B2-8a",
+   "status": "PARTIAL",
+   "cue": "PASS: owner heard the wake chime in continuous speech; transcript complete",
+   "self_interruption": "PASS: none (owner; no barge_in logged)",
+   "help": {
+    "route": "direct",
+    "first_audio_sent_ms": 2734.0,
+    "streamed_sentences": 2,
+    "target_ms": 2500,
+    "latency": "MISS",
+    "cost_usd": 0.00064
+   },
+   "timer": {
+    "transcript": "Set a timer for twenty seconds.",
+    "first_audio_sent_ms": 1189.5,
+    "due": 1795952065.583,
+    "finished_at": 1795952066.039,
+    "late_s": 0.46,
+    "backend": "simulated"
+   },
+   "physical": "owner: no hardware output, no simulated timer seen in the UI; one chime heard, unsure if at 20 s or whether it was the timer",
+   "acknowledgement_ms": null,
+   "answer_held_ms": null,
+   "notes": "Timer audibility ambiguous; alert playback is not logged on success. Nothing retried automatically."
+  },
+  {
+   "id": "B2-8a-addendum",
+   "severity": "material: late timer alert",
+   "confirmed": [
+    "timer fired 1795952066.04, 0.46 s late",
+    "session returned to wake at 1795952108.36, 62.8 s after the timer was set",
+    "idle_alert plays only in detector state wake, per code at 3ca82a1"
+   ],
+   "inference": "the alert was held about 42 s until the session closed; fits the one chime of uncertain timing the owner heard. Playback time itself is not logged",
+   "ui": "dashboard has a Timers and alarms row; owner saw no timer there; whether that view was open or refreshed is unknown",
+   "hardware": "backend simulated (action record), so no LED/display output is expected"
+  },
+  {
+   "id": "B2-8b",
+   "status": "PASS",
+   "software": "0.95 to 0.53; MUTED at 1795952242.67, unmuted 1795952266.79; 0.81; 0.92 (left at 0.92, not 0.95)",
+   "physical": "owner: mute and volume consistent; speech still captured while muted",
+   "mute_scope": "speaker mute does not touch the microphone (source volume 1.00)",
+   "first_audio_sent_ms": {
+    "volume": 3829.0,
+    "muted_repeat": 2611.8,
+    "after_unmute": 2578.3
+   },
+   "latency": "all three miss 2.5 s",
+   "acknowledgement_ms": null,
+   "answer_held_ms": null,
+   "cost_usd": 0.001752,
+   "notes": "Muted: first ask interrupted 3.0 s after endpoint, before any answer, by a repeat of the same words; whether the owner repeated it because of silence is unconfirmed. first_audio_sent_ms while muted is bytes sent, not sound."
+  },
+  {
+   "id": "B2-9",
+   "status": "PARTIAL",
+   "route": "web",
+   "answer": "early November 2026 price rise of $80, $385 for the 16GB Pi 5",
+   "citation": "engadget.com, published 2026-11-22; accuracy not checked against other sources",
+   "stt_finalize_ms": 193.6,
+   "qa_ms": 12706.6,
+   "acknowledgement_ms": 2024.5,
+   "answer_held_ms": 0.0,
+   "first_audio_sent_ms": 13875.7,
+   "playback_s": 23.3,
+   "cost_usd": 0.004176,
+   "tavily": 2,
+   "physical": "owner: chime works, Let me check that heard, no overlap or self-interruption",
+   "conflict": "no wake_detected event: the session had been open since 1795952231.5, so the chime heard is not explained by this turn's log",
+   "notes": "first audio misses 4.5 s by 9.4 s. About 11.9 s between phrase start and answer. An empty no_speech turn came 1.5 s before the question."
+  },
+  {
+   "id": "B2-correction",
+   "applies_to": [
+    "B2-6",
+    "B2-9"
+   ],
+   "note": "In both, the session was still open and an empty turn preceded the question. Probably Hey Swift spoken in an open session, sent to speech recognition and returned empty (hypothesis). B2-6 called it a false speech start, which was unsupported."
+  }
+ ]
+}
