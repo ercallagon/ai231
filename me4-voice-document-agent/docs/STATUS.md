@@ -13,6 +13,10 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 | Polished dashboard | Chromium verified desktop and mobile layout, source citations, tasks, and Pi Start/Stop. A simulated service restart reconnected without replaying the interrupted turn. |
 | Web research | Prior live Tavily qualification returned verified quotes on two scoped questions and abstained on a missing fact. The Pi worker uses the same SQLite job state and retry rules. |
 
+## Offline fixes after Pi batch 1 (2026-11-29; offline, not released)
+
+`1d9d803` (G1 long creative answers; G2 logging interrupted turns), `f57ecac` (G5 local chime acknowledgement on web, combined and agent routes), `0a7931f` (G3 spoken citations without IPA markup or repeated sites). Focused suites: 117 passed, 2 skipped, 0 non-loopback connections; the full suite was not run. No provider calls and no Pi contact. Not yet released or heard on the Pi. Open: G4 (router prompt, needs a live replay) and G5's substantive latency (needs a live A/B). Details: HANDOVER, "Offline fixes after batch 1".
+
 ## Pi live acceptance batch 1 (2026-11-29; Pi, Swift 1.2.0)
 
 Ten spoken commands on the reference Pi 5: 3 PASS, 6 PARTIAL, 1 software-only PASS (simulated LED), 0 FAIL. Spend was OpenRouter $0.0186 and 4 Tavily credits. Barge-in (physically confirmed), follow-up context, local actions (about 1 s), task execution and status, a cited document answer (2.9 s) and an abstention all worked. Gaps: a long creative request was refused; spoken citation hostnames and quote markup; first audio for cited web and agent answers at 12 s; no wake acknowledgement; silent timer expiry; the LED and display are unreachable from setup. Details, code locations and follow-ups: HANDOVER, "Pi live acceptance, batch 1"; evidence: [evidence/pi-live-batch1.json](evidence/pi-live-batch1.json).

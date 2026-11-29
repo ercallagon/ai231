@@ -1,6 +1,6 @@
 # Handover: Swift ME4 after the first Pi live acceptance
 
-Current as of 2026-11-29 (Swift 1.2.0 installed and running on the Pi; live batch 1 done). This file is the entry point for the next agent (Codex): current deployment, what the live test showed, the gap register, the backlog with acceptance criteria, outstanding qualification, and repository continuity. Read it with [../AGENTS.md](../AGENTS.md), [STATUS.md](STATUS.md) (dated measurements), [DECISIONS.md](DECISIONS.md) (choices and why) and [HISTORY.md](HISTORY.md) (ME3 to now, rejected alternatives). Do not repeat what these files record as settled.
+Current as of 2026-11-29 (Swift 1.2.0 installed on the Pi; live batch 1 done; offline fixes for G1, G2, G3 and part of G5 on `main`, not released: see "Offline fixes after batch 1"). This file is the entry point for the next agent (Codex): current deployment, what the live test showed, the gap register, the backlog with acceptance criteria, outstanding qualification, and repository continuity. Read it with [../AGENTS.md](../AGENTS.md), [STATUS.md](STATUS.md) (dated measurements), [DECISIONS.md](DECISIONS.md) (choices and why) and [HISTORY.md](HISTORY.md) (ME3 to now, rejected alternatives). Do not repeat what these files record as settled.
 
 ## Current state
 
@@ -17,6 +17,32 @@ Current as of 2026-11-29 (Swift 1.2.0 installed and running on the Pi; live batc
 | Laptop qualification | Full suites last run for 1.0.0: 456 passed, 1 skipped (with assets); 411 passed, 46 skipped (without); 0 non-loopback connections. 1.1.0-1.2.0 changed only the installer, paths and the dashboard cookie; their focused installer and app tests passed (52, 2 skipped) plus the isolated fresh-init check. A full suite has not been rerun since 1.0.0. |
 | Spend | OpenRouter cumulative about $0.37 (ledger `~/benchmarks/spend/openrouter-ledger.jsonl` on the laptop, plus $0.0186 in batch 1 on the Pi's own key); Tavily 4 credits in batch 1. |
 | Licence | unassigned, pending the owner's review ([LICENSING.md](LICENSING.md); PyMuPDF is AGPL) |
+
+## Offline fixes after batch 1 (2026-11-29; checkpoint for Codex)
+
+Commits on `main` after `6a090fb`. They are **not in a release yet**: the Pi still runs 1.2.0 (`dab8827acca5`). They are offline-verified only: focused suites passed (`test_agent_turn`, `test_speech_mcp`, `test_voice_pipeline`, `test_voice`, `test_agent_loop`, `test_contracts`, `test_research_time`, `test_photo_visual`, `test_tables`, `test_end_to_end`: 117 passed, 2 skipped, 0 non-loopback connections). The full suite was not run.
+
+| Commit | Gap | Change | Verified by | Still needs |
+| --- | --- | --- | --- | --- |
+| `1d9d803` | G1 | `decision()` accepts direct answers up to 3,000 characters (`MAX_DIRECT_ANSWER`; clarify stays at 600). The router prompt asks for at most about 250 words for a story, poem or explanation, and the router gets `ROUTE_MAX_TOKENS` = 2,048 (the 30 s timeout now applies up to 2,048 tokens). Confirmed cause: the 600-character cap (`agent.py`), or a truncation at 1,024 tokens. | `test_a_long_creative_direct_answer_is_kept_and_a_long_clarify_is_not` | a live check that the router writes the story in `answer` and streams it (about $0.001), then Pi |
+| `1d9d803` | G2 | `VoiceApp.turn` wraps `turn_steps`. A cancelled turn logs its record once, with `interrupted: true` and whatever it reached: transcript, result, spoken text and timings. If it was cancelled during routing, the record has no result. | the barge-in test in `test_speech_mcp` asserts the interrupted record | Pi barge-in |
+| `f57ecac` | G5, part 1 | When the router picks `web`, `combined` or `agent` (`agent.SLOW_ROUTES`, through the new `on_route` callback) and nothing has been spoken, the hands-free pipeline plays a 0.24 s locally generated chime (`voice_pipeline.CUE`, a `Cue` DataFrame, so a barge-in drops it). It is timed as `timings.acknowledgement_ms`; `first_audio_sent_ms` still means the answer. It doesn't use the TTS queue, which is what made the removed spoken "Let me check." slow (p50 2.95 s, +0.66 s on the answer). | `test_a_slow_route_plays_the_local_chime_before_its_answer_and_a_direct_one_does_not`; the documents-route tests still play exactly the answer | Pi: hear it; check it does not trigger barge-in through the echo canceller; expect `acknowledgement_ms` ≈ routing time (0.9-1.8 s in batch 1), against the 1.2 s p50 gate |
+| `0a7931f` | G3 | `spoken()` for cited answers only: removes bracketed groups holding IPA, slash IPA, "ⓘ" and `[n]` markers; a line break becomes a sentence end; adds a period before the citation; names sites without `www.` or a language label (`spoken_host`); names each site once. Quotes in `sources` stay verbatim. Direct answers are untouched, because their text must match what already streamed. | `SpokenCitationTests` in `test_voice.py` with the exact C02 strings; existing citation tests unchanged | Pi listen |
+
+**Not done (needs live providers; do not ship unmeasured):**
+- **G5, part 2: substantive latency.** C06 spent 11.1 s in research: 2 searches (1 credit each) and the selection call at `low` effort with 5,439 prompt tokens and 748 reasoning tokens. Candidates:
+  - selection at `minimal` effort;
+  - one search round when the first verified answer is dated within the window;
+  - speaking a verified cited answer as soon as `select` verifies it.
+
+  Each needs a live A/B on accuracy, with recorded Tavily pages replayed (the BENCHMARK Round 5 method). C07's 12.7 s is the agent loop gathering the document fact before it queued the task; a direct `task` route for builds that need no outside facts would avoid it, also live-measured.
+- **G4: stable facts sent to web.** A proposed router-prompt sentence: "Answer stable, widely known facts (capitals, definitions, settled history) with direct; use web for figures that change (population, prices, schedules, news) or when the user asks for a source." Accept only after a live router replay: the C02 pair plus the frozen routing set, with no regressions (≤ $0.01).
+- **Release.** To get these fixes onto the Pi, run the GitHub-first release workflow (AGENTS.md):
+  - build a code-only bundle on `57e7ecf065f2` (no requirement files changed);
+  - tag `me4-capability-rc-<rev>`;
+  - update `release.json`.
+
+  Then the owner runs `swift update`. Acceptance on the Pi: repeat batch 1's C01, C02, C03 and C06, and listen for the chime.
 
 ## Pi cleanup and root cause of the unintended start (2026-11-29)
 
@@ -125,11 +151,11 @@ These need batch 2 or need the owner present:
 
 | ID | Area | Issue | Evidence | Code location | Root cause |
 | --- | --- | --- | --- | --- | --- |
-| G1 | Conversation | A long creative request ("tell me a long story") is refused with the clarify text | C03, dashboard | `agent.py:716-718`, `decision()` at `agent.py:236-300` | Confirmed: `decision()` returned `None`. Hypothesis: the router put the story in its direct-answer field and the reply was truncated or failed validation |
-| G2 | Observability | An interrupted turn leaves no voice-log record (no transcript, route or cost) | C03 | `voice_server.py` turn logging (around lines 630-710) and the barge-in path | Confirmed |
-| G3 | Speech output | "That is from <hostname>" is spoken after cited answers, duplicated for two sources from one site; verbatim quotes carry IPA and "ⓘ" markup into speech | C02, C06 | `voice_server.py:222-237` (`spoken_text`) | Confirmed |
+| G1 | Conversation | A long creative request ("tell me a long story") is refused with the clarify text | C03, dashboard | `agent.py:716-718`, `decision()` at `agent.py:236-300` | Fixed offline in `1d9d803`; Confirmed: `decision()` returned `None`. Hypothesis: the router put the story in its direct-answer field and the reply was truncated or failed validation |
+| G2 | Observability | An interrupted turn leaves no voice-log record (no transcript, route or cost) | C03 | `voice_server.py` turn logging (around lines 630-710) and the barge-in path | Fixed offline in `1d9d803`; Confirmed |
+| G3 | Speech output | "That is from <hostname>" is spoken after cited answers, duplicated for two sources from one site; verbatim quotes carry IPA and "ⓘ" markup into speech | C02, C06 | `voice_server.py:222-237` (`spoken_text`) | Fixed offline in `0a7931f`; Confirmed |
 | G4 | Routing | A general-knowledge fact (capital of Australia) goes to web search | C02 | router prompt in `agent.py` | Hypothesis: the prompt favours web for factual questions |
-| G5 | Latency | First audio 12.1 s on a cited web answer, 12.7 s on a task acknowledgement, 6.2-6.4 s on simple web answers, against 4.5 s; direct 3.15 s against 2.5 s | C01, C02, C06, C07 | web route in `research.py` and `agent.py`; no streaming for cited answers (`streamed_sentences` 0) | Confirmed: 2 searches, 3 model calls and 748 reasoning tokens in C06; routing alone 0.9-1.8 s |
+| G5 | Latency | First audio 12.1 s on a cited web answer, 12.7 s on a task acknowledgement, 6.2-6.4 s on simple web answers, against 4.5 s; direct 3.15 s against 2.5 s | C01, C02, C06, C07 | web route in `research.py` and `agent.py`; no streaming for cited answers (`streamed_sentences` 0) | Chime acknowledgement in `f57ecac`; substantive latency open; Confirmed: 2 searches, 3 model calls and 748 reasoning tokens in C06; routing alone 0.9-1.8 s |
 | G6 | Feedback | No audible or visible cue on "Hey Swift" | C01 | no earcon in `voice_server.py`, `wake.py`, `speech.py` | Confirmed (by design since the spoken acknowledgement was removed) |
 | G7 | Devices | A finished timer or alarm makes no sound | C05 | `devices.py` `tick()` (around line 420) | Confirmed: only a dashboard event and display/LED output |
 | G8 | Devices and setup | The physical LED and TM1637 display cannot be enabled from setup | C04 | `devices.py:205`; `deploy/pi/swift.py` setup and configure | Confirmed: `ME4_DEVICE_BACKEND` unset, nothing detects or offers GPIO |
