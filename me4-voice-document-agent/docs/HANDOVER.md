@@ -1,6 +1,6 @@
 # Handover: Swift ME4 after the first Pi live acceptance
 
-Current as of 2026-11-29 (Swift 1.3.0 published, not installed: the Pi runs 1.2.0. Start with "Release 1.3.0 and Batch 2"; sections below it that say "unreleased" predate it.). This file is the entry point for the next agent (Codex): current deployment, what the live test showed, the gap register, the backlog with acceptance criteria, outstanding qualification, and repository continuity. Read it with [../AGENTS.md](../AGENTS.md), [STATUS.md](STATUS.md) (dated measurements), [DECISIONS.md](DECISIONS.md) (choices and why) and [HISTORY.md](HISTORY.md) (ME3 to now, rejected alternatives). Do not repeat what these files record as settled.
+Current as of 2026-11-29 (Swift 1.3.1 published; last known on the Pi: 1.2.0. Start with "Release 1.3.1" and "Release 1.3.0 and Batch 2"; sections below it that say "unreleased" predate it.). This file is the entry point for the next agent (Codex): current deployment, what the live test showed, the gap register, the backlog with acceptance criteria, outstanding qualification, and repository continuity. Read it with [../AGENTS.md](../AGENTS.md), [STATUS.md](STATUS.md) (dated measurements), [DECISIONS.md](DECISIONS.md) (choices and why) and [HISTORY.md](HISTORY.md) (ME3 to now, rejected alternatives). Do not repeat what these files record as settled.
 
 ## Current state
 
@@ -17,6 +17,17 @@ Current as of 2026-11-29 (Swift 1.3.0 published, not installed: the Pi runs 1.2.
 | Laptop qualification | Full suites last run for 1.0.0: 456 passed, 1 skipped (with assets); 411 passed, 46 skipped (without); 0 non-loopback connections. 1.1.0-1.2.0 changed only the installer, paths and the dashboard cookie; their focused installer and app tests passed (52, 2 skipped) plus the isolated fresh-init check. A full suite has not been rerun since 1.0.0. |
 | Spend | OpenRouter cumulative about $0.37 (ledger `~/benchmarks/spend/openrouter-ledger.jsonl` on the laptop, plus $0.0186 in batch 1 on the Pi's own key); Tavily 4 credits in batch 1. |
 | Licence | unassigned, pending the owner's review ([LICENSING.md](LICENSING.md); PyMuPDF is AGPL) |
+
+## Release 1.3.1: spoken acknowledgements (2026-11-29)
+
+Tag `me4-capability-rc-3ca82a135356`, code-only SHA-256 `15c54a031f3d9d71a0b9b2a2af36b85eb1413a801a79a4fcb4393cbfa35f1ad6` (two builds and a fresh GitHub clone agree), full `e97f66a43cff578f5965bf37ac886069f439e2982069b65400e7de2547228818`. Install with `swift update`.
+
+- **Chime:** wake only. The 1.3.0 slow-route chime is removed; it also left the answer's player open and empty during the search.
+- **Phrases** (`voice_pipeline.ACKNOWLEDGEMENTS`): web and combined "Let me check that.", complex documents "Let me look through the documents.", agent and task "Let me work on that." Synthesized once per start through Aura in the background (72 characters, logged as `acknowledgement_cached`), kept in memory. A missing phrase is skipped and prepared for a later turn.
+- **Reused from ME3** (`native_app.research_operation_with_ack`): work first, one phrase per turn, only if still running 0.65 s after the endpoint. Changed: cached audio instead of live TTS, and at least 0.15 s after the slow work starts, so a quick task says nothing.
+- **Playback:** the phrase has its own player on the same echo-cancelled sink. An answer that is ready during it waits only for its end; barge-in stops both. Routing still comes first on web and agent turns, so the phrase starts no earlier than the router's reply (0.9-1.8 s in batch 1).
+- **Timings:** `acknowledgement_ms`, `first_audio_sent_ms` (the answer), `answer_held_ms`. An interrupted turn's record has no acknowledgement timing.
+- **Checked offline only:** focused modules 70 passed, 3 skipped, plus the recorded wake replay; concurrency, no overlap, quick work, uncached and barge-in (`test_speech_mcp`). The full suite was not rerun. Phrase audibility, AEC and real Aura caching need the Pi.
 
 ## Release 1.3.0 and Batch 2 (2026-11-29)
 
@@ -49,7 +60,7 @@ Fixes (`f716101`, `tests/test_g15.py`): a year that names a cited file is not an
 | 6 | C02 again: capital, then population | direct, then web with one attribution; "Canberra" carried over |
 | 7 | C03 again: long story, interrupt with "Stop. What's two plus two?" | story starts, stops at once, record has `interrupted: true`, no Pipecat ERROR |
 | 8 | C01 and a 20 s timer, speaking naturally over the cue | cue heard, no self-interruption, timer audible; change volume and mute once |
-| 9 | C06 again | chime ≤ 2 s; record first audio |
+| 9 | C06 again | spoken acknowledgement, no chime after the wake; record `acknowledgement_ms`, `answer_held_ms`, first audio |
 
 **Matched ME3 comparison (existing evidence only; do not rerun ME3).** Pair rows by task; none is a controlled same-hardware comparison, so report no speed-up.
 
