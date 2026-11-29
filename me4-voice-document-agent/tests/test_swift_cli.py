@@ -1,0 +1,231 @@
+"""The swift command: a thin front end over the release's setup.py (offline; git and the real build_release.py)."""
+
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+PROJECT = Path(__file__).resolve().parents[1]
+CLI = PROJECT / "deploy/pi/swift.py"
+GIT_ENV = {"GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@invalid", "GIT_COMMITTER_NAME": "test",
+           "GIT_COMMITTER_EMAIL": "test@invalid", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+
+
+def load(home):
+    with patch.dict(os.environ, {"HOME": str(home)}):
+        spec = importlib.util.spec_from_file_location(f"swift_cli_{abs(hash(home))}", CLI)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    return module
+
+
+def sha256(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+class SwiftCommandTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.dict(os.environ, {"HOME": str(self.home)}))  # setup.py's paths follow HOME
+        self.swift = load(self.home)
+
+    def fake_release(self, rev="abc123def456", version='VERSION = "1.0.0"'):
+        folder = self.home / "swift-me4/releases" / rev
+        (folder / "deploy/pi").mkdir(parents=True)
+        (folder / "src").mkdir()
+        (folder / "RELEASE").write_text(rev + "\n")
+        (folder / "deploy/pi/setup.py").write_text(
+            "import json, os, sys\n"
+            "def start_swift(): pass\n"
+            "print(json.dumps({'argv': sys.argv[1:], 'cli': os.environ.get('ME4_CLI')}))\n")
+        (folder / "deploy/pi/swift.py").write_text(f"{version}\n")
+        config = self.home / ".config/me4-voice"
+        config.mkdir(parents=True, exist_ok=True)
+        (config / "pi-lan.env").write_text(f"PYTHONPATH={folder / 'src'}\nME4_PYTHON=/x/venvs/v1/bin/python\n")
+        return folder
+
+    def cli(self, *args, path=None):
+        env = {"HOME": str(self.home), "PATH": path or "/usr/bin:/bin", "LANG": "C.UTF-8"}
+        result = subprocess.run([sys.executable, "-I", str(CLI), *args], capture_output=True, text=True, env=env,
+                                timeout=60)
+        return result.returncode, result.stdout + result.stderr
+
+    def test_lifecycle_commands_run_the_installed_release_with_swift_hints(self):
+        code, out = self.cli("start")
+        self.assertNotEqual(code, 0)
+        self.assertIn("not set up", out)
+        self.assertIn("swift 1.0.0 (not set up)", self.cli("--version")[1])
+        self.fake_release()
+        code, out = self.cli("start", "--mode", "text")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(json.loads(out), {"argv": ["start", "--mode", "text"], "cli": "1"})
+        for command in ("stop", "status", "restart", "rollback"):
+            self.assertEqual(json.loads(self.cli(command)[1].splitlines()[0])["argv"], [command])
+        self.assertIn("Now on Swift 1.0.0.", self.cli("rollback")[1])
+        self.assertEqual(self.cli("--version")[1].strip(), "swift 1.0.0")
+
+    def test_a_release_without_lifecycle_commands_is_named_not_driven(self):
+        folder = self.fake_release("0123456789ab", version="")
+        (folder / "deploy/pi/setup.py").write_text("raise SystemExit(5)\n")
+        code, out = self.cli("start")
+        self.assertNotEqual(code, 0)
+        self.assertIn("predates the swift command", out)
+        self.assertIn("swift pre-1.0.0 build 0123456789ab", self.cli("--version")[1])
+
+    def test_the_swift_name_is_used_only_when_no_other_program_has_it(self):
+        folder = self.fake_release()
+        toolchain = self.home / "usr-bin"
+        toolchain.mkdir()
+        (toolchain / "swift").write_text("#!/bin/sh\necho swift-lang\n")
+        (toolchain / "swift").chmod(0o755)
+        local = self.home / ".local/bin"
+        with patch.dict(os.environ, {"PATH": f"{toolchain}:/usr/bin:/bin"}):
+            self.assertEqual(self.swift.link_cli(folder), ["swift-me4"])
+        self.assertFalse((local / "swift").exists(), "the Swift language toolchain keeps its name")
+        self.assertEqual((local / "swift-me4").resolve(), self.swift.CLI.resolve())
+        self.assertEqual(stat.S_IMODE(self.swift.CLI.stat().st_mode), 0o755)
+        with patch.dict(os.environ, {"PATH": f"{local}:/usr/bin:/bin"}):
+            self.assertEqual(self.swift.link_cli(folder), ["swift-me4", "swift"])
+            self.assertEqual(self.swift.link_cli(folder), ["swift-me4", "swift"], "rerunning is harmless")
+            self.assertIsNone(self.swift.foreign_swift())
+        (local / "swift").unlink()
+        (local / "swift").write_text("someone else's script\n")
+        with patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
+            self.assertEqual(self.swift.link_cli(folder), ["swift-me4"])
+        self.assertEqual((local / "swift").read_text(), "someone else's script\n")
+
+    def test_update_keeps_only_the_installed_release_and_the_rollback_target(self):
+        root = self.home / "swift-me4"
+        for rev in ("aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc"):
+            (root / "releases" / rev).mkdir(parents=True)
+        for venv in ("v1", "v2", "v3"):
+            (root / "venvs" / venv / "bin").mkdir(parents=True)
+        backup = root / "backups/20261201-before-aaaaaaaaaaaa"
+        backup.mkdir(parents=True)
+        (root / "backups/20261101-before-bbbbbbbbbbbb").mkdir()
+        (root / "backups/latest").symlink_to(backup.name)
+        (backup / "pi-lan.env").write_text(f"PYTHONPATH={root}/releases/bbbbbbbbbbbb/src\n"
+                                           f"ME4_PYTHON={root}/venvs/v2/bin/python\n")
+        env = self.home / ".config/me4-voice/pi-lan.env"
+        env.parent.mkdir(parents=True)
+        env.write_text(f"PYTHONPATH={root}/releases/aaaaaaaaaaaa/src\nME4_PYTHON={root}/venvs/v1/bin/python\n")
+        self.swift.prune()
+        self.assertEqual(sorted(p.name for p in (root / "releases").iterdir()), ["aaaaaaaaaaaa", "bbbbbbbbbbbb"])
+        self.assertEqual(sorted(p.name for p in (root / "venvs").iterdir()), ["v1", "v2"])
+        self.assertEqual(sorted(p.name for p in (root / "backups").iterdir()), [backup.name, "latest"])
+
+    def test_configure_stores_keys_hidden_and_owner_only(self):
+        folder = self.fake_release()
+        shutil.copy(PROJECT / "deploy/pi/setup.py", folder / "deploy/pi/setup.py")
+        credentials = self.home / ".config/me4-voice/credentials"
+        credentials.mkdir(mode=0o700)
+        (credentials / "tavily.env").write_text("ME4_TAVILY_API_KEY=old\n")
+        (credentials / "openrouter.env").write_text("ME4_OPENROUTER_API_KEY=keep-me\n")
+        answers = iter(["", "dg-new-value", "-", "gh-new-value"])  # openrouter, deepgram, tavily, github
+        args = self.swift.main.__globals__["argparse"].Namespace(keys=True, microphone=None, speaker=None,
+                                                                 start_mode="text", boot=None)
+        with patch.object(self.swift.getpass, "getpass", side_effect=lambda prompt: next(answers)) as asked, \
+                patch.object(self.swift, "setup_py", return_value=0) as checked, \
+                patch.object(self.swift, "running", return_value=False):
+            self.assertEqual(self.swift.configure(args), 0)
+        self.assertEqual(asked.call_count, 4)
+        self.assertEqual((credentials / "openrouter.env").read_text(), "ME4_OPENROUTER_API_KEY=keep-me\n")
+        self.assertEqual((credentials / "deepgram.env").read_text(), "ME4_DEEPGRAM_API_KEY=dg-new-value\n")
+        self.assertEqual((credentials / "github.env").read_text(), "ME4_GITHUB_TOKEN=gh-new-value\n")
+        self.assertFalse((credentials / "tavily.env").exists(), "- removes an optional key")
+        for name in ("deepgram.env", "github.env"):
+            self.assertEqual(stat.S_IMODE((credentials / name).stat().st_mode), 0o600)
+        checked.assert_called_once_with(folder, "credentials")
+        self.assertIn("ME4_START_MODE=text\n", (self.home / ".config/me4-voice/pi-lan.env").read_text())
+
+
+@unittest.skipUnless(shutil.which("git"), "git not installed")
+class StagingTests(unittest.TestCase):
+    """swift setup/update build the approved tag and place it only after both checksums match."""
+
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.dict(os.environ, GIT_ENV | {"HOME": str(self.home)}))
+        repo = self.home / "origin"
+        project = repo / "me4-voice-document-agent"
+        for name in ("src/me4_voice", "tests", "deploy/pi"):
+            (project / name).mkdir(parents=True)
+        for name in ("requirements.txt", "requirements-voice.txt", "requirements-pi.txt", "requirements-handsfree.txt",
+                     "requirements-test.txt", "deploy/pi/requirements-aarch64.lock", "deploy/pi/requirements-x86_64.lock"):
+            (project / name).write_text(f"# {name}\n")
+        for name in ("build_release.py", "setup.py", "swift.py"):
+            shutil.copy(PROJECT / "deploy/pi" / name, project / "deploy/pi" / name)
+        (project / "src/me4_voice/__init__.py").write_text("")
+        (project / "tests/test_x.py").write_text("")
+        git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True).stdout
+        git("init", "-q", "-b", "main")
+        git("add", ".")
+        git("commit", "-q", "-m", "base")
+        self.base = git("rev-parse", "--short=12", "HEAD").strip()
+        (project / "src/me4_voice/__init__.py").write_text("VERSION = 2\n")
+        git("commit", "-qam", "a code change")
+        self.commit = git("rev-parse", "HEAD").strip()
+        git("tag", "-a", "swift-test-tag", "-m", "test release")
+        reference = self.home / "reference"
+        subprocess.run([sys.executable, "-I", str(project / "deploy/pi/build_release.py"), "bundle", "HEAD",
+                        str(reference), "--code-only", self.base], check=True, capture_output=True, cwd=project)
+        self.code_sha = sha256(next(reference.glob("*.tar.gz")))
+        self.git, self.repo, self.project = git, repo, project
+
+    def publish(self, code_sha):
+        meta = {"version": "1.0.0", "tag": "swift-test-tag", "commit": self.commit, "code_only_on": self.base,
+                "code_sha256": code_sha, "full_sha256": "0" * 64}
+        (self.project / "deploy/pi/release.json").write_text(json.dumps(meta))
+        self.git("add", ".")
+        self.git("commit", "-qm", "approve")
+
+    def staged(self, swift):
+        swift.PYTHON = sys.executable  # the laptop has no /usr/bin/python3.13; the venv identity uses it
+        meta = swift.approved(self.repo.as_uri())
+        venv = swift.module(self.project).venv_path(self.project, sys.executable)  # same requirement files
+        venv.mkdir(parents=True)
+        (venv / ".complete").write_text("")  # an existing environment: the code-only bundle is built
+        return swift.stage(meta)
+
+    def test_a_verified_build_is_placed_and_a_mismatch_changes_nothing(self):
+        self.publish("f" * 64)
+        swift = load(self.home)
+        with self.assertRaises(SystemExit) as refused:
+            self.staged(swift)
+        self.assertIn("Integrity check failed", str(refused.exception))
+        self.assertFalse((swift.ROOT / "releases").exists(), "nothing is placed when the checksum differs")
+        self.assertFalse(list(swift.ROOT.glob("staging.*")), "no staging folder is left behind")
+
+        self.publish(self.code_sha)
+        swift = load(self.home)
+        swift.PYTHON = sys.executable
+        folder = swift.stage(swift.approved(self.repo.as_uri()))
+        self.assertEqual(folder, swift.ROOT / "releases" / self.commit[:12])
+        self.assertTrue(swift.sums_ok(folder))
+        self.assertEqual((folder / "src/me4_voice/__init__.py").read_text(), "VERSION = 2\n")
+        self.assertEqual(swift.stage(swift.approved(self.repo.as_uri())), folder, "an intact staged copy is reused")
+        (folder / "src/me4_voice/__init__.py").write_text("tampered\n")
+        with self.assertRaises(SystemExit) as damaged:
+            swift.stage(swift.approved(self.repo.as_uri()))
+        self.assertIn("damaged copy", str(damaged.exception))
+
+    def test_an_incomplete_release_description_is_refused(self):
+        (self.project / "deploy/pi/release.json").write_text(json.dumps({"version": "1.0.0", "tag": "x"}))
+        self.git("add", ".")
+        self.git("commit", "-qm", "broken")
+        swift = load(self.home)
+        with self.assertRaises(SystemExit) as refused:
+            swift.approved(self.repo.as_uri())
+        self.assertIn("incomplete", str(refused.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -42,14 +42,23 @@ Support levels and Pi 4 notes: [docs/SETUP.md](docs/SETUP.md#supported-platforms
 
 ## Quick start (Pi)
 
+On a Raspberry Pi 5 or 4 (4 GB+, 64-bit Raspberry Pi OS or Debian 13), with a USB microphone and speaker connected, as your normal user:
+
 ```bash
-# 1. Stage a release bundle built from a pushed tag (deploy/pi/UPGRADE.md, step 1)
-python3 ~/swift-me4/releases/REV/deploy/pi/setup.py init                                   # first time only
-python3 ~/swift-me4/releases/REV/deploy/pi/setup.py install --add-credential deepgram openrouter tavily github
-python3 ~/swift-me4/releases/REV/deploy/pi/setup.py start                                  # returns when ready
+curl -fsSLO https://raw.githubusercontent.com/ercallagon/ai231/main/me4-voice-document-agent/deploy/pi/swift.py
+python3 swift.py setup     # packages, verified release, models, audio devices, keys (hidden input); stays stopped
+swift start                # returns when ready, then listens for "Hey Swift"
 ```
 
-Then import the printed CA certificate on your laptop or phone, open `https://<pi-name>.local:8765/`, and sign in with the generated token. Swift runs only while started: `setup.py stop` releases its processes and audio devices, nothing starts at boot unless you run `setup.py boot on`, and installs never start it. `setup.py check`, `install` and `rollback` handle upgrades and undo them. [Full guide](docs/SETUP.md) · [Upgrades](deploy/pi/UPGRADE.md)
+| Command | What it does |
+| --- | --- |
+| `swift start` / `swift stop` | Start (models and connections warmed before "ready") / stop and release every process, the microphone and the speaker |
+| `swift status` / `swift restart` | State, readiness and resources / stop, then start |
+| `swift configure` | Change keys (hidden input), microphone, speaker, start mode, boot start (off by default) |
+| `swift update` / `swift rollback` | Install the latest approved, checksum-verified release / go back to the previous one |
+| `swift doctor` / `swift --version` | Read-only health check / installed version |
+
+Nothing starts at boot unless you opt in, and setup and updates never start Swift. The dashboard at `https://<pi-name>.local:8765/` is optional. If another program is already called `swift`, the command is installed as `swift-me4`. [Full guide](docs/SETUP.md)
 
 | Service | Required? | Used for |
 | --- | --- | --- |
@@ -60,7 +69,7 @@ Then import the printed CA certificate on your laptop or phone, open `https://<p
 | Spotify (one-time sign-in) | Optional | Music |
 | Home Assistant MCP Server | Optional | Smart home |
 
-A missing optional service never stops Swift. The System view and `setup.py check` say what is not configured.
+A missing optional service never stops Swift. The System view and `swift doctor` say what is not configured.
 
 ## Try it
 

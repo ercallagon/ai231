@@ -33,3 +33,4 @@ test_diagnostics
 test_github_task
 test_mcp_services
 test_spotify_auth
+test_swift_cli

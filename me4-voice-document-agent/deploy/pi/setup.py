@@ -81,6 +81,33 @@ ASSETS = {
 }
 
 
+# Hands-free models (wake phrase and voice activity), from their official releases, checked file by file. The same
+# bytes the Pi's room acceptance qualified (2026-11-24).
+WAKE_ARCHIVE = ("https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/"
+                "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2",
+                "f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a")
+WAKE_FILES = {
+    "gigaspeech/bpe.model": "c8a2a0129c4ab8e463164c142f82d25649661b122c8cd0b7aab5c9e80b90ad24",
+    "gigaspeech/decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx":
+        "e40ff43297abe815e8898494c17e71bba2152d9d40fa3eb803f75d0f7533329a",
+    "gigaspeech/encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx":
+        "1e721676515bcd42a186979733981213c66c80db680e1cc582dfedf3be76e678",
+    "gigaspeech/joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx":
+        "eae9da0c7e1e6c6a3f4cc42d167899c388f6c6701b94cb96320e4f55df79624c",
+    "gigaspeech/tokens.txt": "fd2ded4050a55d2b1578870ba8697d02371980217806b7558bd0a5cc60f3ba53",
+    "silero_vad.onnx": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+    "hey-swift-keywords.txt": "77acac964e6ae41e34113076a0eb4c0676984026e7c196971c284c94bba04592",
+}
+SILERO_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx"
+KEYWORDS = "\u2581HE Y \u2581S W IF T @HEY_SWIFT\n"  # "Hey Swift" in the KWS model's BPE tokens
+WAKE_KEYS = ("ME4_WAKE_ASSETS", "ME4_WAKE_KEYWORDS", "ME4_SILERO_MODEL")
+
+
+def hint(command):
+    """How to run a setup command: "swift ..." when called through the swift command, else this script."""
+    return f"swift {command}" if os.environ.get("ME4_CLI") else f"python3 {Path(__file__).resolve()} {command}"
+
+
 def asset_url(name):
     if name.startswith("bge-small/"):
         return f"https://huggingface.co/Qdrant/bge-small-en-v1.5-onnx-Q/resolve/{BGE_REVISION}/{name.split('/', 1)[1]}"
@@ -609,7 +636,7 @@ def switch(folder, env_text):
     if legacy_boot_links():  # earlier releases enabled the services at boot; only "boot on" may do that now
         systemctl("disable", *[name for name in UNIT_FILES if name != TARGET], check=False)
         say("Removed the boot start that earlier releases enabled for the services. To start Swift at boot, opt in "
-            f"with: python3 {Path(__file__).resolve()} boot on")
+            f"with: {hint('boot on')}")
     write_private(ENV, env_text)
     for name in release_units(folder):
         shutil.copyfile(folder / "deploy" / "pi" / name, UNITS / name)
@@ -642,6 +669,8 @@ def install(args):
     if args.github_mcp_archive:
         install_mcp(args.github_mcp_archive)
     collect_credentials(plan_, args)
+    if not args.no_wake and not any(plan_["current"].get(key) for key in WAKE_KEYS):
+        plan_["settings"] = fetch_wake(ROOT / "data" / "wake") | plan_["settings"]  # --set still wins
     env_text = next_env(folder, venv, plan_)
     if matches_current(env_text, folder):
         say(f"Already installed at {sha}. Nothing changed.")
@@ -666,7 +695,7 @@ def install(args):
         say(f"Not switched: backup failed ({type(error).__name__}).")
         return 1
     say(f"Backed up the previous configuration and databases to {backup}")
-    undo = f"python3 {Path(__file__).resolve()} rollback {backup}"
+    undo = hint("rollback") if os.environ.get("ME4_CLI") else f"python3 {Path(__file__).resolve()} rollback {backup}"
     try:
         switch(folder, env_text)
     except (OSError, subprocess.CalledProcessError) as error:
@@ -674,7 +703,8 @@ def install(args):
         rollback(backup, start=was_running)
         return 1
     if not args.start:
-        say(f"Swift {sha} is installed and stopped. Start it with: python3 {Path(__file__).resolve()} start")
+        say(f"Swift {'' if os.environ.get('ME4_CLI') else sha + ' '}is installed and stopped. Start it with: "
+            f"{hint('start')}")
         say(f"Boot start: {boot_state()}. To undo the install: {undo}")
         return 0
     if problem := start_swift(args.health_wait, stop_on_failure=False, report=False):
@@ -808,7 +838,7 @@ def start_swift(wait_s=60, stop_on_failure=True, report=True, mode=None):
     if report:
         say(f"Swift is ready ({time.monotonic() - clock:.1f} s). {readiness()}")
         say(f"Dashboard: https://{platform.node().split('.')[0]}.local:8765/  Stop it with: "
-            f"python3 {Path(__file__).resolve()} stop")
+            f"{hint('stop')}")
         return 0
     return None
 
@@ -872,7 +902,7 @@ def boot(on):
             f" once you log in (for boot without a login: sudo loginctl enable-linger {getpass.getuser()})."))
     else:
         systemctl("disable", *UNIT_FILES, check=False)
-        say("Boot start is off: Swift stays stopped after boot until you run setup.py start.")
+        say(f"Boot start is off: Swift stays stopped after boot until you run {hint('start')}.")
     return 0
 
 
@@ -992,6 +1022,53 @@ def fetch_assets(data, source):
     say(f"Models verified in {data}.")
 
 
+def fetch_wake(folder, source=None):
+    """The hands-free models in folder (gigaspeech/, silero_vad.onnx, hey-swift-keywords.txt): copied from
+    source/wake/ or downloaded once, each kept only if its SHA-256 matches. Returns the three settings."""
+    from io import BytesIO
+    from urllib.request import urlopen
+
+    def fits(name, body):
+        return hashlib.sha256(body).hexdigest() == WAKE_FILES[name]
+
+    def keep(name, body):
+        if not fits(name, body):
+            raise SystemExit(f"Hands-free model {name} does not match its pinned SHA-256; it was not kept.")
+        target = folder / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        partial = target.with_name(f".{target.name}.partial")
+        partial.write_bytes(body)
+        os.replace(partial, target)
+
+    def download(url, digest=None):
+        say(f"Downloading {url.rsplit('/', 1)[1]} ...")
+        with urlopen(url, timeout=300) as response:  # noqa: S310 (fixed https URLs)
+            body = response.read()
+        if digest and hashlib.sha256(body).hexdigest() != digest:
+            raise SystemExit(f"{url.rsplit('/', 1)[1]} does not match its pinned SHA-256; nothing was kept.")
+        return body
+
+    source = source or os.environ.get("ME4_ASSETS_FROM")  # an offline copy (bge-small/, tessdata/, wake/)
+    missing = [name for name in WAKE_FILES if not ((folder / name).is_file() and fits(name, (folder / name).read_bytes()))]
+    if source:
+        for name in missing:
+            keep(name, (Path(source) / "wake" / name).read_bytes())
+    else:
+        if "hey-swift-keywords.txt" in missing:
+            keep("hey-swift-keywords.txt", KEYWORDS.encode())
+        if "silero_vad.onnx" in missing:
+            keep("silero_vad.onnx", download(SILERO_URL, WAKE_FILES["silero_vad.onnx"]))
+        if any(name.startswith("gigaspeech/") for name in missing):
+            with tarfile.open(fileobj=BytesIO(download(*WAKE_ARCHIVE)), mode="r:bz2") as archive:
+                members = {Path(m.name).name: m for m in archive.getmembers() if m.isfile()}
+                for name in [n for n in missing if n.startswith("gigaspeech/")]:
+                    keep(name, archive.extractfile(members[Path(name).name]).read())
+    if missing:
+        say(f"Hands-free models verified in {folder}.")
+    return {"ME4_WAKE_ASSETS": str(folder / "gigaspeech"), "ME4_WAKE_KEYWORDS": str(folder / "hey-swift-keywords.txt"),
+            "ME4_SILERO_MODEL": str(folder / "silero_vad.onnx")}
+
+
 def init(args):
     """First-time preparation of a Pi that has never run Swift. Refuses when pi-lan.env exists."""
     folder, sha = release()
@@ -1006,6 +1083,7 @@ def init(args):
         raise SystemExit(f"--hostname must look like NAME.local, not {hostname!r}. Nothing was changed.")
     data = ROOT / "data"
     fetch_assets(data, args.assets_from)
+    wake = fetch_wake(data / "wake", args.assets_from)
     (data / "document-uploads").mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(data / "document-uploads", 0o700)
     tls = CONFIG / "tls"
@@ -1031,6 +1109,8 @@ def init(args):
             line = f"ME4_TLS_CERT={tls / 'server.pem'}"
         elif line.startswith("ME4_TLS_KEY="):
             line = f"ME4_TLS_KEY={tls / 'server.key'}"
+        elif (key := line.removeprefix("# ").partition("=")[0]) in wake:
+            line = f"{key}={wake[key]}"  # hands-free is on by default; ME4_START_MODE=text turns Pi audio off
         lines.append(line)
     write_private(ENV, "\n".join(lines) + "\n")
     say(f"Wrote {ENV}: microphone {microphone}, speaker {speaker}, dashboard https://{hostname}:8765/ "
@@ -1040,7 +1120,8 @@ def init(args):
     if linger != "Linger=yes":
         say("So that a started Swift keeps running after you log out (it still never starts at boot by itself), "
             f"run once: sudo loginctl enable-linger {getpass.getuser()}")
-    say(f"Next: python3 {Path(__file__).resolve()} install --add-credential deepgram openrouter [tavily github]")
+    if not os.environ.get("ME4_CLI"):
+        say(f"Next: {hint('install --add-credential deepgram openrouter [tavily github]')}")
     return 0
 
 
@@ -1055,6 +1136,8 @@ def main(argv=None):
                              help="ask (hidden) for these credentials when no existing one is found")
         command.add_argument("--github-mcp-archive", help="github-mcp-server_Linux_arm64.tar.gz (v2.1.0) to install")
         command.add_argument("--no-apt", action="store_true", help="do not check or install system packages")
+        command.add_argument("--no-wake", action="store_true",
+                             help="do not add the hands-free models to a configuration that has none")
         command.add_argument("--health-wait", type=int, default=60, help="seconds to wait for healthy services")
         command.add_argument("--set", action="append", metavar="KEY=VALUE",
                              help="a non-secret ME4_ setting for this release (repeatable), e.g. hands-free assets")
@@ -1065,7 +1148,8 @@ def main(argv=None):
     first.add_argument("--speaker", help="ALSA playback device (default: the first USB card aplay -l lists)")
     first.add_argument("--hostname", help="the Pi's NAME.local for the certificate (default: this host's name)")
     first.add_argument("--address", help="the Pi's LAN IPv4 for the certificate (default: from hostname -I)")
-    first.add_argument("--assets-from", help="a folder with bge-small/ and tessdata/ to copy instead of downloading")
+    first.add_argument("--assets-from", help="a folder with bge-small/, tessdata/ and wake/ to copy instead of "
+                                             "downloading")
     undo = sub.add_parser("rollback")
     undo.add_argument("backup", nargs="?", default=str(ROOT / "backups" / "latest"))
     undo.add_argument("--discard-tasks", action="store_true", help="roll back even if background tasks are unfinished")

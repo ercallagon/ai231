@@ -1,5 +1,7 @@
 # One-time Pi setup and upgrade (idempotent, reversible)
 
+> **Ordinary installations use the `swift` command:** `swift update` and `swift rollback` ([SETUP.md](../../docs/SETUP.md#updating)). This file is the maintainer's manual procedure behind them: release bundles, `setup.py` subcommands and the publishing of `release.json`.
+
 Swift runs on the Pi as two user services: `me4-pi-lan` (the dashboard and voice) and `me4-pi-lan-jobs` (the worker). `deploy/pi/setup.py` moves them to an approved commit in one command. It:
 - builds or reuses a pinned Python environment, offline, from the release bundle's own wheels;
 - moves every credential to permanent owner-only files under `~/.config/me4-voice/`;
@@ -171,3 +173,11 @@ The steps leave only these traces, all removed by rollback: new turns, one local
 9. **Voice** (only if a voice session is separately authorized). Say "Hey Swift" once, ask one document question, then interrupt the reply. Record the time to silence and check the task list is unchanged.
 
 **Pass:** steps 1–3 and 6–8 pass, plus 4–5 when the key is configured. Step 9 is separate hardware evidence. Mock and offline results never count toward this acceptance.
+
+## Publishing a release for `swift update`
+
+`swift setup` and `swift update` install the release that `deploy/pi/release.json` on `main` names. After tagging a release and building it reproducibly (twice locally, once from a fresh clone):
+1. Build the code-only bundle, `bundle TAG OUT --code-only DEPLOYED`, and the full bundle, `bundle TAG OUT` (with uv). Record both SHA-256 values.
+2. Commit `release.json` on `main` with `version`, `tag`, `commit` (40 hex), `code_only_on`, `code_sha256` and `full_sha256`, then push.
+
+A Pi whose Python environment already matches the release's requirements builds the code-only bundle, and any other Pi builds the full bundle with a pinned uv. Either way the bundle must match its published checksum, and every file must match `SHA256SUMS`, before anything is placed.

@@ -1,5 +1,23 @@
 # Architecture decisions
 
+## The swift command and one setup entry point (2026-11-29)
+
+The owner asked for a public command, `swift start|stop|status|restart|configure|update|rollback|doctor` and `--version`, and for one setup step that runs on the Pi alone. Choices:
+- **A thin front end.** `deploy/pi/swift.py` runs the installed release's `setup.py` for every lifecycle action, with `ME4_CLI=1` so its hints name `swift` commands. It reuses `setup.py`'s helpers (credential names, owner-only writes, audio detection). No installer or lifecycle logic is duplicated. Releases, hashes, checksum checks and backups stay under `~/swift-me4` and are not shown.
+- **One entry point.** `curl -fsSLO …/swift.py && python3 swift.py setup`:
+  - system packages;
+  - the approved release from `release.json` on `main`;
+  - its build and checksum checks;
+  - `init` on a fresh Pi (audio devices, models, TLS, token);
+  - `install` with hidden prompts for missing keys only;
+  - the command itself.
+  It never starts Swift. The same command upgrades an existing installation: keys and data are found and kept.
+- **Self-contained on the Pi.** A Pi without a matching Python environment builds the full bundle itself with a pinned uv 0.13.7, and its SHA-256 must equal the published `full_sha256`. A Pi with the environment builds the code-only bundle against `code_sha256`. No laptop step remains.
+- **Hands-free models are provisioned.** `init` downloads the GigaSpeech KWS archive and the Sherpa Silero export from their official releases. It keeps each file only if it matches the SHA-256 qualified on the Pi, and writes the keyword file and the three paths. `install` does the same for an older configuration without them. No model path is entered by hand.
+- **Name conflicts.** `swift` is also the Swift language toolchain and the OpenStack client. The command is linked as `swift-me4` always. It is linked as `swift` only when no other `swift` is on `PATH` and `~/.local/bin/swift` is absent or already Swift's. Nothing foreign is overwritten.
+- **Bounded disk.** After an update only the installed release, the one `rollback` restores, their environments and the latest backup are kept.
+- **Unchanged:** explicit start, warm-up before ready, boot off by default (`swift configure --boot on` opts in), complete release at stop.
+
 ## Standalone hands-free (2026-11-29; laptop only, Pi not contacted)
 
 The owner asked that an explicit `setup.py start` in voice-enabled mode listen for "Hey Swift" with no browser tab open. The change reuses what exists and adds no second audio path:

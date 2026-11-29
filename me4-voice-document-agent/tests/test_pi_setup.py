@@ -5,6 +5,7 @@ gate (with a stand-in module list). Stubs (mock evidence): systemctl, journalctl
 systemd-run, so no service, package or network is touched. A live run on the Pi remains the deployment itself.
 """
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 PROJECT = Path(__file__).resolve().parents[1]
 SHA = "0123abc"
@@ -183,7 +185,8 @@ class PiSetupTests(unittest.TestCase):
         return result.returncode, output
 
     def install(self, *args, **env):
-        return self.setup("install", "--venv", str(self.venv), "--health-wait", "3", *args, **env)
+        # --no-wake: the hands-free models are not downloaded here (test_install_adds_the_hands_free_models).
+        return self.setup("install", "--venv", str(self.venv), "--health-wait", "3", "--no-wake", *args, **env)
 
     def log(self):
         path = self.home / "stub-log"
@@ -379,7 +382,7 @@ class PiSetupTests(unittest.TestCase):
         self.assertIn("--set takes a non-secret ME4_ setting", out)
 
     def test_an_environment_is_built_only_from_the_release_wheels(self):
-        code, out = self.setup("install", "--python", sys.executable, "--no-apt", "--health-wait", "3")
+        code, out = self.setup("install", "--python", sys.executable, "--no-apt", "--health-wait", "3", "--no-wake")
         self.assertEqual(code, 1, out)
         self.assertIn("This release has no wheels/ folder", out)
         self.assertFalse([line for line in self.log() if line.split()[0] in ("stop", "start", "daemon-reload")])
@@ -528,10 +531,15 @@ class PiSetupTests(unittest.TestCase):
         self.assertIn("ME4_MICROPHONE=plughw:CARD=Device,DEV=0\n", env)
         self.assertIn("ME4_SPEAKER=plughw:CARD=UACDemoV10,DEV=0\n", env, "HDMI is skipped for the USB speaker")
         self.assertIn(f"ME4_TLS_KEY={config / 'tls/server.key'}\n", env)
+        wake = root / "data/wake"
+        for key, path in (("ME4_WAKE_ASSETS", wake / "gigaspeech"), ("ME4_WAKE_KEYWORDS", wake / "hey-swift-keywords.txt"),
+                          ("ME4_SILERO_MODEL", wake / "silero_vad.onnx")):
+            self.assertIn(f"{key}={path}\n", env, "hands-free is configured with no model path to enter")
+            self.assertTrue(path.exists())
         self.assertNotIn("/home/pi", env)
         settings = [line.split("=")[0] for line in env.splitlines() if line and not line.startswith("#")]
         self.assertFalse([k for k in settings if any(w in k for w in ("TOKEN", "KEY", "SECRET"))
-                          and k not in {"ME4_TLS_KEY"}], "no secret setting in pi-lan.env")
+                          and k not in setup_module().NOT_SECRET], "no secret setting in pi-lan.env")
         token = (config / "credentials/voice.env").read_text()
         self.assertRegex(token, r"^ME4_VOICE_TOKEN=[A-Za-z0-9_-]{43}\n$")
         self.assertNotIn(token.split("=", 1)[1].strip(), out, "the token is never printed")
@@ -548,6 +556,50 @@ class PiSetupTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("Credential voice      (ME4_VOICE_TOKEN): present", out)
         self.assertIn("Credential deepgram   (ME4_DEEPGRAM_API_KEY): MISSING (required)", out)
+
+    @unittest.skipUnless(os.environ.get("ME4_TEST_PI_ASSETS"), "ME4_TEST_PI_ASSETS (with wake/) not set")
+    def test_install_adds_the_hands_free_models_to_a_configuration_without_them(self):
+        self.assertFalse([k for k in setup_module().WAKE_KEYS if k + "=" in self.env.read_text()])
+        code, out = self.setup("install", "--venv", str(self.venv), "--health-wait", "3",
+                               ME4_ASSETS_FROM=os.environ["ME4_TEST_PI_ASSETS"])
+        self.assertEqual(code, 0, out)
+        env = self.env.read_text()
+        self.assertIn(f"ME4_WAKE_ASSETS={self.home / 'swift-me4/data/wake/gigaspeech'}\n", env)
+        self.assertIn(f"ME4_SILERO_MODEL={self.home / 'swift-me4/data/wake/silero_vad.onnx'}\n", env)
+
+    def test_hands_free_models_are_downloaded_once_and_kept_only_when_they_verify(self):
+        import io
+        import tarfile as tar
+        module = setup_module()
+        files = {"gigaspeech/bpe.model": b"bpe", "gigaspeech/tokens.txt": b"tokens", "silero_vad.onnx": b"vad",
+                 "hey-swift-keywords.txt": module.KEYWORDS.encode()}
+        archive = io.BytesIO()
+        with tar.open(fileobj=archive, mode="w:bz2") as out:
+            for name in ("bpe.model", "tokens.txt"):
+                info = tar.TarInfo(f"kws-model/{name}")
+                info.size = len(files[f"gigaspeech/{name}"])
+                out.addfile(info, io.BytesIO(files[f"gigaspeech/{name}"]))
+        source = self.home / "downloads"
+        source.mkdir()
+        (source / "kws.tar.bz2").write_bytes(archive.getvalue())
+        (source / "silero_vad.onnx").write_bytes(b"vad")
+        digest = lambda body: hashlib.sha256(body).hexdigest()
+        target = self.home / "wake"
+        with patch.multiple(module, WAKE_FILES={n: digest(b) for n, b in files.items()},
+                            WAKE_ARCHIVE=((source / "kws.tar.bz2").as_uri(), digest(archive.getvalue())),
+                            SILERO_URL=(source / "silero_vad.onnx").as_uri()), patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("ME4_ASSETS_FROM", None)
+            settings = module.fetch_wake(target)
+            self.assertEqual(settings["ME4_WAKE_ASSETS"], str(target / "gigaspeech"))
+            self.assertEqual((target / "gigaspeech/tokens.txt").read_bytes(), b"tokens")
+            (source / "kws.tar.bz2").unlink()  # verified files are never fetched again
+            self.assertEqual(module.fetch_wake(target), settings)
+            (target / "silero_vad.onnx").write_bytes(b"changed")
+            (source / "silero_vad.onnx").write_bytes(b"tampered")
+            with self.assertRaises(SystemExit) as refused:
+                module.fetch_wake(target)
+            self.assertIn("pinned SHA-256", str(refused.exception))
+            self.assertEqual((target / "silero_vad.onnx").read_bytes(), b"changed", "nothing unverified is kept")
 
     def test_the_pinned_models_match_the_published_checksums(self):
         published = {line.split()[1].removeprefix("data/"): line.split()[0]
