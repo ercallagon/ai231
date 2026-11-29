@@ -17,6 +17,11 @@ FIXTURE = json.loads((EXPERIMENTS / "voice_g4_g5_cases.json").read_text())
 
 
 class LatencyReplayTests(TestCase):
+    def test_production_web_selector_uses_the_qualified_effort(self):
+        with patch.object(openrouter, "request_completion", return_value=({}, 1)) as model:
+            research.complete("A public question", [])
+        self.assertEqual(model.call_args.kwargs["effort"], "minimal")
+
     def test_quote_effort_candidate_preserves_verification_freshness_and_search_fallback(self):
         for effort, selector in (("low", openrouter.complete), ("minimal", experiment.candidate_web_selector)):
             for case in FIXTURE["research"]:

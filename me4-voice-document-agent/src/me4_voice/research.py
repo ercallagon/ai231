@@ -3,6 +3,7 @@
 import argparse
 from datetime import UTC, date, datetime, timedelta
 from email.utils import parsedate_to_datetime
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,9 @@ from urllib.parse import urlsplit
 from urllib.request import Request, build_opener
 
 from . import openrouter
-from .openrouter import NoRedirect, complete
+from .openrouter import NoRedirect
+
+complete = partial(openrouter.complete, effort="minimal")
 
 
 KEY_NAMES = ("ME4_TAVILY_API_KEY", "TAVILY_API_KEY")
