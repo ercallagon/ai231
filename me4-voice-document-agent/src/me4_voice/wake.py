@@ -2,6 +2,7 @@
 
 from collections import deque
 from pathlib import Path
+import re
 
 from .deepgram import STT_RATE
 
@@ -21,6 +22,17 @@ MAX_SPEECH_S = 20
 # with no echo-only starts at either: 0.85 keeps the echo margin and catches more short words.
 BARGE_THRESHOLD = 0.85
 MODEL_SUFFIX = "-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
+_WAKE_PREFIX = re.compile(r"^\s*hey[\s,]+swift\b[\s,.!?;:-]*", re.IGNORECASE)
+
+
+def strip_wake_prefix(text):
+    """Remove the optional wake phrase when it prefixes a real spoken request."""
+    return _WAKE_PREFIX.sub("", text).strip()
+
+
+def is_wake_only_transcript(text):
+    """Whether ASR returned only the activation phrase, with no user request after it."""
+    return bool(text.strip()) and not strip_wake_prefix(text)
 
 
 class WakeVad:

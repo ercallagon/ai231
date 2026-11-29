@@ -42,7 +42,7 @@ from pipecat.transports.base_transport import TransportParams
 from pipecat.utils.string import match_endofsentence
 from pipecat.workers.runner import WorkerRunner
 
-from . import agent, deepgram as dg, pi_ptt
+from . import agent, deepgram as dg, pi_ptt, wake as wake_policy
 from .speech import SpeechError
 
 logger.remove()
@@ -320,7 +320,6 @@ class McpStt(STTService):
             await s.app.speech_error(s.ws, error, {"session_id": s.session_id})
             return await self.push_frame(TurnDone(), UP)
         s.active_trace = transcriber.trace
-        await s.event("answering", reason="vad_endpoint", sample=sample, trace=transcriber.trace)
         try:
             text = await transcriber.finish()
         except BaseException as error:
@@ -329,6 +328,13 @@ class McpStt(STTService):
                 raise
             await s.app.speech_error(s.ws, error, transcriber.trace)
             return await self.push_frame(TurnDone(), UP)
+        if wake_policy.is_wake_only_transcript(text):
+            # A repeated wake phrase inside the already-open session is not a new question.
+            await transcriber.close()
+            s.active_trace = None
+            await s.event("speech", reason="wake_phrase_ignored", sample=sample, trace=transcriber.trace)
+            return await self.push_frame(TurnDone(), UP)
+        await s.event("answering", reason="vad_endpoint", sample=sample, trace=transcriber.trace)
         transcriber.endpoint_at = stopped
         await self.push_frame(TranscriptionFrame(text, s.session_id, str(time()), result=transcriber, finalized=True))
 

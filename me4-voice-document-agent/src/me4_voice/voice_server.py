@@ -741,7 +741,8 @@ class VoiceApp:
         trace = transcriber.trace
         transcript = await transcriber.finish() if transcript is None else transcript
         if handsfree:
-            transcript = re.sub(r"^\s*hey[\s,]+swift\b[\s,.!?;:-]*", "", transcript, flags=re.I).strip()
+            from .wake import strip_wake_prefix
+            transcript = strip_wake_prefix(transcript)
         original = transcript
         for term, alias in self.keyterm_aliases.items():
             transcript = alias.sub(term, transcript)

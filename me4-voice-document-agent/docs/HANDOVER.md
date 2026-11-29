@@ -48,19 +48,25 @@ Owner present; no code or deployment; evidence in [evidence/pi-live-batch2.json]
 | G15 | High | Not qualified on the Pi | Steps 3 and 4 both took the agent route | Routing, as in G18. "breaking" for "braking" may have contributed |
 | G19 | High | Timer sound held while a session is open | `idle_alert` required detector state `wake` (`voice_pipeline.py`); timer fired 0.46 s late; session closed 62.8 s after it was set | Offline correction below permits a cue during an open but idle session and defers during speech/playback. Pi timing and audibility remain unverified. |
 | G5 | High | Latency | Cited answers on target only for 2a and 5; 6.5-13.9 s otherwise. Direct: 1 of 6 answers within 2.5 s | Web `qa_ms` 12.7 s dominates step 9; about 11.9 s between phrase and answer |
-| G20 | Medium | "Hey Swift" in an open session | An empty `no_speech` turn came just before the question in steps 6 and 9; no wake event in either | It is sent to recognition as a turn of its own. The owner cannot tell whether a session is open |
+| G20 | Medium | "Hey Swift" in an open session | Offline reproduction confirmed an exact ASR transcript of only "Hey Swift" is stripped to empty and surfaced as `no_speech`. The Pi evidence has no raw transcript, so this explains the observed empty turn but does not prove its audio content. | The exact wake-only transcript is now discarded before agent/answer processing; prefixed questions still follow the normal path. Pi confirmation remains pending. |
 | G21 | Medium | Spoken output too long and repetitive | Every document answer ends "That is from <file name>", reading raw names; 17.6-31.7 s for figures (2b, 3, 4) | None needed |
 | G22 | Medium | STT on corpus terms | "Lumen Ford", "Moss Gate come", "Fern market", "breaking" | Keyterms did not help (G14) |
 | G23 | Low | Dashboard Mute is speaker-only | Microphone stayed at 1.00; the owner expected otherwise | Label it, or add a microphone control |
 | G24 | Low | Records | Interrupted turns lack first-audio timing and store the full answer as spoken text; whole-table locator "rows 2-13" | None |
 
-**Suggested order for Codex:** G18 offline first (a fixture with separated chart runs through `data` to `agent`; pass = the pixel path or an abstention, never an unsupported figure), then G15 by forcing steps 3 and 4 through their intended paths, G5, G20. G19's offline correction is recorded below; its remaining Pi check can be combined with Batch 2. Fix and release only when the owner asks. **Still unqualified:** large-archive ingest, wake and false-wake rates, WER, acoustic latency, physical LED and display, Spotify, Home Assistant, publishing, and everything else under "Outstanding qualification".
+**Suggested order for Codex:** G18 offline first (a fixture with separated chart runs through `data` to `agent`; pass = the pixel path or an abstention, never an unsupported figure), then G15 by forcing steps 3 and 4 through their intended paths, and G5. G19 and G20's offline corrections are recorded below; their Pi checks can be combined with Batch 2. Fix and release only when the owner asks. **Still unqualified:** large-archive ingest, wake and false-wake rates, WER, acoustic latency, physical LED and display, Spotify, Home Assistant, publishing, and everything else under "Outstanding qualification".
 
 ### G19 offline correction (2026-11-29)
 
 ME3's timer loop was inspected first: it maintains the timer and countdown display, then marks expiry; it has no audible completion cue to reuse. In ME4, the due-alert queue already retries on the 0.5 s clock tick. The defect was `Playback.idle_alert` rejecting every detector state except `wake`, although an open conversation waits in `speech` between turns. It now plays in that idle `speech` state and while wake-only, but defers during a detected user utterance, answer generation/playback, an acknowledgement, or shutdown. The due item stays queued while deferred; the existing quiet local-cue path prevents self-triggering, and the reply/barge-in playback path is unchanged.
 
 Focused offline verification: **2 passed in 1.69 s** (idle wake, open idle conversation, active utterance/answer/player deferral, and the existing playback barge-in fence). This is software-only evidence: timer-to-sound delay and audibility still require a Pi check; the scheduler's 0.5 s tick is not a measured end-to-end alert latency.
+
+### G20 offline correction (2026-11-29)
+
+ME3's `WakeGate` admits wake audio only until activation, then forwards subsequent audio as ordinary conversation; it does not re-trigger on "Hey Swift" inside an open session. ME4 likewise keeps wake detection out of its active-session VAD, but strips an optional leading wake phrase from the finalized transcript so "Hey Swift, question" works. Reproduction showed that an exact "Hey Swift" transcript then became empty and produced a `no_speech` answer event. The Pi's Batch 2 records retained neither that transcript nor a wake event, so the hypothesis cannot be confirmed as the historical audio cause.
+
+ME4 now closes and discards only an exact wakeword-only ASR result before emitting an answering event; it resumes the same conversation without an agent call or answer. A wake phrase followed by a question is unchanged. Focused offline checks: **2 passed in 1.29 s** (wake-only suppression, prefixed-question preservation, and the existing barge-in fence). The Pi replay remains necessary to confirm the observed live case.
 
 ## Release 1.3.1: spoken acknowledgements (2026-11-29)
 

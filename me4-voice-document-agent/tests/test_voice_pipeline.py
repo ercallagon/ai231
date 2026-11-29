@@ -8,7 +8,7 @@ import time
 from time import perf_counter
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from tests.test_agent_turn import streamed
 from tests import test_speech_mcp as speech_mcp
@@ -116,6 +116,35 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
             await playback.process_frame(TTSAudioRawFrame(b"\x03" * 960, 24000, 1), vp.DOWN)
             self.assertEqual(bytes(playback.speaker.played), b"\x03" * 960)
         self.assertFalse(await vp.Playback(SimpleNamespace(devices=())).silence(), "nothing to silence")
+
+    async def test_wake_only_transcript_is_ignored_but_prefixed_question_is_preserved(self):
+        from me4_voice import voice_pipeline as vp, wake
+
+        for text, expected_frame in (("Hey Swift!", vp.TurnDone),
+                                     ("Hey Swift, what is the answer?", vp.TranscriptionFrame)):
+            events, frames = [], []
+
+            async def event(state, **fields):
+                events.append((state, fields))
+
+            session = SimpleNamespace(active_trace=None, session_id="test-session", event=event,
+                                      app=SimpleNamespace())
+            processor = vp.McpStt(session)
+            transcriber = SimpleNamespace(trace={"request_id": "test"}, finish=AsyncMock(return_value=text),
+                                          close=AsyncMock())
+            feeder = asyncio.get_running_loop().create_future()
+            feeder.set_result(transcriber)
+            with patch.object(processor, "push_frame", AsyncMock(side_effect=lambda frame, *args:
+                                                                  frames.append(frame))):
+                await processor.finalize(feeder, sample=1, stopped=perf_counter())
+            self.assertEqual(len(frames), 1)
+            self.assertIsInstance(frames[0], expected_frame)
+            self.assertEqual(transcriber.close.await_count, 1 if expected_frame is vp.TurnDone else 0)
+            if expected_frame is vp.TurnDone:
+                self.assertEqual(events, [("speech", {"reason": "wake_phrase_ignored", "sample": 1,
+                                                       "trace": {"request_id": "test"}})])
+            else:
+                self.assertEqual(wake.strip_wake_prefix(frames[0].text), "what is the answer?")
 
 
 async def _none():
