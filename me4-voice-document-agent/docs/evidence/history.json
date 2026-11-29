@@ -1,0 +1,135 @@
+{
+ "note": "Machine-readable timeline of Swift ME3 to ME4 releases. Numbers live in results.json; the full records are the linked docs. Labels as in results.json.",
+ "current_release": {
+  "tag": "me4-capability-rc-5e23e6106d7a",
+  "commit": "5e23e6106d7a5f1c579e7d2cd77ff0941aab39b7",
+  "bundle": "swift-me4-5e23e6106d7a-aarch64.tar.gz",
+  "code_only_on": "57e7ecf065f2",
+  "bundle_sha256": "d6f551f72fa9d788c243596bfddb4c9738f4760224a826fc88108f4c65b3d76b",
+  "qualified": "laptop only (offline suites and a bounded live GitHub run); not deployed"
+ },
+ "deployed_on_pi": {
+  "commit": "57e7ecf065f2",
+  "stage": "Baseline 2",
+  "last_seen_healthy": "2026-11-27"
+ },
+ "stages": [
+  {
+   "stage": "ME3",
+   "until": "2026-11-21",
+   "where": "HPC, laptop; Pi startup only",
+   "ref": "me3-voice-agent/ (read-only)",
+   "record": "../../me3-voice-agent/docs/REPORT.md",
+   "summary": "Full-duplex voice agent; Pi acoustics and class benchmark never qualified"
+  },
+  {
+   "stage": "ME4 submission checkpoint",
+   "date": "2026-11-23",
+   "commit": "16da5e5",
+   "main_commit": "dd6af80",
+   "where": "pi",
+   "record": "STATUS.md#submission-checkpoint"
+  },
+  {
+   "stage": "Baseline 1",
+   "date": "2026-11-25",
+   "commit": "55f81e1",
+   "branch": "codex/me4-agent-turn",
+   "where": "laptop",
+   "record": "STATUS.md#framework-baseline-2-qualification-2026-11-25-to-26-laptop-cut-over-2026-11-26-see-above"
+  },
+  {
+   "stage": "Baseline 2",
+   "date": "2026-11-27",
+   "commit": "57e7ecf065f2",
+   "branch": "codex/me4-framework",
+   "where": "pi (deployed)",
+   "record": "STATUS.md#baseline-2-pi-deployment-and-software-acceptance-2026-11-26-to-27-pi-closed-out-early"
+  },
+  {
+   "stage": "Baseline 3",
+   "date": "2026-11-28",
+   "commit": "803ec889517f",
+   "branch": "codex/me4-baseline3",
+   "where": "laptop",
+   "record": "STATUS.md#baseline-3-release-qualification-2026-11-28"
+  },
+  {
+   "stage": "Baseline 3+",
+   "date": "2026-11-28",
+   "tag": "me4-baseline3-plus-rc-e1bff4cbf355",
+   "where": "laptop",
+   "record": "STATUS.md#baseline-3-laptop-development-2026-11-28-laptop-only-not-deployed"
+  },
+  {
+   "stage": "Benchmark Round 1",
+   "date": "2026-11-28",
+   "tag": "me4-bench-readiness-rc-f11262f91413",
+   "where": "laptop",
+   "record": "BENCHMARK.md"
+  },
+  {
+   "stage": "Benchmark Round 2",
+   "date": "2026-11-28",
+   "tag": "me4-bench-readiness-rc-f5211d82c3da",
+   "where": "laptop",
+   "record": "BENCHMARK.md#round-2-benchmark-driven-optimisation-after-f11262f-laptop-no-paid-inference"
+  },
+  {
+   "stage": "Benchmark Round 3",
+   "date": "2026-11-28",
+   "tag": "me4-bench-readiness-rc-95789df6cbc1",
+   "where": "laptop",
+   "record": "BENCHMARK.md#round-3-live-answer-validation-and-evidence-selection-after-2357c9c"
+  },
+  {
+   "stage": "Benchmark Round 4",
+   "date": "2026-11-28",
+   "tag": "me4-bench-readiness-rc-5544dbb4a8a7",
+   "where": "laptop",
+   "record": "BENCHMARK.md#round-4-live-document-intelligence-after-f61a56a"
+  },
+  {
+   "stage": "Benchmark Round 5",
+   "date": "2026-11-29",
+   "tag": "me4-bench-readiness-rc-62f409b6a91c",
+   "where": "laptop",
+   "record": "BENCHMARK.md#round-5-targeted-live-performance-and-reliability-after-1e85c7f"
+  },
+  {
+   "stage": "GitHub-first release workflow",
+   "date": "2026-11-29",
+   "commit": "8a90052",
+   "where": "laptop",
+   "record": "../deploy/pi/UPGRADE.md"
+  },
+  {
+   "stage": "Capability completion",
+   "date": "2026-11-29",
+   "tag": "me4-capability-rc-e056bf9d0762",
+   "bundle_sha256": "0b49a2ef669e964f277bafd57355572fb50946a4f08219ebbd38ff4448f8b6d9",
+   "where": "laptop",
+   "record": "STATUS.md#capability-completion-2026-11-29-laptop-only-pi-not-contacted"
+  },
+  {
+   "stage": "Live GitHub qualification",
+   "date": "2026-11-29",
+   "tag": "me4-capability-rc-5e23e6106d7a",
+   "bundle_sha256": "d6f551f72fa9d788c243596bfddb4c9738f4760224a826fc88108f4c65b3d76b",
+   "where": "laptop (live)",
+   "record": "STATUS.md#live-github-qualification-2026-11-29-laptop-pi-not-contacted"
+  }
+ ],
+ "spend": {
+  "openrouter_cumulative_usd": 0.349264,
+  "ledger": "local ~/benchmarks/spend/openrouter-ledger.jsonl (not published)"
+ },
+ "never_measured": [
+  "ME3 Pi acoustic latency, barge-in to silence and WER",
+  "any Pi figure after Baseline 2",
+  "Raspberry Pi 4",
+  "official class benchmark",
+  "live GitHub Pages enablement",
+  "live Home Assistant, Spotify, GPIO"
+ ]
+}

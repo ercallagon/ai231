@@ -576,8 +576,9 @@ curl -s http://127.0.0.1:8000/health
 # 3. Preflight and the smoke run (dev packs; no judge spend)
 crb check --smoke --no-judge
 crb run --smoke --no-judge
-# Protocol-only variant at $0: point the proxy at a loopback mock model (copy the laptop's ignored
-# scratch/bench-readiness/mock_llm.py; run it with: python3 -I mock_llm.py 8791),
+# Protocol-only variant at $0: point the proxy at a loopback mock model
+# ($REL/experiments/benchmark/mock_llm.py is not in the code-only bundle; copy it from the tag's checkout,
+# ~/swift-me4/src/me4-voice-document-agent/experiments/benchmark/mock_llm.py; run it with: python3 -I mock_llm.py 8791),
 # e.g. CRB_UPSTREAM=http://127.0.0.1:8791 crb run --smoke --no-judge (label the result mock)
 
 # 4. Official run, only after approval: needs `crb fetch` (1.2 GB) and the class judge key

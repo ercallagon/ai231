@@ -1,11 +1,101 @@
-# Swift ME4 engineering guidance
+# Swift ME4: guide for coding agents
 
-Read [STATUS.md](docs/STATUS.md) and [DECISIONS.md](docs/DECISIONS.md) before starting. Keep current decisions and verified progress in those files. Keep local experiments and the architecture review under ignored `scratch/`.
+Start here. This file and the documents it links are the whole handover, so no earlier conversation is needed. Read [docs/HANDOVER.md](docs/HANDOVER.md) for what to do next, then [docs/STATUS.md](docs/STATUS.md) and [docs/DECISIONS.md](docs/DECISIONS.md) before changing anything. The repository-wide rules in [../AGENTS.md](../AGENTS.md) also apply.
 
-- Prefer simple, reliable, fast solutions and mature components with straightforward integration. Reuse ME3 components when evidence supports them. Replace them when a focused comparison shows a better overall option.
-- Define observable acceptance criteria. Screen credible candidates, run the smallest representative tests, eliminate weak options, and compare the finalists on the same workload. Look for another challenger only when a finalist misses a requirement or a credible simpler option remains untested. Stop when a candidate passes and additional investigation is unlikely to change the choice.
-- Validate each real service independently before integration. Establish a small working vertical slice through the qualified components early, then extend it incrementally.
-- Give each agent run one primary objective and clear pass or fail criteria. Avoid large batches of unverified changes.
-- Start with focused tests and real smoke checks. Run broad regression suites at meaningful milestones. Prefer a demonstrable user-facing result over extensive mocks. Label mock evidence separately from live, hardware, or end-to-end results.
-- Fail fast on provider, authentication, quota, or architecture blockers. Record the observed failure, stop speculative retries, and resolve the blocker or switch to a qualified alternative before building around it.
-- Use authorized provider credits, respect actual limits, log usage and spending, and bound retries and runtime to prevent runaway usage. Avoid arbitrary call caps and per-test approvals within existing authorization. Get permission before sending confidential documents to a provider.
+## What this is
+
+Swift is a voice and document assistant that runs entirely on a Raspberry Pi 5. Two user services run on the Pi:
+- `me4-pi-lan`: the HTTPS dashboard, the Pipecat voice host, the turn router and the LangChain agent;
+- `me4-pi-lan-jobs`: LangGraph durable tasks over a SQLite queue.
+
+Documents, indexes and task state stay on the Pi. Cloud calls go to OpenRouter (Gemini 3.1 Flash Lite), Deepgram (speech, through Swift's own speech MCP servers), Tavily and GitHub (the official GitHub MCP server).
+
+**The objective:** cited answers from an unfamiliar document set, natural full-duplex voice, web research, device actions, and one-instruction app building and GitHub management. All of it must be qualified on the Pi and in the class RAG benchmark.
+
+Module map: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Capabilities and the tool catalog: [docs/CAPABILITIES.md](docs/CAPABILITIES.md).
+
+## Where things are
+
+| Need | Look in |
+| --- | --- |
+| Next steps, acceptance gates, release values | [docs/HANDOVER.md](docs/HANDOVER.md) |
+| Everything done so far, by stage and commit; rejected alternatives | [docs/HISTORY.md](docs/HISTORY.md) |
+| Decisions and their evidence | [docs/DECISIONS.md](docs/DECISIONS.md) |
+| Dated measurements (running log, newest first) | [docs/STATUS.md](docs/STATUS.md) |
+| Class benchmark: Rounds 1–5, SOTA screen, official-run commands and costs | [docs/BENCHMARK.md](docs/BENCHMARK.md) |
+| Install, operation, surprise-document test | [docs/SETUP.md](docs/SETUP.md), [deploy/pi/UPGRADE.md](deploy/pi/UPGRADE.md), [deploy/pi/ACCEPTANCE.md](deploy/pi/ACCEPTANCE.md) |
+| Curated, labelled numbers (JSON and CSV) | [docs/evidence/](docs/evidence/) |
+| Measurement scripts | [experiments/](experiments/) |
+| Licensing review (no licence assigned) | [docs/LICENSING.md](docs/LICENSING.md) |
+| Raw local evidence (owner's laptop only, ignored) | `scratch/EVIDENCE-MANIFEST.md`, `~/benchmarks/` |
+
+## Do not repeat
+
+These are settled. Each has its evidence in HISTORY and DECISIONS. Reopen one only for a newly demonstrated failure.
+- **Framework choice.** Pipecat for voice, LangChain `create_agent` and LangGraph for the agent and tasks. Onit, a hand-written loop, Deep Agents and DBOS were rejected.
+- **Retrieval stack.** FTS5 + BGE-small with convex fusion, selective OCR, and exact table plans.
+  - Rejected: rerankers, other embedders, ColBERT and ColPali, managed stores, DuckDB.
+  - Rejected: more evidence pages for the benchmark, and a stronger generator, which was not needed.
+- **Selective GitHub MCP reads** against the whole catalog.
+- **The router plus verified pipelines** against an agent-only design.
+- **The spoken acknowledgement** (removed), Smart Turn (deferred) and incremental LLM→TTS (not promoted).
+
+## Working principles
+
+- **Feature freeze.** Fix only defects that a gate demonstrates. Prefer simple, mature components. Replace one only after a focused comparison on the same workload.
+- **One objective per run**, with pass or fail criteria. Start with focused tests and real smoke checks; run the full suite at milestones.
+- **Fail fast.** On a provider, authentication, quota or architecture blocker, record it, stop retrying, and resolve it or switch.
+- **Label every number:** `pi`, `pi_replay`, `live`, `offline`, mock or `official_benchmark`. Never present mock or projected results as measured. Never call ME4 physically qualified, or Pi 4 supported, without that hardware run.
+- **Record** results in STATUS, decisions in DECISIONS, curated numbers in `docs/evidence/`. Keep scratch work under the ignored `scratch/`.
+
+## Authorization and budget
+
+- **The owner must approve:**
+  - Pi contact, SSH and deployment, only after the owner confirms the Pi is reachable;
+  - paid inference;
+  - the official benchmark;
+  - GitHub writes other than the owner's named test repository;
+  - pushes;
+  - sending confidential documents to a provider.
+- **Spend.** Every OpenRouter call goes through one cumulative ledger (`ME4_BENCH_LEDGER`, with `ME4_BENCH_BUDGET_USD` as the cumulative ceiling), never reset per experiment. Bound retries and runtime.
+- **Secrets.** Never print, commit, log or source credentials. Inspect key names only. Laptop keys are in `configs/*.local.env` (mode 600, ignored); Pi keys are in `~/.config/me4-voice/credentials/`.
+- **Git.** The repository is public: scan a push range for secrets and private details first. Never force-push or rewrite history. `../me3-voice-agent/` is graded and read-only.
+
+## Release workflow (GitHub-first)
+
+1. Commit on a branch, run the focused tests and then the full suite, and push.
+2. Tag the release commit `me4-capability-rc-<12-character rev>`.
+3. Build the bundle twice and from a fresh sparse clone. All three must have the same SHA-256; record it.
+   ```bash
+   python3 -I deploy/pi/build_release.py bundle <rev> OUT --code-only <deployed rev>
+   ```
+4. On the Pi, follow UPGRADE.md step 1 ("From GitHub"): it fetches the tag, rebuilds, and checks that SHA-256. Then run `setup.py check`, `setup.py install` (gated, with automatic rollback), and `setup.py rollback` if needed.
+
+**Current:** tag `me4-capability-rc-5e23e6106d7a`, bundle SHA-256 `d6f551f72fa9d788c243596bfddb4c9738f4760224a826fc88108f4c65b3d76b`. The Pi still runs `57e7ecf065f2`.
+
+A code-only bundle refuses if any requirements file changed since the deployed revision. A first install, or new wheels, needs the full bundle (about 252 MiB, built on a Linux computer).
+
+## Commands
+
+```bash
+# Tests (from me4-voice-document-agent/; no provider calls, a socket guard blocks non-loopback traffic)
+python3.13 -m venv .venv && .venv/bin/python -m pip install -r requirements-test.txt
+PYTHONPATH=src .venv/bin/python -m pytest -q                                   # full suite
+PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_github_task.py         # one area
+PYTHONPATH=src .venv/bin/python -m pytest -q $(sed 's/#.*//' deploy/pi/qualification-tests.txt | awk 'NF{print "tests/"$1".py"}')   # the Pi gate set
+```
+
+Optional assets enable more tests: `ME4_TEST_GITHUB_MCP`, `ME4_TEST_CHROMIUM`, `ME4_TEST_TESSDATA`, `ME4_TEST_PI_ASSETS`, and the wake and AEC variables (SETUP.md). The official benchmark commands are in BENCHMARK.md, "Pi setup, preflight and smoke", and need authorization.
+
+## Known limitations and what is unverified
+
+- **Not qualified for this release:** everything on the Pi, which was unreachable after Baseline 2. That includes physical voice, AEC and barge-in, ARM64 ingestion of the 1,553-file archive (failed on Baseline 2; fixed on the laptop only), and the execution-placement check.
+- **Not verified live:**
+  - GitHub Pages enablement (the token lacks `pages=write`);
+  - merged pull requests;
+  - voice-originated GitHub tasks;
+  - collaborator repositories;
+  - Home Assistant, Spotify, and the GPIO LED and display.
+- **Not run:** the official class benchmark, and anything on a Raspberry Pi 4.
+- **Open document weaknesses** (Round 5): cross-document contradictions and some chart questions come back partial or missing.
+- **Design limits:** calls and SMS are declined. GitHub writes beyond issues, comments, pull requests and forks stay on the connected account.

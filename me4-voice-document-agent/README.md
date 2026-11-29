@@ -83,12 +83,23 @@ More, with what each shows, plus a guide for testing an unfamiliar document set:
 - **Guarded:** a private-detail guard stops document text from leaving through web, GitHub or MCP-service queries the model writes.
 - **Credentials:** owner-only files under `~/.config/me4-voice/credentials/`. They are never logged.
 
+## Documentation map
+
+| Document | Use it for |
+| --- | --- |
+| [AGENTS.md](AGENTS.md) | Entry point for coding agents: rules, commands, release workflow |
+| [docs/HANDOVER.md](docs/HANDOVER.md) | The current release and the remaining acceptance gates, in order |
+| [docs/HISTORY.md](docs/HISTORY.md) | ME3 to ME4: every baseline, benchmark round and decision area, with commits and results |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/CAPABILITIES.md](docs/CAPABILITIES.md) | How it is built; what it can do, and the evidence for each capability |
+| [docs/DECISIONS.md](docs/DECISIONS.md), [docs/STATUS.md](docs/STATUS.md), [docs/BENCHMARK.md](docs/BENCHMARK.md) | Decisions, the dated measurement log, the class benchmark |
+| [docs/SETUP.md](docs/SETUP.md), [deploy/pi/UPGRADE.md](deploy/pi/UPGRADE.md), [deploy/pi/ACCEPTANCE.md](deploy/pi/ACCEPTANCE.md) | Install, upgrade, Pi acceptance |
+
 ## Benchmark and evidence
 
 - **Class RAG benchmark** (me4-rag-bench): it runs against `bench_adapter.py`. Readiness, Rounds 1–5, costs, and the Pi commands for the official run are in [docs/BENCHMARK.md](docs/BENCHMARK.md#pi-setup-preflight-and-smoke-for-the-next-pi-session-not-run). The official run has not been made yet; it needs authorization.
 - **Status:** dated results for each baseline and round in [docs/STATUS.md](docs/STATUS.md).
 - **Curated evidence:** labelled JSON and CSV summaries (Pi, replay, live, offline) in [docs/evidence/](docs/evidence/).
-- **Experiment scripts:** in `experiments/`.
+- **Experiment scripts:** in [experiments/](experiments/README.md), with what each measured and in which round.
 
 ## Tests
 
