@@ -1,8 +1,8 @@
 {
- "version": "1.1.0",
- "tag": "me4-capability-rc-94b9fceb05b2",
- "commit": "94b9fceb05b2cd8c931d560d067ed9fa4033a5a3",
+ "version": "1.1.1",
+ "tag": "me4-capability-rc-480999535a4a",
+ "commit": "480999535a4afc53f5809e2df2fdfc829e48887e",
  "code_only_on": "57e7ecf065f2",
- "code_sha256": "bc33aac96b6b41776fbc66f27f76da0b0282cacef8678b4f29ea87b9f62c2b65",
- "full_sha256": "8d36c48afc6c887f4cdf2ad2ab470ea6b96ce9f7d68896caefbe45e912d175f8"
+ "code_sha256": "8631fcbe8d00eefa0d60eb40b5cec5451803a39a37a2374a5c5a6c1f7f02c9c1",
+ "full_sha256": "f1e16b9c084d4755b55cbaf444d37adf94a17ba34d42371c51f11ed7ed3e48f8"
 }
