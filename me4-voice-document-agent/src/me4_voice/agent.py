@@ -545,6 +545,19 @@ def data_answer(db_path, question):
         return tables.answer(db, question)
 
 
+CREATES = re.compile(r"\b(?:create|make|set\s+up|start|new)(?:\s+(?:a|an|my|new|public|private|github))*\s+"
+                     r"(?:repo|repository)\s+(?:called\s+|named\s+)?[\"'“‘]?$", re.I)
+
+
+def creates_repository(question, repository):
+    """True when the user's own words ask for a new repository with this name (the name is then the new site's,
+    not an existing repository to read). Live 2026-11-29: "Create a public GitHub repository called X containing a
+    page ..." reached the site task as "change existing X", which failed reading X, so nothing was built."""
+    name = repository.removeprefix("https://github.com/").rpartition("/")[2]
+    named = re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-])", question, re.I)
+    return bool(named and CREATES.search(question[:named.start()]))
+
+
 def start_task(task, submit):
     """Hand a build or publish request to the durable task worker; the reply says what happens next."""
     if submit is None:

@@ -694,13 +694,19 @@ def submit_site_task(jobs_db, conversation, task, origin="voice"):
         request["conversation_id"] = conversation
     if task.get("repository"):  # an existing GitHub repository: read, rebuild, test, then push only the changes
         request["source_repository"] = task["repository"]
+    elif task.get("new_repository"):  # a new site under the name the user asked for
+        request["repository"] = task["new_repository"]
     elif task["edit"]:
         # Steering: a change asked for while the site is still being built waits for that build and then
         # builds on its result (the worker never claims it before its base task stops).
         base = jobs.latest(jobs_db, site_task.KIND, conversation, jobs.LIVE + ("completed",)) if conversation else None
-        if base is None:
+        if base is not None:
+            request |= {"base_task": base[0], "repository": base[1]["repository"],
+                        "visibility": base[1]["visibility"]}
+        elif made := (jobs.conversation_repositories(jobs_db, conversation) if conversation else []):
+            request["source_repository"] = made[0]  # no stored site to build on: read the repository it produced
+        else:
             raise ValueError("I couldn't find a site from this conversation to change.")
-        request |= {"base_task": base[0], "repository": base[1]["repository"], "visibility": base[1]["visibility"]}
     # A typed dashboard instruction that itself asks to publish (or names the repository to change) authorizes the
     # publish steps; Swift's model-set flag alone never does, and spoken requests still wait for approval.
     if origin == "typed" and (task.get("repository") or task["publish"]) and site_task.ASKS_TO_PUBLISH.search(

@@ -87,6 +87,7 @@ class LoopTests(unittest.TestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         with patch.object(acceptance, "CORPUS", CORPUS):
             self.db, self.jobs_db = acceptance.setup(root)
+        self.enterContext(patch.object(agent, "web_available", return_value=True))  # a search key is configured
         self.searches = []
 
         def search(query, domains=(), **plan):

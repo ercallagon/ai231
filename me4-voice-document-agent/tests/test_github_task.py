@@ -353,6 +353,66 @@ class GitHubTaskApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("approval", unasked["answer"])
 
 
+    async def test_a_new_repository_name_in_the_users_words_names_the_new_site(self):
+        # Live 2026-11-29: the model put the new name in "repository", which means an existing one to change.
+        client = await self.client(DASHBOARD_TOKEN)
+        question = ("Create a public GitHub repository called tide-clock-x containing a page that shows the next "
+                    "tide, test it and publish it with GitHub Pages")
+        script = Script([call("start_site_task", goal="A page that shows the next tide", publish=True, edit=False,
+                              repository="tide-clock-x")], "Started.")
+        result = await self.turn(client, question, {}, script, DASHBOARD_TOKEN)
+        request = jobs.get(self.jobs_db, result["task"]["id"])["request"]
+        self.assertEqual(request["repository"], "tide-clock-x")
+        self.assertNotIn("source_repository", request)
+        self.assertTrue(request.get("authorized"))
+        # Naming an existing repository to change still reads it first.
+        script = Script([call("start_site_task", goal="Add a dark mode", publish=True, edit=False,
+                              repository="notes-site")], "Started.")
+        result = await self.turn(client, "Create a dark mode in my repository notes-site and publish it", {},
+                                 script, DASHBOARD_TOKEN)
+        self.assertEqual(jobs.get(self.jobs_db, result["task"]["id"])["request"]["source_repository"], "notes-site")
+
+
+class LateFailureFollowUpTests(unittest.TestCase):
+    def test_a_site_that_failed_after_its_repository_step_is_still_the_conversations_repository(self):
+        # Live 2026-11-29: Pages answered 403 after the push, so "change that page" found no site to change.
+        db = str(Path(self.enterContext(tempfile.TemporaryDirectory())) / "jobs.sqlite")
+        jobs.initialize(db)
+        conversation = "cd" * 16
+
+        def site(status, steps):
+            job = jobs.submit_task(db, site_task.KIND, {"goal": "A converter page", "repository": "temp-page",
+                                                        "conversation_id": conversation})
+            with jobs.connect(db) as connection:
+                connection.execute("UPDATE jobs SET status=? WHERE id=?", (status, job))
+                connection.executemany("INSERT INTO job_steps (job_id, step, status) VALUES (?, ?, 'done')",
+                                       [(job, step) for step in steps])
+            return job
+
+        site("failed", ["generate", "test"])  # failed before GitHub: produced nothing
+        self.assertEqual(jobs.conversation_repositories(db, conversation), [])
+        with self.assertRaises(ValueError):
+            voice_server.submit_site_task(db, conversation, {"goal": "Add Kelvin", "publish": False, "edit": True})
+        site("failed", ["generate", "test", "plan", "repository", "push"])
+        self.assertEqual(jobs.conversation_repositories(db, conversation), ["temp-page"])
+        job = voice_server.submit_site_task(db, conversation, {"goal": "Add Kelvin", "publish": False, "edit": True},
+                                            "typed")
+        self.assertEqual(job["request"]["source_repository"], "temp-page")
+        self.assertNotIn("authorized", job["request"])  # no publishing words: the change waits for approval
+        # "Rename it" then reaches it on the connected account, and only there.
+        request = github_task.validate_request({"instruction": "Rename it to temp-page-2", "origin": "typed",
+                                                "context_repositories": jobs.conversation_repositories(
+                                                    db, conversation)})
+        self.assertEqual(request["context_repositories"], ["temp-page"])
+        plan = {"operations": [{"op": "update_repository", "repository": "swift-test/temp-page",
+                                "arguments": json.dumps({"new_name": "temp-page-2"})}]}
+        facts = {"account": "swift-test", "repositories": {"swift-test/temp-page": {"exists": True}}}
+        self.assertEqual([o["repository"] for o in github_task.checked_plan(plan, request, "swift-test", facts)[
+            "operations"]], ["swift-test/temp-page"])
+        with self.assertRaises(ValueError):
+            github_task.checked_plan(plan | {"operations": [plan["operations"][0] | {
+                "repository": "someone-else/temp-page"}]}, request, "swift-test", facts)
+
 class ReadSelectionTests(unittest.TestCase):
     def test_each_request_is_offered_only_the_read_groups_its_words_ask_for(self):
         self.assertEqual(mcp_reads.selected("What are my latest repositories?"),

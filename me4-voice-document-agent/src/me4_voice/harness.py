@@ -22,7 +22,7 @@ from langsmith import tracing_context
 import openai
 
 from . import agent_loop, llm, research
-from .agent_loop import MAX_ROUNDS, MAX_SECONDS, MAX_TOKENS, MAX_TOOL_CALLS, TOOLS, plain
+from .agent_loop import MAX_ROUNDS, MAX_SECONDS, MAX_TOKENS, MAX_TOOL_CALLS, plain
 
 BUDGET_SPENT = "The tool budget for this request is used up; answer with what is verified."
 MODEL_FAILURES = (openai.APIError, RuntimeError, KeyError, IndexError, TypeError, ValueError)
@@ -94,7 +94,7 @@ def tools(state, question):
                                 state.use(__name, args, question), ensure_ascii=False))
              for spec in (state.reads.schemas(question) if getattr(state, "reads", None) else [])
              + (state.services.schemas(question) if getattr(state, "services", None) else [])]
-    return [tool(name, *spec) for name, spec in TOOLS.items()] + reads
+    return [tool(name, *spec) for name, spec in agent_loop.offered().items()] + reads
 
 
 def run(state: agent_loop.Loop, question):

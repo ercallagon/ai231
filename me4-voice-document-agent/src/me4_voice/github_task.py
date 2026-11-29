@@ -31,6 +31,7 @@ TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,49}$")
 BRANCH_RE = re.compile(r"^(?!.*\.\.)(?!/)[A-Za-z0-9._/-]{1,100}(?<!/)$")
 TOPIC_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,49}$")
 FULL_NAME = re.compile(r"(?:https?://github\.com/)?\b([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})\b")
+OWN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
 NAMED = re.compile(r"\b(?:(?:repo|repository|project)\s+(?:called\s+|named\s+)?|called\s+|named\s+)[\"'`]?"
                    r"(?!(?:called|named|https?)\b)([A-Za-z0-9][A-Za-z0-9_.-]{0,99})", re.I)
 
@@ -84,7 +85,9 @@ def validate_request(request):
     if not instruction:
         raise ValueError("Say what to do on GitHub.")
     origin = request.get("origin") if request.get("origin") in {"typed", "voice"} else "voice"
-    context = [str(r) for r in (request.get("context_repositories") or [])[:10] if FULL_NAME.fullmatch(str(r))]
+    # owner/name, or a bare name a site task of this conversation created on the connected account
+    context = [str(r) for r in (request.get("context_repositories") or [])[:10]
+               if FULL_NAME.fullmatch(str(r)) or OWN_NAME.fullmatch(str(r))]
     out = {"instruction": instruction, "goal": text(request.get("goal")) or instruction, "origin": origin,
            "context_repositories": context}
     if request.get("conversation_id"):
@@ -212,7 +215,8 @@ def checked_arguments(op, args, words):
 def checked_plan(value, request, me, facts):
     """The model's plan, kept only if every operation is in Swift's vocabulary and the user's scope."""
     words = request["instruction"]
-    created, in_scope, operations = set(), {r.lower() for r in request["context_repositories"]}, []
+    in_scope = {(r if "/" in r else f"{me}/{r}").lower() for r in request["context_repositories"]}
+    created, operations = set(), []
     for raw in (value.get("operations") or [])[:MAX_OPERATIONS + 1]:
         op = raw.get("op")
         if op not in OPERATIONS:

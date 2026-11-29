@@ -203,13 +203,25 @@ def latest(path, kind, conversation_id, statuses=("completed",)):
 
 
 def conversation_repositories(path, conversation_id, limit=10):
-    """GitHub repositories that finished tasks of one conversation produced ("rename it" follow-ups), newest first."""
+    """GitHub repositories that tasks of one conversation produced ("rename it" follow-ups), newest first.
+
+    A site task that stopped after its repository step (live 2026-11-29: Pages refused with HTTP 403 after the push)
+    still produced that repository on the user's account, so "change that page" and "rename it" can reach it."""
     with connect(path) as db:
-        rows = db.execute("SELECT result FROM jobs WHERE status='completed' AND kind IN ('site_task','github_task') "
+        rows = db.execute("SELECT id, kind, status, request, result FROM jobs WHERE status IN ('completed','failed',"
+                          "'interrupted','cancelled') AND kind IN ('site_task','github_task') "
                           "AND json_extract(request, '$.conversation_id')=? ORDER BY created_at DESC LIMIT 20",
                           (conversation_id,)).fetchall()
+        made = {row["job_id"] for row in db.execute(
+            f"SELECT job_id FROM job_steps WHERE step='repository' AND status='done' AND job_id IN "
+            f"({','.join('?' * len(rows))})", [row["id"] for row in rows])} if rows else set()
     found = []
     for row in rows:
+        if row["status"] != "completed":
+            if row["kind"] == "site_task" and row["id"] in made:
+                request = json.loads(row["request"])
+                found.append(request.get("source_repository") or request["repository"])
+            continue
         result = json.loads(row["result"] or "{}")
         receipts = result.get("receipts")
         names = [((receipts or {}).get("repository") or {}).get("full_name")] if isinstance(receipts, dict) else [

@@ -52,6 +52,18 @@ class PinnedRouteTests(unittest.TestCase):
             self.assertEqual({k: v for k, v in ours.items() if v not in (None, "")},
                              {k: v for k, v in theirs.items() if v not in (None, "")})
 
+    def test_web_research_is_offered_only_when_a_search_key_is_configured(self):
+        # Live 2026-11-29: offered without a key, it took the rounds meant for reading a named GitHub repository.
+        from me4_voice import agent, agent_loop, harness
+
+        for available in (False, True):
+            with self.subTest(available=available), patch.object(agent, "web_available", return_value=available):
+                names = [tool.name for tool in harness.tools(None, "Compare pallets/click and fastapi/typer")]
+                self.assertEqual("web_research" in names, available)
+                self.assertEqual([s["function"]["name"] for s in agent_loop.tool_schemas()],
+                                 [name for name in names])
+                self.assertIn("search_documents", names)
+
     def test_a_server_error_is_exactly_one_request(self):
         from me4_voice import llm, openrouter
 
