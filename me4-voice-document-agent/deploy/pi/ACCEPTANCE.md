@@ -19,6 +19,12 @@ The dashboard's spend card is the running meter. Stop if a ceiling is reached.
 - The owner has installed and started Swift personally, following [SETUP.md](../../docs/SETUP.md) (fresh) or "Upgrading an existing installation" there. The agent does not install, configure or start Swift on the owner's behalf.
 - `setup.py check` shows the release, the built environment, all credentials present and no unfinished tasks; `setup.py credentials` shows each configured key accepted.
 - `sha256sum -c SHA256SUMS` passes in the release folder.
+- **Nothing of Swift starts by itself.** After a reboot, before and after login:
+  - `systemctl --user list-units --all 'me4*'` lists nothing active;
+  - `ls ~/.config/systemd/user/default.target.wants/` has no `me4` entry;
+  - `ps -eo args | grep -E 'me4_voice|swift-me4'` shows no process.
+  
+  The 2026-11-29 cause was enabled Baseline 2 units started by the lingering user manager (HANDOVER, "Pi cleanup").
 - Note the baseline with Swift stopped: `free -m`, `vcgencmd measure_temp`, `vcgencmd get_throttled`, the fan speed (`cat /sys/devices/platform/cooling_fan/hwmon/*/fan1_input`), and disk free.
 
 ## 1. Install and explicit start (pass/fail)
@@ -48,7 +54,7 @@ Sample once per second with `setup.py status` (or `systemctl --user show -p Memo
 
 Then, only if the owner wants it: `setup.py boot on`, reboot, and Swift is ready without a login; `setup.py boot off` undoes it. Throughout, `vcgencmd get_throttled` must stay `0x0`.
 
-Diagnosing the Baseline 2 load (197% CPU, 22.3% RAM, 65.3 °C, fan 6,432 RPM while running; 46.6 °C after stopping): the leading recorded candidate is the unfinished 1,553-file `site-360` import, which Baseline 2 resumed at every service start (STATUS, "Lifecycle correction"). If "Ready, idle" fails, record `top` per process and `systemd-cgls --user` before changing anything.
+Diagnosing the Baseline 2 load (197% CPU, 22.3% RAM, 65.3 °C, fan 6,432 RPM while running; 46.6 °C after stopping): confirmed on 2026-11-29 as the unfinished 1,553-file `site-360` import, which Baseline 2 resumed at every service start (one child at about 210% CPU, 71.4 °C; HANDOVER, "Pi cleanup"). The import was removed from the Pi; this step measures the clean release. If "Ready, idle" fails, record `top` per process and `systemd-cgls --user` before changing anything.
 
 ## 1b. Execution placement (pass/fail; laptop powered off or disconnected)
 

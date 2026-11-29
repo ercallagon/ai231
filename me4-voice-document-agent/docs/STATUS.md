@@ -13,6 +13,15 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 | Polished dashboard | Chromium verified desktop and mobile layout, source citations, tasks, and Pi Start/Stop. A simulated service restart reconnected without replaying the interrupted turn. |
 | Web research | Prior live Tavily qualification returned verified quotes on two scoped questions and abstained on a missing fact. The Pi worker uses the same SQLite job state and retry rules. |
 
+## Pi cleanup and boot verification (2026-11-29; Pi, owner-approved)
+
+The old Baseline 2 runtime had restarted at boot:
+- linger starts the user manager;
+- the units were still enabled for `default.target`;
+- the dashboard resumed the unfinished site-360 import, at about 210% CPU and 71.4 °C.
+
+The units were disabled and the Pi's ME4 remnants removed (20.3 → 13.5 GiB used). Unique evidence went to the laptop first. A reboot showed nothing of ME4 starting before or after the desktop login. `1549fb1d588d` is staged and verified, not installed. Details and figures: HANDOVER, "Pi cleanup and root cause of the unintended start". Label: **Pi (this run)**.
+
 ## Standalone hands-free release (2026-11-29; laptop only, Pi not contacted)
 
 Release `me4-capability-rc-1549fb1d588d` (commit `1549fb1d588dd5858abd0bb2493b82d7e65e896a`). Code-only bundle on top of `57e7ecf065f2`, SHA-256 `37f668d469de5f03732d88d013b768eea4a9bfa8b468471c1fc67a05bc0830ad`, built twice here and once from a fresh GitHub clone with identical bytes. It supersedes `me4-capability-rc-385dc8d9a765`. Decision record: DECISIONS, "Standalone hands-free".

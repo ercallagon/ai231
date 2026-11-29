@@ -11,12 +11,71 @@ Current as of 2026-11-29 (standalone hands-free release). The feature freeze is 
 | Bundle | `swift-me4-1549fb1d588d-aarch64.tar.gz`, code only on top of `57e7ecf065f2` (requirements unchanged), 0.7 MiB |
 | Bundle SHA-256 | `37f668d469de5f03732d88d013b768eea4a9bfa8b468471c1fc67a05bc0830ad`; reproducible, so building from the tag must give exactly this |
 | Lifecycle | Swift is stopped after boot; install and upgrade never enable or start it. `setup.py start / status / stop / restart` (`--mode handsfree|disarmed|text`); with hands-free configured a start listens for "Hey Swift" with no browser; boot start only by `setup.py boot on` ([SETUP.md](SETUP.md#operation)). The owner installs and starts it personally. |
-| On the Pi | Baseline 2, `57e7ecf065f2`, last seen healthy 2026-11-27. The Pi was unreachable on 2026-11-28 and 29 and has not been contacted since. |
+| On the Pi | `57e7ecf065f2` installed and **stopped, disabled at boot** (2026-11-29 cleanup, below). The Pi is `rpi5` on the TP-Link network; its address changes with the Wi-Fi it joins. `1549fb1d588d` is staged and verified, not installed. |
 | Laptop qualification of the release | full suite 447 passed, 1 skipped, 0 failed, 0 non-loopback connections (243 s). Without optional assets: 403 passed, 45 skipped, 0 failed. |
 | Provider spend so far | OpenRouter $0.349264 cumulative (ledger `~/benchmarks/spend/openrouter-ledger.jsonl`, local); Tavily and Deepgram within earlier ceilings |
 | Licence | unassigned, pending the owner's review ([LICENSING.md](LICENSING.md); PyMuPDF is AGPL) |
 
 Commits on `main` after the release tag change only documentation. The bundle ships `src`, `tests`, `deploy` and the requirement files, not `docs/`, so the tag remains the deployable reference.
+
+## Pi cleanup and root cause of the unintended start (2026-11-29)
+
+**Symptom.** After a reboot the old Baseline 2 runtime was running again: one dashboard child at about 210% CPU for 47 min, 71.4 °C, fan 8,169 RPM, load 2.0.
+
+**Root cause, from that boot's journal.**
+1. Linger is on for the owner, so systemd starts `user@1000.service` at boot with no login.
+2. That user manager starts `default.target`.
+3. Baseline 2's units carried `[Install] WantedBy=default.target`, and the links in `~/.config/systemd/user/default.target.wants/` still existed. Baseline 2's `setup.py install` enabled them, and the owner's earlier disable had not removed them. The journal keeps only the current boot, so why it didn't stick cannot be shown.
+4. At 12:28:21 all three units started.
+5. The dashboard then resumed the unfinished 700 MB `site-360.zip` import (phase `indexing`) by itself, inside its own cgroup: OCR and BGE ran on every start. This confirms the leading hypothesis recorded for Baseline 2.
+
+No system unit, timer, cron entry, desktop autostart or PipeWire drop-in was involved.
+
+**Remediation.**
+- `systemctl --user disable --now` on the three units removed the boot links.
+- The current release closes both causes:
+  - its services have no `[Install]` section, and the `me4.target` is enabled only by `setup.py boot on`;
+  - `install` removes legacy links and never enables anything;
+  - a start never resumes an import; it shows "Import paused" until **Resume**.
+- Running the old `57e7ecf065f2` `setup.py install` again would re-enable boot. Use `rollback` from the current release instead, which never enables boot.
+
+**Cleanup.** Root filesystem 20.3 → 13.5 GiB used. ME4 files: `~/swift-me4` 3.5 GiB → 1.3 GiB; ME4 scratch 4.7 GiB → 1.2 MiB.
+- **Removed:**
+  - four superseded releases with their bundles, candidate configurations and backups;
+  - all bundle tarballs, including the redundant 57e7 one;
+  - staging folders;
+  - the old scratch deployment `run.kJ1zvI5j` and the backup that depended on it;
+  - rehearsal, upgrade-preflight and smoke folders;
+  - the site-360 import and a small test upload, with their upload records, so the active index falls back to the configured `ME4_DB`;
+  - the room and AEC recordings and the physical-voice run;
+  - scratch copies of credentials;
+  - stale acceptance logs.
+- **Copied to the laptop first:** the unique evidence, credentials excluded, went to the ignored `scratch/pi-cleanup-20261129/` with a SHA-256 manifest. The 92 recordings were already byte-identical in `scratch/voice-ab/recordings/`. Both test corpora are on the laptop with matching SHA-256: `site-360.zip` in `scratch/document-scale/zips/`, `Harbor field packet.zip` in `scratch/pi-document-qualification/zip-workflow/bundle/`.
+- **Kept and verified:**
+  - credentials (`~/.config/me4-voice/credentials/`, five files);
+  - release `57e7ecf065f2` (`SHA256SUMS` passes) and its environment `venvs/0cd02c79fa39`;
+  - BGE, tessdata, and the wake and VAD models (`wake.sha256` passes);
+  - the GitHub MCP binary;
+  - the staging checkout `~/swift-me4/src`;
+  - the document index, jobs and device databases (`quick_check` ok);
+  - the voice-turn log.
+- **The dashboard's TLS CA moved.** It was only in the deleted scratch folder. It is now `~/.config/me4-voice/tls/ca.pem` (+ `ca.key`, owner-only), and the current server certificate verifies against it. The site-360 large-corpus gate (ACCEPTANCE step 5) now needs the ZIP uploaded again.
+- ME1–ME3, other projects, `~/.cache` and OS services were not touched.
+
+**Reboot verification.** The owner rebooted at 14:33 (boot `211cc464`).
+- At 32 s, with the desktop autologin session (`lightdm-autologin`) and a tty1 login already present, there were 0 `me4*` units, 0 boot links, 0 Swift processes, and no `me4` line in that boot's journal.
+- At 160 s the same held. Nothing listened on 8765, and no `pw-record` or `arecord` ran.
+
+| Pi state | Before cleanup (running Baseline 2) | After cleanup and reboot |
+| --- | --- | --- |
+| Swift processes | 1 import child at about 210% CPU, plus dashboard and worker | 0 |
+| CPU | load 2.0 | 99.9% idle, load 0.19 |
+| RAM used | 22% for the import child alone | 454 MiB of 4,049 MiB |
+| Temperature, fan | 71.4 °C, 8,169 RPM | 45.5 °C, fan off |
+| Throttling, kernel errors | `0x0`, none | `0x0`, none |
+| Root filesystem used | 20.3 GiB | 13.5 GiB |
+
+Release `1549fb1d588d` was then staged from GitHub on the Pi. The bundle SHA-256 matched and all 125 files passed `SHA256SUMS`. It is not installed or started.
 
 ## Rules for the next agent
 
