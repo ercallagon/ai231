@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 try:
-    from me4_voice.voice_server import index_keyterms, spoken, spoken_locator
+    from me4_voice.voice_server import index_keyterms, keyterm_aliases, spoken, spoken_locator
 except ImportError:  # aiohttp is only in requirements-voice.txt
     index_keyterms = None
 from me4_voice.index import ingest
@@ -27,13 +27,18 @@ class VoiceTextTest(unittest.TestCase):
 
     def test_keyterms_come_from_indexed_headings_and_names(self):
         with TemporaryDirectory() as directory:
-            Path(directory, "runbook.md").write_text("# Commissioning\n## Restart\nThe Juniper pump waits 45 seconds.\n")
+            Path(directory, "runbook.md").write_text("# Commissioning\n## Restart Kestrel-64\nThe Juniper pump waits 45 seconds.\n")
             db_path = Path(directory) / "index.sqlite"
             with closing(sqlite3.connect(db_path)) as db:
                 ingest(db, Path(directory))
             terms = index_keyterms(db_path)
         self.assertTrue({"Commissioning", "Restart", "Juniper"} <= set(terms))
         self.assertNotIn("The", terms)
+        self.assertEqual(terms[0], "Kestrel-64")
+        alias = keyterm_aliases(terms)["Kestrel-64"]
+        for phrase in ("Kestrel sixty four", "kestrel-sixty-four", "Kestrel 64"):
+            self.assertEqual(alias.sub("Kestrel-64", f"{phrase} waits 64 seconds"), "Kestrel-64 waits 64 seconds")
+        self.assertIsNone(alias.search("Kestrel sixty five or Kestrel-640"))
 
 
 if __name__ == "__main__":

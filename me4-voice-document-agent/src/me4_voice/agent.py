@@ -829,8 +829,10 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
     tally(result.get("usage"), spend)
     if fast is not None and result is not fast and not result.get("fast_route"):
         tally(fast.get("usage"), spend)  # the abstained fast attempt was paid for too
+    matched = {entry["file"] for entry in probe}
+    matched.update(Path(source["path"]).name for source in result.get("sources", []) if source.get("path"))
     return result | {"route": route, "timings": timings, "routing_usage": routing_usage, "routing_provider": routed_by,
-                     "document_matches": len(probe), "web_available": web,
+                     "document_matches": len(matched), "web_available": web,
                      "cost_usd": round(spend["cost_usd"], 6), "search_credits": spend["search_credits"]}
 
 

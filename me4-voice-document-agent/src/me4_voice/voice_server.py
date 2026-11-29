@@ -267,6 +267,30 @@ def spoken(result):
     return answer + suffix
 
 
+MODEL_ID = re.compile(r"[A-Za-z][A-Za-z-]{2,}-[0-9]+")
+
+
+def keyterm_aliases(keyterms):
+    units = ("zero one two three four five six seven eight nine ten eleven twelve thirteen "
+             "fourteen fifteen sixteen seventeen eighteen nineteen").split()
+    tens = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+    aliases = {}
+    for term in keyterms:
+        if not MODEL_ID.fullmatch(term):
+            continue
+        name, digits = term.rsplit("-", 1)
+        number = int(digits)
+        forms = [digits]
+        if len(digits) == len(str(number)) and number < 100:
+            if number < 20:
+                forms.append(units[number])
+            else:
+                decade, unit = divmod(number, 10)
+                forms.append(tens[decade - 2] + (f"[ -]+{units[unit]}" if unit else ""))
+        aliases[term] = re.compile(rf"(?<![\w-]){re.escape(name)}[ -]+(?:{'|'.join(forms)})(?![\w-])", re.I)
+    return aliases
+
+
 def index_keyterms(db_path, limit=50):
     """Domain vocabulary for Nova-3 keyterm prompting: indexed section headings and capitalised terms."""
     common = {"The", "This", "That", "These", "A", "An", "If", "In", "On", "For", "And", "Of", "To", "Is", "Are",
@@ -275,12 +299,12 @@ def index_keyterms(db_path, limit=50):
     with closing(sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)) as db:
         for locator, text in db.execute("SELECT locator, text FROM evidence"):
             heading = re.sub(r"\s*\(lines?[^)]*\)", "", locator)
-            words = [w for part in heading.split(" / ") for w in re.findall(r"[A-Za-z][A-Za-z-]{2,}", part)]
+            words = [w for part in heading.split(" / ") for w in re.findall(r"[A-Za-z][A-Za-z-]{2,}(?<!-)(?:-[0-9]+)?", part)]
             words += re.findall(r"\b[A-Z][a-z]{2,}(?:-\d+)?\b", text)
             for word in words:
                 if word not in common and not re.fullmatch(r"(page|slide|lines?|notes)", word, re.I):
                     counts[word] = counts.get(word, 0) + 1
-    return [w for w, _ in sorted(counts.items(), key=lambda item: (-item[1], item[0]))][:limit]
+    return sorted(counts, key=lambda word: (not MODEL_ID.fullmatch(word), -counts[word], word))[:limit]
 
 
 def previous_question(body):
@@ -366,6 +390,7 @@ class VoiceApp:
                  conversations=None):
         self.conversations = conversations if conversations is not None else Conversations()
         self.db_path, self.bge_model, self.keyterms = db_path, bge_model, keyterms
+        self.keyterm_aliases = keyterm_aliases(keyterms)
         self.uploads = uploads
         self.log_path = Path(log_path) if log_path else None
         self.speech = speech if speech is not None else SpeechPair()
@@ -689,6 +714,11 @@ class VoiceApp:
         transcript = await transcriber.finish() if transcript is None else transcript
         if handsfree:
             transcript = re.sub(r"^\s*hey[\s,]+swift\b[\s,.!?;:-]*", "", transcript, flags=re.I).strip()
+        original = transcript
+        for term, alias in self.keyterm_aliases.items():
+            transcript = alias.sub(term, transcript)
+        if original != transcript:
+            record["raw_transcript"] = original
         timings.update(transcriber.timings)
         record.update(transcript=transcript, stt_usage=transcriber.usage())
         record["errors"] += [{"stage": "stt", **e} for e in transcriber.errors]

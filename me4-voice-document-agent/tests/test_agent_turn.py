@@ -323,6 +323,7 @@ class RoutingContextAndCapabilityTests(unittest.TestCase):
         self.assertEqual([schema for schema, _, _ in payloads], ["grounded_quotes"])
         self.assertEqual((result["route"], result["status"], result["answer"]), ("documents", "answered", WAIT))
         self.assertEqual(result["fast_route"]["file"], "Lumen handbook.md")
+        self.assertEqual(result["document_matches"], 1)
         self.assertIsNone(result["timings"]["routing_ms"])
         # The documents could not answer: the router decides as before, and the same question is not asked twice.
         abstain = completion({"abstain": True, "quotes": []}) | {"usage": {"cost": 0.002}}

@@ -214,15 +214,22 @@ class Speaker:
         if self.stopped:
             await self.stop()  # a barge-in may have arrived while the playback process was starting
             return
-        self.player.stdin.write(pcm)
-        await self.player.stdin.drain()
-        self.count += len(pcm)
+        try:
+            self.player.stdin.write(pcm)
+            await self.player.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError):
+            if not self.stopped:
+                raise
+        if not self.stopped:
+            self.count += len(pcm)
 
     async def finish(self):
+        if self.stopped:
+            return
         if self.player is None:
             raise OSError("No reply PCM received.")
         self.player.stdin.close()
-        if await asyncio.wait_for(self.player.wait(), timeout=30):
+        if await asyncio.wait_for(self.player.wait(), timeout=30) and not self.stopped:
             raise OSError("USB speaker playback failed.")
 
     async def __aexit__(self, *exc):

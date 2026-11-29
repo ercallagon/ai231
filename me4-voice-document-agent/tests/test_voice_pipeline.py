@@ -38,6 +38,31 @@ class Sink:
 
 @unittest.skipUnless(PIPECAT, "Pipecat is not installed in this environment")
 class PlaybackTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cancelled_pipe_errors_are_ignored_and_live_failures_surface(self):
+        from me4_voice.pi_ptt import Speaker
+
+        for stopped in (True, False):
+            speaker = Speaker("fixture")
+            entered, release = asyncio.Event(), asyncio.Event()
+
+            async def drain():
+                entered.set()
+                await release.wait()
+                raise BrokenPipeError()
+
+            speaker.player = SimpleNamespace(stdin=SimpleNamespace(write=lambda _: None, drain=drain))
+            writing = asyncio.create_task(speaker.write(b"pcm"))
+            await entered.wait()
+            speaker.stopped = stopped
+            release.set()
+            if stopped:
+                await writing
+                await speaker.finish()
+                self.assertEqual(speaker.count, 0)
+            else:
+                with self.assertRaises(BrokenPipeError):
+                    await writing
+
     async def test_local_cues_use_one_speaker_and_alerts_wait_until_idle(self):
         from me4_voice import voice_pipeline as vp
 
