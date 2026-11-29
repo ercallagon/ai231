@@ -43,7 +43,8 @@ A result is never promoted to a stronger label.
 | Capability completion | 2026-11-29 | tag `me4-capability-rc-e056bf9d0762` | laptop, offline | GitHub task, MCP services, `setup.py init`, ME3 parity, docs | STATUS "Capability completion" |
 | Live GitHub qualification | 2026-11-29 | tag `me4-capability-rc-5e23e6106d7a` | laptop, live | 3 defects found and fixed; lifecycle verified except Pages | STATUS "Live GitHub qualification" |
 | User-controlled lifecycle | 2026-11-29 | tag `me4-capability-rc-385dc8d9a765` | laptop, offline | stopped after boot, warm explicit start, full release on stop, boot opt-in, credential check | STATUS "User-controlled lifecycle release" |
-| Standalone hands-free | 2026-11-29 | tag `me4-capability-rc-1549fb1d588d` (**current release**) | laptop, offline | an explicit start listens for "Hey Swift" with no browser; start modes handsfree, disarmed, text | STATUS "Standalone hands-free release" |
+| Standalone hands-free | 2026-11-29 | tag `me4-capability-rc-1549fb1d588d` | laptop, offline | an explicit start listens for "Hey Swift" with no browser; start modes handsfree, disarmed, text | STATUS "Standalone hands-free release" |
+| Swift 1.0.0 | 2026-11-29 | tag `me4-capability-rc-153c8a96e48b` (**current release**) | laptop, offline; Pi staging | the `swift` command, one-step Pi setup, provisioned hands-free models | STATUS "Swift 1.0.0" |
 
 Baselines 1–3 were preserved as branches. Baseline 1 and the pre-Baseline 2 state also exist on the Pi as `~/swift-me4-snapshots/20261126-133655-before-baseline2`.
 

@@ -72,7 +72,7 @@ These are settled. Each has its evidence in HISTORY and DECISIONS. Reopen one on
    ```
 4. On the Pi, follow UPGRADE.md step 1 ("From GitHub"): it fetches the tag, rebuilds, and checks that SHA-256. Then `setup.py check` and `setup.py credentials` (both read-only). The owner runs `setup.py install` (gated; Swift stays stopped) and `setup.py start`; `setup.py rollback` undoes an install.
 
-**Current:** tag `me4-capability-rc-1549fb1d588d`, bundle SHA-256 `37f668d469de5f03732d88d013b768eea4a9bfa8b468471c1fc67a05bc0830ad`. The Pi still runs `57e7ecf065f2` (Baseline 2, which its old setup enabled at boot).
+**Current:** tag `me4-capability-rc-153c8a96e48b`, bundle SHA-256 `d89650193a7b8a3d22e7bbcfe88912848e5e558273eb6dd1d7c9f341f988ee48`. The Pi still runs `57e7ecf065f2` (Baseline 2, which its old setup enabled at boot).
 
 A code-only bundle refuses if any requirements file changed since the deployed revision. A first install, or new wheels, needs the full bundle (about 252 MiB, built on a Linux computer).
 

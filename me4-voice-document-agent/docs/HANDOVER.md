@@ -1,18 +1,18 @@
 # Handover: from the laptop-qualified release to Pi qualification and grading
 
-Current as of 2026-11-29 (standalone hands-free release). The feature freeze is in effect: change code only to fix a defect a gate demonstrates. What was done before is in [HISTORY.md](HISTORY.md); this file is what to do next. The Baseline 3+ handover that this file replaces is in Git history (`git show 5d4d36a:me4-voice-document-agent/docs/HANDOVER.md`).
+Current as of 2026-11-29 (Swift 1.0.0, the `swift` command). The feature freeze is in effect: change code only to fix a defect a gate demonstrates. What was done before is in [HISTORY.md](HISTORY.md); this file is what to do next. The Baseline 3+ handover that this file replaces is in Git history (`git show 5d4d36a:me4-voice-document-agent/docs/HANDOVER.md`).
 
 ## Current state
 
 | Item | Value |
 | --- | --- |
 | Source of truth | `main` of `https://github.com/ercallagon/ai231`, folder `me4-voice-document-agent/` |
-| Deployable release | tag `me4-capability-rc-1549fb1d588d` → commit `1549fb1d588dd5858abd0bb2493b82d7e65e896a` (user-controlled lifecycle and standalone hands-free; supersedes `me4-capability-rc-385dc8d9a765`) |
-| Bundle | `swift-me4-1549fb1d588d-aarch64.tar.gz`, code only on top of `57e7ecf065f2` (requirements unchanged), 0.7 MiB |
-| Bundle SHA-256 | `37f668d469de5f03732d88d013b768eea4a9bfa8b468471c1fc67a05bc0830ad`; reproducible, so building from the tag must give exactly this |
-| Lifecycle | Swift is stopped after boot; install and upgrade never enable or start it. `setup.py start / status / stop / restart` (`--mode handsfree|disarmed|text`); with hands-free configured a start listens for "Hey Swift" with no browser; boot start only by `setup.py boot on` ([SETUP.md](SETUP.md#operation)). The owner installs and starts it personally. |
-| On the Pi | `57e7ecf065f2` installed and **stopped, disabled at boot** (2026-11-29 cleanup, below). The Pi is `rpi5` on the TP-Link network; its address changes with the Wi-Fi it joins. `1549fb1d588d` is staged and verified, not installed. |
-| Laptop qualification of the release | full suite 447 passed, 1 skipped, 0 failed, 0 non-loopback connections (243 s). Without optional assets: 403 passed, 45 skipped, 0 failed. |
+| Deployable release | tag `me4-capability-rc-153c8a96e48b` → commit `153c8a96e48b6bfafc0ab3c889dcfac982746a26` (Swift 1.0.0: the `swift` command and one-step Pi setup; supersedes `me4-capability-rc-1549fb1d588d`) |
+| Bundle | `swift-me4-153c8a96e48b-aarch64.tar.gz`: code only on top of `57e7ecf065f2` (requirements unchanged), 0.7 MiB; or full with 140 wheels, 249 MiB, for a Pi without the environment. `deploy/pi/release.json` on `main` names both |
+| Bundle SHA-256 | code only `d89650193a7b8a3d22e7bbcfe88912848e5e558273eb6dd1d7c9f341f988ee48`; full `bf78ae228f598cf83b448943a58a02d15246b2fb7f8d770b7758dd4538f06ac0`. Reproducible: `swift setup`/`update` refuse any other |
+| Lifecycle | `swift start / stop / status / restart / configure / update / rollback / doctor` ([SETUP.md](SETUP.md#operation)), a thin front end over `setup.py`. Swift is stopped after boot; setup and updates never enable or start it; a start listens for "Hey Swift" with no browser; boot start only by `swift configure --boot on`. The owner installs and starts it personally. |
+| On the Pi | `57e7ecf065f2` installed and **stopped, disabled at boot** (2026-11-29 cleanup, below). The Pi is `rpi5` on the TP-Link network; its address changes with the Wi-Fi it joins. `153c8a96e48b` is staged and verified, not installed. |
+| Laptop qualification of the release | full suite 456 passed, 1 skipped, 0 failed, 0 non-loopback connections (266 s). Without optional assets: 411 passed, 46 skipped, 0 failed. |
 | Provider spend so far | OpenRouter $0.349264 cumulative (ledger `~/benchmarks/spend/openrouter-ledger.jsonl`, local); Tavily and Deepgram within earlier ceilings |
 | Licence | unassigned, pending the owner's review ([LICENSING.md](LICENSING.md); PyMuPDF is AGPL) |
 
@@ -75,7 +75,7 @@ No system unit, timer, cron entry, desktop autostart or PipeWire drop-in was inv
 | Throttling, kernel errors | `0x0`, none | `0x0`, none |
 | Root filesystem used | 20.3 GiB | 13.5 GiB |
 
-Release `1549fb1d588d` was then staged from GitHub on the Pi. The bundle SHA-256 matched and all 125 files passed `SHA256SUMS`. It is not installed or started.
+Release `1549fb1d588d` was then staged from GitHub on the Pi (since superseded by `153c8a96e48b`, Swift 1.0.0). The bundle SHA-256 matched and all 125 files passed `SHA256SUMS`. It is not installed or started.
 
 ## Rules for the next agent
 
@@ -93,32 +93,28 @@ Release `1549fb1d588d` was then staged from GitHub on the Pi. The bundle SHA-256
 
 ## Mandatory acceptance gates, in order
 
-Each gate has a procedure in [../deploy/pi/ACCEPTANCE.md](../deploy/pi/ACCEPTANCE.md) or [../deploy/pi/UPGRADE.md](../deploy/pi/UPGRADE.md). Its session budget is OpenRouter $0.30, Deepgram $1.00 and Tavily 15 credits, which the owner must approve. Any FAIL in gates 1–4 means rollback (`setup.py rollback`) and triage.
+Each gate has a procedure in [../deploy/pi/ACCEPTANCE.md](../deploy/pi/ACCEPTANCE.md) or [../deploy/pi/UPGRADE.md](../deploy/pi/UPGRADE.md). Its session budget is OpenRouter $0.30, Deepgram $1.00 and Tavily 15 credits, which the owner must approve. Any FAIL in gates 1–4 means rollback (`swift rollback`) and triage.
 
 **The owner installs, configures and starts Swift personally**, to prove the documented procedure works without an agent. The agent may prepare a checkout but must not install, initialize, configure or start Swift, and must not restart the old Baseline 2 deployment, until the owner confirms that setup and startup are complete.
 
 1. **Pi connectivity and a read-only look.** The owner confirms the Pi is on the LAN. Then reach it with the SSH alias the owner provides; never sweep the network or retry repeatedly. Record `hostname`, `uname -m`, `python3 --version`, `free -m`, `vcgencmd measure_temp`, `vcgencmd get_throttled`, and `systemctl --user is-active me4-pi-lan me4-pi-lan-jobs me4-echo-cancel` and `is-enabled` for each. Baseline 2 was enabled at boot; if it is running, record `top -b -n1` and `systemd-cgls --user` for the load diagnosis, and stop it only with the owner's permission.
-2. **Stage the exact release from GitHub** (UPGRADE.md step 1, "From GitHub"), without touching the running deployment:
-   ```bash
-   TAG=me4-capability-rc-1549fb1d588d; DEPLOYED=57e7ecf065f2
-   EXPECT=37f668d469de5f03732d88d013b768eea4a9bfa8b468471c1fc67a05bc0830ad
-   ```
-   Then run `python3 ~/swift-me4/releases/1549fb1d588d/deploy/pi/setup.py check` (read-only) and `setup.py credentials` (free, read-only). `check` must report the existing environment as reusable and every credential present. **Pause here** and hand the owner the commands in SETUP.md, "Upgrading an existing installation".
-3. **The owner installs and starts** (ACCEPTANCE steps 0 and 1). The owner runs `setup.py install` (gate, backup, switch; Swift stays stopped and the old boot start is removed) and `setup.py start`, then confirms. Afterwards check:
-   - `setup.py status` shows ready, and `/api/status` `lifecycle` names no problem other than the unconfigured options;
+2. **Stage the approved release from GitHub** without installing it: `python3 swift.py setup --download-only`. Download `swift.py` from `main` as in SETUP.md, "First installation". It must report "downloaded and verified": the bundle matches `release.json` and every file matches `SHA256SUMS`. Then run the release's read-only `setup.py check` and the free `setup.py credentials`. **Pause here** and hand the owner the commands in SETUP.md.
+3. **The owner installs and starts** (ACCEPTANCE steps 0 and 1) with `python3 swift.py setup` and `swift start`, then confirms. Afterwards check:
+   - `swift status` shows ready, and `/api/status` `lifecycle` names no problem other than the unconfigured options;
+   - `swift doctor` passes;
    - the journal has no traceback;
    - required credentials: OpenRouter and Deepgram. Optional: Tavily, GitHub, Spotify (`spotify_auth.py`, a one-time sign-in), and Home Assistant (`mcp-services.json`).
 4. **Lifecycle, resources and laptop-independent operation** (ACCEPTANCE steps 1a and 1b).
    - The five states: stopped, initializing, ready and idle, active, stopped again. Ready-idle Swift CPU ≤ 5% of one core; after stop no Swift process remains and the USB audio devices are free; temperature returns towards the stopped baseline.
    - A reboot leaves Swift stopped, with boot start off.
    - With the laptop off, a phone runs one document turn, one web turn and one upload. `ss -tnp` shows only provider hosts.
-   - `setup.py restart` keeps the corpus, conversation, tasks and spend.
+   - `swift restart` keeps the corpus, conversation, tasks and spend.
 5. **Dashboard and an unfamiliar document set** ([SETUP.md](SETUP.md#testing-with-an-unfamiliar-surprise-document-set)).
    - A fresh ZIP that was never indexed is uploaded from a phone browser.
    - Targets: inventory ≤ 60 s, first cited native answer ≤ 3 min, 95% native coverage ≤ 15 min. Record OCR and BGE throughput.
    - Questions cover a fact and a follow-up, an exact table figure, two documents, an absent fact (it must abstain), and a mixed documents-and-web question.
 6. **Large-archive ARM64 ingestion and resources** (ACCEPTANCE steps 5 and 6).
-   - Use the 668 MiB, 1,553-file `site-360` archive already on the Pi. Baseline 2 failed here; Baseline 3's fixes are untested on the Pi.
+   - Upload the 668 MiB, 1,553-file `site-360` archive again (removed from the Pi in the 2026-11-29 cleanup; the laptop copy is `scratch/document-scale/zips/site-360.zip`). Baseline 2 failed here; Baseline 3's fixes are untested on the Pi.
    - Gates: first cited answer ≤ 3 min, ≥ 95% coverage in 15 min, dashboard ≤ 1.2 GiB and no OOM, a restart pauses the import and **Resume** continues it from its checkpoints.
    - Combined load: 5 min of hands-free conversation plus a site build during enrichment.
 7. **Physical voice and peripherals** (ACCEPTANCE step 3).

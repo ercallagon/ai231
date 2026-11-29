@@ -13,6 +13,21 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 | Polished dashboard | Chromium verified desktop and mobile layout, source citations, tasks, and Pi Start/Stop. A simulated service restart reconnected without replaying the interrupted turn. |
 | Web research | Prior live Tavily qualification returned verified quotes on two scoped questions and abstained on a missing fact. The Pi worker uses the same SQLite job state and retry rules. |
 
+## Swift 1.0.0: the `swift` command and one-step Pi setup (2026-11-29; laptop, Pi staging only)
+
+Release `me4-capability-rc-153c8a96e48b` (commit `153c8a96e48b6bfafc0ab3c889dcfac982746a26`). Bundles: code-only on top of `57e7ecf065f2`, SHA-256 `d89650193a7b8a3d22e7bbcfe88912848e5e558273eb6dd1d7c9f341f988ee48`; full, 140 wheels, 249 MiB, SHA-256 `bf78ae228f598cf83b448943a58a02d15246b2fb7f8d770b7758dd4538f06ac0`. Each was built twice with identical bytes. `deploy/pi/release.json` on `main` names them. Decision: DECISIONS, "The swift command and one setup entry point".
+
+| Check | Result | Label |
+| --- | --- | --- |
+| Lifecycle commands | `swift start/stop/status/restart/rollback` run the installed release's `setup.py` with the given arguments and `ME4_CLI=1`; a release predating the command is named, not driven | offline |
+| Name conflict | a `swift` elsewhere on `PATH`, or a foreign `~/.local/bin/swift`, is left alone and the command is linked as `swift-me4` only; otherwise as both; rerunning is harmless | offline |
+| Staging integrity | from a git repository and tag through the real `build_release.py`: a checksum mismatch places nothing and leaves no staging folder; a match is placed and passes `SHA256SUMS`; an intact copy is reused; a damaged copy is refused; an incomplete `release.json` is refused | offline |
+| Hands-free models | `init` provisions and configures them (real files, ME4_TEST_PI_ASSETS); `install` adds them to an older configuration; a download is kept only if it verifies and is never fetched again | offline |
+| Keys | `swift configure` asks with hidden input, keeps on Enter, removes an optional key with `-`, writes owner-only files | offline |
+| Disk | after an update only the installed release, the rollback release, their environments and the latest backup remain | offline |
+| Full suites | 456 passed, 1 skipped (with assets, 266 s); 411 passed, 46 skipped (without); 0 non-loopback connections | offline |
+| Pi | staged by `swift.py setup --download-only` from GitHub; see HANDOVER | Pi (this run) |
+
 ## Pi cleanup and boot verification (2026-11-29; Pi, owner-approved)
 
 The old Baseline 2 runtime had restarted at boot:
