@@ -132,7 +132,7 @@ def complete(question, evidence, *, effort="low"):
     }, ensure_ascii=False), "grounded_quotes", SCHEMA, effort=effort)
 
 
-def complete_visual(question, images):
+def complete_visual(question, images, *, years=()):
     content = [{"type": "text", "text": question}]
     for identity, (row, pixels) in images.items():
         content.extend([
@@ -140,7 +140,19 @@ def complete_visual(question, images):
             {"type": "image_url", "image_url": {"url": ("data:image/jpeg;base64," if pixels[:2] == b"\xff\xd8"
                                                         else "data:image/png;base64,") + b64encode(pixels).decode()}},
         ])
-    return request_completion(VISUAL_PROMPT, content, "grounded_visual_answer", VISUAL_SCHEMA)
+    prompt, schema = VISUAL_PROMPT, VISUAL_SCHEMA
+    if years:
+        schema = VISUAL_SCHEMA | {
+            "properties": VISUAL_SCHEMA["properties"] | {"values": {"type": "array", "items": {"type": "string"}}},
+            "required": [*VISUAL_SCHEMA["required"], "values"],
+        }
+        prompt += (" For this chart trend, read the single series asked about directly from the marks, "
+                   "including total labels if the question asks for totals. Trace each mark to its own year. "
+                   f"Return values in this exact year order: {', '.join(map(str, years))}. Use a numeric string "
+                   "per year and retain percent signs for rates. Convert axis scale to actual values. "
+                   "Put the shared unit, if any, in answer (empty for counts or percentages), with count=-1. "
+                   "If any requested value or the series is unclear, abstain with an empty values list.")
+    return request_completion(prompt, content, "grounded_visual_answer", schema)
 
 
 def completion_body(prompt, content, name, schema, max_tokens, effort="low"):

@@ -51,6 +51,14 @@ System → Pi speaker sets volume or mute through WirePlumber and displays the p
 
 Batch 2 physical checks are to hear the wake cue while speaking naturally, verify no false wake or interruption and confirm real barge-in, let one timer and one alarm fire including an alert deferred during speech, adjust volume and toggle mute/unmute while listening, and confirm the RGB LED and TM1637 operate in physical mode.
 
+## G15 document intelligence checkpoint
+
+Offline replay used the frozen Round 5 development corpus and its existing index. The decisive older page for q10 was absent from the top eight and moved to rank 2 with a single cross-file FTS lookup on shared named entries. The lookup took about 1.0 ms on the laptop. Both sources for f04 were already in the evidence window. Explicit agreement questions now use attributed synthesis and require verified quotes from two files.
+
+The q06 chart already ranked first. Its text lists years and values in separate runs. For chart trend questions over a stated year range, the opted-in visual path now asks for all values from the original pixels, rejects incomplete series and computes the endpoints and interior extrema in code. The original-page citation is retained. Focused offline tests verify these mechanics with model doubles. Live pixel reading and comparison wording still need verification.
+
+Next live gate, pending authorization: rerun only q10, f04 and q06 against the retained Round 5 baseline. Require both attributed document claims, the correct chart peak and endpoint, and exact original locators. Budget up to $0.02 OpenRouter for two text answers with their existing verifier retries and one visual answer. No official benchmark data was used to tune these changes.
+
 ## Pi cleanup and root cause of the unintended start (2026-11-29)
 
 **Symptom.** After a reboot the old Baseline 2 runtime was running again: one dashboard child at about 210% CPU for 47 min, 71.4 °C, fan 8,169 RPM, load 2.0.

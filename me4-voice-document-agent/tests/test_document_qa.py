@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from me4_voice import openrouter
+from me4_voice import grounded, openrouter
 from me4_voice.__main__ import UNALIGNED_SERIES, ask, in_depth, verify
 from me4_voice.index import ingest, retrieve
 
@@ -53,6 +53,42 @@ class DocumentQATest(unittest.TestCase):
 
 class WrittenAnswerTest(unittest.TestCase):
     """In-depth questions get a written answer verified like the benchmark's; lookups keep exact quotes."""
+
+    def test_agreement_discovers_shared_entries_and_rejects_one_sided_answers(self):
+        with TemporaryDirectory() as directory, closing(sqlite3.connect(":memory:")) as db:
+            root = Path(directory)
+            current = root / "current.md"
+            older = root / "older.md"
+            newer_text = "The authorized access modules are Atlas (generation A) and Birch (generation B)."
+            older_text = "The entry controllers are Atlas (original) and Birch (original), plus Cedar."
+            current.write_text(newer_text)
+            older.write_text(older_text)
+            ingest(db, root)
+            question = "Which access modules are authorized? Do the documents agree?"
+            lead = retrieve(db, "authorized access modules")[0]
+            self.assertEqual(lead["path"], str(current))
+
+            def answer(prompt, content, *args):
+                rows = json.loads(content[0]["text"])["evidence"]
+                self.assertEqual(len(rows), 2)
+                self.assertIn("Attribute each finding", prompt)
+                quotes = [{"id": row["id"], "quote": row["text"]} for row in rows]
+                selected = {"abstain": False, "invalid_premise": False, "images": [], "calculation": "",
+                            "answer": "The current file lists Atlas and Birch. The older file also lists Cedar.",
+                            "quotes": quotes if both else quotes[:1]}
+                return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(selected)}}]}, 0
+
+            both = False
+            with patch("me4_voice.__main__.retrieve_evidence", return_value=([lead], None, [])), \
+                    patch.object(openrouter, "request_completion", side_effect=answer) as model:
+                partial = ask(db, question)
+                self.assertEqual((partial["reason"], partial["sources"]), ("comparison_needs_two_documents", []))
+                self.assertEqual(model.call_count, 2)
+                both = True
+                compared = ask(db, question)
+            self.assertEqual([(s["path"], grounded.comparable(s["quote"])) for s in compared["sources"]],
+                             [(str(current), grounded.comparable(newer_text)),
+                              (str(older), grounded.comparable(older_text))])
 
     def test_depth_is_judged_on_the_current_question_and_quantity_questions_stay_quoted(self):
         for question, deep in (("How long does the pump wait?", False), ("How many orphan drugs were approved?", False),

@@ -66,6 +66,19 @@ class VisualAnswerTest(unittest.TestCase):
         self.assertEqual(answer["sources"], [{"id": self.hit["id"], "path": str(self.path),
                                               "locator": "page 2", "evidence_kind": "pixels"}])
 
+    def test_chart_trend_uses_all_years_and_includes_an_interior_peak(self):
+        question = "How did the chart change from 2019 to 2022?"
+        with patch.object(app, "complete_visual", return_value=(
+                reply(answer="", count=-1, values=["13%", "21%", "33%", "24%"]), 1)) as model:
+            result = self.ask_with(self.hit, question=question)
+        self.assertEqual(model.call_args.kwargs["years"], (2019, 2020, 2021, 2022))
+        self.assertEqual(result["answer"], "It went from 13% in 2019 to 24% in 2022, with a peak of 33% in 2021.")
+        self.assertEqual(result["sources"][0]["locator"], "page 2")
+        with patch.object(app, "complete_visual", return_value=(
+                reply(answer="", count=-1, values=["13%", "24%"]), 1)):
+            partial = self.ask_with(self.hit, question=question)
+        self.assertEqual((partial["reason"], partial["sources"]), ("incomplete_chart_series", []))
+
     def test_exact_pptx_slide_uses_existing_raster_picture_selection(self):
         from pptx import Presentation
 

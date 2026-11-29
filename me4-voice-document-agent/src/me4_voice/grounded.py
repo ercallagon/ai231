@@ -323,7 +323,7 @@ def paired_series(answer, quotes):
     return False
 
 
-def answer(question, evidence, *, context="", premise=False, max_tokens=1200, style="short"):
+def answer(question, evidence, *, context="", premise=False, max_tokens=1200, style="short", compare_sources=False):
     """Verified short answer: {"status", "answer", "sources", "reason", "usage", "model_requests", "replies"}, where
     replies are the parsed model replies (None when unparseable), for offline re-verification.
     max_tokens counts reasoning: 7 of 50 held-out e2e calls reasoned for 488-672 tokens, and 3 were cut off at the
@@ -334,6 +334,11 @@ def answer(question, evidence, *, context="", premise=False, max_tokens=1200, st
         prompt = PROMPT.format(premise=PREMISE[premise], quotes=shape["quotes"], answer=shape["answer"],
                                lines=shape["lines"]) + (
             f"\n{feedback}" if feedback else "")
+        if compare_sources:
+            prompt += (" Compare what the documents themselves say. State agreement, disagreement, or a difference "
+                       "in dates or scope explicitly. Attribute each finding to its document, then explain the "
+                       "difference. Cite the supporting claim from each of at least two different files, "
+                       "or abstain if a second file does not support the comparison.")
         data, _ = openrouter.request_completion(prompt, evidence.content(question, context), "grounded_answer",
                                                 SCHEMA, max_tokens)
         usages.append(data.get("usage"))
@@ -351,6 +356,10 @@ def answer(question, evidence, *, context="", premise=False, max_tokens=1200, st
         if verdict and verdict["status"] == "invalid_premise":
             return {"status": "invalid_premise", "answer": "invalid question", "sources": [], "reason": None,
                     "usage": usages, "model_requests": attempt + 1, "replies": replies}
+        if verdict and compare_sources and len({
+                evidence.passages[source["id"]].get("document") for source in verdict["sources"]
+                if source["evidence_kind"] == "text"}) < 2:
+            verdict, reason, detail = None, "comparison_needs_two_documents", None
         if verdict and not 1 <= len(text) <= shape["chars"]:
             verdict, reason, detail = None, "invalid_model_response", {"answer_chars": len(text)}
         if verdict and not figures_supported(text, verdict):

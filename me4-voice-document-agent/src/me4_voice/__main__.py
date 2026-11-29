@@ -2,13 +2,15 @@
 
 import argparse
 from contextlib import closing
+from decimal import Decimal
+from itertools import combinations
 import json
 from pathlib import Path
 import re
 import sqlite3
 from time import perf_counter
 
-from .index import ingest, retrieve, source_current
+from .index import excerpt, ingest, retrieve, source_current
 from .openrouter import complete, complete_visual
 from . import progressive, visual
 
@@ -74,7 +76,7 @@ def verify(data, evidence, *, web_evidence=None):
             "sources": sources}
 
 
-def verify_visual(data, images):
+def verify_visual(data, images, *, years=()):
     try:
         choice = data["choices"][0]
         if choice["finish_reason"] != "stop":
@@ -82,15 +84,34 @@ def verify_visual(data, images):
         selection = json.loads(choice["message"]["content"])
     except (KeyError, IndexError, TypeError, json.JSONDecodeError):
         return abstain("invalid_model_response")
-    if (not isinstance(selection, dict) or set(selection) != {"abstain", "source_id", "answer", "count"}
+    if (not isinstance(selection, dict) or set(selection) != ({"abstain", "source_id", "answer", "count"} | ({"values"} if years else set()))
             or type(selection["abstain"]) is not bool or type(selection["count"]) is not int
             or not all(isinstance(selection[key], str) for key in ("source_id", "answer"))):
         return abstain("invalid_model_response")
     source_id, answer, count = selection["source_id"], " ".join(selection["answer"].split()), selection["count"]
     if selection["abstain"]:
-        return abstain("invalid_model_response" if source_id or answer or count != -1 else "insufficient_evidence")
+        return abstain("invalid_model_response" if source_id or answer or count != -1 or selection.get("values") else "insufficient_evidence")
     if source_id not in images:
         return abstain("unknown_visual_evidence_id")
+    if years:
+        values = selection["values"]
+        if (count != -1 or len(answer) > 45 or not isinstance(values, list) or len(values) != len(years)
+                or any(not isinstance(value, str) or not re.fullmatch(r"-?[0-9]{1,12}(?:\.[0-9]{1,6})?%?", value)
+                       for value in values)
+                or len({value.endswith("%") for value in values}) != 1):
+            return abstain("incomplete_chart_series")
+        numbers = [Decimal(value.rstrip("%")) for value in values]
+        labels = [f"{value}{' ' + answer if answer else ''} in {year}" for value, year in zip(values, years)]
+        peak, low = numbers.index(max(numbers)), numbers.index(min(numbers))
+        if peak == low:
+            answer = f"It stayed at {labels[0].rsplit(' in ', 1)[0]} from {years[0]} to {years[-1]}."
+        else:
+            parts = [f"It went from {labels[0]} to {labels[-1]}"]
+            if 0 < peak < len(years) - 1:
+                parts.append(f"with a peak of {labels[peak]}")
+            if 0 < low < len(years) - 1:
+                parts.append(f"with a low of {labels[low]}")
+            answer = ", ".join(parts) + "."
     if not 1 <= len(answer) <= 350 or count < -1:
         return abstain("invalid_model_response")
     row, _ = images[source_id]
@@ -152,15 +173,51 @@ def in_depth(question):
     return bool(IN_DEPTH.search(current)) or len(current.split()) >= IN_DEPTH_WORDS
 
 
-def written(question, evidence):
+AGREEMENT = re.compile(r"\b(?:do|did)\s+(?:the|these|both)\s+(?:documents|sources|reports|files)\s+"
+                       r"(?:agree|disagree|contradict)\b|\b(?:conflicts?|contradictions?)\s+(?:between|across)\b", re.I)
+CHART_RANGE = re.compile(r"\bfrom\s+(?:FY\s*)?((?:19|20)\d{2})\s+(?:to|through)\s+(?:FY\s*)?((?:19|20)\d{2})\b", re.I)
+
+
+def compare_passages(db, evidence):
+    """Try one cross-file lookup using shared named entries from the leading passage."""
+    if not evidence:
+        return evidence
+    lead = evidence[0]
+    # Named entries followed by a parenthetical qualifier are often retained across versions,
+    # even when the surrounding terminology has changed.
+    names = list(dict.fromkeys(re.findall(r"\b([A-Z][a-zA-Z]{3,})\s*\(", lead["text"])))[:4]
+    if len(names) < 2:
+        return evidence
+    match = " OR ".join(f'("{a}" AND "{b}")' for a, b in combinations(names, 2))
+    other = db.execute("SELECT * FROM evidence WHERE evidence MATCH ? AND path != ? "
+                       "ORDER BY bm25(evidence), rowid LIMIT 1", (match, lead["path"])).fetchone()
+    if other is None:
+        return evidence
+    row = excerpt(dict(other))
+    return [lead, row, *(item for item in evidence[1:] if item["id"] != row["id"])][:max(2, len(evidence))]
+
+
+def chart_years(question):
+    if not re.search(r"\b(?:chart|plot|graph)\b", question, re.I) or not re.search(
+            r"\b(?:chang\w*|trend|evolv\w*)\b", question, re.I):
+        return ()
+    match = CHART_RANGE.search(question)
+    if match:
+        first, last = map(int, match.groups())
+        if 0 < last - first < 25:
+            return tuple(range(first, last + 1))
+    return ()
+
+
+def written(question, evidence, *, compare_sources=False):
     """A verified written answer (grounded.answer, complete style) over the retrieved passages, with each quote
     cited by file and locator."""
     from . import grounded  # grounded -> agent_loop -> agent imports this module
 
     rows = {row["id"]: row for row in evidence}
-    passages = [{"id": row["id"], "text": row["text"], "label": f"{Path(row['path']).name}, {row['locator']}"}
+    passages = [{"id": row["id"], "text": row["text"], "document": row["path"], "label": f"{Path(row['path']).name}, {row['locator']}"}
                 for row in evidence]
-    result = grounded.answer(question, grounded.Evidence(passages), style="complete")
+    result = grounded.answer(question, grounded.Evidence(passages), style="complete", compare_sources=compare_sources)
     usage = {"calls": result["usage"]}
     if result["status"] != "answered":
         return abstain(result["reason"] or "insufficient_evidence") | ({"answer": UNALIGNED_SERIES} if result[
@@ -186,14 +243,17 @@ def label_provenance(result, evidence):
 
 def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False):
     started = perf_counter()
-    visual_question, deep = bool(VISUAL_QUESTION.search(question)), in_depth(question)
+    agreement = bool(AGREEMENT.search(question.rpartition("Current question:")[2]))
+    visual_question, deep = bool(VISUAL_QUESTION.search(question)), agreement or in_depth(question)
     evidence, index, visual_rows = retrieve_evidence(
-        db, question, bge_model, visual_hints=visual_hints, visual_answers=visual_answers and visual_question,
+        db, question, bge_model, visual_hints=visual_hints, visual_answers=visual_answers and visual_question and not agreement,
         limit=IN_DEPTH_PASSAGES if deep else 6)
+    if agreement and evidence:
+        evidence = compare_passages(db, evidence)
     photos = [row for row in evidence[:3] if visual.is_photo(row)] if visual_question else []
-    if visual_answers and photos and not visual_rows:
+    if visual_answers and not agreement and photos and not visual_rows:
         visual_rows = photos[:2]  # interpret the original photo, not its OCR text
-    if visual_answers and visual_question and not visual_rows:
+    if visual_answers and not agreement and visual_question and not visual_rows:
         visual_rows = visual.figure_rows(evidence[:2])  # the found page's chart or picture, without a caption
     retrieval_ms = (perf_counter() - started) * 1_000
     model_ms = None
@@ -205,8 +265,10 @@ def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False
             result = abstain("source_changed_reingest")
         else:
             if images:
-                data, model_ms = complete_visual(question, images)
-                result = verify_visual(data, images)
+                years = chart_years(question)
+                data, model_ms = (complete_visual(question, images, years=years) if years else
+                                  complete_visual(question, images))
+                result = verify_visual(data, images, years=years)
                 metadata = {field: data.get(field) for field in ("id", "model", "provider", "usage")}
             else:
                 result = abstain("visual_context_unavailable")
@@ -216,7 +278,7 @@ def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False
         result = abstain("source_changed_reingest")
     elif deep:
         model_started = perf_counter()
-        result = label_provenance(written(question, evidence), evidence)
+        result = label_provenance(written(question, evidence, compare_sources=agreement), evidence)
         model_ms = (perf_counter() - model_started) * 1_000
     else:
         data, model_ms = complete(question, evidence)
