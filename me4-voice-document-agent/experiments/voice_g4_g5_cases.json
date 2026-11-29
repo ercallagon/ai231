@@ -1,0 +1,22 @@
+{
+  "routing": [
+    {"id": "C02-stable", "question": "What's the capital of Australia?", "expected": "direct"},
+    {"id": "C02-current-followup", "question": "Roughly how many people live there?", "previous_question": "What's the capital of Australia?", "previous_answer": "The capital of Australia is Canberra.", "expected": "web"},
+    {"id": "stable-transfer", "question": "Who wrote Pride and Prejudice?", "expected": "direct"},
+    {"id": "explicit-source", "question": "What is the capital of Canada? Cite an official Government of Canada source.", "expected": "web"},
+    {"id": "C06-current", "question": "What's the latest news about Raspberry Pi 5?", "expected": "web"},
+    {"id": "local-citation", "question": "How long must the Kestrel-64 relay cool before reset according to the Harbor handbook?", "expected": "documents"},
+    {"id": "self-contained-task", "question": "Build a simple one-page website with a heading that says Welcome and a blue background.", "expected": "task"},
+    {"id": "C07-source-dependent", "question": "Build a simple one-page website about the Kestrel-64 relay.", "expected": "agent", "index": "Harbor"}
+  ],
+  "research": [
+    {"id": "C06-fresh-first", "question": "What's the latest news about Raspberry Pi 5?", "batches": [["fresh"]], "wanted": "fresh", "searches": 1},
+    {"id": "C06-needs-second", "question": "What's the latest news about Raspberry Pi 5?", "batches": [["old"], ["fresh"]], "wanted": "fresh", "searches": 2},
+    {"id": "dated-window", "question": "What's the Raspberry Pi 5 news this week?", "batches": [["old"], ["fresh"]], "wanted": "fresh", "searches": 2},
+    {"id": "unsupported", "question": "What is the Raspberry Pi 5 serial number in this news?", "batches": [["fresh"], []], "wanted": null}
+  ],
+  "pages": {
+    "old": {"url": "https://vendor.example/news/archive", "published_date": "2026-08-10", "raw_content": "Raspberry Pi released a software maintenance update."},
+    "fresh": {"url": "https://vendor.example/news/november?edition=2", "published_date": "2026-11-26", "raw_content": "Raspberry Pi published a USB compatibility update for the Raspberry Pi 5."}
+  }
+}
