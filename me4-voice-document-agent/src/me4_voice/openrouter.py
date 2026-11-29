@@ -161,7 +161,7 @@ def completion_body(prompt, content, name, schema, max_tokens, effort="low"):
 
 def request_completion(prompt, content, name, schema, max_tokens=1024, effort="low"):
     return post(completion_body(prompt, content, name, schema, max_tokens, effort),
-                timeout=30 if max_tokens <= 1024 else 120)
+                timeout=30 if max_tokens <= 2048 else 120)
 
 
 def stream_completion(prompt, content, name, schema, on_content, max_tokens=1024, effort="low"):

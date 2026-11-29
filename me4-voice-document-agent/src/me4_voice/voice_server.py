@@ -631,9 +631,23 @@ class VoiceApp:
         on_text to receive a direct answer while it streams (called from the agent's thread)."""
         if stop is None:
             stop = perf_counter()
-        trace = transcriber.trace
-        record = {"at": time(), "errors": [], **trace}
+        record = {"at": time(), "errors": [], **transcriber.trace}
         timings = {}
+        try:
+            return await self.turn_steps(ws, transcriber, record, timings, speaker=speaker, stop=stop,
+                                         previous=previous, conversation=conversation, handsfree=handsfree,
+                                         context=context, transcript=transcript, speak=speak, on_text=on_text)
+        except asyncio.CancelledError:
+            # Pi 2026-11-29 (batch 1, C03): a barge-in cancelled the turn before it was logged, so its transcript,
+            # route and cost were lost. The record keeps whatever the turn had reached.
+            if not record.pop("logged", False):
+                timings["total_ms"] = dg.ms(stop)
+                self.log(record | {"interrupted": True, "timings": timings})
+            raise
+
+    async def turn_steps(self, ws, transcriber, record, timings, *, speaker, stop, previous, conversation,
+                         handsfree, context, transcript, speak, on_text):
+        trace = transcriber.trace
         transcript = await transcriber.finish() if transcript is None else transcript
         if handsfree:
             transcript = re.sub(r"^\s*hey[\s,]+swift\b[\s,.!?;:-]*", "", transcript, flags=re.I).strip()
@@ -652,6 +666,7 @@ class VoiceApp:
             timings["total_ms"] = dg.ms(stop)
             record.update(result=answer, control=control, timings=timings)
             self.log(record)
+            record["logged"] = True
             await ws.send_json({"type": "done", "timings": timings, "errors": record["errors"],
                                 "usage": {"stt": record["stt_usage"], "tts": None}, **trace})
             return ""
@@ -671,6 +686,7 @@ class VoiceApp:
             result = {"status": "no_speech", "answer": "I did not catch a question.", "sources": []}
         text = spoken(result)
         answer = {k: result.get(k) for k in TURN_FIELDS}
+        record.update(result=answer, spoken_text=text)
         await ws.send_json({"type": "answer", "result": answer, "spoken_text": text,
                             "qa_ms": timings.get("qa_ms"), **trace})
         tts_start = perf_counter()
@@ -704,8 +720,9 @@ class VoiceApp:
             timings["tts_provider_first_byte_ms"] = tts_usage.get("first_byte_ms")
             timings["mcp_tts_open_ms"] = tts_usage.get("mcp_tts_open_ms")
         timings["total_ms"] = dg.ms(stop)
-        record.update(result=answer, spoken_text=text, tts_usage=tts_usage, timings=timings)
+        record.update(tts_usage=tts_usage, timings=timings)
         self.log(record)
+        record["logged"] = True
         await ws.send_json({"type": "done", "timings": timings, "errors": record["errors"],
                             "usage": {"stt": record["stt_usage"], "tts": tts_usage}, **trace})
         return transcript if result.get("status") == "answered" else ""

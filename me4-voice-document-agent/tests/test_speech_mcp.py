@@ -685,6 +685,13 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(s.previous, ["", DOCUMENT_QUESTION])
         self.assertEqual(s.statuses, [[], ["interrupted"]], "the unheard reply is dropped from context")
         self.assertEqual(len(self.captured), 2)
+        records = [json.loads(line) for line in (self.root / "voice.jsonl").read_text().splitlines()]
+        stopped = [r for r in records if r.get("request_id") == first["request_id"] and "transcript" in r]
+        self.assertEqual(len(stopped), 1, "the interrupted turn is logged once")
+        self.assertTrue(stopped[0]["interrupted"])
+        self.assertEqual(stopped[0]["transcript"], DOCUMENT_QUESTION)
+        self.assertEqual(stopped[0]["result"]["sources"][0]["path"], str(s.original), "its answer and route are kept")
+        self.assertIn("total_ms", stopped[0]["timings"])
         print(f"Barge-in speaker stop {barge['speaker_stop_ms']} ms; recovered turn timings {done['timings']}")
         await s.ws.send_json({"type": "disarm"})
         await s.receive("pi_handsfree", state="idle")

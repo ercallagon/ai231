@@ -63,6 +63,20 @@ class AgentTurnTests(unittest.TestCase):
         )))
         self.web = self.enterContext(patch.object(agent, "web_available", return_value=True))
 
+    def test_a_long_creative_direct_answer_is_kept_and_a_long_clarify_is_not(self):
+        # Pi 2026-11-29 (batch 1, C03): a story over 600 characters was rejected and the clarify text spoken.
+        fields = {key: "" for key in agent.ROUTE_FIELDS} | {"web_clause": 0, "task_publish": False, "task_edit": False}
+        story = "The keeper climbed the stairs at dusk and lit the lamp. " * 30  # about 1,700 characters
+        decided = agent.decision(completion(fields | {"route": "direct", "answer": story}), {1: "q"})
+        self.assertEqual(decided[:2], ("direct", story.strip()))
+        self.assertIsNone(agent.decision(completion(fields | {"route": "clarify", "answer": story}), {1: "q"}))
+        self.assertIsNone(agent.decision(completion(fields | {"route": "direct", "answer": "x" * 3001}), {1: "q"}))
+        with patch.object(agent.openrouter, "request_completion",
+                          return_value=(completion(fields | {"route": "direct", "answer": story}), 5.0)) as router:
+            result = agent.turn(self.db, "Tell me a long story about a lighthouse keeper.", web=False)
+        self.assertEqual(result["answer"], story.strip())
+        self.assertGreaterEqual(router.call_args.kwargs["max_tokens"], 2048, "the router has room to finish a story")
+
     def test_an_interruption_during_routing_runs_no_device_action_but_keeps_the_task(self):
         import threading
 
