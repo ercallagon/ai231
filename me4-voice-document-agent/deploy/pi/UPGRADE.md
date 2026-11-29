@@ -10,7 +10,7 @@ Swift runs on the Pi as two user services: `me4-pi-lan` (the dashboard and voice
 
 Running it again at the same commit changes nothing.
 
-**Needs:** deployment authorization, no voice session in progress, and no unfinished background task (install refuses while any task is queued, running, waiting for approval or interrupted). The script runs as `ej`, never root; `sudo` is used only to install missing Raspberry Pi OS packages. Nothing in this procedure pushes to Git or publishes anything.
+**Needs:** deployment authorization, no voice session in progress, and no unfinished background task (install refuses while any task is queued, running, waiting for approval or interrupted). The script runs as the account that owns the services, never root; `sudo` is used only to install missing Raspberry Pi OS packages. Nothing in this procedure pushes to Git or publishes anything.
 
 ## Layout after setup
 
@@ -58,8 +58,8 @@ It writes `swift-me4-REV-aarch64.tar.gz` and its `.sha256`. The bundle holds the
 
 ```bash
 REV=<the 12-character commit the bundle names>
-scp ~/swift-release/swift-me4-$REV-aarch64.tar.gz* ej@PI:swift-me4/
-ssh ej@PI "set -eu; cd ~/swift-me4; sha256sum -c swift-me4-$REV-aarch64.tar.gz.sha256; test ! -e releases/$REV;
+scp ~/swift-release/swift-me4-$REV-aarch64.tar.gz* USER@PI:swift-me4/
+ssh USER@PI "set -eu; cd ~/swift-me4; sha256sum -c swift-me4-$REV-aarch64.tar.gz.sha256; test ! -e releases/$REV;
     mkdir -p releases; tar -x -C releases -f swift-me4-$REV-aarch64.tar.gz; cd releases/$REV; sha256sum -c --quiet SHA256SUMS"
 ```
 
@@ -76,7 +76,7 @@ Optional, for GitHub publishing: download the official server archive on the lap
 ```bash
 curl -fsSLO --proto =https https://github.com/github/github-mcp-server/releases/download/v2.1.0/github-mcp-server_Linux_arm64.tar.gz
 echo "34d5a268f65cd1e9b7107fa976f3571ccd575f9df00cec489fec79a039923a22  github-mcp-server_Linux_arm64.tar.gz" | sha256sum -c
-scp github-mcp-server_Linux_arm64.tar.gz ej@PI:swift-me4/
+scp github-mcp-server_Linux_arm64.tar.gz USER@PI:swift-me4/
 ```
 
 ## 2. Check (read-only)

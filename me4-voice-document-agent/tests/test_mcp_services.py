@@ -50,6 +50,18 @@ class ConfigTests(unittest.TestCase):
             with self.subTest(reason=reason), self.assertRaisesRegex(mcp_services.ConfigError, reason):
                 mcp_services.load(environ={"ME4_MCP_SERVICES": self.write(config(**entry))})
 
+    def test_preflight_names_configured_services_and_missing_credentials_without_failing(self):
+        from me4_voice import preflight
+
+        path = self.write(config(url="http://h/api/mcp", credential="ME4_HOME_TOKEN"))
+        info = dict(preflight.capabilities({"ME4_MCP_SERVICES": path}))
+        self.assertEqual(info["optional mcp services"], "Home Assistant; credential not set: ME4_HOME_TOKEN")
+        info = dict(preflight.capabilities({"ME4_MCP_SERVICES": path, "ME4_HOME_TOKEN": "x"}))
+        self.assertEqual(info["optional mcp services"], "Home Assistant")
+        broken = self.write({"services": [{"name": "home"}]})
+        self.assertIn("ignored at startup", dict(preflight.capabilities({"ME4_MCP_SERVICES": broken}))[
+            "optional mcp services"])
+
     def test_a_broken_file_never_stops_swift_and_status_says_why(self):
         path = self.write({"services": [{"name": "home"}]})
         with patch.dict(os.environ, {"ME4_MCP_SERVICES": path}):

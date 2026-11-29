@@ -41,6 +41,10 @@ if args[0] in ("start", "stop"):
 json.dump(state, open(state_file, "w"))
 ''',
     "curl": 'import os; print(os.environ.get("STUB_HTTP", "401"), end="")',
+    "loginctl": 'print("Linger=no")',
+    "hostname": 'print("192.0.2.44 fd00::44")',
+    "arecord": 'print("card 2: Device [USB PnP Sound Device], device 0: USB Audio [USB Audio]")',
+    "aplay": 'print("card 0: vc4hdmi0 [vc4-hdmi-0], device 0: MAI PCM i2s-hifi-0 []\\ncard 3: UACDemoV10 [UACDemoV1.0], device 0: USB Audio [USB Audio]")',
     "journalctl": 'pass',
     "dpkg-query": 'print("install ok installed", end="")',
     "sudo": 'import os, sys; open(os.environ["HOME"] + "/stub-log", "a").write("SUDO\\n"); sys.exit(1)',
@@ -55,6 +59,15 @@ try:
     import aiohttp  # noqa: F401  (preflight imports the dashboard's requirements)
 except ImportError:
     aiohttp = None
+
+
+def setup_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("pi_setup", PROJECT / "deploy/pi/setup.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def tree(root):
@@ -107,7 +120,8 @@ class PiSetupTests(unittest.TestCase):
         self.release = h / "swift-me4/releases" / SHA
         shutil.copytree(PROJECT / "src", self.release / "src", ignore=shutil.ignore_patterns("__pycache__"))
         (self.release / "deploy/pi").mkdir(parents=True)
-        for name in ("setup.py", "me4-pi-lan.service", "me4-pi-lan-jobs.service"):
+        for name in ("setup.py", "me4-pi-lan.service", "me4-pi-lan-jobs.service", "pi-lan.env.example",
+                     "setup-lan-tls.sh"):
             shutil.copy2(PROJECT / "deploy/pi" / name, self.release / "deploy/pi" / name)
         for path in PROJECT.glob("requirements*.txt"):
             shutil.copy2(path, self.release / path.name)
@@ -386,6 +400,63 @@ class PiSetupTests(unittest.TestCase):
         self.assertNotIn("typed-voice-token", out)
         self.assertNotIn("tvly-typed", out)
         self.assertIn("INFO  fresh web research                 Tavily key set", out)
+
+    def test_init_refuses_an_already_configured_pi_and_changes_nothing(self):
+        code, out = self.setup("init")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Already initialised", out)
+        self.assertEqual(tree(self.home / ".config") | {f"data/{k}": v for k, v in tree(self.home / "data").items()},
+                         self.before)
+
+    def test_init_keeps_no_model_file_whose_checksum_differs(self):
+        self.env.unlink()
+        fake = self.home / "fake-assets"
+        for name in setup_module().ASSETS:
+            (fake / name).parent.mkdir(parents=True, exist_ok=True)
+            (fake / name).write_bytes(b"not the pinned model")
+        code, out = self.setup("init", "--assets-from", str(fake))
+        self.assertNotEqual(code, 0)
+        self.assertIn("does not match its pinned SHA-256", out)
+        self.assertFalse(self.env.exists(), "no configuration is written before the models verify")
+        self.assertEqual(list((self.home / "swift-me4/data").rglob("*.onnx")), [])
+
+    @unittest.skipUnless(os.environ.get("ME4_TEST_PI_ASSETS"), "ME4_TEST_PI_ASSETS (verified bge-small, tessdata) not set")
+    def test_init_prepares_a_fresh_pi_that_check_then_accepts(self):
+        for fresh in (".config/me4-voice", ".config/systemd", "ai231"):  # a Pi that never ran Swift
+            shutil.rmtree(self.home / fresh)
+        code, out = self.setup("init", "--assets-from", os.environ["ME4_TEST_PI_ASSETS"], "--hostname", "swift.local")
+        self.assertEqual(code, 0, out)
+        config = self.home / ".config/me4-voice"
+        env = self.env.read_text()
+        root = self.home / "swift-me4"
+        self.assertIn(f"ME4_DB={root / 'data/demo.sqlite'}\n", env)
+        self.assertIn("ME4_MICROPHONE=plughw:CARD=Device,DEV=0\n", env)
+        self.assertIn("ME4_SPEAKER=plughw:CARD=UACDemoV10,DEV=0\n", env, "HDMI is skipped for the USB speaker")
+        self.assertIn(f"ME4_TLS_KEY={config / 'tls/server.key'}\n", env)
+        self.assertNotIn("/home/pi", env)
+        settings = [line.split("=")[0] for line in env.splitlines() if line and not line.startswith("#")]
+        self.assertFalse([k for k in settings if any(w in k for w in ("TOKEN", "KEY", "SECRET"))
+                          and k not in {"ME4_TLS_KEY"}], "no secret setting in pi-lan.env")
+        token = (config / "credentials/voice.env").read_text()
+        self.assertRegex(token, r"^ME4_VOICE_TOKEN=[A-Za-z0-9_-]{43}\n$")
+        self.assertNotIn(token.split("=", 1)[1].strip(), out, "the token is never printed")
+        for path in (self.env, config / "credentials/voice.env", config / "tls/server.key"):
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600, path)
+        self.assertEqual(stat.S_IMODE((root / "data/document-uploads").stat().st_mode), 0o700)
+        self.assertIn("sudo loginctl enable-linger", out)
+        self.assertIn("install --add-credential deepgram openrouter", out)
+        again = tree(config)
+        self.assertEqual(self.setup("init")[0], 0)
+        self.assertEqual(tree(config), again, "a second init changes nothing")
+        code, out = self.setup("check", "--venv", str(self.venv))
+        self.assertEqual(code, 0, out)
+        self.assertIn("Credential voice      (ME4_VOICE_TOKEN): present", out)
+        self.assertIn("Credential deepgram   (ME4_DEEPGRAM_API_KEY): MISSING (required)", out)
+
+    def test_the_pinned_models_match_the_published_checksums(self):
+        published = {line.split()[1].removeprefix("data/"): line.split()[0]
+                     for line in (PROJECT / "docs/PI-ASSETS.sha256").read_text().splitlines() if line.strip()}
+        self.assertEqual(setup_module().ASSETS, published)
 
     def test_refuses_to_run_outside_a_staged_release(self):
         (self.release / "RELEASE").write_text("deadbee\n")

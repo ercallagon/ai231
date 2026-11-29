@@ -126,6 +126,17 @@ def capabilities(env):
         "static checks only: no ME4_CHROMIUM"
     yield "visual photo answers", "on: photo pixels go to the vision model" if env.get("ME4_VISUAL_ANSWERS") == "1" \
         else "off: photos answer from OCR text only"
+    from . import mcp_services
+
+    try:
+        services = mcp_services.load(environ=env)
+    except mcp_services.ConfigError as error:
+        yield "optional mcp services", f"config error, ignored at startup: {error}"
+    else:
+        missing = sorted({s["credential"] for s in services if s["credential"] and not env.get(s["credential"])})
+        yield "optional mcp services", (", ".join(s["label"] for s in services) + (
+            f"; credential not set: {', '.join(missing)}" if missing else "")) if services else \
+            "none configured (add ~/.config/me4-voice/mcp-services.json)"
 
 
 def main(argv=None):

@@ -100,7 +100,7 @@ Regression: the consolidated suite passed with assets (335 passed, 1 skipped, 18
 
 ## Baseline 3 release qualification (2026-11-28)
 
-Started at `714ad5e2da979363b92b09b1f56366c9b64ce365` on `codex/me4-baseline3`. Candidate `803ec889517f` is built locally as a 0.6 MiB code-only ARM64 bundle using Baseline 2's unchanged dependency lock. **Pi deployment blocked.** The saved address `192.168.100.103` returned no route from WSL, timed out on TCP/22 from Windows, and the saved LAN name did not resolve. The current Pi import state and live release could not be inspected. The latest verified Pi deployment is still Baseline 2 `57e7ecf065f2`. Baseline 1 `55f81e1` and the earlier qualification artifacts remain preserved. No Pi state was changed.
+Started at `714ad5e2da979363b92b09b1f56366c9b64ce365` on `codex/me4-baseline3`. Candidate `803ec889517f` is built locally as a 0.6 MiB code-only ARM64 bundle using Baseline 2's unchanged dependency lock. **Pi deployment blocked.** The saved LAN address returned no route from WSL, timed out on TCP/22 from Windows, and the saved LAN name did not resolve. The current Pi import state and live release could not be inspected. The latest verified Pi deployment is still Baseline 2 `57e7ecf065f2`. Baseline 1 `55f81e1` and the earlier qualification artifacts remain preserved. No Pi state was changed.
 
 | Gate | Outcome and evidence |
 | --- | --- |
@@ -172,7 +172,7 @@ Open defects:
 - The dashboard's page cache counts toward `memory.high`, so indexing throttles the conversation process. Move ingestion into its own cgroup or worker.
 - The `/api/turn` 502 path does not log the exception.
 - A table question about something outside the documents ("Kelp cutoff" on the demo corpus) answered from an unrelated table instead of abstaining.
-- The Pi Wi-Fi rejoined "Sebastian" rather than TP-Link after reboot (−52 dBm this time; −69 dBm earlier gave 18–146 KB/s).
+- The Pi Wi-Fi rejoined a different saved network after reboot (−52 dBm this time; −69 dBm earlier gave 18–146 KB/s).
 - The DBs and uploads still use the old Pi scratch paths.
 
 ## Baseline 2 cutover and release preparation (2026-11-26; laptop only, not deployed)
@@ -778,7 +778,7 @@ Work returned to the laptop with laptop-side credentials and monitored budgets; 
 
 ## Pi integration readiness (not deployed)
 
-- **The deployed service is behind.** `me4-pi-lan` on the Pi (192.168.100.103, Python 3.13.5, aarch64, 4 GB) runs an unversioned dashboard copy from before the speech-MCP refactor. Its environment lacks `mcp`, gpiozero and lgpio, and neither unit has memory limits. Both services were left running and unrestarted.
+- **The deployed service is behind.** `me4-pi-lan` on the Pi (Python 3.13.5, aarch64, 4 GB) runs an unversioned dashboard copy from before the speech-MCP refactor. Its environment lacks `mcp`, gpiozero and lgpio, and neither unit has memory limits. Both services were left running and unrestarted.
 - **Every dependency already exists there as qualified ARM64 builds.** `mcp`/`sherpa-onnx` come from the room-session bundle, aiohttp from the dashboard deps, PyMuPDF (with Tesseract), python-pptx, FastEmbed and onnxruntime from the qualification venv, and gpiozero 2.0.1/lgpio 0.2.2 from Raspberry Pi OS system Python. Chromium is at `/usr/bin/chromium`. Not yet on the Pi: the official GitHub MCP ARM64 binary (release archive checksum recorded).
 - **Isolated check of `8b581d8`.** Source was copied to `scratch/upgrade-preflight/` on the Pi, with no service, configuration or deployed-code change:
   - `python -m me4_voice.preflight` with the deployed environment file and the Pi GPIO backend printed **Ready** (24 checks, including GPIO access and owner-only TLS key and uploads).

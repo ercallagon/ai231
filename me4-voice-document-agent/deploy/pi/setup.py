@@ -3,6 +3,7 @@
 
 Run it from the staged release (UPGRADE.md step 1), as the service user, never as root:
 
+    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py init       # first time only: config, models, TLS, token
     python3 ~/swift-me4/releases/REV/deploy/pi/setup.py check      # read-only: what install would do
     python3 ~/swift-me4/releases/REV/deploy/pi/setup.py install    # gate, back up, switch, verify (auto-rollback)
     python3 ~/swift-me4/releases/REV/deploy/pi/setup.py rollback   # restore the state before the last install
@@ -57,6 +58,22 @@ DATA_KEYS = ("ME4_DB", "ME4_JOBS_DB", "ME4_DEVICE_DB")
 CHECKPOINTS = "ME4_JOBS_CHECKPOINTS"  # LangGraph's task checkpoints beside the jobs database (task_graph.py)
 LIVE_TASKS = ("queued", "running", "awaiting_approval", "interrupted")
 HEALTH_URL = "https://localhost:8765/"
+BGE_REVISION = "aa8f8b060edb00e03bfdd08813a2949946c8ba55"
+# The local models every install needs (the same pins and hashes as docs/PI-ASSETS.sha256).
+ASSETS = {
+    "bge-small/config.json": "13582bcf2effc85b7bf3d3f5532e686bc1c9ce86bb009d10f0ec33cbe92299dd",
+    "bge-small/model_optimized.onnx": "51f1bd0addd6e859e42c2c8021a5e5461385bb676a649f4b269aa445449f2431",
+    "bge-small/special_tokens_map.json": "5d5b662e421ea9fac075174bb0688ee0d9431699900b90662acd44b2a350503a",
+    "bge-small/tokenizer.json": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+    "bge-small/tokenizer_config.json": "0b29c7bfc889e53b36d9dd3e686dd4300f6525110eaa98c76a5dafceb2029f53",
+    "tessdata/eng.traineddata": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+}
+
+
+def asset_url(name):
+    if name.startswith("bge-small/"):
+        return f"https://huggingface.co/Qdrant/bge-small-en-v1.5-onnx-Q/resolve/{BGE_REVISION}/{name.split('/', 1)[1]}"
+    return "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata"
 
 
 def say(text=""):
@@ -663,6 +680,106 @@ def rollback(folder, discard_tasks=True):
                     if manifest["active"].get(service) == "active") else 1
 
 
+def audio_device(kind, given):
+    """plughw:CARD=<id>,DEV=<n> for the first USB card that arecord -l / aplay -l lists, unless given."""
+    if given:
+        return given
+    tool = "arecord" if kind == "microphone" else "aplay"
+    try:
+        listing = run([tool, "-l"], check=False, capture_output=True).stdout
+    except OSError:
+        listing = ""
+    for card, device, line in re.findall(r"^card \d+: (\w+) \[.*?\], device (\d+): (.*)$", listing, re.M):
+        if "usb" in (card + line).lower():
+            return f"plughw:CARD={card},DEV={device}"
+    raise SystemExit(f"No USB {kind} found by {tool} -l. Connect it, or pass --{kind} plughw:CARD=...,DEV=0. "
+                     "Nothing was changed.")
+
+
+def lan_address(given):
+    if given:
+        return given
+    found = run(["hostname", "-I"], check=False, capture_output=True).stdout.split()
+    address = next((a for a in found if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", a) and not a.startswith("127.")), "")
+    if not address:
+        raise SystemExit("No LAN IPv4 address found; connect the network or pass --address. Nothing was changed.")
+    return address
+
+
+def fetch_assets(data, source):
+    """Each model file once, from --assets-from or its pinned URL, kept only if its SHA-256 matches."""
+    from urllib.request import urlopen
+
+    for name, digest in ASSETS.items():
+        target = data / name
+        if target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == digest:
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if source:
+            body = (Path(source) / name).read_bytes()
+        else:
+            say(f"Downloading {name} ...")
+            with urlopen(asset_url(name), timeout=120) as response:  # noqa: S310 (fixed https URLs)
+                body = response.read()
+        if hashlib.sha256(body).hexdigest() != digest:
+            raise SystemExit(f"{name} does not match its pinned SHA-256; it was not kept. Rerun init to retry.")
+        partial = target.with_name(f".{target.name}.partial")
+        partial.write_bytes(body)
+        os.replace(partial, target)
+    say(f"Models verified in {data}.")
+
+
+def init(args):
+    """First-time preparation of a Pi that has never run Swift. Refuses when pi-lan.env exists."""
+    folder, sha = release()
+    if ENV.is_file():
+        say(f"Already initialised: {ENV} exists. Nothing changed. Use check and install.")
+        return 0
+    microphone = audio_device("microphone", args.microphone)
+    speaker = audio_device("speaker", args.speaker)
+    hostname = args.hostname or f"{platform.node().split('.')[0]}.local"
+    address = lan_address(args.address)
+    if not re.fullmatch(r"[A-Za-z0-9-]+\.local", hostname):
+        raise SystemExit(f"--hostname must look like NAME.local, not {hostname!r}. Nothing was changed.")
+    data = ROOT / "data"
+    fetch_assets(data, args.assets_from)
+    (data / "document-uploads").mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(data / "document-uploads", 0o700)
+    tls = CONFIG / "tls"
+    if not tls.exists():
+        CONFIG.mkdir(parents=True, exist_ok=True, mode=0o700)
+        run(["bash", str(folder / "deploy/pi/setup-lan-tls.sh"), str(tls), hostname, address])
+        say(f"Import {tls / 'ca.pem'} on each laptop or phone that opens the dashboard; compare the SHA-256 "
+            "fingerprint above.")
+    token = credential_file("voice")
+    if not token.is_file():
+        import secrets
+
+        write_private(token, f"ME4_VOICE_TOKEN={secrets.token_urlsafe(32)}\n")
+        say(f"Dashboard sign-in token created in {token} (owner-only); read it there with cat when signing in.")
+    lines = []
+    for line in (folder / "deploy/pi/pi-lan.env.example").read_text().splitlines():
+        line = line.replace("/home/pi/swift-me4", str(ROOT)).replace("/home/pi/", f"{HOME}/")
+        if line.startswith("ME4_MICROPHONE="):
+            line = f"ME4_MICROPHONE={microphone}"
+        elif line.startswith("ME4_SPEAKER="):
+            line = f"ME4_SPEAKER={speaker}"
+        elif line.startswith("ME4_TLS_CERT="):
+            line = f"ME4_TLS_CERT={tls / 'server.pem'}"
+        elif line.startswith("ME4_TLS_KEY="):
+            line = f"ME4_TLS_KEY={tls / 'server.key'}"
+        lines.append(line)
+    write_private(ENV, "\n".join(lines) + "\n")
+    say(f"Wrote {ENV}: microphone {microphone}, speaker {speaker}, dashboard https://{hostname}:8765/ "
+        f"(or https://{address}:8765/).")
+    linger = run(["loginctl", "show-user", getpass.getuser(), "--property=Linger"], check=False,
+                 capture_output=True).stdout.strip()
+    if linger != "Linger=yes":
+        say(f"To start Swift at boot without a login, run once: sudo loginctl enable-linger {getpass.getuser()}")
+    say(f"Next: python3 {Path(__file__).resolve()} install --add-credential deepgram openrouter [tavily github]")
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -677,16 +794,24 @@ def main(argv=None):
         command.add_argument("--health-wait", type=int, default=60, help="seconds to wait for healthy services")
         command.add_argument("--set", action="append", metavar="KEY=VALUE",
                              help="a non-secret ME4_ setting for this release (repeatable), e.g. hands-free assets")
+    first = sub.add_parser("init", help="first-time setup of a Pi that has never run Swift")
+    first.add_argument("--microphone", help="ALSA capture device (default: the first USB card arecord -l lists)")
+    first.add_argument("--speaker", help="ALSA playback device (default: the first USB card aplay -l lists)")
+    first.add_argument("--hostname", help="the Pi's NAME.local for the certificate (default: this host's name)")
+    first.add_argument("--address", help="the Pi's LAN IPv4 for the certificate (default: from hostname -I)")
+    first.add_argument("--assets-from", help="a folder with bge-small/ and tessdata/ to copy instead of downloading")
     undo = sub.add_parser("rollback")
     undo.add_argument("backup", nargs="?", default=str(ROOT / "backups" / "latest"))
     undo.add_argument("--discard-tasks", action="store_true", help="roll back even if background tasks are unfinished")
     args = parser.parse_args(argv)
-    if args.command != "rollback" and not args.venv and not Path(args.python).is_file():
+    if args.command not in {"rollback", "init"} and not args.venv and not Path(args.python).is_file():
         raise SystemExit(f"Python interpreter {args.python} not found; install it or pass --python.")
     if os.geteuid() == 0:
         raise SystemExit("Run as the service user, not root (sudo is used only for missing system packages).")
     if args.command == "rollback":
         return rollback(args.backup, args.discard_tasks)
+    if args.command == "init":
+        return init(args)
     if args.command == "install":
         return install(args)
     folder, sha = release()
