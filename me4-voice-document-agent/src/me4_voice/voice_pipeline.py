@@ -630,7 +630,12 @@ class Playback(FrameProcessor):
                 self.s.quiet = False
 
     async def idle_alert(self, audio):
-        if self.s.stop.is_set() or self.s.detector.state != "wake" or self.speaker is not None:
+        # A hands-free session stays in "speech" while it waits for follow-up turns.  That
+        # is still idle for alerts; only defer during an actual utterance/answer or output.
+        detector = self.s.detector
+        if (self.s.stop.is_set() or detector.state == "answering"
+                or (detector.state == "speech" and detector.turn is not None)
+                or self.speaker is not None or self.ack_speaker is not None):
             return False
         await self.local_cue(audio, quiet=True)
         return True

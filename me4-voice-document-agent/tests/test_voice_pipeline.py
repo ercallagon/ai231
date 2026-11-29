@@ -63,26 +63,38 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(BrokenPipeError):
                     await writing
 
-    async def test_local_cues_use_one_speaker_and_alerts_wait_until_idle(self):
+    async def test_schedule_alerts_play_idle_or_open_session_but_defer_during_speech(self):
         from me4_voice import voice_pipeline as vp
 
         session = SimpleNamespace(devices=("mic", "speaker"), stop=asyncio.Event(), quiet=False,
-                                  detector=SimpleNamespace(state="answering"), app=SimpleNamespace(duplex=True))
+                                  detector=SimpleNamespace(state="speech", turn=None),
+                                  app=SimpleNamespace(duplex=True))
         playback = vp.Playback(session)
-        sink = Sink()
-        with patch.object(vp.pi_ptt, "Speaker", return_value=sink), \
-                patch.object(vp.FrameProcessor, "process_frame", lambda *args: _none()):
-            self.assertFalse(await playback.idle_alert(vp.pi_ptt.SCHEDULE_CUES["timer"]))
-            await playback.process_frame(vp.WakeCue(), vp.DOWN)
-        self.assertEqual(bytes(sink.played), vp.WAKE_CUE)
-        self.assertTrue(sink.stopped)
-        session.detector.state = "wake"
-        alert = Sink()
-        with patch.object(vp.pi_ptt, "Speaker", return_value=alert):
-            self.assertTrue(await playback.idle_alert(vp.pi_ptt.SCHEDULE_CUES["alarm"]))
-        self.assertEqual(bytes(alert.played), vp.pi_ptt.SCHEDULE_CUES["alarm"])
-        self.assertIsNone(playback.speaker)
-        self.assertFalse(session.quiet)
+        for state in ("wake", "speech"):
+            session.detector.state = state
+            session.detector.turn = None
+            alert = Sink()
+            with patch.object(vp.pi_ptt, "Speaker", return_value=alert):
+                self.assertTrue(await playback.idle_alert(vp.pi_ptt.SCHEDULE_CUES["timer"]))
+            self.assertEqual(bytes(alert.played), vp.pi_ptt.SCHEDULE_CUES["timer"])
+            self.assertTrue(alert.stopped)
+            self.assertIsNone(playback.speaker)
+            self.assertFalse(session.quiet)
+
+        # Keep a due cue queued while a user utterance or an answer is in progress.
+        for state, turn in (("speech", b"utterance"), ("answering", None)):
+            session.detector.state, session.detector.turn = state, turn
+            self.assertFalse(await playback.idle_alert(vp.pi_ptt.SCHEDULE_CUES["alarm"]))
+
+        session.detector.state, session.detector.turn = "speech", None
+        playback.speaker = Sink()  # an answer's player is open, even before its first audio frame
+        self.assertFalse(await playback.idle_alert(vp.pi_ptt.SCHEDULE_CUES["alarm"]))
+        playback.speaker = None
+        playback.ack_speaker = Sink()
+        self.assertFalse(await playback.idle_alert(vp.pi_ptt.SCHEDULE_CUES["alarm"]))
+        playback.ack_speaker = None
+        session.stop.set()
+        self.assertFalse(await playback.idle_alert(vp.pi_ptt.SCHEDULE_CUES["alarm"]))
 
     async def test_a_barge_in_fences_the_speaker_before_the_interruption_arrives(self):
         from pipecat.frames.frames import TTSAudioRawFrame

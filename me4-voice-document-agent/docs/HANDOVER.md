@@ -40,13 +40,13 @@ Owner present; no code or deployment; evidence in [evidence/pi-live-batch2.json]
 - **Resources:** 45.8-51.6 °C at the readings, `throttled=0x0` at every one; dashboard 499 MiB at the end, 0 restarts. The only journal errors were GitHub MCP shutdowns at `swift restart`.
 - **ME3 comparison (existing evidence, ME3 not rerun; not controlled, no speed-up claimed):** ME3's web answer was cut off and lost its citation; ME4 step 9 completed with one, at 13.9 s against ME3's 8.28-12.30 s backend replay to packet (different start points). ME3 direct first PCM 4.74 s after text injection, no ASR; ME4 1.95-2.73 s from speech end in steps 6-8, one 3.83 s. ME3 barge-in to silence unavailable; ME4 owner-confirmed, software 2.4 ms. Not comparable: document tasks, WER, acoustic latency.
 
-### Material gaps from batch 2 (nothing investigated or fixed)
+### Material gaps from batch 2 (G19 has an offline correction; Pi retest pending)
 
 | ID | Severity | Gap | Confirmed | Hypothesis, to reproduce offline first |
 | --- | --- | --- | --- | --- |
 | G18 | **Release-blocking** | A confident wrong chart figure with a citation that does not support it | Router chose `data`, escalated to `agent`; OCR text with ticks, values and years in separate runs was cited; no pixel source although visual answers were on | The agent loop accepts any figure present in the quote and does not refuse unpaired series; chart questions outside `documents` never reach the pixel path |
 | G15 | High | Not qualified on the Pi | Steps 3 and 4 both took the agent route | Routing, as in G18. "breaking" for "braking" may have contributed |
-| G19 | High | Timer sound held while a session is open | `idle_alert` requires detector state `wake` (`voice_pipeline.py:632`); timer fired 0.46 s late; session closed 62.8 s after it was set | The chime the owner heard came at session close; success is not logged. Owner saw no timer in the UI (view not confirmed open) |
+| G19 | High | Timer sound held while a session is open | `idle_alert` required detector state `wake` (`voice_pipeline.py`); timer fired 0.46 s late; session closed 62.8 s after it was set | Offline correction below permits a cue during an open but idle session and defers during speech/playback. Pi timing and audibility remain unverified. |
 | G5 | High | Latency | Cited answers on target only for 2a and 5; 6.5-13.9 s otherwise. Direct: 1 of 6 answers within 2.5 s | Web `qa_ms` 12.7 s dominates step 9; about 11.9 s between phrase and answer |
 | G20 | Medium | "Hey Swift" in an open session | An empty `no_speech` turn came just before the question in steps 6 and 9; no wake event in either | It is sent to recognition as a turn of its own. The owner cannot tell whether a session is open |
 | G21 | Medium | Spoken output too long and repetitive | Every document answer ends "That is from <file name>", reading raw names; 17.6-31.7 s for figures (2b, 3, 4) | None needed |
@@ -54,7 +54,13 @@ Owner present; no code or deployment; evidence in [evidence/pi-live-batch2.json]
 | G23 | Low | Dashboard Mute is speaker-only | Microphone stayed at 1.00; the owner expected otherwise | Label it, or add a microphone control |
 | G24 | Low | Records | Interrupted turns lack first-audio timing and store the full answer as spoken text; whole-table locator "rows 2-13" | None |
 
-**Suggested order for Codex:** G18 offline first (a fixture with separated chart runs through `data` to `agent`; pass = the pixel path or an abstention, never an unsupported figure), then G15 by forcing steps 3 and 4 through their intended paths, G19, G5, G20. Fix and release only when the owner asks. **Still unqualified:** large-archive ingest, wake and false-wake rates, WER, acoustic latency, physical LED and display, Spotify, Home Assistant, publishing, and everything else under "Outstanding qualification".
+**Suggested order for Codex:** G18 offline first (a fixture with separated chart runs through `data` to `agent`; pass = the pixel path or an abstention, never an unsupported figure), then G15 by forcing steps 3 and 4 through their intended paths, G5, G20. G19's offline correction is recorded below; its remaining Pi check can be combined with Batch 2. Fix and release only when the owner asks. **Still unqualified:** large-archive ingest, wake and false-wake rates, WER, acoustic latency, physical LED and display, Spotify, Home Assistant, publishing, and everything else under "Outstanding qualification".
+
+### G19 offline correction (2026-11-29)
+
+ME3's timer loop was inspected first: it maintains the timer and countdown display, then marks expiry; it has no audible completion cue to reuse. In ME4, the due-alert queue already retries on the 0.5 s clock tick. The defect was `Playback.idle_alert` rejecting every detector state except `wake`, although an open conversation waits in `speech` between turns. It now plays in that idle `speech` state and while wake-only, but defers during a detected user utterance, answer generation/playback, an acknowledgement, or shutdown. The due item stays queued while deferred; the existing quiet local-cue path prevents self-triggering, and the reply/barge-in playback path is unchanged.
+
+Focused offline verification: **2 passed in 1.69 s** (idle wake, open idle conversation, active utterance/answer/player deferral, and the existing playback barge-in fence). This is software-only evidence: timer-to-sound delay and audibility still require a Pi check; the scheduler's 0.5 s tick is not a measured end-to-end alert latency.
 
 ## Release 1.3.1: spoken acknowledgements (2026-11-29)
 
