@@ -178,12 +178,26 @@ def outcome(status, answer, reason=None):
     return {"status": status, "answer": answer, "reason": reason, "sources": []}
 
 
+def local_now():
+    """The current time in ME4_TIMEZONE (an IANA name), else the host's own zone, as ME3 answered it."""
+    name = os.environ.get("ME4_TIMEZONE", "").strip()
+    if name:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        try:
+            return datetime.now(ZoneInfo(name))
+        except (ZoneInfoNotFoundError, ValueError):
+            pass  # a mistyped zone falls back to the host's, never to an error
+    return datetime.now().astimezone()
+
+
 def local_answer(question):
     text = question.casefold().rstrip("?.!").strip()
     if text in {"what time is it", "what is the time", "what is the current time", "current time"}:
-        return f"It is {datetime.now(UTC):%H:%M} UTC."
+        now = local_now()
+        return f"It is {now.strftime('%I:%M %p').lstrip('0')} ({now.tzname()})."
     if text in {"what is today's date", "what is the date", "what date is it", "what day is it"}:
-        return f"Today is {datetime.now(UTC):%A, %d %B %Y} UTC."
+        return f"Today is {local_now():%A, %d %B %Y}."
     match = re.fullmatch(r"(?:what is |calculate )?(-?\d{1,9})\s*([+*/-])\s*(-?\d{1,9})", text)
     if match:
         left, operation, right = match.groups()

@@ -30,3 +30,5 @@ test_visual_captions
 test_research_authority
 test_seed_reuse
 test_diagnostics
+test_github_task
+test_mcp_services

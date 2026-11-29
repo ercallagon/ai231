@@ -261,6 +261,21 @@ class AgentTurnTests(unittest.TestCase):
         model.assert_called_once()
 
 
+class LocalTimeTests(unittest.TestCase):
+    def test_time_and_date_use_the_configured_zone_as_me3_did(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        with patch.dict("os.environ", {"ME4_TIMEZONE": "Asia/Manila"}):
+            answer = agent.local_answer("What time is it?")
+            hour = datetime.now(ZoneInfo("Asia/Manila")).strftime("%I").lstrip("0")
+            self.assertRegex(answer, rf"^It is {hour}:\d\d [AP]M \((PST|\+08)\)\.$")
+            self.assertEqual(agent.local_answer("What is the date?"),
+                             f"Today is {datetime.now(ZoneInfo('Asia/Manila')):%A, %d %B %Y}.")
+        with patch.dict("os.environ", {"ME4_TIMEZONE": "Not/AZone"}):
+            self.assertRegex(agent.local_answer("what time is it"), r"^It is \d{1,2}:\d\d [AP]M \(.+\)\.$")
+
+
 class RoutingContextAndCapabilityTests(unittest.TestCase):
     setUp = AgentTurnTests.setUp
     """The router sees which indexed files match the user's words, the web capability, and bounded context."""
