@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import unittest
@@ -14,8 +15,9 @@ from github_doubles import TOKEN, FakeGitHub  # noqa: E402
 from me4_voice import github as gh, jobs, site_task  # noqa: E402
 
 DOUBLE = Path(__file__).resolve().parent / "github_doubles.py"
-CHROME = Path(os.environ.get("ME4_TEST_CHROMIUM", "/home/ej/ai231/me4-voice-document-agent/scratch/voice-browser/"
-              "browsers/chromium_headless_shell-1248/chrome-headless-shell-linux64/chrome-headless-shell"))
+# Headless Chromium for browser checks: ME4_TEST_CHROMIUM, else ME4_CHROMIUM, else one on PATH; else skipped.
+CHROME = Path(os.environ.get("ME4_TEST_CHROMIUM") or os.environ.get("ME4_CHROMIUM") or shutil.which("chromium")
+              or shutil.which("chromium-browser") or "/nonexistent/chromium")
 INDEX = ('<!doctype html><html lang="en"><head><title>Tide clock</title><link rel="stylesheet" href="style.css">'
          '</head><body><h1>Tide clock</h1><p id="t"></p><button id="next">Next tide</button><script>'
          'document.getElementById("t").textContent = "High tide 06:40";'
@@ -316,7 +318,6 @@ class SiteTaskTests(unittest.TestCase):
         self.assertEqual(bad["failures"], ['Check 2 failed: #t shows "High tide 06:40", not "18:55"'])
 
     @unittest.skipUnless(CHROME.exists(), "headless Chromium not available")
-    @unittest.skipUnless(CHROME.exists(), "headless Chromium not available")
     def test_browser_checks_leave_no_profile_or_process_behind(self):
         scratch = Path(self.tmp.name) / "tmp"
         scratch.mkdir()
@@ -327,6 +328,7 @@ class SiteTaskTests(unittest.TestCase):
                 self.assertTrue(report["passed"], report)
         self.assertEqual(list(scratch.glob("me4-browser-*")), [], "the Pi's /tmp is RAM: nothing may accumulate")
 
+    @unittest.skipUnless(CHROME.exists(), "headless Chromium not available: behaviour checks cannot fail")
     def test_failed_behaviour_is_repaired_once_and_judged_by_the_original_checks(self):
         inert = [{"path": "index.html", "content": INDEX.replace('"High tide 18:55"', '"High tide 06:40"')}, FILES[1]]
         generator = Generator(inert, FILES)

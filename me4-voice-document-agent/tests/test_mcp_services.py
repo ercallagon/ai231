@@ -13,14 +13,13 @@ from time import sleep
 import unittest
 from unittest.mock import patch
 
-from aiohttp.test_utils import TestClient, TestServer
-
-from me4_voice import agent, agent_loop, mcp_services, voice_server
+from me4_voice import agent, agent_loop, mcp_services
 from test_agent_loop import Harnessed, Script
 
 
 def call(tool, **arguments):
     return {"id": f"c-{tool}", "type": "function", "function": {"name": tool, "arguments": json.dumps(arguments)}}
+
 
 DOUBLE = Path(__file__).resolve().parent / "mcp_service_double.py"
 HOME_TOKEN = "home-token-" + "h" * 30
@@ -157,7 +156,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("private document detail", refused["error"])
         self.assertEqual(json.loads(self.state.read_text()) if self.state.exists() else {}, {})
 
-    async def test_the_router_knows_connected_services_and_the_status_lists_them(self):
+    async def test_the_router_knows_which_services_are_connected(self):
         services = await self.open(self.stdio())
         seen = []
 

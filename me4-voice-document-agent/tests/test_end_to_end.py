@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -30,8 +31,9 @@ except ImportError:
 from github_doubles import TOKEN, FakeGitHub  # noqa: E402
 
 CONVERSATION = "e2" * 16
-CHROME = Path(os.environ.get("ME4_TEST_CHROMIUM", "/home/ej/ai231/me4-voice-document-agent/scratch/voice-browser/"
-              "browsers/chromium_headless_shell-1248/chrome-headless-shell-linux64/chrome-headless-shell"))
+# Headless Chromium for browser checks: ME4_TEST_CHROMIUM, else ME4_CHROMIUM, else one on PATH; else skipped.
+CHROME = Path(os.environ.get("ME4_TEST_CHROMIUM") or os.environ.get("ME4_CHROMIUM") or shutil.which("chromium")
+              or shutil.which("chromium-browser") or "/nonexistent/chromium")
 MCP = os.environ.get("ME4_TEST_GITHUB_MCP")
 DEFAULTS = {"route": "", "answer": "", "document_query": "", "web_clause": 0, "task_goal": "", "task_publish": False,
             "task_edit": False, "action": "", "action_value": "", "task_op": "", "task_ref": "", "task_repository": ""}
