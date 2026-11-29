@@ -6,7 +6,7 @@ Swift runs on the Pi as two user services: `me4-pi-lan` (the dashboard and voice
 - builds or reuses a pinned Python environment, offline, from the release bundle's own wheels;
 - moves every credential to permanent owner-only files under `~/.config/me4-voice/`;
 - rewrites the systemd references;
-- runs preflight and the ARM64 qualification tests before anything is switched;
+- runs preflight (configuration, credentials, models, imports) before anything is switched; the ARM64 regression tests run only with `--run-tests`, a developer check;
 - stops the current ingestion scope at its durable checkpoint and backs up the configuration, databases and current upload pointers before switching;
 - never enables or starts Swift: it stays stopped until `setup.py start` (or `install --start`, which rolls back automatically if the health check fails).
 

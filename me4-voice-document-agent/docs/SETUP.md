@@ -56,7 +56,7 @@ python3 swift.py setup
 2. Downloads the latest approved release from GitHub, and builds and checks every pinned Python package. It is placed only if it matches the checksum published with the release and every file matches its own checksum. A mismatch installs nothing.
 3. Finds the USB microphone and speaker, and downloads the retrieval, OCR, wake-phrase and voice-activity models, each checked against a pinned SHA-256. It creates the dashboard's certificate and sign-in token.
 4. Asks for each missing key with hidden input (Enter skips an optional one) and stores it in an owner-only file.
-5. Runs the release's own tests on the Pi (2.5–8 min), installs the services, and installs the `swift` command.
+5. Checks the configuration, credentials, models and dependencies (a few seconds), installs the services, and installs the `swift` command. Regression tests are a developer check, not part of setup (`setup.py install --run-tests`).
 
 The first installation takes about 10–20 minutes, mostly the download and the tests. Swift stays stopped. Then:
 

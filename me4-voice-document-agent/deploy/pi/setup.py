@@ -427,8 +427,9 @@ def collect_credentials(plan_, args):
             os.chmod(TLS / name, 0o600)
 
 
-def gate(folder, venv, env_file, current):
-    """Preflight and the ARM64 qualification tests, with the new environment, before anything is switched."""
+def gate(folder, venv, env_file, current, run_tests=False):
+    """Preflight with the new environment before anything is switched: configuration, credentials, models and
+    imports, in seconds. The regression tests are a developer check, run only with --run-tests."""
     python = str(venv / "bin" / "python")
     base = {"PATH": "/usr/bin:/bin", "HOME": str(HOME), "LANG": "C.UTF-8", "LANGSMITH_TRACING": "false",
             "HF_HUB_OFFLINE": "1"}
@@ -438,6 +439,8 @@ def gate(folder, venv, env_file, current):
                     check=False, cwd=folder, env=base | {"PYTHONPATH": str(folder / "src")})
     if preflight.returncode:
         return "preflight did not print Ready."
+    if not run_tests:
+        return None
     modules = [line.strip() for line in (folder / "deploy" / "pi" / "qualification-tests.txt").read_text().splitlines()
                if line.strip() and not line.startswith("#")]
     test_env = base | {"PYTHONPATH": f"{folder / 'src'}:{folder / 'tests'}"}
@@ -677,7 +680,7 @@ def install(args):
         return start_swift(args.health_wait) if args.start else 0
     candidate = CONFIG / f"pi-lan.env.{sha}"
     write_private(candidate, env_text)
-    if problem := gate(folder, venv, candidate, plan_["current"]):
+    if problem := gate(folder, venv, candidate, plan_["current"], args.run_tests):
         say(f"Not switched: {problem}. The running services were not touched.")
         return 1
     states = service_states()  # recorded in the backup: a rollback after a failed --start restarts what ran
@@ -1139,6 +1142,8 @@ def main(argv=None):
         command.add_argument("--no-wake", action="store_true",
                              help="do not add the hands-free models to a configuration that has none")
         command.add_argument("--health-wait", type=int, default=60, help="seconds to wait for healthy services")
+        command.add_argument("--run-tests", action="store_true",
+                             help="developers: also run the regression tests (qualification-tests.txt) on this device")
         command.add_argument("--set", action="append", metavar="KEY=VALUE",
                              help="a non-secret ME4_ setting for this release (repeatable), e.g. hands-free assets")
         command.add_argument("--start", action="store_true",

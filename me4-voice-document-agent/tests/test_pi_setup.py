@@ -209,7 +209,7 @@ class PiSetupTests(unittest.TestCase):
         self.assertEqual(self.log(), [])
 
     def test_install_moves_every_credential_to_owner_only_files_and_switches_after_the_gate(self):
-        code, out = self.install()
+        code, out = self.install("--run-tests")
         self.assertEqual(code, 0, out)
         self.assertIn(f"Swift {SHA} is installed and stopped", out)
         config = self.home / ".config/me4-voice"
@@ -387,9 +387,15 @@ class PiSetupTests(unittest.TestCase):
         self.assertIn("This release has no wheels/ folder", out)
         self.assertFalse([line for line in self.log() if line.split()[0] in ("stop", "start", "daemon-reload")])
 
-    def test_a_failing_gate_switches_nothing(self):
+    def test_regression_tests_run_only_when_asked_for(self):
         self.gate(passing=False)
         code, out = self.install()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("Qualification tests", out)
+
+    def test_a_failing_gate_switches_nothing(self):
+        self.gate(passing=False)
+        code, out = self.install("--run-tests")
         self.assertEqual(code, 1, out)
         self.assertIn("Not switched: the qualification tests failed. The running services were not touched.", out)
         self.assertFalse([line for line in self.log() if line.split()[0] in ("stop", "start", "daemon-reload")])
