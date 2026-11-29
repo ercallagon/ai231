@@ -1,0 +1,378 @@
+"""GitHub tasks: one instruction, a validated plan, authorization from the user's own words, and verified writes
+(offline: a loopback GitHub REST double and a scripted planner; no model and no network)."""
+
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+from unittest.mock import patch
+
+from aiohttp.test_utils import TestClient, TestServer
+
+from github_doubles import TOKEN, FakeGitHub
+from me4_voice import agent, github_task, jobs, mcp_reads, site_task, voice_server
+from test_agent_loop import Script, call
+
+
+class Planner:
+    """Returns the given operations (arguments as JSON text, as the model does) and records what it was shown."""
+
+    def __init__(self, *operations, summary="Do what was asked."):
+        self.operations, self.summary, self.seen = list(operations), summary, []
+
+    def __call__(self, request, facts):
+        self.seen.append(facts)
+        return {"summary": self.summary, "operations": [
+            {"op": op, "repository": repo, "arguments": json.dumps(args)} for op, repo, args in self.operations]}
+
+
+class GitHubTaskTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = str(Path(self.tmp.name) / "jobs.sqlite")
+        jobs.initialize(self.db)
+        self.fake = FakeGitHub()
+        self.env = {"ME4_GITHUB_TOKEN": TOKEN, "ME4_GITHUB_API": self.fake.url, "ME4_GITHUB_MCP_COMMAND": "",
+                    "ME4_GITHUB_ENV_FILE": str(Path(self.tmp.name) / "none.env")}
+        self.saved = {k: os.environ.get(k) for k in self.env}
+        os.environ.update(self.env)
+
+    def tearDown(self):
+        for key, value in self.saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self.fake.close()
+        self.tmp.cleanup()
+
+    def submit(self, instruction, origin="typed", context=()):
+        return jobs.submit_task(self.db, github_task.KIND, {"instruction": instruction, "origin": origin,
+                                                            "context_repositories": list(context)})
+
+    def run_worker(self, planner):
+        handler = github_task.Handler(planner=planner, poll_s=0)
+        jobs.Worker(self.db, handlers={github_task.KIND: handler}).serve(once=True)
+        return jobs.get(self.db, self.job_id)
+
+    def start(self, instruction, planner, **kwargs):
+        self.job_id = self.submit(instruction, **kwargs)
+        return self.run_worker(planner)
+
+    def test_one_typed_instruction_creates_commits_and_opens_an_issue_without_asking_again(self):
+        readme = "# Demo notes\n\nA small notes app.\n"
+        job = self.start("Create a public GitHub repository called demo-notes with a README describing it, then open "
+                         "an issue titled Add tests", Planner(
+                             ("create_repository", "demo-notes", {"name": "demo-notes", "private": False,
+                                                                  "description": "Notes"}),
+                             ("write_files", "demo-notes", {"branch": "", "message": "Add README",
+                                                            "files": [{"path": "README.md", "content": readme}]}),
+                             ("create_issue", "demo-notes", {"title": "Add tests", "body": "Cover the parser."})))
+        self.assertEqual(job["status"], "completed", job["error"])
+        repo = self.fake.repos["swift-test/demo-notes"]
+        self.assertFalse(repo["private"])
+        self.assertEqual(self.fake.blobs[self.fake.files_at("swift-test/demo-notes")["README.md"]].decode(), readme)
+        self.assertEqual([i["title"] for i in repo["issues"]], ["Add tests"])
+        result = job["result"]
+        self.assertEqual([r["op"] for r in result["receipts"]], ["create_repository", "write_files", "create_issue"])
+        self.assertIn("https://github.example/swift-test/demo-notes", result["answer"])
+        self.assertIn("authorized_by_instruction", [e["event"] for e in jobs.get(self.db, self.job_id, True)["events"]])
+
+    def test_a_spoken_instruction_waits_for_one_approval_and_writes_nothing_before_it(self):
+        planner = Planner(("create_repository", "voice-demo", {"name": "voice-demo", "private": True}))
+        job = self.start("Create a private repository called voice-demo", planner, origin="voice")
+        self.assertEqual(job["status"], "awaiting_approval")
+        self.assertEqual(self.fake.writes(), [])
+        self.assertEqual(job["approval"]["plan"]["actions"], ["Create private repository swift-test/voice-demo"])
+        jobs.decide(self.db, self.job_id, job["approval"]["id"], True)
+        job = self.run_worker(planner)
+        self.assertEqual(job["status"], "completed", job["error"])
+        self.assertTrue(self.fake.repos["swift-test/voice-demo"]["private"])
+        self.assertEqual(len(planner.seen), 1, "the approved plan is reused, not re-planned")
+
+    def test_operations_outside_the_named_scope_or_without_their_verb_change_nothing(self):
+        self.fake.add_repo("swift-test/site")
+        self.fake.add_repo("swift-test/private-notes")
+        self.fake.add_repo("octo/lib")
+        cases = [
+            ("Open an issue in site about the footer", ("create_issue", "private-notes", {"title": "x", "body": ""}),
+             "not a repository the instruction names"),
+            ("Tidy up the site repository", ("merge_pull_request", "site", {"number": 1, "method": "merge"}),
+             "does not ask to merge"),
+            ("Tidy up the site repository", ("delete_repository", "site", {"confirm_name": "site"}),
+             "does not ask to delete"),
+            ("Update the README in octo/lib", ("write_files", "octo/lib", {"branch": "", "message": "m", "files": [
+                {"path": "README.md", "content": "hi"}]}), "belongs to another account"),
+            ("Add a config file to site", ("write_files", "site", {"branch": "", "message": "m", "files": [
+                {"path": "config.txt", "content": "token " + TOKEN}]}), "contains a credential"),
+            ("Add a file to site", ("write_files", "site", {"branch": "", "message": "m", "files": [
+                {"path": ".github/workflows/x.yml", "content": "on: push"}]}), "outside what the instruction asks"),
+            ("Create a repository called fresh", ("create_repository", "fresh", {"name": "fresh", "private": False}),
+             "public or private"),
+            ("Close issue 3 in site", ("close_issue", "site", {"number": 0}), "number from the facts"),
+        ]
+        for instruction, operation, reason in cases:
+            with self.subTest(instruction=instruction, op=operation[0]):
+                job = self.start(instruction, Planner(operation))
+                self.assertEqual((job["status"], job["error"]["code"]), ("failed", "plan_refused"))
+                self.assertIn(reason, job["error"]["message"])
+                self.assertFalse(job["error"]["retryable"])
+        self.assertEqual(self.fake.writes(), [])
+
+    def test_explicit_verbs_allow_merge_close_release_and_settings_on_named_repositories(self):
+        repo = self.fake.add_repo("swift-test/site")
+        repo["issues"].append({"number": 1, "title": "Footer typo", "state": "open",
+                               "html_url": "https://github.example/swift-test/site/issues/1"})
+        repo["pulls"].append({"number": 2, "title": "Fix footer", "state": "open", "merged": False,
+                              "head": {"ref": "fix", "owner": "swift-test"}, "base": {"ref": "main"},
+                              "html_url": "https://github.example/swift-test/site/pull/2"})
+        planner = Planner(("merge_pull_request", "site", {"number": 2, "method": "squash"}),
+                          ("close_issue", "site", {"number": 1}),
+                          ("create_release", "site", {"tag": "v1.0.0", "name": "First", "body": "Ready."}),
+                          ("update_repository", "site", {"description": "Swift's site", "topics": ["demo", "swift"]}))
+        job = self.start("In site, merge PR 2, close issue 1, publish release v1.0.0 and set the description and "
+                         "topics", planner)
+        self.assertEqual(job["status"], "completed", job["error"])
+        self.assertTrue(repo["pulls"][0]["merged"])
+        self.assertEqual(repo["issues"][0]["state"], "closed")
+        self.assertEqual([r["tag_name"] for r in repo["releases"]], ["v1.0.0"])
+        self.assertEqual((repo["description"], repo["topics"]), ("Swift's site", ["demo", "swift"]))
+        facts = planner.seen[0]["repositories"]["swift-test/site"]
+        self.assertEqual((facts["open_issues"][0]["number"], facts["open_pull_requests"][0]["number"]), (1, 2))
+
+    def test_a_follow_up_renames_the_conversation_s_repository_and_survives_an_unknown_outcome(self):
+        self.fake.add_repo("swift-test/demo-notes")
+        self.fake.faults = {("PATCH", "/repos/swift-test/demo-notes"): 1}  # applied, then a 502
+        planner = Planner(("update_repository", "swift-test/demo-notes", {"new_name": "notes-app"}))
+        job = self.start("Rename it to notes-app", planner, context=["swift-test/demo-notes"])
+        self.assertEqual(job["status"], "failed")
+        self.assertIn("swift-test/notes-app", self.fake.repos, "the rename was applied before the error")
+        jobs.retry(self.db, self.job_id)
+        job = self.run_worker(planner)
+        self.assertEqual(job["status"], "completed", job["error"])
+        self.assertEqual(job["result"]["receipts"][0]["full_name"], "swift-test/notes-app")
+        self.assertEqual([m for m, p in self.fake.writes()].count("PATCH"), 1, "the retry read back, no second rename")
+
+    def test_a_rename_never_takes_over_another_repository_with_the_new_name(self):
+        self.fake.add_repo("swift-test/old")
+        self.fake.add_repo("swift-test/taken")
+        job = self.start("Rename old to taken", Planner(("update_repository", "old", {"new_name": "taken"})))
+        self.assertEqual((job["status"], job["error"]["code"]), ("failed", "name_taken"))
+
+    def test_an_issue_is_not_duplicated_when_a_retry_follows_an_unknown_outcome(self):
+        self.fake.add_repo("swift-test/site")
+        self.fake.faults = {("POST", "/repos/swift-test/site/issues"): 1}
+        planner = Planner(("create_issue", "site", {"title": "Broken link", "body": "On the home page."}))
+        job = self.start("Open an issue in site called Broken link", planner)
+        self.assertEqual(job["status"], "failed")
+        jobs.retry(self.db, self.job_id)
+        job = self.run_worker(planner)
+        self.assertEqual(job["status"], "completed", job["error"])
+        self.assertEqual(len(self.fake.repos["swift-test/site"]["issues"]), 1)
+
+    def test_deleting_always_waits_for_approval_and_must_name_the_exact_repository(self):
+        self.fake.add_repo("swift-test/scratch-demo")
+        job = self.start("Delete scratch-demo", Planner(("delete_repository", "scratch-demo",
+                                                         {"confirm_name": "other"})))
+        self.assertIn("exact repository", job["error"]["message"])
+        planner = Planner(("delete_repository", "scratch-demo", {"confirm_name": "scratch-demo"}))
+        job = self.start("Delete the disposable repository scratch-demo", planner)
+        self.assertEqual(job["status"], "awaiting_approval", "typed, but a deletion still asks once")
+        self.assertIn("swift-test/scratch-demo", self.fake.repos)
+        jobs.decide(self.db, self.job_id, job["approval"]["id"], True)
+        job = self.run_worker(planner)
+        self.assertEqual(job["status"], "completed", job["error"])
+        self.assertNotIn("swift-test/scratch-demo", self.fake.repos)
+
+    def test_issues_comments_and_forks_reach_a_named_public_repository_of_another_owner(self):
+        upstream = self.fake.add_repo("octo/lib")
+        upstream["issues"].append({"number": 4, "title": "Docs", "state": "open",
+                                   "html_url": "https://github.example/octo/lib/issues/4"})
+        job = self.start("Fork octo/lib, then comment on issue 4 in octo/lib that the docs link is fixed", Planner(
+            ("fork_repository", "octo/lib", {}), ("comment", "octo/lib", {"number": 4, "body": "Docs link fixed."})))
+        self.assertEqual(job["status"], "completed", job["error"])
+        self.assertTrue(self.fake.repos["swift-test/lib"]["fork"])
+        self.assertEqual([c["body"] for c in upstream["comments"][4]], ["Docs link fixed."])
+
+    def test_branch_pull_request_and_workflow_run_are_read_back(self):
+        self.fake.add_repo("swift-test/app")
+        planner = Planner(("create_branch", "app", {"branch": "docs", "from_branch": ""}),
+                          ("write_files", "app", {"branch": "docs", "message": "Docs", "files": [
+                              {"path": "docs/USAGE.md", "content": "Run it.\n"}]}),
+                          ("create_pull_request", "app", {"head": "docs", "base": "", "title": "Add usage docs",
+                                                          "body": ""}),
+                          ("run_workflow", "app", {"workflow": "ci.yml", "ref": "docs"}))
+        job = self.start("In app, add usage docs on a docs branch, open a pull request and run the ci workflow",
+                         planner)
+        self.assertEqual(job["status"], "completed", job["error"])
+        repo = self.fake.repos["swift-test/app"]
+        self.assertIn("docs", repo["refs"])
+        self.assertEqual(repo["pulls"][0]["title"], "Add usage docs")
+        self.assertEqual(job["result"]["receipts"][3]["run_status"], "queued")
+
+    def test_an_ambiguous_instruction_asks_instead_of_acting(self):
+        job = self.start("Sort out my GitHub", Planner(summary="Which repository, and what should change?"))
+        self.assertEqual((job["status"], job["result"]["status"]), ("completed", "clarify"))
+        self.assertEqual(self.fake.writes(), [])
+
+    def test_no_credential_fails_clearly_without_planning(self):
+        os.environ["ME4_GITHUB_TOKEN"] = ""
+        planner = Planner()
+        job = self.start("Create a public repository called x", planner)
+        self.assertEqual(job["error"]["code"], "github_not_configured")
+        self.assertEqual(planner.seen, [])
+
+    def test_the_token_never_reaches_the_task_record(self):
+        self.fake.add_repo("swift-test/site")
+        self.start("Open an issue in site called Hello", Planner(("create_issue", "site", {"title": "Hello",
+                                                                                          "body": ""})))
+        self.assertNotIn(TOKEN.encode(), Path(self.db).read_bytes())
+
+
+OFFICIAL_MCP = os.environ.get("ME4_TEST_GITHUB_MCP", "")
+
+
+@unittest.skipUnless(OFFICIAL_MCP and Path(OFFICIAL_MCP).exists(), "the official github-mcp-server binary is not available")
+class OfficialServerGitHubTaskTests(GitHubTaskTests):
+    """The same tasks with writes through the official github-mcp-server (v2.1.0) where it has the tool."""
+
+    def setUp(self):
+        super().setUp()
+        os.environ["ME4_GITHUB_MCP_COMMAND"] = f"{OFFICIAL_MCP} stdio"
+
+    def test_writes_use_the_official_tools_and_are_read_back_over_rest(self):
+        repo = self.fake.add_repo("swift-test/app")
+        repo["issues"].append({"number": 1, "title": "Docs", "state": "open",
+                               "html_url": "https://github.example/swift-test/app/issues/1"})
+        job = self.start("In app, create a docs branch, open an issue called Usage, comment on issue 1 and open a "
+                         "pull request from docs", Planner(
+                             ("create_branch", "app", {"branch": "docs", "from_branch": "main"}),
+                             ("create_issue", "app", {"title": "Usage", "body": "Explain usage."}),
+                             ("comment", "app", {"number": 1, "body": "Working on it."}),
+                             ("create_pull_request", "app", {"head": "docs", "base": "main", "title": "Docs",
+                                                             "body": ""})))
+        self.assertEqual(job["status"], "completed", job["error"])
+        calls = job["result"]["calls"]
+        for tool in ("create_branch", "issue_write", "add_issue_comment", "create_pull_request"):
+            self.assertIn(f"mcp:{tool}", calls)
+        self.assertIn("docs", repo["refs"])
+        self.assertEqual([i["title"] for i in repo["issues"]], ["Docs", "Usage"])
+
+
+ROUTE = {"route": "agent", "answer": "", "document_query": "", "web_clause": 0, "task_goal": "", "task_publish": False,
+         "task_edit": False, "action": "", "action_value": "", "task_op": "", "task_ref": "", "task_repository": ""}
+DASHBOARD_TOKEN = "d" * 40
+
+
+class GitHubTaskApiTests(unittest.IsolatedAsyncioTestCase):
+    """Typed turns through /api/turn: the agent's tool hands the user's own words to a durable GitHub task."""
+
+    async def asyncSetUp(self):
+        self.tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.fake = FakeGitHub()
+        self.addCleanup(self.fake.close)
+        self.enterContext(patch.dict(os.environ, {"ME4_GITHUB_TOKEN": TOKEN, "ME4_GITHUB_API": self.fake.url,
+                                                  "ME4_GITHUB_MCP_COMMAND": "",
+                                                  "ME4_TASK_WORKSPACES": str(Path(self.tmp) / "work")}))
+        docs = Path(self.tmp) / "docs"
+        docs.mkdir()
+        (docs / "notes.md").write_text("# Notes\n\nNothing about repositories.\n")
+        from contextlib import closing
+        import sqlite3
+        from me4_voice.index import ingest
+        self.db = Path(self.tmp) / "documents.sqlite"
+        with closing(sqlite3.connect(self.db)) as connection:
+            ingest(connection, docs)
+        self.jobs_db = str(Path(self.tmp) / "jobs.sqlite")
+        self.enterContext(patch.object(agent, "web_available", return_value=False))
+        self.routes = []
+
+    async def client(self, token):
+        client = TestClient(TestServer(voice_server.build_app(self.db, jobs_db=self.jobs_db, token=token)))
+        await client.start_server()
+        self.addAsyncCleanup(client.close)
+        return client
+
+    async def turn(self, client, question, route, script, token=None):
+        router = ({"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(ROUTE | route)}}],
+                   "usage": {"total_tokens": 300}}, 4.0)
+        with patch.object(agent.openrouter, "request_completion", return_value=router), \
+                patch.object(agent.openrouter, "request_tools", side_effect=script):
+            response = await client.post("/api/turn", json={"question": question, "conversation_id": "ab" * 16},
+                                         headers={"Authorization": f"Bearer {token}"} if token else {})
+        self.assertEqual(response.status, 200)
+        return await response.json()
+
+    def work(self, planner):
+        jobs.Worker(self.jobs_db, handlers={github_task.KIND: github_task.Handler(planner=planner, poll_s=0)}).serve(
+            once=True)
+
+    async def test_a_signed_in_typed_request_runs_and_a_follow_up_reaches_the_same_repository(self):
+        client = await self.client(DASHBOARD_TOKEN)
+        question = "Create a public GitHub repository called demo-notes and open an issue titled Add tests"
+        script = Script([call("start_github_task", goal="Create public repo demo-notes with an issue Add tests")],
+                        "Started.")
+        first = await self.turn(client, question, {}, script, DASHBOARD_TOKEN)
+        self.assertEqual((first["route"], first["task"]["kind"]), ("agent", github_task.KIND), first)
+        self.assertNotIn("approval", first["answer"])
+        job = jobs.get(self.jobs_db, first["task"]["id"])
+        self.assertEqual((job["request"]["instruction"], job["request"]["origin"]), (question, "typed"))
+        self.work(Planner(("create_repository", "demo-notes", {"name": "demo-notes", "private": False}),
+                          ("create_issue", "demo-notes", {"title": "Add tests", "body": ""})))
+        self.assertEqual(jobs.get(self.jobs_db, job["id"])["status"], "completed")
+
+        follow = Script([call("start_github_task", goal="Rename demo-notes to notes-app")], "Started.")
+        second = await self.turn(client, "Now rename it to notes-app", {}, follow, DASHBOARD_TOKEN)
+        job = jobs.get(self.jobs_db, second["task"]["id"])
+        self.assertEqual(job["request"]["context_repositories"], ["swift-test/demo-notes"])
+        self.work(Planner(("update_repository", "swift-test/demo-notes", {"new_name": "notes-app"})))
+        self.assertEqual(jobs.get(self.jobs_db, job["id"])["status"], "completed")
+        self.assertIn("swift-test/notes-app", self.fake.repos)
+
+    async def test_without_a_dashboard_token_the_same_request_waits_for_approval(self):
+        client = await self.client(None)
+        script = Script([call("start_github_task", goal="Create public repo demo-notes")], "Started.")
+        result = await self.turn(client, "Create a public GitHub repository called demo-notes", {}, script)
+        self.assertIn("approval", result["answer"])
+        self.work(Planner(("create_repository", "demo-notes", {"name": "demo-notes", "private": False})))
+        self.assertEqual(jobs.get(self.jobs_db, result["task"]["id"])["status"], "awaiting_approval")
+        self.assertEqual(self.fake.writes(), [])
+
+    async def test_typed_site_publishing_is_authorized_only_when_the_user_asks_to_publish(self):
+        client = await self.client(DASHBOARD_TOKEN)
+        site = {"route": "task", "task_goal": "A tide clock page", "task_publish": True}
+        asked = await self.turn(client, "Build a tide clock page and publish it on GitHub Pages", site, Script(),
+                                DASHBOARD_TOKEN)
+        self.assertTrue(jobs.get(self.jobs_db, asked["task"]["id"])["request"].get("authorized"))
+        self.assertIn("publish it to GitHub as you asked", asked["answer"])
+        # The router's flag alone (no publishing word from the user) never authorizes a write.
+        unasked = await self.turn(client, "Build a tide clock page", site, Script(), DASHBOARD_TOKEN)
+        self.assertNotIn("authorized", jobs.get(self.jobs_db, unasked["task"]["id"])["request"])
+        self.assertIn("approval", unasked["answer"])
+
+
+class ReadSelectionTests(unittest.TestCase):
+    def test_each_request_is_offered_only_the_read_groups_its_words_ask_for(self):
+        self.assertEqual(mcp_reads.selected("What are my latest repositories?"),
+                         set(mcp_reads.CORE) | {"get_commit", "search_commits"})
+        issues = mcp_reads.selected("Which issues are open in octo/lib and why is the CI failing?")
+        self.assertTrue({"search_issues", "list_issues", "issue_read", "actions_list", "get_job_logs"} <= issues)
+        self.assertNotIn("search_pull_requests", issues)
+        self.assertEqual(mcp_reads.selected(None), set(mcp_reads.ALLOW))
+
+
+class RequestTests(unittest.TestCase):
+    def test_origin_defaults_to_spoken_and_context_must_be_repository_names(self):
+        request = github_task.validate_request({"instruction": "x", "origin": "admin",
+                                                "context_repositories": ["a/b", "not a repo", "c/d"]})
+        self.assertEqual((request["origin"], request["context_repositories"]), ("voice", ["a/b", "c/d"]))
+
+    def test_mentions_cover_full_names_urls_and_called_names(self):
+        self.assertEqual(github_task.mentioned("Fork https://github.com/octo/lib.git and create a repo called demo-x",
+                                               ["me/old"]), ["octo/lib", "demo-x", "me/old"])
+
+
+if __name__ == "__main__":
+    unittest.main()

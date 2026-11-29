@@ -14,7 +14,35 @@ import shlex
 
 from . import github
 
-ALLOW = ("get_me", "get_file_contents", "list_commits", "search_repositories")
+import re
+
+CORE = ("get_me", "search_repositories", "get_file_contents", "list_commits")
+# Read-only groups an agent turn is offered only when its words ask for them: the full official catalog is about
+# 90,000 characters of schema (77 tools), and every offered tool costs prompt tokens on each model call.
+GROUPS = (
+    (re.compile(r"\b(?:code|function|class|implement\w*|defin\w*|where is|grep|symbol)\b", re.I), ("search_code",)),
+    (re.compile(r"\b(?:files?|folders?|director\w*|structure|layout|tree|architecture|modules?|compare)\b", re.I),
+     ("get_repository_tree",)),
+    (re.compile(r"\b(?:commits?|changes?|changed|history|diff|recent\w*|latest|last)\b", re.I),
+     ("get_commit", "search_commits")),
+    (re.compile(r"\bissues?|bugs?|tickets?\b", re.I), ("search_issues", "list_issues", "issue_read")),
+    (re.compile(r"\b(?:pull requests?|prs?|reviews?|merged?)\b", re.I),
+     ("search_pull_requests", "list_pull_requests", "pull_request_read")),
+    (re.compile(r"\b(?:releases?|versions?|tags?|changelog)\b", re.I),
+     ("list_releases", "get_latest_release", "list_tags")),
+    (re.compile(r"\bbranch\w*\b", re.I), ("list_branches",)),
+    (re.compile(r"\b(?:actions?|workflows?|ci|builds?|runs?|jobs?|logs?|failing|failed|checks?)\b", re.I),
+     ("actions_list", "actions_get", "get_job_logs")),
+    (re.compile(r"\b(?:users?|people|developers?|maintainers?|who)\b", re.I), ("search_users",)),
+)
+ALLOW = tuple(dict.fromkeys([*CORE, *(name for _, names in GROUPS for name in names)]))
+
+
+def selected(question):
+    """The read tools one request needs: the core set plus each group its words ask for."""
+    if not question:
+        return set(ALLOW)
+    return set(CORE) | {name for pattern, names in GROUPS if pattern.search(question) for name in names}
 CALL_TIMEOUT_S = 20
 MAX_TEXT = 6000
 
@@ -93,11 +121,12 @@ class Reads:
         stop.set()
         await asyncio.gather(session, return_exceptions=True)
 
-    def schemas(self):
-        """OpenAI-style function schemas for the tools available now."""
+    def schemas(self, question=None):
+        """OpenAI-style function schemas for the tools available now that this request needs (all without one)."""
+        wanted = selected(question)
         return [{"type": "function", "function": {"name": name, "description": tool.description,
                                                   "parameters": tool.args_schema}}
-                for name, tool in self.tools.items()]
+                for name, tool in self.tools.items() if name in wanted]
 
     def call(self, name, args):
         """Run one read from an agent worker thread on the session's loop; returns text (bounded)."""

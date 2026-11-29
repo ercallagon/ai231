@@ -92,7 +92,7 @@ def tools(state, question):
                             args_schema=spec["function"]["parameters"],
                             func=lambda __name=spec["function"]["name"], **args: json.dumps(
                                 state.use(__name, args, question), ensure_ascii=False))
-             for spec in (state.reads.schemas() if getattr(state, "reads", None) else [])]
+             for spec in (state.reads.schemas(question) if getattr(state, "reads", None) else [])]
     return [tool(name, *spec) for name, spec in TOOLS.items()] + reads
 
 

@@ -44,8 +44,9 @@ class FakeGitHub:
         self.commits[sha] = {"tree": tree, "parents": parents, "message": message}
         return sha
 
-    def files_at(self, repo):
-        head = self.repos[repo]["refs"][self.repos[repo]["default_branch"]]
+    def files_at(self, repo, branch=None):
+        refs = self.repos[repo]["refs"]
+        head = refs.get(branch) or refs[self.repos[repo]["default_branch"]]
         return self.trees[self.commits[head]["tree"]]
 
     def handler(self):
@@ -121,6 +122,8 @@ class FakeGitHub:
     def route(self, method, path, query, body):
         if path == "/user" and method == "GET":
             return 200, {"login": self.login}
+        if path == "/user/repos" and method == "GET":
+            return 200, [self.repo_json(f) for f in self.repos if f.startswith(self.login + "/")]
         if path == "/user/repos" and method == "POST":
             full = f"{self.login}/{body['name']}"
             if full in self.repos:
@@ -128,7 +131,7 @@ class FakeGitHub:
             tree = uuid.uuid4().hex
             self.trees[tree] = {"README.md": self.blob(f"# {body['name']}\n".encode())} if body.get("auto_init") else {}
             head = self.commit(tree, [], "Initial commit")
-            self.repos[full] = {"private": bool(body.get("private")), "default_branch": "main", "refs": {"main": head}}
+            self.add_repo(full, private=bool(body.get("private")), head=head, description=body.get("description"))
             return 201, self.repo_json(full)
         match = re.fullmatch(r"/repos/([^/]+)/([^/]+)(/.*)?", path)
         if not match:
@@ -139,8 +142,12 @@ class FakeGitHub:
             return 404, {"message": "Not Found"}
         if rest == "" and method == "GET":
             return 200, self.repo_json(full)
+        managed = self.manage(full, repo, method, rest, query, body)
+        if managed is not None:
+            return managed
         if (rest.startswith("/contents/") or rest == "/contents") and method == "GET":
-            return self.contents(full, rest[len("/contents/"):].strip("/"))
+            ref = re.search(r"(?:^|&)ref=([^&]+)", query or "")
+            return self.contents(full, rest[len("/contents/"):].strip("/"), unquote(ref[1]) if ref else None)
         if rest.startswith("/git/trees/") and method == "GET":
             files = self.files_at(full)
             return 200, {"sha": self.commits[repo["refs"][repo["default_branch"]]]["tree"], "truncated": False,
@@ -197,9 +204,132 @@ class FakeGitHub:
             return 200, {"status": "built", "commit": repo["refs"][repo["default_branch"]]}
         return 404, {"message": "Not Found"}
 
-    def contents(self, full, path):
+    def add_repo(self, full, *, private=False, head=None, description=None, files=None, fork=False):
+        if head is None:
+            tree = uuid.uuid4().hex
+            self.trees[tree] = {path: self.blob(data.encode()) for path, data in (files or {"README.md": "# x\n"}).items()}
+            head = self.commit(tree, [], "Initial commit")
+        self.next_id = getattr(self, "next_id", 1000) + 1
+        self.repos[full] = {"id": self.next_id, "private": private, "default_branch": "main", "refs": {"main": head},
+                            "description": description, "homepage": None, "archived": False, "fork": fork,
+                            "topics": [], "issues": [], "pulls": [], "releases": [], "comments": {}, "runs": []}
+        return self.repos[full]
+
+    def manage(self, full, repo, method, rest, query, body):
+        """Repository management endpoints (branches, pulls, issues, comments, releases, settings, forks, Actions)."""
+        owner, name = full.split("/")
+        url = f"https://github.example/{full}"
+        params = dict(p.split("=", 1) for p in query.split("&") if "=" in p) if query else {}
+        number = re.fullmatch(r"/(?:issues|pulls)/(\d+)(/.*)?", rest)
+        if rest.startswith("/branches/") and method == "GET":
+            branch = rest[len("/branches/"):]
+            return (200, {"name": branch, "commit": {"sha": repo["refs"][branch]}}) if branch in repo["refs"] else (
+                404, {"message": "Branch not found"})
+        if rest == "/git/refs" and method == "POST":
+            branch = body["ref"].removeprefix("refs/heads/")
+            if branch in repo["refs"]:
+                return 422, {"message": "Reference already exists"}
+            repo["refs"][branch] = body["sha"]
+            return 201, self.ref_json(branch, body["sha"])
+        if rest == "/pulls" and method == "GET":
+            head = unquote(params.get("head", ""))
+            return 200, [p for p in repo["pulls"] if p["state"] == params.get("state", "open")
+                         and (not head or f"{p['head']['owner']}:{p['head']['ref']}" == head)]
+        if rest == "/pulls" and method == "POST":
+            head_owner, _, head = body["head"].rpartition(":")
+            pull = {"number": len(repo["issues"]) + len(repo["pulls"]) + 1, "title": body["title"], "state": "open",
+                    "merged": False, "head": {"ref": head, "owner": head_owner or owner}, "base": {"ref": body["base"]},
+                    "html_url": f"{url}/pull/{len(repo['issues']) + len(repo['pulls']) + 1}"}
+            repo["pulls"].append(pull)
+            return 201, pull
+        if number and rest.startswith("/pulls/"):
+            pull = next((p for p in repo["pulls"] if p["number"] == int(number[1])), None)
+            if pull is None:
+                return 404, {"message": "Not Found"}
+            if number[2] is None and method == "GET":
+                return 200, pull
+            if number[2] == "/merge" and method == "PUT":
+                pull.update(merged=True, state="closed", merge_commit_sha=uuid.uuid4().hex)
+                return 200, {"merged": True, "sha": pull["merge_commit_sha"]}
+        if rest == "/issues" and method == "GET":
+            state = params.get("state", "open")
+            return 200, [i for i in repo["issues"] if state == "all" or i["state"] == state]
+        if rest == "/issues" and method == "POST":
+            n = len(repo["issues"]) + len(repo["pulls"]) + 1
+            issue = {"number": n, "title": body["title"], "body": body.get("body"), "state": "open",
+                     "html_url": f"{url}/issues/{n}"}
+            repo["issues"].append(issue)
+            return 201, issue
+        if number and rest.startswith("/issues/"):
+            issue = next((i for i in repo["issues"] if i["number"] == int(number[1])), None)
+            if issue is None:
+                return 404, {"message": "Not Found"}
+            if number[2] is None and method == "GET":
+                return 200, issue
+            if number[2] is None and method == "PATCH":
+                issue.update({k: v for k, v in body.items() if k in {"state", "title", "body"}})
+                return 200, issue
+            comments = repo["comments"].setdefault(issue["number"], [])
+            if number[2] == "/comments" and method == "GET":
+                return 200, comments
+            if number[2] == "/comments" and method == "POST":
+                comment = {"id": len(comments) + 1, "body": body["body"],
+                           "html_url": f"{url}/issues/{issue['number']}#c{len(comments) + 1}"}
+                comments.append(comment)
+                return 201, comment
+        if rest == "/releases" and method == "GET":
+            return 200, repo["releases"]
+        if rest == "/releases" and method == "POST":
+            if any(r["tag_name"] == body["tag_name"] for r in repo["releases"]):
+                return 422, {"message": "already_exists"}
+            release = {"tag_name": body["tag_name"], "name": body.get("name"), "body": body.get("body"),
+                       "target_commitish": body.get("target_commitish"),
+                       "html_url": f"{url}/releases/tag/{body['tag_name']}"}
+            repo["releases"].append(release)
+            return 201, release
+        if rest.startswith("/releases/tags/") and method == "GET":
+            tag = rest[len("/releases/tags/"):]
+            found = next((r for r in repo["releases"] if r["tag_name"] == tag), None)
+            return (200, found) if found else (404, {"message": "Not Found"})
+        if rest == "" and method == "PATCH":
+            if repo["archived"]:
+                return 403, {"message": "Repository was archived so is read-only."}
+            for key in ("description", "homepage", "archived"):
+                if key in body:
+                    repo[key] = body[key]
+            if body.get("name") and body["name"] != name:
+                new = f"{owner}/{body['name']}"
+                if new in self.repos:
+                    return 422, {"message": "name already exists on this account"}
+                self.repos[new] = self.repos.pop(full)
+                if full in self.pages:
+                    self.pages[new] = self.pages.pop(full)
+                return 200, self.repo_json(new)
+            return 200, self.repo_json(full)
+        if rest == "" and method == "DELETE":
+            del self.repos[full]
+            return 204, None
+        if rest == "/topics" and method == "GET":
+            return 200, {"names": repo["topics"]}
+        if rest == "/topics" and method == "PUT":
+            repo["topics"] = list(body["names"])
+            return 200, {"names": repo["topics"]}
+        if rest == "/forks" and method == "POST":
+            fork = f"{self.login}/{name}"
+            if fork not in self.repos:
+                self.add_repo(fork, head=repo["refs"]["main"], fork=True, description=repo["description"])
+            return 202, self.repo_json(fork)
+        if re.fullmatch(r"/actions/workflows/[^/]+/dispatches", rest) and method == "POST":
+            repo["runs"].insert(0, {"id": len(repo["runs"]) + 1, "status": "queued",
+                                    "html_url": f"{url}/actions/runs/{len(repo['runs']) + 1}"})
+            return 204, None
+        if re.fullmatch(r"/actions/workflows/[^/]+/runs", rest) and method == "GET":
+            return 200, {"workflow_runs": repo["runs"]}
+        return None
+
+    def contents(self, full, path, ref=None):
         """GitHub's contents API: a file object with base64 content, or a directory listing."""
-        files = self.files_at(full)
+        files = self.files_at(full, ref)
         if path in files:
             sha = files[path]
             return 200, {"type": "file", "name": path.rsplit("/", 1)[-1], "path": path, "sha": sha,
@@ -235,8 +365,11 @@ class FakeGitHub:
 
     def repo_json(self, full):
         repo = self.repos[full]
-        return {"full_name": full, "owner": {"login": full.split("/")[0]}, "private": repo["private"],
-                "default_branch": repo["default_branch"], "html_url": f"https://github.example/{full}"}
+        return {"id": repo.get("id"), "name": full.split("/")[1], "full_name": full,
+                "owner": {"login": full.split("/")[0]}, "private": repo["private"],
+                "default_branch": repo["default_branch"], "html_url": f"https://github.example/{full}",
+                "description": repo.get("description"), "homepage": repo.get("homepage"),
+                "archived": repo.get("archived", False), "fork": repo.get("fork", False)}
 
     def writes(self):
         return [(m, p) for m, p, *_ in self.log if m != "GET"]

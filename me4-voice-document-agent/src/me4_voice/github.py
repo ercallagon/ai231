@@ -27,7 +27,9 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 TOKEN_NAMES = ("ME4_GITHUB_TOKEN",)
 LOCAL_ENV = Path(__file__).resolve().parents[2] / "configs" / "github.local.env"
 API = "https://api.github.com"
-MCP_TOOLS = "get_me,get_file_contents,create_repository,push_files"  # least privilege: only the tools Swift calls
+# Least privilege: only the official tools Swift calls (site and GitHub tasks); everything else is REST.
+MCP_TOOLS = ("get_me,get_file_contents,create_repository,push_files,create_branch,create_pull_request,"
+             "merge_pull_request,issue_write,add_issue_comment,fork_repository,actions_run_trigger")
 OWNER_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
 TOKEN_SHAPES = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")
@@ -235,6 +237,11 @@ class GitHub:
     def repository(self, owner, repo):
         return self.rest("GET", f"/repos/{quote(owner)}/{quote(repo)}", missing_ok=True)[1]
 
+    def own_repositories(self):
+        """Names of the account's most recently updated repositories (a request may name one bare)."""
+        found = self.rest("GET", "/user/repos?affiliation=owner&sort=updated&per_page=100")[1] or []
+        return [r["name"] for r in found if isinstance(r, dict) and r.get("name")]
+
     def create_repository(self, name, *, private, description=""):
         if self.backend("create_repository") == "mcp":
             self.mcp_call("create_repository", {"name": name, "description": description, "private": private,
@@ -269,6 +276,103 @@ class GitHub:
         new_tree = self.rest("POST", f"{base}/trees", {"base_tree": tree, "tree": entries})[1]["sha"]
         commit = self.rest("POST", f"{base}/commits", {"message": message, "tree": new_tree, "parents": [parent]})[1]
         self.rest("PATCH", f"{base}/refs/heads/{quote(branch)}", {"sha": commit["sha"]})
+
+    # ---------- Repository management (GitHub tasks): the official tool when the server has it, else REST.
+    # Every caller reads the result back over REST afterwards. ----------
+    def write(self, tool, arguments, method, path, body=None, ok=(200, 201, 204)):
+        if self.backend(tool) == "mcp":
+            return self.mcp_call(tool, arguments)
+        return self.rest(method, path, body, ok=ok)[1]
+
+    def repo_path(self, owner, repo):
+        return f"/repos/{quote(owner)}/{quote(repo)}"
+
+    def branch(self, owner, repo, branch):
+        return self.rest("GET", f"{self.repo_path(owner, repo)}/branches/{quote(branch)}", missing_ok=True)[1]
+
+    def create_branch(self, owner, repo, branch, from_branch):
+        sha = self.head(owner, repo, from_branch)
+        self.write("create_branch", {"owner": owner, "repo": repo, "branch": branch, "from_branch": from_branch},
+                   "POST", f"{self.repo_path(owner, repo)}/git/refs", {"ref": f"refs/heads/{branch}", "sha": sha})
+
+    def pulls(self, owner, repo, head=None, state="open"):
+        head = head if not head or ":" in head else f"{owner}:{head}"
+        query = f"?state={state}" + (f"&head={quote(head)}" if head else "")
+        return self.rest("GET", f"{self.repo_path(owner, repo)}/pulls{query}")[1] or []
+
+    def pull(self, owner, repo, number):
+        return self.rest("GET", f"{self.repo_path(owner, repo)}/pulls/{int(number)}", missing_ok=True)[1]
+
+    def create_pull_request(self, owner, repo, head, base, title, body):
+        self.write("create_pull_request", {"owner": owner, "repo": repo, "head": head, "base": base, "title": title,
+                                           "body": body}, "POST", f"{self.repo_path(owner, repo)}/pulls",
+                   {"head": head, "base": base, "title": title, "body": body})
+
+    def merge_pull_request(self, owner, repo, number, method):
+        self.write("merge_pull_request", {"owner": owner, "repo": repo, "pullNumber": int(number),
+                                          "merge_method": method}, "PUT",
+                   f"{self.repo_path(owner, repo)}/pulls/{int(number)}/merge", {"merge_method": method})
+
+    def issues(self, owner, repo, state="open"):
+        """Issues only (the REST list includes pull requests, which carry a pull_request key)."""
+        found = self.rest("GET", f"{self.repo_path(owner, repo)}/issues?state={state}&per_page=50")[1] or []
+        return [i for i in found if "pull_request" not in i]
+
+    def issue(self, owner, repo, number):
+        return self.rest("GET", f"{self.repo_path(owner, repo)}/issues/{int(number)}", missing_ok=True)[1]
+
+    def create_issue(self, owner, repo, title, body):
+        self.write("issue_write", {"method": "create", "owner": owner, "repo": repo, "title": title, "body": body},
+                   "POST", f"{self.repo_path(owner, repo)}/issues", {"title": title, "body": body})
+
+    def update_issue(self, owner, repo, number, state):
+        # REST: the official issue_write update resolves the issue through GraphQL first; one PATCH is enough here.
+        self.rest("PATCH", f"{self.repo_path(owner, repo)}/issues/{int(number)}", {"state": state})
+
+    def comments(self, owner, repo, number):
+        return self.rest("GET", f"{self.repo_path(owner, repo)}/issues/{int(number)}/comments?per_page=100")[1] or []
+
+    def add_comment(self, owner, repo, number, body):
+        self.write("add_issue_comment", {"owner": owner, "repo": repo, "issue_number": int(number), "body": body},
+                   "POST", f"{self.repo_path(owner, repo)}/issues/{int(number)}/comments", {"body": body})
+
+    def release(self, owner, repo, tag):
+        return self.rest("GET", f"{self.repo_path(owner, repo)}/releases/tags/{quote(tag)}", missing_ok=True)[1]
+
+    def releases(self, owner, repo):
+        return self.rest("GET", f"{self.repo_path(owner, repo)}/releases?per_page=10")[1] or []
+
+    def create_release(self, owner, repo, tag, name, body, target):
+        # The official server reads releases but has no tool to create one (v2.1.0): REST.
+        self.rest("POST", f"{self.repo_path(owner, repo)}/releases", {"tag_name": tag, "name": name, "body": body,
+                                                                        "target_commitish": target}, ok=(201,))
+
+    def update_repository(self, owner, repo, changes):
+        """Rename, description, homepage or archive (the official server has no repository-settings tool)."""
+        return self.rest("PATCH", self.repo_path(owner, repo), changes)[1]
+
+    def topics(self, owner, repo):
+        return (self.rest("GET", f"{self.repo_path(owner, repo)}/topics")[1] or {}).get("names", [])
+
+    def replace_topics(self, owner, repo, names):
+        self.rest("PUT", f"{self.repo_path(owner, repo)}/topics", {"names": names})
+
+    def delete_repository(self, owner, repo):
+        self.rest("DELETE", self.repo_path(owner, repo), ok=(204,))
+
+    def fork(self, owner, repo):
+        self.write("fork_repository", {"owner": owner, "repo": repo}, "POST",
+                   f"{self.repo_path(owner, repo)}/forks", {}, ok=(202,))
+
+    def workflow_runs(self, owner, repo, workflow):
+        path = f"{self.repo_path(owner, repo)}/actions/workflows/{quote(workflow)}/runs?per_page=5"
+        return (self.rest("GET", path, missing_ok=True)[1] or {}).get("workflow_runs", [])
+
+    def run_workflow(self, owner, repo, workflow, ref):
+        self.write("actions_run_trigger", {"method": "run_workflow", "owner": owner, "repo": repo,
+                                           "workflow_id": workflow, "ref": ref}, "POST",
+                   f"{self.repo_path(owner, repo)}/actions/workflows/{quote(workflow)}/dispatches", {"ref": ref},
+                   ok=(204,))
 
     def pages(self, owner, repo):
         return self.rest("GET", f"/repos/{quote(owner)}/{quote(repo)}/pages", missing_ok=True)[1]

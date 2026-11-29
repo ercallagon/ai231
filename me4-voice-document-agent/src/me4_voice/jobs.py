@@ -202,6 +202,22 @@ def latest(path, kind, conversation_id, statuses=("completed",)):
     return (row["id"], json.loads(row["request"])) if row else None
 
 
+def conversation_repositories(path, conversation_id, limit=10):
+    """GitHub repositories that finished tasks of one conversation produced ("rename it" follow-ups), newest first."""
+    with connect(path) as db:
+        rows = db.execute("SELECT result FROM jobs WHERE status='completed' AND kind IN ('site_task','github_task') "
+                          "AND json_extract(request, '$.conversation_id')=? ORDER BY created_at DESC LIMIT 20",
+                          (conversation_id,)).fetchall()
+    found = []
+    for row in rows:
+        result = json.loads(row["result"] or "{}")
+        receipts = result.get("receipts")
+        names = [((receipts or {}).get("repository") or {}).get("full_name")] if isinstance(receipts, dict) else [
+            r.get("full_name") or r.get("repository") for r in receipts or [] if r.get("op") != "delete_repository"]
+        found += [n for n in names if n]
+    return list(dict.fromkeys(found))[:limit]
+
+
 def steps_of(db, job_ids):
     rows = db.execute(f"SELECT * FROM job_steps WHERE job_id IN ({','.join('?' * len(job_ids))}) "
                       "ORDER BY started_at, rowid", job_ids).fetchall() if job_ids else []
@@ -350,9 +366,10 @@ class Worker:
         self.path = path
         self.gather = gather or research.gather
         self.select = select or research.select
-        from . import site_task  # registers its kind
+        from . import github_task, site_task  # registers their kinds
 
-        self.handlers = {KIND: self.web_research, site_task.KIND: site_task.Handler(), **(handlers or {})}
+        self.handlers = {KIND: self.web_research, site_task.KIND: site_task.Handler(),
+                         github_task.KIND: github_task.Handler(), **(handlers or {})}
         self.started_at, self.last_beat = time(), 0.0
 
     def beat(self):

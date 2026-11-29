@@ -520,8 +520,13 @@ class OfficialGitHubMcpTests(SiteTaskTests):
 
     def test_real_discovery_is_least_privilege_and_has_no_pages_tool(self):
         client = gh.GitHub(TOKEN)
-        self.assertEqual(client.mcp_tools(), {"get_me", "get_file_contents", "create_repository", "push_files"})
+        self.assertEqual(client.mcp_tools(), {"get_me", "get_file_contents", "create_repository", "push_files",
+                                              "create_branch", "create_pull_request", "merge_pull_request",
+                                              "issue_write", "add_issue_comment", "fork_repository",
+                                              "actions_run_trigger"})
+        # v2.1.0 has no Pages, release-creation, repository-settings or deletion tool: those stay on REST.
         self.assertEqual((client.backend("push_files"), client.backend("enable_pages")), ("mcp", "rest"))
+        self.assertTrue({"create_release", "update_repository", "delete_repository"}.isdisjoint(client.mcp_tools()))
 
     def test_official_server_publishes_and_retries_safely_after_unknown_outcomes(self):
         handler = site_task.Handler(generator=Generator(), poll_s=0, polls=3)

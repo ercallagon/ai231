@@ -102,7 +102,11 @@ ROUTE_PROMPT = (
     "the web that must be calculated or compared, a site built from document or researched facts, two or more "
     "device actions, or several separate lookups. Never use agent for one question, one action or one task, "
     "except GitHub reads: github_reads lists the read-only GitHub tools Swift can use now. When it is not empty, use "
-    "agent for questions about the user's GitHub account or repositories (commits, files, repositories), never web. "
+    "agent for questions about the user's GitHub account or repositories (commits, files, repositories, issues, "
+    "pull requests, releases, workflow runs, code), never web. Also use agent when the user asks Swift to change "
+    "something on GitHub other than building a site: create, rename, describe, archive or delete a repository, "
+    "commit files, create a branch, open or merge a pull request, open, close or comment on an issue, publish a "
+    "release, fork a repository, turn on Pages or run a workflow. "
     "When it is empty, use clarify for those and say GitHub reading is not set up. "
     "Set answer only for direct or clarify, and leave unused text fields empty; for other routes set "
     "task_goal empty and task_publish and task_edit false."
@@ -531,11 +535,14 @@ def start_task(task, submit):
         job = submit(task)
     except ValueError as error:
         return outcome("abstained", str(error), "task_refused")
-    then = (" Publishing to GitHub waits for your approval in Tasks." if task["publish"]
+    authorized = bool(job.get("request", {}).get("authorized"))
+    then = (" I'll publish it to GitHub as you asked once it passes its tests." if task["publish"] and authorized
+            else " Publishing to GitHub waits for your approval in Tasks." if task["publish"]
             else " I'll keep it local; ask me to publish it when you're ready.")
     if task.get("repository"):
         start = (f"I'll read {task['repository']} on GitHub, make that change in the background and test it. "
-                 "Nothing is pushed until you approve the exact changed files in Tasks.")
+                 + ("I'll push only the changed files once the tests pass." if authorized else
+                    "Nothing is pushed until you approve the exact changed files in Tasks."))
         then = ""
     elif job.get("waits_for_base"):
         start = ("I'll make that change as soon as the current build finishes, building on its result, and "
@@ -544,6 +551,20 @@ def start_task(task, submit):
         start = "I've started building that in the background. I'll test it before anything else; ask me how " \
                 "it's going any time."
     return outcome("answered", f"{start}{then}") | {"task": {"id": job["id"], "kind": job["kind"], "status": job["status"]}}
+
+
+def start_github_task(task, submit):
+    """Hand a GitHub management request to the durable worker. Its reply never claims the result."""
+    if submit is None:
+        return outcome("abstained", TASKS_UNAVAILABLE, "tasks_unavailable")
+    try:
+        job = submit(task)
+    except ValueError as error:
+        return outcome("abstained", str(error), "task_refused")
+    then = (" It waits for your approval in Tasks because it was spoken." if job.get("origin") == "voice" else
+            " I'll check each step on GitHub and tell you what changed; ask me how it's going any time.")
+    return outcome("answered", f"I've started that GitHub task in the background.{then}") | {
+        "task": {"id": job["id"], "kind": job["kind"], "status": job["status"]}}
 
 
 def compose(db_path, bge_model, question, history, web, tasks, devices, desk, operation_id, cancelled=None,
@@ -715,7 +736,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             except (OSError, RuntimeError, ValueError):
                 result = outcome("abstained", COMBINED_MODEL_FAILED, "model_unavailable")
         elif route == "task":
-            result = start_task(task, tasks)
+            result = start_task(task | {"instruction": question}, tasks)
         elif route == "action":
             result = run_action(devices, operation_id, task["action"], task["value"])
         elif route == "agent":  # several capabilities in one request: the bounded tool loop composes them

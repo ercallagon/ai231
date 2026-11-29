@@ -31,7 +31,8 @@ import aiohttp
 from aiohttp import web
 
 from . import deepgram as dg
-from . import agent, devices as device_actions, jobs, openrouter, pi_ptt, progressive, site_task, task_status
+from . import (agent, devices as device_actions, github_task, jobs, openrouter, pi_ptt, progressive, site_task,
+               task_status)
 from .agent import ask_sync
 from .corpus_upload import CorpusUpload
 from . import research as web_research
@@ -317,11 +318,12 @@ class VoiceApp:
                                      status=502)
         return web.json_response({k: result.get(k) for k in ANSWER_FIELDS})
 
-    async def agent_turn(self, question, previous="", conversation="", request_id=None, on_text=None):
-        """One shared agent turn. A conversation ID supplies server-held context and records the turn."""
+    async def agent_turn(self, question, previous="", conversation="", request_id=None, on_text=None, origin="voice"):
+        """One shared agent turn. A conversation ID supplies server-held context and records the turn. origin is
+        "typed" only for an authenticated dashboard request: it authorizes the steps a task needs (github_task)."""
         history = self.conversations.history(conversation) if conversation else None
         jobs_db = getattr(self, "jobs_db", None)
-        tasks = (lambda task: submit_site_task(jobs_db, conversation, task)) if jobs_db else None
+        tasks = (lambda task: submit_task(jobs_db, conversation, task, origin)) if jobs_db else None
         request_id = request_id or uuid4().hex  # also the device action's idempotency key
         cancelled = threading.Event()  # a cancelled await leaves the thread running; this stops the agent loop
         try:
@@ -348,7 +350,8 @@ class VoiceApp:
             return web.json_response({"error": "Invalid conversation context."}, status=400)
         request_id, started = request.get(REQUEST_ID) or uuid4().hex[:16], perf_counter()
         try:
-            result = await self.agent_turn(question, previous, conversation, request_id=request_id)
+            result = await self.agent_turn(question, previous, conversation, request_id=request_id,
+                                           origin="typed" if getattr(self, "authenticated", False) else "voice")
         except (OSError, sqlite3.Error, ValueError, RuntimeError) as error:
             request[DIAGNOSED] = True
             diagnose("turn_failed", request_id, started, error, path=request.path,
@@ -671,7 +674,19 @@ async def research_query(request):
     return web.json_response(result)
 
 
-def submit_site_task(jobs_db, conversation, task):
+def submit_task(jobs_db, conversation, task, origin="voice"):
+    """Start the agent's background task: a GitHub task, or a site task (an edit continues this conversation's)."""
+    if task.get("kind") == github_task.KIND:
+        request = {"instruction": task["instruction"], "goal": task["goal"], "origin": origin,
+                   "context_repositories": jobs.conversation_repositories(jobs_db, conversation) if conversation
+                   else []}
+        if conversation:
+            request["conversation_id"] = conversation
+        return jobs.get(jobs_db, jobs.submit_task(jobs_db, github_task.KIND, request)) | {"origin": origin}
+    return submit_site_task(jobs_db, conversation, task, origin)
+
+
+def submit_site_task(jobs_db, conversation, task, origin="voice"):
     """Start a site task for the agent. An edit continues the latest finished site of this conversation."""
     request = {"goal": task["goal"], "publish": task["publish"]}
     if conversation:
@@ -685,6 +700,11 @@ def submit_site_task(jobs_db, conversation, task):
         if base is None:
             raise ValueError("I couldn't find a site from this conversation to change.")
         request |= {"base_task": base[0], "repository": base[1]["repository"], "visibility": base[1]["visibility"]}
+    # A typed dashboard instruction that itself asks to publish (or names the repository to change) authorizes the
+    # publish steps; Swift's model-set flag alone never does, and spoken requests still wait for approval.
+    if origin == "typed" and (task.get("repository") or task["publish"]) and site_task.ASKS_TO_PUBLISH.search(
+            task.get("instruction") or ""):
+        request["authorized"] = True
     job = jobs.get(jobs_db, jobs.submit_task(jobs_db, site_task.KIND, request))
     if request.get("base_task") and jobs.get(jobs_db, request["base_task"])["status"] in jobs.LIVE:
         job["waits_for_base"] = True
@@ -825,6 +845,7 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
         raise ValueError("Hands-free audio requires authenticated Pi HTTPS mode.")
     voice = VoiceApp(db_path, bge_model, log_path, keyterms, uploads, speech, wake, conversations)
     voice.jobs_db = jobs_db
+    voice.authenticated = token is not None  # typed turns then come from a signed-in dashboard
     voice.devices = devices = devices or device_actions.Devices()  # simulated, in memory, unless configured
     job_routes = JobRoutes(jobs_db)
 
