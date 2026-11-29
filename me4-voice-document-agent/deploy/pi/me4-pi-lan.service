@@ -16,6 +16,8 @@ TimeoutStartSec=180
 # A graceful stop closes sockets, speech children, MCP servers and any import stage; then systemd stops the cgroup.
 TimeoutStopSec=30
 EnvironmentFile=%h/.config/me4-voice/pi-lan.env
+# setup.py start --mode writes this one-start override (handsfree, disarmed or text); it is gone after a reboot.
+EnvironmentFile=-%t/me4-voice-start.env
 Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 # Nothing leaves the Pi for tracing or model downloads (LangChain/LangGraph, FastEmbed).
 Environment=LANGSMITH_TRACING=false HF_HUB_OFFLINE=1

@@ -99,5 +99,4 @@ Optional assets enable more tests: `ME4_TEST_GITHUB_MCP`, `ME4_TEST_CHROMIUM`, `
   - Home Assistant, Spotify, and the GPIO LED and display.
 - **Not run:** the official class benchmark, and anything on a Raspberry Pi 4.
 - **Open document weaknesses** (Round 5): cross-document contradictions and some chart questions come back partial or missing.
-- **Hands-free needs an open dashboard.** A signed-in dashboard arms "Hey Swift", and closing that tab releases the microphone. Arming at start without a browser is outside the freeze.
 - **Design limits:** calls and SMS are declined. GitHub writes beyond issues, comments, pull requests and forks stay on the connected account.

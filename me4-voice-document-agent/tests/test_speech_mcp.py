@@ -417,6 +417,86 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(released.wait(), 2)
             self.assertEqual(captures, 2)
 
+    @unittest.skipUnless(all(os.getenv(name) for name in WAKE_REPLAY), "recorded wake replay assets are optional")
+    async def test_handsfree_start_listens_without_a_browser_and_a_dashboard_only_watches(self):
+        settings = [os.environ[name] for name in WAKE_REPLAY]
+        gate = WakeVad(*settings[:3], session_idle_s=15)
+        recordings = Path(settings[3])
+        db, _ = await self.grounded_fixture()
+        packets, released, opened = asyncio.Queue(), asyncio.Event(), []
+
+        async def capture(send, stop, microphone, listening, *, continuous=False):
+            opened.append(microphone)
+            released.clear()
+            end = asyncio.create_task(stop())
+            try:
+                await listening()
+                while not end.done():
+                    try:
+                        pcm, consumed = await asyncio.wait_for(packets.get(), 0.05)
+                    except TimeoutError:
+                        continue
+                    for offset in range(0, len(pcm), 1280):
+                        await send(pcm[offset:offset + 1280])
+                    consumed.set()
+            finally:
+                end.cancel()
+                await asyncio.gather(end, return_exceptions=True)
+                released.set()
+
+        async def feed(pcm):
+            consumed = asyncio.Event()
+            await packets.put((pcm, consumed))
+            await asyncio.wait_for(consumed.wait(), 8)
+
+        self.enterContext(patch.object(voice_server.pi_ptt, "capture", capture))
+        log = self.root / "voice.jsonl"
+        client, headers = await self.pi_https_client(db, wake=gate, log_path=log, warm_start=True,
+                                                     start_mode="handsfree")
+        status = await (await client.get("/api/status")).json()
+        self.assertEqual(status["lifecycle"]["hands_free"]["state"], "listening for Hey Swift",
+                         "the start opened the microphone; no browser had connected")
+        self.assertEqual((status["speech"]["handsfree"]["unattended"], status["speech"]["microphone_owner"]),
+                         (True, "handsfree"))
+        self.assertEqual(opened, ["fixture mic"])
+        silence = b"\x00" * 32000
+        await feed(read_pcm(recordings / "wake.wav") + silence)  # still nobody connected
+        for _ in range(100):
+            if '"wake_detected"' in log.read_text():
+                break
+            await asyncio.sleep(.05)
+        self.assertIn('"wake_detected"', log.read_text(), "the wake phrase is heard with no dashboard open")
+        async with client.ws_connect("/ws", headers=headers) as ws:
+            joined = await ws.receive_json(timeout=4)
+            self.assertEqual((joined["type"], joined["reason"]), ("pi_handsfree", "unattended"))
+            await ws.send_json({"type": "start"})
+            self.assertEqual((await ws.receive_json(timeout=4))["stage"], "pi_busy", "one microphone owner")
+        await asyncio.sleep(.3)
+        self.assertFalse(released.is_set(), "closing the tab keeps the Pi listening")
+        async with client.ws_connect("/ws", headers=headers) as ws:
+            await ws.receive_json(timeout=4)
+            await ws.send_json({"type": "disarm"})
+            message = await ws.receive_json(timeout=4)
+            while message.get("state") != "idle":
+                message = await ws.receive_json(timeout=4)
+            await asyncio.wait_for(released.wait(), 2)
+            await ws.send_json({"type": "arm"})  # arming from a dashboard is unattended too in this mode
+            message = await ws.receive_json(timeout=4)
+            self.assertEqual(message["state"], "wake")
+        await asyncio.sleep(.3)
+        self.assertFalse(released.is_set())
+        self.assertEqual(len(opened), 2)
+        await client.close()  # Swift stops: the shutdown releases the microphone
+        await asyncio.wait_for(released.wait(), 4)
+
+    async def test_text_mode_refuses_pi_audio(self):
+        db, _ = await self.grounded_fixture()
+        client, headers = await self.pi_https_client(db, start_mode="text")
+        async with client.ws_connect("/ws", headers=headers) as ws:
+            for kind in ("arm", "start"):
+                await ws.send_json({"type": kind, **({"conversation_id": "a" * 32} if kind == "start" else {})})
+                self.assertEqual((await ws.receive_json(timeout=4))["stage"], "text_only")
+
     async def scripted_session(self, **options):
         """Duplex hands-free with scripted gate events, real MCP children, and the real agent turn.
 

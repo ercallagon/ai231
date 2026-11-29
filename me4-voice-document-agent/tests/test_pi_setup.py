@@ -448,6 +448,24 @@ class PiSetupTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertFalse((self.home / ".config/systemd/user/default.target.wants/me4.target").exists())
 
+    def test_a_start_mode_applies_to_one_start_only(self):
+        self.assertEqual(self.install()[0], 0)
+        run = self.home / "run"
+        run.mkdir(mode=0o700)
+        override = run / "me4-voice-start.env"
+        code, out = self.setup("start", "--wait", "3", "--mode", "text", XDG_RUNTIME_DIR=str(run))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(override.read_text(), "ME4_START_MODE=text\n")
+        self.assertEqual(stat.S_IMODE(override.stat().st_mode), 0o600)
+        self.assertIn("EnvironmentFile=-%t/me4-voice-start.env",
+                      (self.home / ".config/systemd/user/me4-pi-lan.service").read_text())
+        self.assertEqual(self.setup("stop", XDG_RUNTIME_DIR=str(run))[0], 0)
+        self.assertFalse(override.exists(), "a later plain start uses the configured mode")
+        self.assertEqual(self.setup("start", "--wait", "3", XDG_RUNTIME_DIR=str(run))[0], 0)
+        self.assertFalse(override.exists())
+        code, out = self.setup("start", "--mode", "loud", XDG_RUNTIME_DIR=str(run))
+        self.assertNotEqual(code, 0)
+
     def test_a_start_that_is_not_healthy_stops_swift_again(self):
         self.assertEqual(self.install()[0], 0)
         code, out = self.setup("start", "--wait", "3", STUB_HTTP="000")

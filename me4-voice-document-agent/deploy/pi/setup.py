@@ -771,7 +771,15 @@ def own_processes():
     return found
 
 
-def start_swift(wait_s=60, stop_on_failure=True, report=True):
+MODES = ("handsfree", "disarmed", "text")
+
+
+def start_override():
+    """The one-start mode file the dashboard unit reads (EnvironmentFile=-%t/me4-voice-start.env)."""
+    return Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "me4-voice-start.env"
+
+
+def start_swift(wait_s=60, stop_on_failure=True, report=True, mode=None):
     """Start Swift and return once it is ready, or stop it again if it is not healthy. Returns 0 (or None when
     report is False) on success, else 1 (or the problem)."""
     if not ENV.is_file() or not (UNITS / f"{DASHBOARD}.service").is_file():
@@ -779,6 +787,11 @@ def start_swift(wait_s=60, stop_on_failure=True, report=True):
     if not lingering():
         say(f"Note: without linger Swift stops when you log out. Keep it running: sudo loginctl enable-linger "
             f"{getpass.getuser()}")
+    override = start_override()
+    if mode:  # this start only; the configured ME4_START_MODE (or its default) applies again afterwards
+        write_private(override, f"ME4_START_MODE={mode}\n")
+    else:
+        override.unlink(missing_ok=True)
     started_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     clock = time.monotonic()
     say("Starting Swift: loading models, connecting speech and MCP services, checking audio ...")
@@ -807,6 +820,7 @@ def readiness():
 def stop_swift():
     clock = time.monotonic()
     stop_units()
+    start_override().unlink(missing_ok=True)  # a later plain start uses the configured mode again
     stop_ingest_scopes(None, every=True)
     units = systemctl("list-units", "--all", "--no-legend", "--plain", "--state=active,activating,deactivating",
                       "me4-*", check=False).stdout.split()
@@ -1057,15 +1071,19 @@ def main(argv=None):
     undo.add_argument("--discard-tasks", action="store_true", help="roll back even if background tasks are unfinished")
     undo.add_argument("--start", action="store_true", help="start the restored release if it was running before")
     for name, text in (("start", "start Swift; returns when it is ready"), ("restart", "stop, then start")):
-        sub.add_parser(name, help=text).add_argument("--wait", type=int, default=60, help="seconds to wait for health")
+        starting = sub.add_parser(name, help=text)
+        starting.add_argument("--wait", type=int, default=60, help="seconds to wait for health")
+        starting.add_argument("--mode", choices=MODES, help="this start only: handsfree (listen for the wake phrase, "
+                              "no browser needed), disarmed (a dashboard arms it) or text (no Pi audio). Default: "
+                              "ME4_START_MODE, else handsfree when the hands-free assets are configured")
     sub.add_parser("stop", help="stop Swift and release every process and device")
     sub.add_parser("status", help="state, readiness, memory, CPU, boot setting and temperature")
     sub.add_parser("credentials", help="free read-only checks that the stored provider keys are accepted")
     boot_command = sub.add_parser("boot", help="opt in to or out of starting Swift at boot (default off)")
     boot_command.add_argument("setting", choices=["on", "off"])
     args = parser.parse_args(argv)
-    lifecycle = {"start": lambda: start_swift(args.wait), "stop": stop_swift, "status": status_swift,
-                 "restart": lambda: stop_swift() or start_swift(args.wait), "credentials": credentials,
+    lifecycle = {"start": lambda: start_swift(args.wait, mode=args.mode), "stop": stop_swift, "status": status_swift,
+                 "restart": lambda: stop_swift() or start_swift(args.wait, mode=args.mode), "credentials": credentials,
                  "boot": lambda: boot(args.setting == "on")}
     if args.command in lifecycle:
         if os.geteuid() == 0:

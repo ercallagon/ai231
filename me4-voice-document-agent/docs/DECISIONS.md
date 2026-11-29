@@ -1,5 +1,20 @@
 # Architecture decisions
 
+## Standalone hands-free (2026-11-29; laptop only, Pi not contacted)
+
+The owner asked that an explicit `setup.py start` in voice-enabled mode listen for "Hey Swift" with no browser tab open. The change reuses what exists and adds no second audio path:
+- **The same host.** `voice_server.Unattended` runs the existing Pipecat hands-free host (`voice_pipeline.handsfree`: WakeVad gate, speech MCP, `pi_ptt.capture` through `pw-record` or `arecord`, barge-in) unchanged. It is ME4's Pi hands-free session with a server-owned "socket". The ME3 voice runtime is not reused, because ME4 already replaced it with this host (DECISIONS, framework cutover).
+- **One microphone owner.** It takes the existing `VoiceApp.pi_owner` slot, so a dashboard push-to-talk or a tab-owned session gets `pi_busy`, and it never takes a microphone that a tab owns.
+- **The dashboard only watches and controls.** Session events go to every connected Pi dashboard. A tab that connects mid-session is told the current state. **Disarm** releases the microphone until someone arms it again or Swift restarts, and closing a tab changes nothing.
+- **Start modes.** `ME4_START_MODE`, or `setup.py start --mode` for one start (a runtime file read through `EnvironmentFile=-%t/me4-voice-start.env`, removed by `stop` and by a reboot):
+  - `handsfree` arms at start, and is the default when the wake assets are set;
+  - `disarmed` is the earlier tab-owned behaviour;
+  - `text` loads no wake models and refuses Pi audio.
+- **Bounded failure.** A capture that fails within 30 s is retried at most 3 times, 5 s apart. Then readiness reports `microphone did not open` and typed use continues.
+- **Stop.** The shutdown disarms before the sockets close, so the capture process ends before speech closes.
+
+Boot behaviour is unchanged: off by default. A `boot on` start uses the configured mode.
+
 ## User-controlled lifecycle (2026-11-29; laptop only, Pi not contacted)
 
 The Pi is a shared development device, so Swift runs only when the owner starts it. This supersedes every earlier instruction to start the services at boot (Baseline 2's "Boot recovery" gate).
@@ -10,7 +25,7 @@ The Pi is a shared development device, so Swift runs only when the owner starts 
 - **Starting never resumes an unfinished import.** An import still indexing when Swift stopped becomes "paused" and waits for **Resume** (from its checkpoints). An extraction still restarts, because it is bounded. Reason below.
 - **Stop releases everything.** `setup.py stop` stops the target, both services, the echo canceller (now `PartOf=me4-pi-lan`, so it also follows a plain `systemctl` stop) and any `me4-ingest-*` scope (which run outside the dashboard's cgroup), then checks that no process remains in a Swift cgroup. `TimeoutStopSec=30` bounds a graceful stop. Data, models and indexes stay.
 - **Linger keeps a started Swift alive after SSH logout.** It no longer implies a boot start, because nothing is enabled.
-- **Hands-free stays armed from the dashboard.** The wake and VAD models load at process start, but the microphone opens only when a signed-in dashboard arms it, and closing that tab releases it. Arming at start without a browser would be a feature and is not part of the freeze; it is left to the owner.
+- **Hands-free stays armed from the dashboard.** Superseded the same day by "Standalone hands-free" above.
 - **Credentials are verified, not re-entered.** `setup.py credentials` makes free, read-only requests: OpenRouter `GET /api/v1/key`, Deepgram `GET /v1/projects`, Tavily `GET /usage`, GitHub `GET /user` and repository listing. It prints acceptance and limits, never a key. Spotify is not exercised, because a refresh may rotate its token. Fine-grained GitHub permissions cannot be listed; the 2026-11-29 live run showed Pages write is missing. Laptop keys checked live: OpenRouter, Deepgram, Tavily and GitHub accepted.
 
 **Baseline 2's resource use (owner's observation: 197% CPU, 22.3% RAM, 65.3 °C, fan 6,432 RPM; 46.6 °C after stopping).** The cause is not established, and the old deployment was not restarted. The recorded evidence points to one candidate:

@@ -109,7 +109,8 @@ python3 $SETUP start
 ### Operation
 
 ```bash
-python3 $SETUP start      # warm start: speech children, retrieval model, MCP connections, audio devices, context
+python3 $SETUP start      # warm start; with hands-free configured the Pi then listens for "Hey Swift"
+python3 $SETUP start --mode text       # this start only: no Pi audio (also: --mode disarmed, --mode handsfree)
 python3 $SETUP status     # each service's state, memory and CPU time, readiness, boot setting, temperature
 python3 $SETUP stop       # stop everything Swift owns and confirm no Swift process remains
 python3 $SETUP restart    # stop, then start (after a configuration change)
@@ -120,7 +121,17 @@ journalctl --user -b -u me4-pi-lan -u me4-pi-lan-jobs   # logs (no document text
 
 **Start** returns when the dashboard reports ready (systemd `Type=notify`). It prints, for example, `Ready in 6.2 s; everything configured is connected`, or names what needs attention: `speech` (Deepgram), `documents`, `github_reads`, `mcp_services` or `audio`. A part that is not configured is reported, never hidden, and typed questions keep working without voice. If the dashboard is not healthy within 60 s, `start` stops Swift again and prints the log command. After a start, `/api/status` carries the same readiness under `lifecycle`.
 
-**What a start loads.** The two speech MCP children, BGE and its ONNX session for the active index, the index's vectors (one local retrieval, no model call), the GitHub MCP reads and any optional MCP services, a check that the configured microphone and speaker exist (the echo canceller's nodes when it is on), and the durable conversation context. The wake and VAD models load at process start. Hands-free listening begins when a signed-in dashboard selects **Arm Hey Swift**; closing that tab releases the microphone.
+**What a start loads.** The two speech MCP children, BGE and its ONNX session for the active index, the index's vectors (one local retrieval, no model call), the GitHub MCP reads and any optional MCP services, a check that the configured microphone and speaker exist (the echo canceller's nodes when it is on), and the durable conversation context. The wake and VAD models load at process start.
+
+**Voice without a browser.** The start mode decides what happens to the microphone once Swift is ready:
+
+| Mode | Set by | Microphone |
+| --- | --- | --- |
+| `handsfree` | default when the three hands-free paths are set; or `ME4_START_MODE=handsfree` | opened at start; Swift listens for "Hey Swift" with no dashboard open. The readiness line says `voice: listening for Hey Swift` |
+| `disarmed` | default without hands-free assets; or `ME4_START_MODE=disarmed` | closed until a signed-in dashboard selects **Arm Hey Swift** (that tab then owns it) or uses push-to-talk |
+| `text` | `ME4_START_MODE=text` | never opened; Pi voice controls are refused and typed questions work |
+
+`setup.py start --mode MODE` (and `restart --mode`) applies to that start only; `stop` and a reboot return to the configured mode. In `handsfree` mode the dashboard is optional: a dashboard that is open shows the live session, **Disarm Hey Swift** releases the microphone until someone arms it again or Swift restarts, and closing the tab changes nothing. One owner holds the microphone at a time, so push-to-talk needs a disarm first. If the capture cannot open (for example, the USB microphone is unplugged), Swift retries three times, 5 s apart, then reports `voice: microphone did not open` and stays usable by text.
 
 **What a start does not do.** It never resumes an unfinished ZIP import by itself. An import that was still indexing when Swift stopped shows "Import paused when Swift stopped"; select **Resume** in Documents to continue from its saved checkpoints.
 

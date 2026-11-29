@@ -27,7 +27,7 @@ The dashboard's spend card is the running meter. Stop if a ceiling is reached.
   - the environment build time, offline from `wheels/`;
   - the qualification-test time and peak memory under `MemoryMax=1536M`;
   - whether an earlier boot start was removed.
-- `setup.py start` prints "Swift is ready" with the readiness line. Record the time to ready and any part it names.
+- `setup.py start` prints "Swift is ready" with the readiness line, which includes `voice: listening for Hey Swift` when the hands-free assets are configured. Record the time to ready and any part it names.
 - `/api/status` then shows `lifecycle.state` = `ready`, documents ready, speech `asr` and `tts` ready, the answers model configured, the worker running, and spend and context durable.
 - `journalctl --user -u me4-pi-lan -u me4-pi-lan-jobs --since <start>` has no traceback.
 - **Pass:** all of the above.
@@ -40,10 +40,10 @@ Sample once per second with `setup.py status` (or `systemctl --user show -p Memo
 | --- | --- | --- |
 | Stopped (before) | `setup.py stop` | no process in a Swift cgroup; Swift CPU 0 |
 | Initializing | `setup.py start` | record time to ready and peak CPU and memory |
-| Ready, idle | dashboard open, nothing asked, hands-free not armed | dashboard ≤ 1.2 GiB, worker ≤ 900 MiB, Swift CPU ≤ 5% of one core, no import running |
-| Ready, armed | **Arm Hey Swift**, no speech | Swift CPU ≤ 15% of one core plus the echo canceller |
+| Ready, idle | `setup.py start --mode text` (or `disarmed`), nothing asked | dashboard ≤ 1.2 GiB, worker ≤ 900 MiB, Swift CPU ≤ 5% of one core, no import running |
+| Ready, listening | `setup.py start` (hands-free, the default), **no browser open**, no speech | Swift CPU ≤ 15% of one core plus the echo canceller; "Hey Swift" answered with no dashboard |
 | Active | 5 typed and spoken turns | record per-turn CPU, memory peak, temperature |
-| Stopped again | `setup.py stop` | "no Swift unit or process remains"; microphone and speaker free (`arecord -l` device opens); temperature falls back towards the stopped baseline within 10 min |
+| Stopped again | `setup.py stop` | "no Swift unit or process remains" (no `pw-record` or `arecord`); microphone and speaker free (`arecord -D <device> -d 1 /dev/null` succeeds); temperature falls back towards the stopped baseline within 10 min |
 | After a reboot | `sudo reboot`, then log in | `setup.py status` shows Swift inactive and boot start off; nothing listens on 8765 |
 
 Then, only if the owner wants it: `setup.py boot on`, reboot, and Swift is ready without a login; `setup.py boot off` undoes it. Throughout, `vcgencmd get_throttled` must stay `0x0`.
@@ -66,7 +66,7 @@ Covered by step 1a. Also record the framework import cost: process PSS after sta
 
 ## 3. Physical audio: hands-free conversation on Pipecat
 
-Use the real USB microphone and speaker through the echo-cancel nodes. One speaker at normal distance (1–2 m) and one ambient-noise condition (a radio or fan at conversational level). Run 12 utterances, mixing direct, document and follow-up questions.
+Use the real USB microphone and speaker through the echo-cancel nodes. Start with `setup.py start` and run the first five utterances with **no dashboard open** (the laptop off or disconnected); open a phone dashboard only to watch the rest. Also check: **Disarm Hey Swift** releases the microphone, **Arm Hey Swift** re-arms, and closing the phone tab keeps the Pi listening. One speaker at normal distance (1–2 m) and one ambient-noise condition (a radio or fan at conversational level). Run 12 utterances, mixing direct, document and follow-up questions.
 
 | Measure | Gate |
 | --- | --- |

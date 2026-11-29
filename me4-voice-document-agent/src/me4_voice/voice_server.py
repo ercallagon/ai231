@@ -273,6 +273,63 @@ def start_context(command):
     return None
 
 
+class Unattended:
+    """Hands-free that no browser owns. Armed at start (ME4_START_MODE=handsfree) or from any dashboard, it keeps the
+    Pi listening for "Hey Swift" until a dashboard disarms it or Swift stops; closing a tab changes nothing. It runs
+    the same Pipecat host as a dashboard session (voice_pipeline.handsfree) through the same single microphone owner
+    (VoiceApp.pi_owner). Its events go to every connected Pi dashboard, which only watches and controls."""
+
+    RETRY_S, QUICK_FAILURES = 5, 3  # a capture that keeps failing within 30 s is given up after 3 tries
+
+    def __init__(self, app):
+        self.app, self.task, self.stop = app, None, asyncio.Event()
+
+    closed = False  # the session's "socket" never closes while Swift runs
+
+    async def send_json(self, payload):
+        for ws in list(self.app.sockets):
+            if not ws.closed:
+                with suppress(ConnectionError, RuntimeError):
+                    await ws.send_json(payload)
+
+    def owns(self):
+        return self.app.pi_owner is self
+
+    def arm(self, devices):
+        if self.app.wake is None or self.app.pi_owner is not None:
+            return False
+        self.stop.clear()
+        self.app.pi_owner, self.app.pi_mode = self, "handsfree"
+        self.task = asyncio.create_task(self.hold(devices))
+        return True
+
+    async def hold(self, devices):
+        failures = 0
+        try:
+            while not self.stop.is_set():
+                if self.app.pi_owner not in (None, self):
+                    break  # a dashboard took the microphone between retries
+                self.app.pi_owner, self.app.pi_mode = self, "handsfree"
+                started = time()
+                await self.app.pi_handsfree(self, self.stop, devices, uuid4().hex)
+                if self.stop.is_set():
+                    break
+                failures = failures + 1 if time() - started < 30 else 1
+                if failures >= self.QUICK_FAILURES:
+                    self.app.log({"at": time(), "errors": [{"stage": "handsfree_unattended", "error": "capture_failed"}]})
+                    break
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(self.stop.wait(), self.RETRY_S)
+        finally:
+            if self.app.pi_owner is self:
+                self.app.pi_owner = self.app.pi_mode = None
+
+    async def disarm(self, app=None):
+        self.stop.set()
+        if self.task is not None:
+            await asyncio.gather(self.task, return_exceptions=True)
+
+
 class VoiceApp:
     def __init__(self, db_path, bge_model=None, log_path=None, keyterms=(), uploads=None, speech=None, wake=None,
                  conversations=None):
@@ -286,6 +343,10 @@ class VoiceApp:
         self.pi_mode = None
         self.wake, self.wake_state = wake, "idle"
         self.speaker = None  # the Pi reply sink currently playing, for barge-in
+        # "handsfree": Swift arms the Pi microphone itself at start and from any dashboard (Unattended);
+        # "disarmed": a dashboard tab arms it and owns it; "text": no Pi audio at all.
+        self.start_mode = "disarmed"
+        self.unattended = Unattended(self)
 
     @property
     def duplex(self):
@@ -464,6 +525,9 @@ class VoiceApp:
         ws = web.WebSocketResponse(max_msg_size=4096, heartbeat=10)
         await ws.prepare(request)
         self.sockets.add(ws)
+        if self.unattended.owns():  # a dashboard that connects mid-session shows the running one
+            await ws.send_json({"type": "pi_handsfree", "state": self.wake_state, "reason": "unattended",
+                                "session_id": None})
         task = None
         stop = asyncio.Event()
         session_id = uuid4().hex
@@ -473,10 +537,20 @@ class VoiceApp:
                     command = message.json() if message.type == aiohttp.WSMsgType.TEXT else None
                 except ValueError:
                     command = None
+                if command == {"type": "disarm"} and self.unattended.owns():
+                    await self.unattended.disarm()  # stays disarmed until a dashboard arms it or Swift restarts
+                    continue
                 if command in ({"type": "stop"}, {"type": "disarm"}):
                     mode = "handsfree" if command["type"] == "disarm" else "ptt"
                     if self.pi_owner is ws and self.pi_mode == mode:
                         stop.set()
+                    continue
+                if self.start_mode == "text" and isinstance(command, dict) and command.get("type") in {"arm", "start"}:
+                    await ws.send_json({"type": "error", "stage": "text_only"})
+                    continue
+                if command == {"type": "arm"} and self.start_mode == "handsfree" and self.wake is not None:
+                    if not self.unattended.arm(devices):  # not owned by this tab: closing it keeps listening
+                        await ws.send_json({"type": "error", "stage": "pi_busy"})
                     continue
                 if command == {"type": "arm"}:
                     if self.wake is None:
@@ -929,11 +1003,27 @@ async def warm(voice, bge_model, pi_devices, deadline_s=60):
             task.cancel()
             report[name] = {"state": "timed out" if not task.done() else "failed"}
     report["context"] = await asyncio.to_thread(voice.conversations.stats)
-    report["hands_free"] = "available (arm it in the dashboard)" if voice.wake is not None else "not configured"
+    report["hands_free"] = await arm_at_start(voice, pi_devices)
     problems = [name for name, part in report.items() if readiness_problem(name, part)]
     voice.readiness = {"state": "ready", "ms": round((perf_counter() - started) * 1000), "problems": problems,
                        **report}
     return voice.readiness
+
+
+async def arm_at_start(voice, pi_devices, wait_s=10):
+    """In handsfree mode the Pi listens once Swift is ready, without a browser: the capture opens here."""
+    mode = getattr(voice, "start_mode", "disarmed")
+    if mode == "text":
+        return {"state": "text only (no Pi audio)"}
+    if voice.wake is None:
+        return {"state": "not configured"}
+    if mode != "handsfree" or not pi_devices:
+        return {"state": "disarmed (arm it in the dashboard)"}
+    voice.unattended.arm(pi_devices)
+    deadline = perf_counter() + wait_s
+    while voice.wake_state != "wake" and perf_counter() < deadline and voice.unattended.owns():
+        await asyncio.sleep(.1)
+    return {"state": "listening for Hey Swift" if voice.wake_state == "wake" else "microphone did not open"}
 
 
 def readiness_problem(name, part):
@@ -947,20 +1037,23 @@ def readiness_problem(name, part):
         return "state" in part or any(state != "connected" for state in part.values())
     if name == "audio":
         return "state" in part or "missing" in part.values()
+    if name == "hands_free":
+        return part.get("state") == "microphone did not open"
     return False
 
 
 def readiness_line(readiness):
     problems = readiness["problems"]
-    return (f"Ready in {readiness['ms'] / 1000:.1f} s" + (f"; check: {', '.join(problems)}" if problems else
-                                                          "; everything configured is connected"))
+    voice = readiness.get("hands_free", {}).get("state", "")
+    return (f"Ready in {readiness['ms'] / 1000:.1f} s" + (f"; voice: {voice}" if voice else "")
+            + (f"; check: {', '.join(problems)}" if problems else "; everything configured is connected"))
 
 
 VOICE = web.AppKey("voice", VoiceApp)
 
 
 def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None, token=None, pi_devices=None,
-              uploads=None, speech=None, wake=None, devices=None, warm_start=False):
+              uploads=None, speech=None, wake=None, devices=None, warm_start=False, start_mode="disarmed"):
     if jobs_db:
         jobs.initialize(jobs_db)
     conversations = Conversations(jobs_db)  # durable beside the jobs when configured
@@ -972,6 +1065,7 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
     voice.jobs_db = jobs_db
     voice.conversations = conversations
     voice.readiness = {"state": "starting"}
+    voice.start_mode = start_mode
     voice.authenticated = token is not None  # typed turns then come from a signed-in dashboard
     voice.devices = devices = devices or device_actions.Devices()  # simulated, in memory, unless configured
     job_routes = JobRoutes(jobs_db)
@@ -1030,6 +1124,7 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
         snapshot, services = await asyncio.gather(asyncio.to_thread(collect), voice.speech.health())
         snapshot["speech"].update(mcp=services, configured=all(s["state"] == "ready" for s in services.values()),
                                   handsfree={"available": voice.wake is not None, "state": voice.wake_state,
+                                             "start_mode": voice.start_mode, "unattended": voice.unattended.owns(),
                                              "duplex": voice.duplex,
                                              "session_idle_s": getattr(voice.wake, "session_idle_s", None),
                                              "echo_control": "pipewire-webrtc" if voice.duplex else None},
@@ -1062,6 +1157,7 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
     if voice.services:
         app.cleanup_ctx.append(voice.services.lifecycle)
     app.cleanup_ctx.append(device_clock)
+    app.on_shutdown.append(voice.unattended.disarm)  # releases the Pi microphone before the sockets close
     app.on_shutdown.append(voice.close_sockets)
     app.on_response_prepare.append(security_headers)
     app.add_routes([web.get("/", voice.index), web.get("/ws", socket),
@@ -1116,6 +1212,9 @@ def main():
     parser.add_argument("--wake-assets", type=Path, default=os.getenv("ME4_WAKE_ASSETS"))
     parser.add_argument("--wake-keywords", type=Path, default=os.getenv("ME4_WAKE_KEYWORDS"))
     parser.add_argument("--silero-model", type=Path, default=os.getenv("ME4_SILERO_MODEL"))
+    parser.add_argument("--start-mode", choices=("handsfree", "disarmed", "text"), default=os.getenv("ME4_START_MODE"),
+                        help="handsfree: listen for the wake phrase once ready, no browser needed (default when the "
+                             "hands-free assets are set); disarmed: a dashboard arms it; text: no Pi audio")
     parser.add_argument("--session-idle-seconds", type=float, default=float(os.getenv("ME4_SESSION_IDLE_S", "60")),
                         help="hands-free session inactivity before “Hey Swift” is needed again (5–600)")
     parser.add_argument("--tls-cert", type=Path)
@@ -1134,6 +1233,11 @@ def main():
         parser.error("Pi audio requires both ALSA devices, a private access token, and TLS.")
     wake = None
     wake_paths = (args.wake_assets, args.wake_keywords, args.silero_model)
+    start_mode = args.start_mode or ("handsfree" if all(wake_paths) and pi_devices else "disarmed")
+    if start_mode == "handsfree" and not (all(wake_paths) and pi_devices):
+        parser.error("Start mode handsfree needs Pi audio and the three wake/VAD asset paths.")
+    if start_mode == "text":
+        wake_paths = (None, None, None)  # no wake models, no microphone
     if any(wake_paths):
         if not pi_devices or not all(wake_paths):
             parser.error("Hands-free mode requires Pi HTTPS audio and all three wake/VAD asset paths.")
@@ -1141,7 +1245,7 @@ def main():
             wake = WakeVad(*wake_paths, session_idle_s=args.session_idle_seconds)
         except (ImportError, OSError, ValueError, RuntimeError) as error:
             parser.error(f"Hands-free setup failed: {error}")
-    if args.pi_echo_cancel:
+    if args.pi_echo_cancel and start_mode != "text":
         if wake is None or not all(pi_ptt.pipewire_node(device) for device in pi_devices or ()):
             parser.error("--pi-echo-cancel requires hands-free assets and pipewire: echo-cancel microphone and speaker.")
         wake.duplex = True
@@ -1173,7 +1277,7 @@ def main():
     print(f"Device actions: {devices.backend}" + (f", durable at {args.device_db}" if args.device_db else ", in memory"),
           flush=True)
     app = build_app(args.db, args.bge_model, args.log, keyterms, args.jobs_db, token, pi_devices, uploads,
-                    wake=wake, devices=devices, warm_start=True)
+                    wake=wake, devices=devices, warm_start=True, start_mode=start_mode)
 
     def listening(message):  # aiohttp calls this once the sockets listen, after the warm start
         line = readiness_line(app[VOICE].readiness)
