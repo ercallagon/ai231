@@ -75,7 +75,7 @@ These are settled. Each has its evidence in HISTORY and DECISIONS. Reopen one on
    ```
 4. On the Pi, follow UPGRADE.md step 1 ("From GitHub"): it fetches the tag, rebuilds, and checks that SHA-256. Then `setup.py check` and `setup.py credentials` (both read-only). The owner runs `setup.py install` (gated; Swift stays stopped) and `setup.py start`; `setup.py rollback` undoes an install.
 
-**Current:** Swift 1.2.0, tag `me4-capability-rc-dab8827acca5`, code-only bundle SHA-256 `e043437b409201d93bbf95d97704f9970cf7684d34c707f73bd37cfd8b1c3205` (full `19e9afca0f2b91ca62fab3302b0738c424f99ee103a143da113521f6ef3a2a86`), installed and running on the Pi under `~/ai231/me4-voice-document-agent` since 2026-11-29. On the Pi, use `swift update` / `swift rollback`; `setup.py` is the lower layer behind it.
+**Current:** Swift 1.3.0, tag `me4-capability-rc-6f8cc8420666`, code-only bundle SHA-256 `f4ae22e4de7d44fe11580ab8dde2e9dabffa46d49e79829900d134a0b3251ef6` (full `905d34b3a191924416e63b377106f7573bcd6500df8626f7ad9aa31da971e8da`): published, not installed. The Pi runs 1.2.0 (`dab8827acca5`) until the owner runs `swift update`.
 
 A code-only bundle refuses if any requirements file changed since the deployed revision. A first install, or new wheels, needs the full bundle (about 252 MiB, built on a Linux computer).
 

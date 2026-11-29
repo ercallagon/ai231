@@ -21,6 +21,10 @@ Focused tests verified wake-cue playback, timer and alarm dispatch, the existing
 
 Five frozen route checks passed with OpenRouter. C02 used the direct Canberra reply to scope the population follow-up and verified an exact synthetic quote and URL. Seven calls cost $0.00320 with zero Tavily or Deepgram usage. Offline: 24 tests and 47 subtests passed, with zero non-loopback connection attempts. G5 web selection is unchanged and substantive latency remains open. See HANDOVER for replay boundaries.
 
+## Swift 1.3.0: G15 live check and regression (2026-11-29; live laptop and offline)
+
+G15 failed at `c5e1432` (0 of 3) and passed after `f716101` (3 of 3, one run each, OpenRouter $0.01333). The suite found four product defects, fixed in `6f8cc84`; final 485 passed, 1 skipped. Release tag `me4-capability-rc-6f8cc8420666`; not installed on the Pi. Corrections to batch 1 records: STT finalize 0.16-0.28 s (plus one 0.80 s), 46-51 °C, and no memory or throttle readings were captured. Details: HANDOVER, "Release 1.3.0 and Batch 2".
+
 ## Offline fixes after Pi batch 1 (2026-11-29; offline, not released)
 
 `1d9d803` (G1 long creative answers; G2 logging interrupted turns), `f57ecac` (G5 local chime acknowledgement on web, combined and agent routes), `0a7931f` (G3 spoken citations without IPA markup or repeated sites). Focused suites: 117 passed, 2 skipped, 0 non-loopback connections; the full suite was not run. No provider calls and no Pi contact. Not yet released or heard on the Pi. G4 and the G5 selector were qualified in subsequent laptop runs. The substantive latency target remains open. Details: HANDOVER, "Offline fixes after batch 1".

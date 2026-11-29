@@ -52,6 +52,6 @@ Pi live batch 1 (1.2.0),"first audio, cited document answer (C09)",2901.7,ms,pi,
 Pi live batch 1 (1.2.0),"first audio, cited web answer (C06)",12079.6,ms,pi,dab8827acca5,evidence/pi-live-batch1.json
 Pi live batch 1 (1.2.0),"first audio, background-task acknowledgement (C07)",12656.7,ms,pi,dab8827acca5,evidence/pi-live-batch1.json
 Pi live batch 1 (1.2.0),barge-in speaker stop (software),8.7,ms,pi,dab8827acca5,evidence/pi-live-batch1.json
-Pi live batch 1 (1.2.0),"STT finalize, typical",164-209,ms,pi,dab8827acca5,evidence/pi-live-batch1.json
+Pi live batch 1 (1.2.0),"STT finalize, typical",164-276,ms,pi,dab8827acca5,evidence/pi-live-batch1.json
 Pi live batch 1 (1.2.0),OpenRouter spend,0.018575,USD,pi,dab8827acca5,evidence/pi-live-batch1.json
 Pi live batch 1 (1.2.0),Tavily credits,4,credits,pi,dab8827acca5,evidence/pi-live-batch1.json

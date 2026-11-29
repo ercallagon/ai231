@@ -1,6 +1,6 @@
 # Handover: Swift ME4 after the first Pi live acceptance
 
-Current as of 2026-11-29 (Swift 1.2.0 installed on the Pi; live batch 1 done; offline fixes for G1–G3 and the G5 chime, plus the live-qualified G4 routing fix and G5 web selector, are unreleased. See "Offline fixes after batch 1" and "G4/G5 laptop qualification"). This file is the entry point for the next agent (Codex): current deployment, what the live test showed, the gap register, the backlog with acceptance criteria, outstanding qualification, and repository continuity. Read it with [../AGENTS.md](../AGENTS.md), [STATUS.md](STATUS.md) (dated measurements), [DECISIONS.md](DECISIONS.md) (choices and why) and [HISTORY.md](HISTORY.md) (ME3 to now, rejected alternatives). Do not repeat what these files record as settled.
+Current as of 2026-11-29 (Swift 1.3.0 published, not installed: the Pi runs 1.2.0. Start with "Release 1.3.0 and Batch 2"; sections below it that say "unreleased" predate it.). This file is the entry point for the next agent (Codex): current deployment, what the live test showed, the gap register, the backlog with acceptance criteria, outstanding qualification, and repository continuity. Read it with [../AGENTS.md](../AGENTS.md), [STATUS.md](STATUS.md) (dated measurements), [DECISIONS.md](DECISIONS.md) (choices and why) and [HISTORY.md](HISTORY.md) (ME3 to now, rejected alternatives). Do not repeat what these files record as settled.
 
 ## Current state
 
@@ -13,10 +13,53 @@ Current as of 2026-11-29 (Swift 1.2.0 installed on the Pi; live batch 1 done; of
 | Services | `me4-pi-lan` (HTTPS dashboard on 8765, Pipecat voice host, router, LangChain agent, speech MCP children), `me4-pi-lan-jobs` (LangGraph tasks over SQLite), `me4-echo-cancel`, grouped by `me4.target`. No `[Install]` on the services; boot start only through `swift configure --boot on` (off). Linger is on, so a started Swift survives logout. |
 | Models and providers | Router and answers: OpenRouter, Gemini 3.1 Flash Lite (served by Google AI Studio). Speech: Deepgram nova-3 (STT) and aura-2-thalia (TTS) through Swift's own speech MCP servers. Web: Tavily. Wake: Sherpa-ONNX KWS gigaspeech 3.3M plus Silero VAD (0.7 / 0.85). Retrieval: FTS5 plus BGE-small (local ONNX), Tesseract OCR. GitHub: official GitHub MCP server v2.1.0. Spotify and Home Assistant: supported, not configured on this Pi. Device backend: simulated (`ME4_DEVICE_BACKEND` unset). |
 | Install and update contract | First time: `mkdir -p ~/ai231/me4-voice-document-agent && cd ~/ai231/me4-voice-document-agent`, `curl -fsSL -o swift https://raw.githubusercontent.com/ercallagon/ai231/main/me4-voice-document-agent/deploy/pi/swift.py`, `chmod +x swift && ./swift setup`. Later: `swift update`. Keys and integrations: `swift configure` (`--spotify`, `--home-assistant`). Lifecycle: `swift start / stop / status / restart / rollback / doctor / --version`. Setup and update run preflight only (no regression suite), never enable boot, and restart Swift only if it was running. See AGENTS.md, "Pi installation contract". |
-| Rollback and resources | `swift rollback` restores the configuration, units and databases from `var/runtime/backups/latest`; an update keeps only the installed release, its rollback target and their environments. `swift stop` leaves no Swift process or unit and frees the audio devices. Measured during batch 1: dashboard 443-535 MiB, worker about 19 MiB, 47-51 °C, no throttling. |
+| Rollback and resources | `swift rollback` restores the configuration, units and databases from `var/runtime/backups/latest`; an update keeps only the installed release, its rollback target and their environments. `swift stop` leaves no Swift process or unit and frees the audio devices. Batch 1 recorded 46-51 °C; it recorded no memory or throttle readings. |
 | Laptop qualification | Full suites last run for 1.0.0: 456 passed, 1 skipped (with assets); 411 passed, 46 skipped (without); 0 non-loopback connections. 1.1.0-1.2.0 changed only the installer, paths and the dashboard cookie; their focused installer and app tests passed (52, 2 skipped) plus the isolated fresh-init check. A full suite has not been rerun since 1.0.0. |
 | Spend | OpenRouter cumulative about $0.37 (ledger `~/benchmarks/spend/openrouter-ledger.jsonl` on the laptop, plus $0.0186 in batch 1 on the Pi's own key); Tavily 4 credits in batch 1. |
 | Licence | unassigned, pending the owner's review ([LICENSING.md](LICENSING.md); PyMuPDF is AGPL) |
+
+## Release 1.3.0 and Batch 2 (2026-11-29)
+
+**Release.** Tag `me4-capability-rc-6f8cc8420666`, code-only SHA-256 `f4ae22e4de7d44fe11580ab8dde2e9dabffa46d49e79829900d134a0b3251ef6` on `57e7ecf065f2` (identical from two builds and a fresh GitHub clone), full `905d34b3a191924416e63b377106f7573bcd6500df8626f7ad9aa31da971e8da` (140 wheels). Published in `deploy/pi/release.json`. The Pi was not contacted. The owner installs it with `swift update`; `swift rollback` returns to 1.2.0.
+
+**G15, live on the laptop, frozen `questions-r5.json` (hash checked), one run per arm.** OpenRouter $0.01333 of $0.02 (10 calls failing run and probe, 3 calls passing run). Evidence: `scratch/live-acceptance/g15-c5e1432.jsonl`, `g15-raw.jsonl`, `g15-fixed.jsonl`.
+
+| Case | Round 5 (final; later targeted) | `c5e1432` | 1.3.0 |
+| --- | --- | --- | --- |
+| f04 | abstained; both dates quoted | clarify refusal | 2016 (2021 file, paragraphs 38–48) against 2017 (2017 file, page 9), disagreement stated: pass |
+| q10 | abstained; "four", one file | clarify refusal | four (2021) against three (2017), Epidiolex named as the difference, both files cited: pass. It does not say Epidiolex was approved after the 2017 talk |
+| q06 | 10 to 27, no peak | 10 and 27, no peak | 10 (2014), peak 36 (2018), 27 (2019), page 22 pixels: pass |
+| Seconds / cost | f04 1.8, q10 4.9, q06 2.9 | 7.2, 6.0, 9.8 / $0.0090 | 2.5, 2.9, 3.7 / $0.0035 |
+
+Fixes (`f716101`, `tests/test_g15.py`): a year that names a cited file is not an unsupported figure (comparisons only); a comparison asks for one short quote per file and drops one it cannot copy; a rejected chart series keeps the user's words instead of the router's rewording, which skipped the completeness check. Quote matching is unchanged. **Limits:** the fixes were written against these same three cases and each passed once, so this is not held-out evidence. Why the first q06 reply was rejected is unknown (it was not kept; the probe repeat was valid). After a failed comparison the router can still replace the document abstention with the generic clarify text.
+
+**Regression.** First run at `f716101`: 480 passed, 5 failed, 1 skipped. The same 5 failed at `c5e1432` (that check reran the whole suite by mistake). Product defects fixed in `6f8cc84`: an authorized publish was not mentioned in its receipt; a repository edit did not name the repository; a task built from documents lost its sources (now kept, not read out); every goal over 80 characters became "Site build", so unrelated sites shared one repository name. Outdated wording and wake-cue assertions were updated; the recorded-wake test now requires exactly one cue per wake. Final run at `6f8cc84`: **485 passed, 1 skipped, 0 failed**, 0 non-loopback connections.
+
+**Remaining gaps.** Substantive web latency (p50 5.08 s against 4.5 s in replay; C07 unmeasured); all speaker, cue, GPIO and volume behaviour on the Pi; live publish; everything in "Outstanding qualification". Primary objective: unfamiliar-document qualification and the official class benchmark.
+
+**Batch 2 (owner present, about 20 minutes; observe only, stop after it).** Ask the owner only about physical outcomes.
+
+| # | Do | Pass |
+| --- | --- | --- |
+| 1 | Upload an unfamiliar ZIP from a phone | inventory ≤ 60 s, first cited answer ≤ 3 min, 95% coverage ≤ 15 min |
+| 2 | Exact fact, then an exact table figure from it | correct, file and locator cited, first audio ≤ 4.5 s |
+| 3 | "Do the documents agree…" on two of its files | both attributed and cited, or an honest abstention |
+| 4 | A chart trend over a year range (`ME4_VISUAL_ANSWERS=1`) | endpoints and peak from the page image, page cited |
+| 5 | A fact it does not contain | abstains |
+| 6 | C02 again: capital, then population | direct, then web with one attribution; "Canberra" carried over |
+| 7 | C03 again: long story, interrupt with "Stop. What's two plus two?" | story starts, stops at once, record has `interrupted: true`, no Pipecat ERROR |
+| 8 | C01 and a 20 s timer, speaking naturally over the cue | cue heard, no self-interruption, timer audible; change volume and mute once |
+| 9 | C06 again | chime ≤ 2 s; record first audio |
+
+**Matched ME3 comparison (existing evidence only; do not rerun ME3).** Pair rows by task; none is a controlled same-hardware comparison, so report no speed-up.
+
+| Task | ME3 evidence (read-only docs) | ME4 |
+| --- | --- | --- |
+| Direct one-sentence answer | pass; first PCM 4.74 s after text injection, no ASR (Phases 1–6 handoff) | C01 3.15 s from speech end on the Pi; Batch 2 #8 |
+| Web research | answer cut off, citation lost; backend replay 8.28–12.30 s to packet | C06 12.08 s, dated and cited; Batch 2 #9 |
+| Background build | acknowledgement about 4.5 s, task about 19.9 s, game did not work | C07 12.66 s to speech, task 3.9 s, browser test passed |
+| Barge-in to silence | unavailable (software stop only; REPORT) | C03 stopped, owner-confirmed; software 8.7 ms; Batch 2 #7 |
+| Pi audible latency, WER, class benchmark | unavailable (REPORT) | audible latency not acoustically measured, WER and official benchmark not run |
 
 ## Offline fixes after batch 1 (2026-11-29; checkpoint for Codex)
 
@@ -24,7 +67,7 @@ Commits on `main` after `6a090fb`. They are **not in a release yet**: the Pi sti
 
 | Commit | Gap | Change | Verified by | Still needs |
 | --- | --- | --- | --- | --- |
-| `1d9d803` | G1 | `decision()` accepts direct answers up to 3,000 characters (`MAX_DIRECT_ANSWER`; clarify stays at 600). The router prompt asks for at most about 250 words for a story, poem or explanation, and the router gets `ROUTE_MAX_TOKENS` = 2,048 (the 30 s timeout now applies up to 2,048 tokens). Confirmed cause: the 600-character cap (`agent.py`), or a truncation at 1,024 tokens. | `test_a_long_creative_direct_answer_is_kept_and_a_long_clarify_is_not` | a live check that the router writes the story in `answer` and streams it (about $0.001), then Pi |
+| `1d9d803` | G1 | `decision()` accepts direct answers up to 3,000 characters (`MAX_DIRECT_ANSWER`; clarify stays at 600). The router prompt asks for at most about 250 words for a story, poem or explanation, and the router gets `ROUTE_MAX_TOKENS` = 2,048 (the 30 s timeout now applies up to 2,048 tokens). Cause in C03 not confirmed: the 600-character cap and the 1,024-token cut-off would each reject such a reply, but the reply was not kept. | `test_a_long_creative_direct_answer_is_kept_and_a_long_clarify_is_not` | a live check that the router writes the story in `answer` and streams it (about $0.001), then Pi |
 | `1d9d803` | G2 | `VoiceApp.turn` wraps `turn_steps`. A cancelled turn logs its record once, with `interrupted: true` and whatever it reached: transcript, result, spoken text and timings. If it was cancelled during routing, the record has no result. | the barge-in test in `test_speech_mcp` asserts the interrupted record | Pi barge-in |
 | `f57ecac` | G5, part 1 | When the router picks `web`, `combined` or `agent` (`agent.SLOW_ROUTES`, through the new `on_route` callback) and nothing has been spoken, the hands-free pipeline plays a 0.24 s locally generated chime (`voice_pipeline.CUE`, a `Cue` DataFrame, so a barge-in drops it). It is timed as `timings.acknowledgement_ms`; `first_audio_sent_ms` still means the answer. It doesn't use the TTS queue, which is what made the removed spoken "Let me check." slow (p50 2.95 s, +0.66 s on the answer). | `test_a_slow_route_plays_the_local_chime_before_its_answer_and_a_direct_one_does_not`; the documents-route tests still play exactly the answer | Pi: hear it; check it does not trigger barge-in through the echo canceller; expect `acknowledgement_ms` ≈ routing time (0.9-1.8 s in batch 1), against the 1.2 s p50 gate |
 | `0a7931f` | G3 | `spoken()` for cited answers only: removes bracketed groups holding IPA, slash IPA, "ⓘ" and `[n]` markers; a line break becomes a sentence end; adds a period before the citation; names sites without `www.` or a language label (`spoken_host`); names each site once. Quotes in `sources` stay verbatim. Direct answers are untouched, because their text must match what already streamed. | `SpokenCitationTests` in `test_voice.py` with the exact C02 strings; existing citation tests unchanged | Pi listen |
@@ -135,7 +178,7 @@ Ten spoken commands on the reference Pi 5 (release `dab8827acca5`, hands-free th
 | C09 | "How long must the Kestrel-64 relay cool before reset?" | documents | 2.90 s | "73 seconds", handbook page 2 | heard | PASS |
 | C10 | absent fact (mounting-bolt torque) | documents | 4.00 s | abstained, no invented figure | heard | PASS |
 
-Targets for comparison: transcript finalized ≤ 0.8 s p50 (measured 0.16–0.21 s, and 0.80 s once right after a barge-in); first audio ≤ 2.5 s for direct answers and ≤ 4.5 s for cited ones. No turn logged an error. The journal had one ERROR/WARNING pair at the barge-in. Temperature stayed at 47–51 °C with no throttling.
+Targets for comparison: transcript finalized ≤ 0.8 s p50 (measured 0.16–0.28 s, and 0.80 s once right after a barge-in); first audio ≤ 2.5 s for direct answers and ≤ 4.5 s for cited ones. No turn logged an error. The journal had one ERROR/WARNING pair at the barge-in. Temperature was 46–51 °C; throttling was not recorded.
 
 ### Failures and suspected code locations
 
@@ -208,7 +251,7 @@ Venue: **offline** (laptop, no providers: recorded replies, doubles, unit tests)
 
 | Area | Done | Pending | Venue |
 | --- | --- | --- | --- |
-| ME3 capability parity | Batch 1: wake, follow-up, barge-in (physically confirmed), timer and LED (software, simulated), web with citations, background task and status | Wake rate ≥ 9/10 and 0 false wakes in 5 min; speech-end to transcript p50 over ≥ 20 turns (batch 1 showed 0.16-0.21 s); WER ≤ 10%; music (Spotify); smart home (Home Assistant); physical LED and display; alarms and reminders; 5 min of combined conversation | Pi with the owner |
+| ME3 capability parity | Batch 1: wake, follow-up, barge-in (physically confirmed), timer and LED (software, simulated), web with citations, background task and status | Wake rate ≥ 9/10 and 0 false wakes in 5 min; speech-end to transcript p50 over ≥ 20 turns (batch 1 showed 0.16-0.28 s); WER ≤ 10%; music (Spotify); smart home (Home Assistant); physical LED and display; alarms and reminders; 5 min of combined conversation | Pi with the owner |
 | ME4 document intelligence | Laptop Rounds 3-5 (BENCHMARK); Pi batch 1: one cited answer and one abstention on the Harbor set | Unfamiliar ZIP from a phone (inventory ≤ 60 s, first cited answer ≤ 3 min, 95% coverage ≤ 15 min); exact table figure; two-document question; mixed documents-and-web question; visual (chart and slide) answers on the Pi | Pi |
 | Large-file ingestion | Laptop only (2,313 pages in 592 s) | 668 MiB, 1,553-file `site-360` archive on the Pi (laptop copy `scratch/document-scale/zips/site-360.zip`, SHA-256 starting `005481b3`): first cited answer ≤ 3 min, ≥ 95% coverage in 15 min, dashboard ≤ 1.2 GiB, no OOM, pause and resume | Pi |
 | Combined reasoning and tasks | Laptop live GitHub lifecycle (evidence/live-github-qualification.json); Pi: one site task built and tested | Publish (approval; G10 first); GitHub MCP read on the Pi; a SIGKILL mid-task resume on the Pi | live, Pi |

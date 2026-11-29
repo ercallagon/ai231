@@ -488,7 +488,7 @@
   {
    "stage": "Pi live batch 1 (1.2.0)",
    "metric": "STT finalize, typical",
-   "value": "164-209",
+   "value": "164-276",
    "unit": "ms",
    "label": "pi",
    "revision": "dab8827acca5",
