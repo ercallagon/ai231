@@ -1,12 +1,13 @@
 {
  "note": "Machine-readable timeline of Swift ME3 to ME4 releases. Numbers live in results.json; the full records are the linked docs. Labels as in results.json.",
  "current_release": {
-  "tag": "me4-capability-rc-5e23e6106d7a",
-  "commit": "5e23e6106d7a5f1c579e7d2cd77ff0941aab39b7",
-  "bundle": "swift-me4-5e23e6106d7a-aarch64.tar.gz",
+  "tag": "me4-capability-rc-385dc8d9a765",
+  "commit": "385dc8d9a7651b95e303e4be08589f9a06211ef7",
+  "bundle": "swift-me4-385dc8d9a765-aarch64.tar.gz",
   "code_only_on": "57e7ecf065f2",
-  "bundle_sha256": "d6f551f72fa9d788c243596bfddb4c9738f4760224a826fc88108f4c65b3d76b",
-  "qualified": "laptop only (offline suites and a bounded live GitHub run); not deployed"
+  "bundle_sha256": "3de97add0f57d23bd2907c29d7dee9526f7a78b82abd1265f117b6a91599cc8c",
+  "supersedes": "me4-capability-rc-5e23e6106d7a",
+  "qualified": "laptop only (offline suites, real-process start/stop, $0 live credential checks); not deployed"
  },
  "deployed_on_pi": {
   "commit": "57e7ecf065f2",
@@ -118,6 +119,14 @@
    "bundle_sha256": "d6f551f72fa9d788c243596bfddb4c9738f4760224a826fc88108f4c65b3d76b",
    "where": "laptop (live)",
    "record": "STATUS.md#live-github-qualification-2026-11-29-laptop-pi-not-contacted"
+  },
+  {
+   "stage": "User-controlled lifecycle",
+   "date": "2026-11-29",
+   "tag": "me4-capability-rc-385dc8d9a765",
+   "bundle_sha256": "3de97add0f57d23bd2907c29d7dee9526f7a78b82abd1265f117b6a91599cc8c",
+   "where": "laptop (offline; live $0 credential checks)",
+   "record": "STATUS.md#user-controlled-lifecycle-release-2026-11-29-laptop-only-pi-not-contacted"
   }
  ],
  "spend": {

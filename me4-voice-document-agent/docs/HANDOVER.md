@@ -1,17 +1,18 @@
 # Handover: from the laptop-qualified release to Pi qualification and grading
 
-Current as of 2026-11-29. The feature freeze is in effect: change code only to fix a defect a gate demonstrates. What was done before is in [HISTORY.md](HISTORY.md); this file is what to do next. The Baseline 3+ handover that this file replaces is in Git history (`git show 5d4d36a:me4-voice-document-agent/docs/HANDOVER.md`).
+Current as of 2026-11-29 (user-controlled lifecycle release). The feature freeze is in effect: change code only to fix a defect a gate demonstrates. What was done before is in [HISTORY.md](HISTORY.md); this file is what to do next. The Baseline 3+ handover that this file replaces is in Git history (`git show 5d4d36a:me4-voice-document-agent/docs/HANDOVER.md`).
 
 ## Current state
 
 | Item | Value |
 | --- | --- |
 | Source of truth | `main` of `https://github.com/ercallagon/ai231`, folder `me4-voice-document-agent/` |
-| Deployable release | tag `me4-capability-rc-5e23e6106d7a` → commit `5e23e6106d7a5f1c579e7d2cd77ff0941aab39b7` |
-| Bundle | `swift-me4-5e23e6106d7a-aarch64.tar.gz`, code only on top of `57e7ecf065f2` (requirements unchanged), 0.7 MiB |
-| Bundle SHA-256 | `d6f551f72fa9d788c243596bfddb4c9738f4760224a826fc88108f4c65b3d76b`; reproducible, so building from the tag must give exactly this |
+| Deployable release | tag `me4-capability-rc-385dc8d9a765` → commit `385dc8d9a7651b95e303e4be08589f9a06211ef7` (user-controlled lifecycle; supersedes `me4-capability-rc-5e23e6106d7a`) |
+| Bundle | `swift-me4-385dc8d9a765-aarch64.tar.gz`, code only on top of `57e7ecf065f2` (requirements unchanged), 0.7 MiB |
+| Bundle SHA-256 | `3de97add0f57d23bd2907c29d7dee9526f7a78b82abd1265f117b6a91599cc8c`; reproducible, so building from the tag must give exactly this |
+| Lifecycle | Swift is stopped after boot; install and upgrade never enable or start it. `setup.py start / status / stop / restart`, boot start only by `setup.py boot on` ([SETUP.md](SETUP.md#operation)). The owner installs and starts it personally. |
 | On the Pi | Baseline 2, `57e7ecf065f2`, last seen healthy 2026-11-27. The Pi was unreachable on 2026-11-28 and 29 and has not been contacted since. |
-| Laptop qualification of the release | full suite 431 passed, 1 skipped, 0 non-loopback connections. Without optional assets: 389 passed, 43 skipped, 0 failed. |
+| Laptop qualification of the release | full suite 441 passed, 1 skipped, 0 failed, 0 non-loopback connections (227 s, 490 MiB peak). Without optional assets: 399 passed, 43 skipped, 0 failed. |
 | Provider spend so far | OpenRouter $0.349264 cumulative (ledger `~/benchmarks/spend/openrouter-ledger.jsonl`, local); Tavily and Deepgram within earlier ceilings |
 | Licence | unassigned, pending the owner's review ([LICENSING.md](LICENSING.md); PyMuPDF is AGPL) |
 
@@ -35,28 +36,31 @@ Commits on `main` after the release tag change only documentation. The bundle sh
 
 Each gate has a procedure in [../deploy/pi/ACCEPTANCE.md](../deploy/pi/ACCEPTANCE.md) or [../deploy/pi/UPGRADE.md](../deploy/pi/UPGRADE.md). Its session budget is OpenRouter $0.30, Deepgram $1.00 and Tavily 15 credits, which the owner must approve. Any FAIL in gates 1–4 means rollback (`setup.py rollback`) and triage.
 
-1. **Pi connectivity.** The owner confirms the Pi is on the LAN. Then reach it with the SSH alias the owner provides; never sweep the network without permission. Record `hostname`, `uname -m`, `python3 --version`, `free -m`, `vcgencmd measure_temp`, and `systemctl --user status me4-pi-lan me4-pi-lan-jobs` (expected: Baseline 2 healthy).
-2. **Deploy the exact release from GitHub** (UPGRADE.md step 1, "From GitHub"), with:
+**The owner installs, configures and starts Swift personally**, to prove the documented procedure works without an agent. The agent may prepare a checkout but must not install, initialize, configure or start Swift, and must not restart the old Baseline 2 deployment, until the owner confirms that setup and startup are complete.
+
+1. **Pi connectivity and a read-only look.** The owner confirms the Pi is on the LAN. Then reach it with the SSH alias the owner provides; never sweep the network or retry repeatedly. Record `hostname`, `uname -m`, `python3 --version`, `free -m`, `vcgencmd measure_temp`, `vcgencmd get_throttled`, and `systemctl --user is-active me4-pi-lan me4-pi-lan-jobs me4-echo-cancel` and `is-enabled` for each. Baseline 2 was enabled at boot; if it is running, record `top -b -n1` and `systemd-cgls --user` for the load diagnosis, and stop it only with the owner's permission.
+2. **Stage the exact release from GitHub** (UPGRADE.md step 1, "From GitHub"), without touching the running deployment:
    ```bash
-   TAG=me4-capability-rc-5e23e6106d7a; DEPLOYED=57e7ecf065f2
-   EXPECT=d6f551f72fa9d788c243596bfddb4c9738f4760224a826fc88108f4c65b3d76b
+   TAG=me4-capability-rc-385dc8d9a765; DEPLOYED=57e7ecf065f2
+   EXPECT=3de97add0f57d23bd2907c29d7dee9526f7a78b82abd1265f117b6a91599cc8c
    ```
-   Then run `python3 ~/swift-me4/releases/5e23e6106d7a/deploy/pi/setup.py check`. It must report the existing environment as reusable and every credential present. Then run `setup.py install`. It gates on preflight and the ARM64 qualification tests under `MemoryMax=1536M`, backs up, switches, checks health within 60 s, and rolls back by itself on failure.
-3. **Environment and credentials** (ACCEPTANCE step 0 and 1).
-   - `/api/status` within 60 s shows documents, ASR and TTS ready, the model configured, the worker running, and spend and context durable.
-   - The journal has no traceback.
-   - Required credentials: OpenRouter and Deepgram. Optional: Tavily, GitHub, Spotify (`spotify_auth.py`, a one-time sign-in), and Home Assistant (`mcp-services.json`).
-4. **Automatic startup and laptop-independent operation** (ACCEPTANCE steps 1 and 1a).
-   - A cold reboot brings both services up without a login.
+   Then run `python3 ~/swift-me4/releases/385dc8d9a765/deploy/pi/setup.py check` (read-only) and `setup.py credentials` (free, read-only). `check` must report the existing environment as reusable and every credential present. **Pause here** and hand the owner the commands in SETUP.md, "Upgrading an existing installation".
+3. **The owner installs and starts** (ACCEPTANCE steps 0 and 1). The owner runs `setup.py install` (gate, backup, switch; Swift stays stopped and the old boot start is removed) and `setup.py start`, then confirms. Afterwards check:
+   - `setup.py status` shows ready, and `/api/status` `lifecycle` names no problem other than the unconfigured options;
+   - the journal has no traceback;
+   - required credentials: OpenRouter and Deepgram. Optional: Tavily, GitHub, Spotify (`spotify_auth.py`, a one-time sign-in), and Home Assistant (`mcp-services.json`).
+4. **Lifecycle, resources and laptop-independent operation** (ACCEPTANCE steps 1a and 1b).
+   - The five states: stopped, initializing, ready and idle, active, stopped again. Ready-idle Swift CPU ≤ 5% of one core; after stop no Swift process remains and the USB audio devices are free; temperature returns towards the stopped baseline.
+   - A reboot leaves Swift stopped, with boot start off.
    - With the laptop off, a phone runs one document turn, one web turn and one upload. `ss -tnp` shows only provider hosts.
-   - A restart keeps the corpus, conversation, tasks and spend.
+   - `setup.py restart` keeps the corpus, conversation, tasks and spend.
 5. **Dashboard and an unfamiliar document set** ([SETUP.md](SETUP.md#testing-with-an-unfamiliar-surprise-document-set)).
    - A fresh ZIP that was never indexed is uploaded from a phone browser.
    - Targets: inventory ≤ 60 s, first cited native answer ≤ 3 min, 95% native coverage ≤ 15 min. Record OCR and BGE throughput.
    - Questions cover a fact and a follow-up, an exact table figure, two documents, an absent fact (it must abstain), and a mixed documents-and-web question.
 6. **Large-archive ARM64 ingestion and resources** (ACCEPTANCE steps 5 and 6).
    - Use the 668 MiB, 1,553-file `site-360` archive already on the Pi. Baseline 2 failed here; Baseline 3's fixes are untested on the Pi.
-   - Gates: first cited answer ≤ 3 min, ≥ 95% coverage in 15 min, dashboard ≤ 1.2 GiB and no OOM, restart resumes.
+   - Gates: first cited answer ≤ 3 min, ≥ 95% coverage in 15 min, dashboard ≤ 1.2 GiB and no OOM, a restart pauses the import and **Resume** continues it from its checkpoints.
    - Combined load: 5 min of hands-free conversation plus a site build during enrichment.
 7. **Physical voice and peripherals** (ACCEPTANCE step 3).
    - Wake "Hey Swift" ≥ 9/10 with 0 false wakes in 5 min.
@@ -73,7 +77,7 @@ Each gate has a procedure in [../deploy/pi/ACCEPTANCE.md](../deploy/pi/ACCEPTANC
 10. **Grading artifacts and the release record.**
     - Add a "Pi (this run)" table to STATUS and append the rows, labelled `pi` or `official_benchmark`, to `evidence/results.json` and `.csv`.
     - Update README's "Known limitations".
-    - If a fix was needed, tag a successor (`me4-capability-rc-<12-char rev>`), build it reproducibly, record its SHA-256, and redeploy through gate 2.
+    - If a fix was needed, tag a successor (`me4-capability-rc-<12-char rev>`), build it reproducibly, record its SHA-256, and stage it through gate 2; the owner installs it.
 
 **Accepted** when gates 1–8 pass, or each miss in 5–7 is recorded with its measured cause. Gate 9 is required for the class score.
 
@@ -89,6 +93,8 @@ Each gate has a procedure in [../deploy/pi/ACCEPTANCE.md](../deploy/pi/ACCEPTANC
 | Selective visual captions | the appendix below; only for documents approved for cloud processing | up to the per-ZIP budget |
 | Raspberry Pi 4 | a full ACCEPTANCE run on that board before calling it supported | as for gates 1–8 |
 | Smart Turn endpointing | deferred until labelled Pi pause data exists (DECISIONS) | — |
+| Boot start | only if the owner wants it: `setup.py boot on`, reboot, Swift ready without a login; `boot off` undoes it | $0 |
+| Hands-free without a browser | today a signed-in dashboard must arm "Hey Swift" and keep the tab open. Arming at start is a feature, outside the freeze; the owner decides | — |
 | Licence | the owner's choice; see LICENSING.md | — |
 
 ## GitHub authority and its known limits
@@ -109,7 +115,7 @@ Each gate has a procedure in [../deploy/pi/ACCEPTANCE.md](../deploy/pi/ACCEPTANC
 | Offline, doubles or official binary (`offline`) | the suites; Home Assistant and Spotify doubles; MCP tool-schema sizes; `setup.py init` sandbox | tests/, evidence/mcp-tool-selection.json |
 | Projected, not measured | Pi ingest time for class packs (HR about 23 min, CS about 32 min); official-run cost | BENCHMARK |
 | Blocked by permissions | GitHub Pages (token lacks `pages=write`) | evidence/live-github-qualification.json |
-| Deferred to hardware | every gate above for this release; physical voice; GPIO; Pi 4 | this file |
+| Deferred to hardware | every gate above for this release; physical voice; GPIO; Pi 4; the lifecycle states and their resource use on the Pi | this file |
 
 ## Appendix: selective visual captions (optional, off by default)
 
@@ -120,7 +126,7 @@ Cloud captioning sends selected original images (full-page rasters, sparse vecto
    ME4_VISUAL_ANSWERS=1                  # answer visual questions from the original pixels
    ME4_VISUAL_CAPTION_BUDGET_USD=0.10    # per-ZIP caption ceiling; unset or below 0.005 disables captions
    ```
-2. Run `systemctl --user restart me4-pi-lan`. The upload panel then offers "Make diagrams searchable with cloud vision … up to $0.10 per ZIP".
+2. Run `setup.py restart`. The upload panel then offers "Make diagrams searchable with cloud vision … up to $0.10 per ZIP".
 3. Tick the box per upload. Without the tick, or without the budget, ingestion is purely Pi-native.
 4. Captions are cached by model, prompt recipe, content digest and locator, so a re-upload makes zero caption calls. The upload record shows `visual.state`, `provider_calls`, `billed_usd` and `uncertain_requests`.
 

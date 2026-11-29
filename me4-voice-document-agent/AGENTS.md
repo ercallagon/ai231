@@ -4,7 +4,7 @@ Start here. This file and the documents it links are the whole handover, so no e
 
 ## What this is
 
-Swift is a voice and document assistant that runs entirely on a Raspberry Pi 5. Two user services run on the Pi:
+Swift is a voice and document assistant that runs entirely on a Raspberry Pi 5. The Pi is a shared device, so Swift runs only when the owner starts it: stopped after boot, never enabled or started by an install, released completely by `setup.py stop`, and started at boot only after `setup.py boot on`. Two user services, grouped by `me4.target`, run on the Pi:
 - `me4-pi-lan`: the HTTPS dashboard, the Pipecat voice host, the turn router and the LangChain agent;
 - `me4-pi-lan-jobs`: LangGraph durable tasks over a SQLite queue.
 
@@ -50,6 +50,7 @@ These are settled. Each has its evidence in HISTORY and DECISIONS. Reopen one on
 
 ## Authorization and budget
 
+- **The owner installs, configures and starts Swift on the Pi personally.** An agent may stage a release and run the read-only `check` and `credentials`, then pauses until the owner confirms that setup and startup are complete.
 - **The owner must approve:**
   - Pi contact, SSH and deployment, only after the owner confirms the Pi is reachable;
   - paid inference;
@@ -69,9 +70,9 @@ These are settled. Each has its evidence in HISTORY and DECISIONS. Reopen one on
    ```bash
    python3 -I deploy/pi/build_release.py bundle <rev> OUT --code-only <deployed rev>
    ```
-4. On the Pi, follow UPGRADE.md step 1 ("From GitHub"): it fetches the tag, rebuilds, and checks that SHA-256. Then run `setup.py check`, `setup.py install` (gated, with automatic rollback), and `setup.py rollback` if needed.
+4. On the Pi, follow UPGRADE.md step 1 ("From GitHub"): it fetches the tag, rebuilds, and checks that SHA-256. Then `setup.py check` and `setup.py credentials` (both read-only). The owner runs `setup.py install` (gated; Swift stays stopped) and `setup.py start`; `setup.py rollback` undoes an install.
 
-**Current:** tag `me4-capability-rc-5e23e6106d7a`, bundle SHA-256 `d6f551f72fa9d788c243596bfddb4c9738f4760224a826fc88108f4c65b3d76b`. The Pi still runs `57e7ecf065f2`.
+**Current:** tag `me4-capability-rc-385dc8d9a765`, bundle SHA-256 `3de97add0f57d23bd2907c29d7dee9526f7a78b82abd1265f117b6a91599cc8c`. The Pi still runs `57e7ecf065f2` (Baseline 2, which its old setup enabled at boot).
 
 A code-only bundle refuses if any requirements file changed since the deployed revision. A first install, or new wheels, needs the full bundle (about 252 MiB, built on a Linux computer).
 
@@ -89,7 +90,7 @@ Optional assets enable more tests: `ME4_TEST_GITHUB_MCP`, `ME4_TEST_CHROMIUM`, `
 
 ## Known limitations and what is unverified
 
-- **Not qualified for this release:** everything on the Pi, which was unreachable after Baseline 2. That includes physical voice, AEC and barge-in, ARM64 ingestion of the 1,553-file archive (failed on Baseline 2; fixed on the laptop only), and the execution-placement check.
+- **Not qualified for this release:** everything on the Pi, which was unreachable after Baseline 2. That includes the lifecycle states and their resource use, and the absence of a boot start after reboot. That includes physical voice, AEC and barge-in, ARM64 ingestion of the 1,553-file archive (failed on Baseline 2; fixed on the laptop only), and the execution-placement check.
 - **Not verified live:**
   - GitHub Pages enablement (the token lacks `pages=write`);
   - merged pull requests;
@@ -98,4 +99,5 @@ Optional assets enable more tests: `ME4_TEST_GITHUB_MCP`, `ME4_TEST_CHROMIUM`, `
   - Home Assistant, Spotify, and the GPIO LED and display.
 - **Not run:** the official class benchmark, and anything on a Raspberry Pi 4.
 - **Open document weaknesses** (Round 5): cross-document contradictions and some chart questions come back partial or missing.
+- **Hands-free needs an open dashboard.** A signed-in dashboard arms "Hey Swift", and closing that tab releases the microphone. Arming at start without a browser is outside the freeze.
 - **Design limits:** calls and SMS are declined. GitHub writes beyond issues, comments, pull requests and forks stay on the connected account.

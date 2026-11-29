@@ -41,7 +41,8 @@ A result is never promoted to a stronger label.
 | Round 5 | 2026-11-29 | tag `me4-bench-readiness-rc-62f409b6a91c` | laptop, live | 16 frozen cases: 11 correct, 1 correct abstention, 0 wrong | BENCHMARK "Round 5" |
 | GitHub-first release workflow | 2026-11-29 | `8a90052` | laptop | Pi builds the bundle from a pushed tag; draft PR #1 | STATUS, UPGRADE.md |
 | Capability completion | 2026-11-29 | tag `me4-capability-rc-e056bf9d0762` | laptop, offline | GitHub task, MCP services, `setup.py init`, ME3 parity, docs | STATUS "Capability completion" |
-| Live GitHub qualification | 2026-11-29 | tag `me4-capability-rc-5e23e6106d7a` (**current release**) | laptop, live | 3 defects found and fixed; lifecycle verified except Pages | STATUS "Live GitHub qualification" |
+| Live GitHub qualification | 2026-11-29 | tag `me4-capability-rc-5e23e6106d7a` | laptop, live | 3 defects found and fixed; lifecycle verified except Pages | STATUS "Live GitHub qualification" |
+| User-controlled lifecycle | 2026-11-29 | tag `me4-capability-rc-385dc8d9a765` (**current release**) | laptop, offline | stopped after boot, warm explicit start, full release on stop, boot opt-in, credential check | STATUS "User-controlled lifecycle release" |
 
 Baselines 1–3 were preserved as branches. Baseline 1 and the pre-Baseline 2 state also exist on the Pi as `~/swift-me4-snapshots/20261126-133655-before-baseline2`.
 
@@ -169,6 +170,11 @@ Expected official-run costs and resources: BENCHMARK "Expected official costs an
   - deletion behind one approval.
 
   GitHub Pages was refused (HTTP 403, the token lacks `pages=write`). Suite: 431 passed, 1 skipped. Details: [evidence/live-github-qualification.json](evidence/live-github-qualification.json).
+
+
+## User-controlled lifecycle (2026-11-29, `385dc8d`, `offline`)
+
+The owner redefined the Pi as a shared development device. Swift is now stopped after boot. Install and upgrade never enable or start it, and an upgrade removes the boot links that Baseline 2's setup created. `setup.py start` warms speech, retrieval, MCP and audio checks before systemd's `READY=1`, and `stop` releases every Swift process and device. Boot start is opt-in (`boot on`). A start no longer resumes an unfinished import by itself, and `setup.py credentials` verifies the stored keys for free. Owner's Baseline 2 observation: 197% CPU, 22.3% RAM, 65.3 °C and 6,432 RPM while running; 46.6 °C after stopping. Its cause is still to be measured on the Pi. Details: DECISIONS "User-controlled lifecycle".
 
 ## Decisions by area
 

@@ -13,6 +13,24 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 | Polished dashboard | Chromium verified desktop and mobile layout, source citations, tasks, and Pi Start/Stop. A simulated service restart reconnected without replaying the interrupted turn. |
 | Web research | Prior live Tavily qualification returned verified quotes on two scoped questions and abstained on a missing fact. The Pi worker uses the same SQLite job state and retry rules. |
 
+## User-controlled lifecycle release (2026-11-29; laptop only, Pi not contacted)
+
+Release `me4-capability-rc-385dc8d9a765` (commit `385dc8d9a7651b95e303e4be08589f9a06211ef7`). Code-only bundle on top of `57e7ecf065f2`, SHA-256 `3de97add0f57d23bd2907c29d7dee9526f7a78b82abd1265f117b6a91599cc8c`, built twice here and once from a fresh GitHub clone with identical bytes. It supersedes `me4-capability-rc-5e23e6106d7a`. Decision record: DECISIONS, "User-controlled lifecycle".
+
+| Check | Result | Label |
+| --- | --- | --- |
+| Full suite, with assets | 441 passed, 1 skipped, 229 subtests, 227 s, 490 MiB peak, 0 non-loopback connections | offline |
+| Full suite, without optional assets | 399 passed, 43 skipped, 0 failed, 159 s | offline |
+| Production entry point, explicit start and stop | `python -m me4_voice.voice_server` sends `STATUS=Loading…`, then `READY=1` with the readiness line after its warm start; it opens the speech MCP children; SIGTERM exits 0 and leaves no child process (`tests/test_lifecycle.py`) | offline, real process |
+| Warm start of retrieval | first retrieval after warm-up 11–13 ms, against 0.69–0.77 s cold (BGE plus vectors, synthetic live-acceptance index, x86) | offline, laptop |
+| `setup.py` lifecycle in the sandbox HOME | install neither enables nor starts anything, removes boot links left by earlier releases, keeps an owner's `boot on`; `start`, `stop`, `status`, `boot`, `install --start` with automatic rollback, and `rollback` leaving Swift stopped | mock (systemctl stubs) |
+| `setup.py credentials` against the laptop's own keys | OpenRouter, Deepgram, Tavily and GitHub accepted (free read-only requests, no key printed) | live, $0 |
+| Pi lifecycle states, resource use, reboot without autostart | not run; ACCEPTANCE step 1a | deferred to hardware |
+
+**Found while verifying.** Since the consolidation commit (`542a3e3`), a plain `pytest` from the project folder stopped during collection on `experiments/benchmark/rerank_test.py`. pytest collects `*_test.py` files, and that script used `os` before importing it. The clean-clone check had run only the Pi gate list, which hid it. Now `pytest.ini` limits collection to `tests/`, and the import is fixed.
+
+**Baseline 2's resource use is unexplained on the Pi.** The leading recorded candidate is the unfinished `site-360` import, which Baseline 2 resumed at every service start (DECISIONS). The old deployment was not restarted, and the cause will be measured, not assumed.
+
 ## Live GitHub qualification (2026-11-29; laptop, Pi not contacted)
 
 The user authorized one bounded live run: +$0.05 cumulative OpenRouter, a disposable public repository with synthetic content, and its deletion at the end.
