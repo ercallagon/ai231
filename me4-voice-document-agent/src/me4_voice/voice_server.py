@@ -184,7 +184,8 @@ def guard(token, pi_voice=False):
                 login = (await request.post()).get("token", "")
                 if isinstance(login, str) and hmac.compare_digest(login.encode(), token.encode()):
                     response = web.Response(status=303, headers={"Location": "/"})
-                    response.set_cookie(PI_COOKIE, token, httponly=True, secure=True, samesite="Strict", path="/")
+                    response.set_cookie(PI_COOKIE, token, httponly=True, secure=True, samesite="Strict", path="/",
+                                        max_age=30 * 86400)  # sign in once per browser, not per visit
                     return response
                 return web.Response(text=LOGIN_PAGE, content_type="text/html", status=401)
             offered = request.cookies.get(PI_COOKIE, "")

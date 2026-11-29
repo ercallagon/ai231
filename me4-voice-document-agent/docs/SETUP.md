@@ -58,7 +58,7 @@ python3 swift.py setup     # packages, verified release, models, audio devices, 
 1. Installs missing system packages (`git`, `openssl`, `python3-venv`, Chromium, GPIO libraries) with `sudo apt-get`.
 2. Downloads the latest approved release from GitHub and checks it against the published checksum; a mismatch installs nothing. An existing Python environment is reused; a new Pi builds it once from the pinned packages.
 3. Finds the USB microphone and speaker, and downloads the retrieval, OCR, wake-phrase and voice-activity models (each checked against a pinned SHA-256, kept and reused). It creates the dashboard's certificate and sign-in token.
-4. Asks once for each missing key with hidden input (Enter skips an optional one) and stores it in an owner-only file.
+4. Asks once, right away, for each missing key with hidden input: OpenRouter and Deepgram (required), Tavily and GitHub (optional; Enter skips). Each is stored in an owner-only file. At the end it prints the dashboard sign-in token, so nothing is left to do after setup.
 5. Checks the configuration, credentials, models and dependencies (seconds) and installs the services. It runs no regression tests (a developer check: `setup.py install --run-tests`).
 
 On a Pi that already has the environment and models, setup takes well under a minute. Swift stays stopped and is never enabled at boot. Then:
@@ -102,7 +102,7 @@ python3 swift.py --version
 journalctl --user -b -u me4-pi-lan -u me4-pi-lan-jobs   # logs (no document text or secrets)
 ```
 
-**The dashboard is optional.** Open `https://<pi-name>.local:8765/` from a laptop or phone on the same network. Import `~/ai231/me4-voice-document-agent/var/config/tls/ca.pem` on that device once, checking it against the fingerprint setup printed. Sign in with the token: `grep -m1 '^ME4_VOICE_TOKEN=' ~/ai231/me4-voice-document-agent/var/config/credentials/voice.env | cut -d= -f2-`. A fresh installation has no documents yet; upload a ZIP of your documents in the dashboard's Documents view.
+**The dashboard is optional.** Open the address `start` prints (`https://<pi-address>:8765/`) from a laptop or phone on the same network and sign in with the token that setup printed at its end; each browser remembers it for 30 days. The certificate warning is expected; to remove it, import `var/config/tls/ca.pem` on that device once. A fresh installation has no documents yet; upload a ZIP of your documents in the dashboard's Documents view.
 
 **Start** returns when the dashboard reports ready. It prints, for example, `Ready in 6.2 s; voice: listening for Hey Swift; everything configured is connected`, or names what needs attention: `speech` (Deepgram), `documents`, `github_reads`, `mcp_services` or `audio`. A part that is not configured is reported, never hidden, and typed questions keep working without voice. If Swift is not healthy within 60 s, `start` stops it again and prints the log command.
 

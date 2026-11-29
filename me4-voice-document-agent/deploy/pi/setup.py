@@ -853,7 +853,11 @@ def start_swift(wait_s=60, stop_on_failure=True, report=True, mode=None):
         return 1 if report else problem
     if report:
         say(f"Swift is ready ({time.monotonic() - clock:.1f} s). {readiness()}")
-        say(f"Dashboard: https://{platform.node().split('.')[0]}.local:8765/  Stop it with: "
+        try:
+            host = lan_address(None)
+        except SystemExit:
+            host = f"{platform.node().split('.')[0]}.local"
+        say(f"Dashboard: https://{host}:8765/  Stop it with: "
             f"{hint('stop')}")
         return 0
     return None

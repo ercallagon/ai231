@@ -37,7 +37,7 @@ import sys
 import tarfile
 import tempfile
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 REPOSITORY = "https://github.com/ercallagon/ai231.git"
 PROJECT = "me4-voice-document-agent"
 RELEASE_FILE = f"{PROJECT}/deploy/pi/release.json"  # on main: the approved release and its bundle checksums
@@ -358,6 +358,9 @@ def setup(args, update=False):
     prune()
     if not module(folder).lingering():
         say(f"So that Swift keeps running after you log out, run once: sudo loginctl enable-linger {getpass.getuser()}")
+    token = read_env(CREDENTIALS / "voice.env").get("ME4_VOICE_TOKEN")
+    if token:  # the owner's own terminal: shown so that no step remains after setup
+        say(f"Dashboard sign-in token (a browser remembers it for 30 days): {token}")
     say(f"Swift {meta['version']} is {'running' if was_running else 'installed and stopped'} in {APP}."
         + ("" if was_running else " Start it with: python3 swift.py start"))
     return 0

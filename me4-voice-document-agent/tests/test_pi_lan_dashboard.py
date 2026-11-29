@@ -103,7 +103,7 @@ class PiLanDashboardTest(unittest.IsolatedAsyncioTestCase):
                                        allow_redirects=False)
         self.assertEqual(login.status, 303)
         cookie = login.headers["Set-Cookie"]
-        for attr in ("__Host-me4_voice=", "Secure", "HttpOnly", "SameSite=Strict", "Path=/"):
+        for attr in ("__Host-me4_voice=", "Secure", "HttpOnly", "SameSite=Strict", "Path=/", "Max-Age=2592000"):
             self.assertIn(attr, cookie)
 
     async def recv(self, ws):
