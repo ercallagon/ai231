@@ -414,7 +414,7 @@ def configure(args):
     folder = require_installed()
     tools = module(folder)
     changed = []
-    asked = any((args.microphone, args.speaker, args.start_mode, args.boot, args.spotify, args.home_assistant))
+    asked = any((args.microphone, args.speaker, args.start_mode, args.boot, args.spotify, args.home_assistant, getattr(args, "devices", None)))
     if args.keys or not asked:
         say("Keys are stored in owner-only files and never shown. Press Enter to keep a key"
             " (or type - to remove an optional one).")
@@ -435,6 +435,11 @@ def configure(args):
         settings["ME4_SPEAKER"] = tools.audio_device("speaker", None if args.speaker == "auto" else args.speaker)
     if args.start_mode:
         settings["ME4_START_MODE"] = args.start_mode
+    if getattr(args, "devices", None):
+        settings["ME4_DEVICE_BACKEND"] = args.devices
+        if args.devices == "pi":
+            say("RGB LED uses BCM 17/27/22 and TM1637 uses BCM 23/24. The user needs GPIO access.")
+            say("If needed run: sudo usermod -aG gpio $USER, then log out and in.")
     if settings:
         lines, seen = [], set()
         for line in ENV.read_text().splitlines():
@@ -598,6 +603,7 @@ def main(argv=None):
     settings.add_argument("--speaker", metavar="DEVICE|auto", help="playback device, or auto to detect USB")
     settings.add_argument("--start-mode", choices=("handsfree", "disarmed", "text"), help="what start does with audio")
     settings.add_argument("--boot", choices=("on", "off"), help="start Swift at boot (default off)")
+    settings.add_argument("--devices", choices=("pi", "simulated"), help="physical GPIO devices or simulation")
     settings.add_argument("--spotify", action="store_true", help="connect Spotify (one-time sign-in)")
     settings.add_argument("--home-assistant", action="store_true", help="connect Home Assistant (address and token)")
     health = sub.add_parser("doctor", help="read-only health check")

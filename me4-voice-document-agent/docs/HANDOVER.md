@@ -43,6 +43,10 @@ Commits on `main` after `6a090fb`. They are **not in a release yet**: the Pi sti
 - **Substantive latency remains open.** The full laptop speech harness stalled before producing a timed turn. In the segmented replay, the production coordinator emitted the local chime frame and live Aura returned the first substantive PCM. Ten turns used recorded search duration: one captured Tavily result and nine synthetic responses. Chime enqueue p50 was 1.14 s. Substantive first-PCM p50 was 5.08 s, with 0/10 at or below 4.5 s. The captured C06-style turn took 1.71 s to enqueue the chime and 11.59 s to receive first PCM, including 5.50 s of search. Batch 1 C06 took 12.08 s to first substantive audio and had no chime. The historical comparison used a different search snapshot and measurement boundary. End-to-end playback, C07 latency and Pi timing remain unverified.
 - **Verification and usage.** 49 focused tests and 68 subtests passed with zero non-loopback connections. Live qualification used $0.02459 across 53 OpenRouter calls and 2 Tavily credits. Aura reported 893 characters on successful requests. The 980 submitted characters including a disconnected request imply an upper list-price estimate of $0.02940. Raw captures and the rejected router adjustment are local in `scratch/g4g5-live/`.
 
+## GPIO configuration checkpoint (2026-11-29)
+
+`swift configure --devices pi` selects the physical RGB LED and TM1637 backend. `--devices simulated` restores simulation. Configuration reports the BCM wiring and GPIO group step. Offline configuration tests passed. The Pi wiring, permissions and physical LED/display remain to be verified. Wake acknowledgement, timer/alarm sound and dashboard speaker volume remain open.
+
 ## Pi cleanup and root cause of the unintended start (2026-11-29)
 
 **Symptom.** After a reboot the old Baseline 2 runtime was running again: one dashboard child at about 210% CPU for 47 min, 71.4 °C, fan 8,169 RPM, load 2.0.

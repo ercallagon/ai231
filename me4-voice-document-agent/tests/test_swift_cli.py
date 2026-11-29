@@ -181,6 +181,21 @@ class SwiftCommandTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in (root / "venvs").iterdir()), ["v1", "v2"])
         self.assertEqual(sorted(p.name for p in (root / "backups").iterdir()), [backup.name, "latest"])
 
+    def test_configure_selects_gpio_or_simulation(self):
+        folder = self.fake_release()
+        shutil.copy(PROJECT / "deploy/pi/setup.py", folder / "deploy/pi/setup.py")
+        args = self.swift.main.__globals__["argparse"].Namespace(
+            keys=False, microphone=None, speaker=None, start_mode=None, boot=None,
+            spotify=False, home_assistant=False, devices="pi")
+        with patch.object(self.swift, "running", return_value=False):
+            self.assertEqual(self.swift.configure(args), 0)
+        env = self.home / CONFIG / "pi-lan.env"
+        self.assertIn("ME4_DEVICE_BACKEND=pi\n", env.read_text())
+        args.devices = "simulated"
+        with patch.object(self.swift, "running", return_value=False):
+            self.assertEqual(self.swift.configure(args), 0)
+        self.assertIn("ME4_DEVICE_BACKEND=simulated\n", env.read_text())
+
     def test_configure_stores_keys_hidden_and_owner_only(self):
         folder = self.fake_release()
         shutil.copy(PROJECT / "deploy/pi/setup.py", folder / "deploy/pi/setup.py")
