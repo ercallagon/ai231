@@ -1,5 +1,18 @@
 # Architecture decisions
 
+## Live GitHub qualification (2026-11-29; laptop, bounded at $0.05)
+
+A single bounded live run against the real account found three defects. Each was fixed at its own deterministic rule, not with new tools or prompts. A regression test covers each: [evidence](evidence/live-github-qualification.json).
+
+- **Offer `web_research` only when a search key is configured.** Offered without one, it took the agent's rounds for "compare pallets/click and fastapi/typer", and the agent abstained instead of reading the repositories. The prompt now also names the read tools for a repository given as owner/name.
+- **A name the user asks to create names the new site** (`agent.creates_repository`). A create verb, or "new", must directly precede "repository [called] NAME". Otherwise a named repository is still one to read and change. Before the fix, "Create a public repository called X containing a page" became "change existing X" and failed before any write. The user's chosen name was also dropped for new sites.
+- **A site task that stopped after its repository step still produced that repository.** Example: Pages refused with HTTP 403 after the push. Such a repository now counts in `jobs.conversation_repositories`, so "change that page" reads it and "rename it" reaches it. A bare name in task context resolves only on the connected account, so the ownership rule is unchanged.
+
+**Kept unchanged:**
+- A typed, signed-in instruction ran issue, rename and release without intermediate approvals, and deletion still waited for one.
+- The scope check refused an extra task the model invented, with nothing changed.
+- GitHub Pages needs the fine-grained token's **Pages: read and write** permission, which is already listed in SETUP's credential table. The qualification token lacked it, so live Pages enablement remains unverified.
+
 ## Capability completion (2026-11-29; laptop only, Pi not contacted)
 
 - **GitHub from one instruction (`github_task`).** One durable worker task per GitHub request.

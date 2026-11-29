@@ -105,7 +105,7 @@ The suite uses synthetic fixtures, local sockets and doubles. It makes no provid
   - physical voice on the Pipecat host;
   - ARM64 ingestion throughput on large archives;
   - the execution-placement check.
-- **Not verified live:** GitHub writes from the GitHub task, Home Assistant, Spotify, and the GPIO LED and display. Each is tested offline against doubles or the official server binary.
+- **Not verified live:** GitHub Pages publication (the qualification token lacks the Pages permission), Home Assistant, Spotify, and the GPIO LED and display. Each is tested offline against doubles or the official server binary. GitHub creation, commits, issues, rename, release and deletion were verified live on a disposable repository (laptop).
 - **Calls and SMS** are declined: they were never verified in ME3.
 - **Cross-document contradictions** and some chart questions can come back partial or missing (Round 5). A missed first "Hey Swift" in one room trial is still open.
 - **Licence:** none is granted yet. See [docs/LICENSING.md](docs/LICENSING.md) for the dependency and model review; PyMuPDF is AGPL.

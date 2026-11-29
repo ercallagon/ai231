@@ -11,6 +11,39 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 | Polished dashboard | Chromium verified desktop and mobile layout, source citations, tasks, and Pi Start/Stop. A simulated service restart reconnected without replaying the interrupted turn. |
 | Web research | Prior live Tavily qualification returned verified quotes on two scoped questions and abstained on a missing fact. The Pi worker uses the same SQLite job state and retry rules. |
 
+## Live GitHub qualification (2026-11-29; laptop, Pi not contacted)
+
+The user authorized one bounded live run: +$0.05 cumulative OpenRouter, a disposable public repository with synthetic content, and its deletion at the end.
+- **Path:** typed, signed-in turns through `/api/turn`, the real jobs worker, the official GitHub MCP server v2.1.0, and headless Chromium. Tavily was off.
+- **Spend:** $0.044367 in 38 metered calls, none estimated, for a cumulative $0.349264. Tavily and Deepgram were not used.
+- **Details:** [evidence/live-github-qualification.json](evidence/live-github-qualification.json) and [DECISIONS.md](DECISIONS.md#live-github-qualification-2026-11-29-laptop-bounded-at-005).
+
+| Check | Result |
+| --- | --- |
+| Compare unfamiliar public repositories (pallets/click, fastapi/typer) | **Fixed, then passed.** Before the fix it abstained, because `web_research` was offered without a key. After it, the agent answered from 2 tree reads and 2 file reads, in 14.9 s for $0.0074. |
+| Private reads (model-free, through Swift's read path) | The account's private repository tree was read and a public README was read. 0 write tools were offered. |
+| One instruction: create a public repository, generate a converter page, test it, publish it | **Fixed, then passed except Pages.** Before the fix, the new name was treated as an existing repository and nothing was written. After it, the repository was created, and the page was generated, tested in Chromium and pushed. Pages returned HTTP 403: the token lacks `pages=write`. |
+| Follow-up "also show Kelvin on that page" | The edit waited for approval, because no publishing words were used. After approval, the commit was verified on GitHub. The agent also invented a GitHub task, which the scope check refused with nothing changed. |
+| Follow-up "in that repository: issue, rename, v1.0.0 release" | **Fixed, then passed.** Before the fix, the plan was refused because the context had lost the repository. After it, the task completed with no intermediate approval: issue #1, the rename and the latest release were each read back. |
+| Delete the repository | It waited for one approval ("deletes a repository") although typed and signed in. After approval, GitHub returned 404 for both names. |
+
+**After the three fixes (`5e23e61`):**
+- Full suite with assets: 431 passed, 1 skipped, 229 subtests, 218 s, 490 MiB peak RSS, 0 non-loopback connections.
+- Without assets (clean environment, minimal PATH): 389 passed, 43 skipped, 0 failed, 177 s.
+
+**Successor candidate:**
+- `swift-me4-5e23e6106d7a-aarch64.tar.gz`: code only on `57e7ecf065f2` (requirements unchanged), 0.7 MiB.
+- SHA-256 `d6f551f72fa9d788c243596bfddb4c9738f4760224a826fc88108f4c65b3d76b`.
+- Built twice and from a fresh sparse clone, with identical bytes.
+
+**Still unverified live:**
+- GitHub Pages enablement (token permission);
+- a merged pull request;
+- collaborator repositories (the token has none);
+- voice-originated GitHub tasks;
+- Home Assistant, Spotify and GPIO;
+- everything on the Pi for this candidate.
+
 ## Capability completion (2026-11-29; laptop only, Pi not contacted)
 
 Commits `14ec12a`..`e056bf9` on `codex/me4-bench-readiness`, after Round 5's `8a90052`. The Pi remained unreachable and was not contacted. No provider calls were made: the OpenRouter ledger is unchanged since Round 5 ($0.304897 cumulative), with 0 Tavily credits and no Deepgram. All new evidence is offline (doubles, the official GitHub MCP server against the fake API, a real dashboard on loopback). Details: [CAPABILITIES.md](CAPABILITIES.md), [DECISIONS.md](DECISIONS.md#capability-completion-2026-11-29-laptop-only-pi-not-contacted).

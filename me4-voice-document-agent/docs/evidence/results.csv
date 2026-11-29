@@ -39,3 +39,8 @@ Voice,push-to-talk first reply audio after Stop,4.32,s,pi,16da5e5,STATUS.md#subm
 Documents,190 MiB archive: first verified citation after ingest start,1.81,s,pi,16da5e5,STATUS.md#submission-checkpoint
 Regression,full suite with assets (passed / skipped),378 / 1,,offline,054c41a,STATUS.md (Round 5)
 Official benchmark,class-v1 scores,"not run (needs authorization, the 1.2 GB fetch and the class judge key)",,official_benchmark,,BENCHMARK.md#expected-official-costs-and-resources-class-v1-533-retrieval-questions-200-gold-200-e2e-and-400-crag-answers
+Live GitHub qualification,"one-instruction create, generate, test, push (Pages excluded)",pass,,live,5e23e61,evidence/live-github-qualification.json
+Live GitHub qualification,"contextual issue, rename and release, no intermediate approval",pass,,live,5e23e61,evidence/live-github-qualification.json
+Live GitHub qualification,"deletion waits for one approval, then 404",pass,,live,5e23e61,evidence/live-github-qualification.json
+Live GitHub qualification,GitHub Pages enablement,"not verified (HTTP 403, token lacks pages=write)",,live,5e23e61,evidence/live-github-qualification.json
+Live GitHub qualification,OpenRouter spend,0.044367,USD,live,5e23e61,evidence/live-github-qualification.json

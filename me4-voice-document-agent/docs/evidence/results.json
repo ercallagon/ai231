@@ -367,6 +367,51 @@
    "label": "official_benchmark",
    "revision": "",
    "source": "BENCHMARK.md#expected-official-costs-and-resources-class-v1-533-retrieval-questions-200-gold-200-e2e-and-400-crag-answers"
+  },
+  {
+   "stage": "Live GitHub qualification",
+   "metric": "one-instruction create, generate, test, push (Pages excluded)",
+   "value": "pass",
+   "unit": "",
+   "label": "live",
+   "revision": "5e23e61",
+   "source": "evidence/live-github-qualification.json"
+  },
+  {
+   "stage": "Live GitHub qualification",
+   "metric": "contextual issue, rename and release, no intermediate approval",
+   "value": "pass",
+   "unit": "",
+   "label": "live",
+   "revision": "5e23e61",
+   "source": "evidence/live-github-qualification.json"
+  },
+  {
+   "stage": "Live GitHub qualification",
+   "metric": "deletion waits for one approval, then 404",
+   "value": "pass",
+   "unit": "",
+   "label": "live",
+   "revision": "5e23e61",
+   "source": "evidence/live-github-qualification.json"
+  },
+  {
+   "stage": "Live GitHub qualification",
+   "metric": "GitHub Pages enablement",
+   "value": "not verified (HTTP 403, token lacks pages=write)",
+   "unit": "",
+   "label": "live",
+   "revision": "5e23e61",
+   "source": "evidence/live-github-qualification.json"
+  },
+  {
+   "stage": "Live GitHub qualification",
+   "metric": "OpenRouter spend",
+   "value": 0.044367,
+   "unit": "USD",
+   "label": "live",
+   "revision": "5e23e61",
+   "source": "evidence/live-github-qualification.json"
   }
  ]
 }

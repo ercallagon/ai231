@@ -1,0 +1,68 @@
+{
+ "label": "live",
+ "where": "laptop (WSL2); the Pi was not contacted",
+ "date": "2026-11-29",
+ "revisions": {
+  "before_fixes": "e056bf9",
+  "fixes": "5e23e61"
+ },
+ "path": "typed turns through the dashboard's /api/turn with a sign-in token, the real jobs worker, the official GitHub MCP server v2.1.0 (reads and writes), headless Chromium for the site checks. Tavily was off. Three management steps were submitted through voice_server.submit_task, the agent's hand-off, after the agent had already been shown routing the same instruction to start_github_task, to stay within budget.",
+ "budget": {
+  "authorized_usd": 0.05,
+  "spent_usd": 0.044367,
+  "calls": 38,
+  "estimated_rows": 0,
+  "cumulative_openrouter_usd": 0.349264,
+  "tavily_credits": 0,
+  "deepgram_usd": 0
+ },
+ "repository": "disposable public repository swift-me4-live-1129-1009-f2a4 (synthetic content), renamed to …-renamed, then deleted",
+ "steps": [
+  {
+   "step": "compare unfamiliar public repositories (pallets/click, fastapi/typer)",
+   "before_fix": "abstained: web_research called twice (no search key) although the GitHub read tools were offered",
+   "after_fix": "answered from 2 get_repository_tree and 2 get_file_contents calls",
+   "latency_s": 14.9,
+   "cost_usd": 0.0074
+  },
+  {
+   "step": "private read (model-free, Swift's MCP read path)",
+   "result": "the account's 1 private repository: tree read (2517 characters); a public README read; write tools offered: 0"
+  },
+  {
+   "step": "one instruction: create a public repository called X with a Celsius-to-Fahrenheit page, test it, publish with Pages",
+   "before_fix": "failed: the name went to the site task as an existing repository to change (repository_missing); nothing written",
+   "after_fix": "repository created (public), page generated, tested in Chromium and pushed (README.md, index.html); Pages: GitHub HTTP 403, the token lacks pages=write",
+   "latency_s": 22.7,
+   "cost_usd": 0.0041
+  },
+  {
+   "step": "follow-up: also show Kelvin on that page",
+   "result": "the agent's first edit call failed (no finished site, because the build stopped at Pages), it then started a GitHub task that the scope check refused with nothing changed, then a repository edit that waited for approval (no publishing words). After approval: commit verified on GitHub, Kelvin in index.html; Pages 403 again.",
+   "fix": "a site task that stopped after its repository step now counts as the conversation's repository",
+   "cost_usd": 0.0124
+  },
+  {
+   "step": "follow-up: in that repository open an issue 'Add unit tests', rename it to …-renamed and publish v1.0.0",
+   "before_fix": "plan refused, nothing changed: the bare repository name was dropped from the task's context",
+   "after_fix": "completed with no intermediate approval: issue #1 open, repository renamed (new name 200), release v1.0.0 latest; each step read back",
+   "cost_usd": 0.0008
+  },
+  {
+   "step": "delete the repository",
+   "result": "awaiting approval (\"deletes a repository\") although typed and signed in; after approval completed; GitHub 404 for the new and the original name",
+   "cost_usd": 0.0006
+  }
+ ],
+ "defects_fixed": [
+  "web_research offered without a search key displaced the GitHub read tools",
+  "a new repository name in the user's words was treated as an existing repository",
+  "a build that stopped after pushing (Pages refused) was invisible to follow-ups; a bare own-account name in task context was dropped"
+ ],
+ "not_verified_live": [
+  "GitHub Pages enablement (token permission)",
+  "a merged pull request",
+  "collaborator repositories of another account (the token has none)",
+  "voice-originated GitHub tasks"
+ ]
+}

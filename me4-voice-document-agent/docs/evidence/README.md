@@ -13,6 +13,7 @@ These small files are for grading and reproduction. Every number carries a label
 | File | Contents |
 | --- | --- |
 | [results.json](results.json), [results.csv](results.csv) | Headline results for Baseline 2, 3 and 3+ and benchmark Rounds 1–5, plus voice, memory, latency and spend. Each row names the revision and the record in [STATUS.md](../STATUS.md) or [BENCHMARK.md](../BENCHMARK.md) that it comes from. |
+| [live-github-qualification.json](live-github-qualification.json) | The bounded live GitHub qualification (laptop, 2026-11-29): each step, the remote outcome read back from GitHub, latency and cost, and the defects it found. |
 | [mcp-tool-selection.json](mcp-tool-selection.json) | Tool-schema size per turn: the official GitHub MCP server's 77 tools against Swift's per-request selection. Reproduce it with `PYTHONPATH=src python experiments/mcp_tool_selection.py <github-mcp-server> docs/evidence/mcp-tool-selection.json`. |
 
 The raw run files (JSONL replies, logs, provider ledgers) stay in the project's ignored `scratch/` folder. They hold model replies quoting the test documents, and provider request records. The tables in STATUS and BENCHMARK cite them by name.
@@ -20,6 +21,6 @@ The raw run files (JSONL replies, logs, provider ledgers) stay in the project's 
 Not measured, and so not included:
 - Raspberry Pi 4 figures.
 - Any Pi figure for releases after Baseline 2.
-- Live GitHub writes from the GitHub task.
+- Live GitHub Pages publication (the token lacked the Pages permission).
 - Live Home Assistant and Spotify.
 - The official class benchmark.
