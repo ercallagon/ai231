@@ -217,6 +217,30 @@ def spoken_locator(locator):
     return re.sub(r"\s*\((line[^)]*)\)", r", \1", locator).replace(" / ", ", ")
 
 
+# Pronunciation guides from web pages (Pi 2026-11-29, batch 1 C02 read out "(/ˈkænbrə/ⓘKAN-brə; ...)"): any
+# bracketed group holding IPA (the IPA Extensions block or stress and length marks), audio-link marks, and
+# numbered reference markers. Speech only: the cited quote in sources stays verbatim.
+IPA = "\u0250-\u02af\u02c8\u02cc\u02d0\u02d1"
+PRONUNCIATION = re.compile(rf"\s*\((?=[^()]*[{IPA}])[^()]*\)|\s*/[^/\s]*[{IPA}][^/\s]*/|ⓘ|\[\d+\]")
+
+
+def speakable_quote(text):
+    """A verbatim quote as it should sound: no pronunciation markup, and a line break becomes a sentence end."""
+    text = PRONUNCIATION.sub("", text)
+    text = re.sub(r"(?<![.!?:;,])\s*\n+\s*", ". ", text)
+    text = re.sub(r"\s*\n+\s*", " ", text)
+    return re.sub(r"\s{2,}", " ", text).strip()
+
+
+def spoken_host(url):
+    """'https://en.wikipedia.org/wiki/X' -> 'wikipedia.org': no www or language label, for speech only."""
+    host = urlsplit(url).hostname or ""
+    labels = host.split(".")
+    if len(labels) > 2 and (labels[0] == "www" or re.fullmatch(r"[a-z]{2}(-[a-z]{2})?", labels[0])):
+        labels = labels[1:]
+    return ".".join(labels)
+
+
 def spoken(result):
     if result.get("status") != "answered":
         return result.get("answer") or "I could not verify an answer from the indexed evidence."
@@ -226,15 +250,20 @@ def spoken(result):
             basis = {"published": "published", "updated": "updated", "event": "event dated"}.get(
                 source.get("date_basis"), "dated")
             when = f" ({basis} {web_research.spoken_date(source['date'])})" if source.get("date") else ""
-            citations.append(urlsplit(source["url"]).hostname + when)
+            citations.append(spoken_host(source["url"]) + when)
         elif source.get("evidence_kind") == "pixels" and Path(source["path"]).suffix.lower() in {".png", ".jpg", ".jpeg"}:
             citations.append(f"my reading of the image {Path(source['path']).name} itself, not its text")
         elif source.get("evidence_kind") == "ocr":
             citations.append(f"{Path(source['path']).name}, text read from the image")
         else:
             citations.append(f"{Path(source['path']).name}, {spoken_locator(source['locator'])}")
+    citations = list(dict.fromkeys(citations))  # two quotes from one page are one source when spoken
+    # Only cited answers (verbatim quotes, never streamed): a direct answer's text must match what already streamed.
+    answer = speakable_quote(result["answer"]) if result.get("sources") else result["answer"]
+    if citations and answer and answer[-1] not in ".!?":
+        answer += "."
     suffix = f" That is from {' and '.join(citations)}." if citations else ""
-    return result["answer"] + suffix
+    return answer + suffix
 
 
 def index_keyterms(db_path, limit=50):

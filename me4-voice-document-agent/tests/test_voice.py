@@ -38,3 +38,23 @@ class VoiceTextTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SpokenCitationTests(unittest.TestCase):
+    def test_web_answer_speaks_without_pronunciation_markup_or_repeated_sources(self):
+        # Pi 2026-11-29, batch 1 C02: the spoken text read out IPA and "en.wikipedia.org and en.wikipedia.org".
+        quote = ("Canberra (/ˈkænbrə/ⓘKAN-brə; Ngunawal: Kanbarra) is the capital city of Australia\n"
+                 "With an estimated population of 484,630 as of 2025")
+        result = {"status": "answered", "answer": quote, "sources": [
+            {"url": "https://en.wikipedia.org/wiki/Canberra", "quote": quote},
+            {"url": "https://en.wikipedia.org/wiki/Canberra#Population", "quote": quote}]}
+        self.assertEqual(spoken(result), "Canberra is the capital city of Australia. With an estimated population "
+                                         "of 484,630 as of 2025. That is from wikipedia.org.")
+        self.assertIn("/ˈkænbrə/", result["sources"][0]["quote"], "the cited quote itself is unchanged")
+        brief = {"status": "answered", "answer": "The capital of Australia is Canberra",
+                 "sources": [{"url": "https://www.britannica.com/place/Canberra"}]}
+        self.assertEqual(spoken(brief), "The capital of Australia is Canberra. That is from britannica.com.")
+        plain = {"status": "answered", "answer": "Water boils at 100 °C at sea level (212 °F).[3]", "sources": [
+            {"url": "https://bbc.co.uk/x"}]}
+        self.assertEqual(spoken(plain), "Water boils at 100 °C at sea level (212 °F). That is from bbc.co.uk.")
+
