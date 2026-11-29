@@ -588,6 +588,8 @@ crb check && crb run          # default mode is --official; never --full
 
 ## Remaining gates (none verified)
 
+Status on 2026-11-29: Swift 1.2.0 is installed on the Pi and passed live voice batch 1 (HANDOVER, "Pi live acceptance, batch 1"), but no class-benchmark gate has been run on the Pi. The laptop rounds above are the only benchmark evidence; the official run has not started.
+
 | Gate | Pass criterion |
 | --- | --- |
 | Pi smoke | `crb check --smoke --no-judge` passes with 0 failures. `crb run --smoke --no-judge` gives 30/30 with 0 errors, and `proxy.jsonl` cost equals the adapter ledger. |

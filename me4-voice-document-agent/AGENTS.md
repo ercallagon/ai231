@@ -38,7 +38,7 @@ These are settled. Each has its evidence in HISTORY and DECISIONS. Reopen one on
   - Rejected: more evidence pages for the benchmark, and a stronger generator, which was not needed.
 - **Selective GitHub MCP reads** against the whole catalog.
 - **The router plus verified pipelines** against an agent-only design.
-- **The spoken acknowledgement** (removed), Smart Turn (deferred) and incremental LLM→TTS (not promoted).
+- **The spoken acknowledgement** (removed; batch 1's 12 s waits on web and task turns reopen it only in the bounded F2b form in HANDOVER's backlog item 2), Smart Turn (deferred) and incremental LLM→TTS (not promoted).
 
 ## Working principles
 
@@ -72,7 +72,7 @@ These are settled. Each has its evidence in HISTORY and DECISIONS. Reopen one on
    ```
 4. On the Pi, follow UPGRADE.md step 1 ("From GitHub"): it fetches the tag, rebuilds, and checks that SHA-256. Then `setup.py check` and `setup.py credentials` (both read-only). The owner runs `setup.py install` (gated; Swift stays stopped) and `setup.py start`; `setup.py rollback` undoes an install.
 
-**Current:** tag `me4-capability-rc-153c8a96e48b`, bundle SHA-256 `d89650193a7b8a3d22e7bbcfe88912848e5e558273eb6dd1d7c9f341f988ee48`. The Pi still runs `57e7ecf065f2` (Baseline 2, which its old setup enabled at boot).
+**Current:** Swift 1.2.0, tag `me4-capability-rc-dab8827acca5`, code-only bundle SHA-256 `e043437b409201d93bbf95d97704f9970cf7684d34c707f73bd37cfd8b1c3205` (full `19e9afca0f2b91ca62fab3302b0738c424f99ee103a143da113521f6ef3a2a86`), installed and running on the Pi under `~/ai231/me4-voice-document-agent` since 2026-11-29. On the Pi, use `swift update` / `swift rollback`; `setup.py` is the lower layer behind it.
 
 A code-only bundle refuses if any requirements file changed since the deployed revision. A first install, or new wheels, needs the full bundle (about 252 MiB, built on a Linux computer).
 
@@ -90,7 +90,8 @@ Optional assets enable more tests: `ME4_TEST_GITHUB_MCP`, `ME4_TEST_CHROMIUM`, `
 
 ## Known limitations and what is unverified
 
-- **Not qualified for this release:** everything on the Pi, which was unreachable after Baseline 2. That includes the lifecycle states and their resource use, and the absence of a boot start after reboot. That includes physical voice, AEC and barge-in, ARM64 ingestion of the 1,553-file archive (failed on Baseline 2; fixed on the laptop only), and the execution-placement check.
+- **Pi live acceptance, batch 1 (2026-11-29, 1.2.0):** 3 PASS, 6 PARTIAL, 1 software-only PASS, 0 FAIL ([docs/evidence/pi-live-batch1.json](docs/evidence/pi-live-batch1.json); gap register G1-G17 and the backlog in HANDOVER). Verified on the Pi: wake, follow-up context, barge-in (physically), local actions, background site task and status, a cited document answer and an abstention.
+- **Still not qualified on the Pi:** wake rate and false wakes, WER, lifecycle resource gates, laptop-independent operation, the 1,553-file archive ingest (failed on Baseline 2; fixed on the laptop only), an unfamiliar ZIP upload, visual answers, publishing, physical LED and display, Spotify, Home Assistant, and the class benchmark.
 - **Not verified live:**
   - GitHub Pages enablement (the token lacks `pages=write`);
   - merged pull requests;

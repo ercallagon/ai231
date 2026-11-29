@@ -1,22 +1,22 @@
-# Handover: from the laptop-qualified release to Pi qualification and grading
+# Handover: Swift ME4 after the first Pi live acceptance
 
-Current as of 2026-11-29 (Swift 1.0.0, the `swift` command). The feature freeze is in effect: change code only to fix a defect a gate demonstrates. What was done before is in [HISTORY.md](HISTORY.md); this file is what to do next. The Baseline 3+ handover that this file replaces is in Git history (`git show 5d4d36a:me4-voice-document-agent/docs/HANDOVER.md`).
+Current as of 2026-11-29 (Swift 1.2.0 installed and running on the Pi; live batch 1 done). This file is the entry point for the next agent (Codex): current deployment, what the live test showed, the gap register, the backlog with acceptance criteria, outstanding qualification, and repository continuity. Read it with [../AGENTS.md](../AGENTS.md), [STATUS.md](STATUS.md) (dated measurements), [DECISIONS.md](DECISIONS.md) (choices and why) and [HISTORY.md](HISTORY.md) (ME3 to now, rejected alternatives). Do not repeat what these files record as settled.
 
 ## Current state
 
 | Item | Value |
 | --- | --- |
 | Source of truth | `main` of `https://github.com/ercallagon/ai231`, folder `me4-voice-document-agent/` |
-| Deployable release | tag `me4-capability-rc-153c8a96e48b` → commit `153c8a96e48b6bfafc0ab3c889dcfac982746a26` (Swift 1.0.0: the `swift` command and one-step Pi setup; supersedes `me4-capability-rc-1549fb1d588d`) |
-| Bundle | `swift-me4-153c8a96e48b-aarch64.tar.gz`: code only on top of `57e7ecf065f2` (requirements unchanged), 0.7 MiB; or full with 140 wheels, 249 MiB, for a Pi without the environment. `deploy/pi/release.json` on `main` names both |
-| Bundle SHA-256 | code only `d89650193a7b8a3d22e7bbcfe88912848e5e558273eb6dd1d7c9f341f988ee48`; full `bf78ae228f598cf83b448943a58a02d15246b2fb7f8d770b7758dd4538f06ac0`. Reproducible: `swift setup`/`update` refuse any other |
-| Lifecycle | `swift start / stop / status / restart / configure / update / rollback / doctor` ([SETUP.md](SETUP.md#operation)), a thin front end over `setup.py`. Swift is stopped after boot; setup and updates never enable or start it; a start listens for "Hey Swift" with no browser; boot start only by `swift configure --boot on`. The owner installs and starts it personally. |
-| On the Pi | `57e7ecf065f2` installed and **stopped, disabled at boot** (2026-11-29 cleanup, below). The Pi is `rpi5` on the TP-Link network; its address changes with the Wi-Fi it joins. `153c8a96e48b` is staged and verified, not installed. |
-| Laptop qualification of the release | full suite 456 passed, 1 skipped, 0 failed, 0 non-loopback connections (266 s). Without optional assets: 411 passed, 46 skipped, 0 failed. |
-| Provider spend so far | OpenRouter $0.349264 cumulative (ledger `~/benchmarks/spend/openrouter-ledger.jsonl`, local); Tavily and Deepgram within earlier ceilings |
+| Installed release | **Swift 1.2.0**, tag `me4-capability-rc-dab8827acca5`, commit `dab8827acca5ce036a269695e068895869bd2932`. Code-only bundle on `57e7ecf065f2` SHA-256 `e043437b409201d93bbf95d97704f9970cf7684d34c707f73bd37cfd8b1c3205`; full bundle (140 wheels) `19e9afca0f2b91ca62fab3302b0738c424f99ee103a143da113521f6ef3a2a86`. `deploy/pi/release.json` on `main` names them; `swift update` refuses anything else. |
+| Pi | Raspberry Pi 5 `rpi5`, Debian 13 / Python 3.13, USB microphone and speaker through the PipeWire echo canceller (`me4.aec.source` / `me4.aec.sink`). The address depends on the Wi-Fi it joins; ask the owner. The owner installed 1.2.0 personally; it was running for batch 1. |
+| One folder | `~/ai231/me4-voice-document-agent` on the Pi: `swift` (the command; linked as `~/.local/bin/swift`), `var/runtime` (releases, Python environment `venvs/0cd02c79fa39`, models in `data/models` and `data/wake`, GitHub MCP binary in `bin/`, backups), `var/config` (`pi-lan.env`, `credentials/*.env` mode 600, `tls/`, `echo-cancel.conf`), `var/data` (documents index with originals, uploads, `jobs.sqlite`), `var/log/voice-turns.jsonl`. Outside it: only the systemd units in `~/.config/systemd/user` and the command link. `scratch/pi-document-qualification/` on the Pi holds the pre-1.2 data copies (rollback source; deletable once 1.2 is accepted). |
+| Services | `me4-pi-lan` (HTTPS dashboard on 8765, Pipecat voice host, router, LangChain agent, speech MCP children), `me4-pi-lan-jobs` (LangGraph tasks over SQLite), `me4-echo-cancel`, grouped by `me4.target`. No `[Install]` on the services; boot start only through `swift configure --boot on` (off). Linger is on, so a started Swift survives logout. |
+| Models and providers | Router and answers: OpenRouter, Gemini 3.1 Flash Lite (served by Google AI Studio). Speech: Deepgram nova-3 (STT) and aura-2-thalia (TTS) through Swift's own speech MCP servers. Web: Tavily. Wake: Sherpa-ONNX KWS gigaspeech 3.3M plus Silero VAD (0.7 / 0.85). Retrieval: FTS5 plus BGE-small (local ONNX), Tesseract OCR. GitHub: official GitHub MCP server v2.1.0. Spotify and Home Assistant: supported, not configured on this Pi. Device backend: simulated (`ME4_DEVICE_BACKEND` unset). |
+| Install and update contract | First time: `mkdir -p ~/ai231/me4-voice-document-agent && cd ~/ai231/me4-voice-document-agent`, `curl -fsSL -o swift https://raw.githubusercontent.com/ercallagon/ai231/main/me4-voice-document-agent/deploy/pi/swift.py`, `chmod +x swift && ./swift setup`. Later: `swift update`. Keys and integrations: `swift configure` (`--spotify`, `--home-assistant`). Lifecycle: `swift start / stop / status / restart / rollback / doctor / --version`. Setup and update run preflight only (no regression suite), never enable boot, and restart Swift only if it was running. See AGENTS.md, "Pi installation contract". |
+| Rollback and resources | `swift rollback` restores the configuration, units and databases from `var/runtime/backups/latest`; an update keeps only the installed release, its rollback target and their environments. `swift stop` leaves no Swift process or unit and frees the audio devices. Measured during batch 1: dashboard 443-535 MiB, worker about 19 MiB, 47-51 °C, no throttling. |
+| Laptop qualification | Full suites last run for 1.0.0: 456 passed, 1 skipped (with assets); 411 passed, 46 skipped (without); 0 non-loopback connections. 1.1.0-1.2.0 changed only the installer, paths and the dashboard cookie; their focused installer and app tests passed (52, 2 skipped) plus the isolated fresh-init check. A full suite has not been rerun since 1.0.0. |
+| Spend | OpenRouter cumulative about $0.37 (ledger `~/benchmarks/spend/openrouter-ledger.jsonl` on the laptop, plus $0.0186 in batch 1 on the Pi's own key); Tavily 4 credits in batch 1. |
 | Licence | unassigned, pending the owner's review ([LICENSING.md](LICENSING.md); PyMuPDF is AGPL) |
-
-Commits on `main` after the release tag change only documentation. The bundle ships `src`, `tests`, `deploy` and the requirement files, not `docs/`, so the tag remains the deployable reference.
 
 ## Pi cleanup and root cause of the unintended start (2026-11-29)
 
@@ -108,16 +108,6 @@ Targets for comparison: transcript finalized ≤ 0.8 s p50 (measured 0.16–0.21
 8. **A stopped playback is logged as an error** (C03). Pipecat logs `ERROR Playback#0 exception (asyncio/streams.py:172)` and then `WARNING … ErrorFrame (fatal: False)` when barge-in stops playback (the `voice_pipeline.py` playback processor writing to a closed `pw-play` pipe).
 9. Minor: the status answer reads the task goal cut off mid-sentence and says "1 files" (C08). `document_matches` is 0 on a cited document answer (C09). STT gives "Kestrel-64" and "Kestrel-sixty four" inconsistently (C09, C10). The abstention (C10) is generic and does not offer a web search.
 
-### Prioritized offline follow-ups for Codex (no Pi or paid calls needed to start)
-
-1. **Creative and long answers.** Reproduce C03 offline with a recorded router reply for "tell me a long story about lighthouses" and find why `decision()` rejects it. Then let long direct answers pass, or route them to a streamed direct-answer path. Log every turn, including interrupted ones, with route, cost and `interrupted: true`. Add a test.
-2. **Spoken form of cited answers.** Remove duplicate hostnames, speak one short attribution such as "according to Wikipedia", and strip IPA, "ⓘ", brackets and markup from the spoken text only (keep the cited quote unchanged). Use the router prompt or examples to keep well-known facts on `direct`. Add unit tests on `spoken_text`.
-3. **Latency of cited and agent turns.** Speak a short acknowledgement within about 1.2 s on web, agent and task routes (the F2b design rule: only when nothing substantive has played 0.65 s after the endpoint). Stream verified cited sentences. Cap search rounds and reasoning effort on the web route. Measure with the recorded C06 and C07 inputs.
-4. **Wake acknowledgement and timer alerts.** Play a short local earcon on `wake_detected`, with no provider call and below the echo-canceller threshold. Speak "Your 20 seconds timer is done" through the speaker when `tick()` fires and the audio is idle (queue it after a turn otherwise). Add tests in `test_speech_mcp` and `test_devices`.
-5. **Physical devices from setup.** In `swift setup` and `swift configure --devices`, detect the GPIO LED and TM1637, offer `ME4_DEVICE_BACKEND=pi`, and print the one `sudo usermod -aG gpio` step. Keep simulated as the default when nothing is attached.
-6. **Task confirmation wording.** Speak one sentence when a task starts. Report status with a short task title rather than the truncated goal, and pluralize correctly.
-7. **Barge-in logging.** Treat a cancelled `pw-play` write as a normal stop in the playback processor instead of an ErrorFrame.
-
 ### Not covered by batch 1
 
 These need batch 2 or need the owner present:
@@ -128,6 +118,78 @@ These need batch 2 or need the owner present:
 - the large-archive ingest;
 - the lifecycle resource gates;
 - the wake rate and false-wake counts.
+
+## Gap register (all observed issues)
+
+"Confirmed" means seen in logs or code during the batch; "hypothesis" is the likely cause, still to reproduce offline.
+
+| ID | Area | Issue | Evidence | Code location | Root cause |
+| --- | --- | --- | --- | --- | --- |
+| G1 | Conversation | A long creative request ("tell me a long story") is refused with the clarify text | C03, dashboard | `agent.py:716-718`, `decision()` at `agent.py:236-300` | Confirmed: `decision()` returned `None`. Hypothesis: the router put the story in its direct-answer field and the reply was truncated or failed validation |
+| G2 | Observability | An interrupted turn leaves no voice-log record (no transcript, route or cost) | C03 | `voice_server.py` turn logging (around lines 630-710) and the barge-in path | Confirmed |
+| G3 | Speech output | "That is from <hostname>" is spoken after cited answers, duplicated for two sources from one site; verbatim quotes carry IPA and "ⓘ" markup into speech | C02, C06 | `voice_server.py:222-237` (`spoken_text`) | Confirmed |
+| G4 | Routing | A general-knowledge fact (capital of Australia) goes to web search | C02 | router prompt in `agent.py` | Hypothesis: the prompt favours web for factual questions |
+| G5 | Latency | First audio 12.1 s on a cited web answer, 12.7 s on a task acknowledgement, 6.2-6.4 s on simple web answers, against 4.5 s; direct 3.15 s against 2.5 s | C01, C02, C06, C07 | web route in `research.py` and `agent.py`; no streaming for cited answers (`streamed_sentences` 0) | Confirmed: 2 searches, 3 model calls and 748 reasoning tokens in C06; routing alone 0.9-1.8 s |
+| G6 | Feedback | No audible or visible cue on "Hey Swift" | C01 | no earcon in `voice_server.py`, `wake.py`, `speech.py` | Confirmed (by design since the spoken acknowledgement was removed) |
+| G7 | Devices | A finished timer or alarm makes no sound | C05 | `devices.py` `tick()` (around line 420) | Confirmed: only a dashboard event and display/LED output |
+| G8 | Devices and setup | The physical LED and TM1637 display cannot be enabled from setup | C04 | `devices.py:205`; `deploy/pi/swift.py` setup and configure | Confirmed: `ME4_DEVICE_BACKEND` unset, nothing detects or offers GPIO |
+| G9 | Tasks | The task confirmation repeats itself (agent sentence plus fixed text plus citation) | C07 | `agent.py:574-584` | Confirmed |
+| G10 | Tasks | A new site's repository name is cut from the request (`swift-build-a-simple-one`, public) | C07 task record | site-task naming in `agent.py` / `site_task.py` | Confirmed; must be fixed before any publish test |
+| G11 | Voice pipeline | A normal barge-in stop is logged as a Pipecat ERROR plus a WARNING | C03 journal | playback processor in `voice_pipeline.py` | Hypothesis: a write to a closed `pw-play` pipe surfaces as an ErrorFrame |
+| G12 | Wording | Status reads the task goal cut off mid-sentence and says "1 files"; the abstention is generic and offers no web search | C08, C10 | `task_status.py`, `agent.py` | Confirmed |
+| G13 | Records | `document_matches` is 0 on a cited document answer | C09 | turn record fields in `agent.py` | Unclear field semantics |
+| G14 | STT | "Kestrel-64" and "Kestrel-sixty four" are transcribed inconsistently | C09, C10 | Deepgram keyterms (`index_keyterms` in `voice_server.py`) | Hypothesis: the keyterm list does not normalise numerals |
+| G15 | Documents (earlier) | Cross-document contradictions and some chart questions come back partial or missing | BENCHMARK Round 5 | `grounded.py`, `visual.py` | Recorded in Round 5 |
+| G16 | Installer (2026-11-29) | Setup took 10+ minutes because the regression suite ran on the Pi; fixed in 1.0.1. Files were outside the project folder; fixed in 1.1.0. Data was in scratch; fixed in 1.2.0 | STATUS | `deploy/pi/setup.py`, `deploy/pi/swift.py` | Fixed. The 1.2.0 data copy has run once on the Pi (owner's update), with no failure reported |
+| G17 | Dashboard | The certificate warning appears on every new device unless `var/config/tls/ca.pem` is imported; the TLS certificate names the address at init time, so a Wi-Fi change gives a name mismatch | owner | `deploy/pi/setup-lan-tls.sh` | Confirmed |
+
+## Backlog for Codex (prioritized, with acceptance criteria)
+
+Venue: **offline** (laptop, no providers: recorded replies, doubles, unit tests), **live** (laptop with providers, within an approved budget), **Pi** (the owner present, physical confirmation).
+
+1. **G1 + G2: long and creative answers, and logging every turn.**
+   - Offline: record a router reply for "tell me a long story about lighthouses" (one live call, about $0.001, or construct it from the schema), and find the exact `decision()` rejection.
+   - Accept: the request returns a spoken story (streamed direct answer) and never the clarify text. Every turn, including an interrupted one, writes a voice-log record with route, cost and `interrupted: true`. Add tests in `test_agent_turn` and `test_speech_mcp`.
+   - Venue: offline, then a 2-utterance Pi check.
+2. **G5: latency of cited, web and agent turns.**
+   - Speak a short acknowledgement when nothing substantive has played 0.65 s after the endpoint (the F2b rule in DECISIONS). Stream verified cited sentences. Cap web research at one search round for simple questions, and lower reasoning effort on the web answer.
+   - Accept, on the recorded C02, C06 and C07 inputs: acknowledgement first audio ≤ 1.2 s p50 and ≤ 2.0 s max; cited web first substantive audio ≤ 4.5 s p50 (live, n ≥ 10); no unverified figure ever spoken (the SpeakGate tests stay green).
+   - Venue: offline for the structure, live for the timings, Pi for confirmation.
+3. **G3 + G4: natural spoken answers.**
+   - Speak one attribution such as "according to Wikipedia", de-duplicated, and strip IPA, "ⓘ", bracketed pronunciations and markup from the spoken text only (the cited quote stays verbatim in `sources`). Keep stable general knowledge on `direct` in the router prompt.
+   - Accept: unit tests on `spoken_text` with the C02 and C06 strings; a router replay set in which the capital and population questions go direct or web with one attribution.
+   - Venue: offline; live router replay (≤ $0.01).
+4. **G6 + G7 + G8: physical feedback.**
+   - A local wake earcon on `wake_detected` (no provider call; check it does not self-trigger through the echo canceller). A spoken "Your 20 seconds timer is done" through the speaker when `tick()` fires and audio is idle, queued otherwise. `swift configure --devices` detects the GPIO LED and TM1637, sets `ME4_DEVICE_BACKEND=pi` and prints the single `sudo usermod -aG gpio $USER` step.
+   - Accept: tests in `test_devices` and `test_speech_mcp`; on the Pi, the owner hears the earcon and the timer alert, and sees the LED change colour.
+   - Venue: offline, then Pi.
+5. **G9 + G10 + G12: task wording and naming.**
+   - One sentence when a task starts. A short title instead of the truncated goal. Correct plurals. Repository names derived from the subject (for example `kestrel-64-relay-site`), private by default, confirmed before publishing.
+   - Accept: unit tests; then one live publish to a repository the owner names (owner approval required: a GitHub write).
+   - Venue: offline, then live with approval.
+6. **G11, G13, G14.** Treat a cancelled playback write as a normal stop. Define or fix `document_matches`. Normalise numerals in Deepgram keyterms. Venue: offline tests; one Pi replay.
+7. **G17.** Optionally reissue the TLS certificate with the current address from `swift configure`. Venue: offline and Pi.
+
+## Outstanding qualification (not yet done; none of it may be claimed)
+
+| Area | Done | Pending | Venue |
+| --- | --- | --- | --- |
+| ME3 capability parity | Batch 1: wake, follow-up, barge-in (physically confirmed), timer and LED (software, simulated), web with citations, background task and status | Wake rate ≥ 9/10 and 0 false wakes in 5 min; speech-end to transcript p50 over ≥ 20 turns (batch 1 showed 0.16-0.21 s); WER ≤ 10%; music (Spotify); smart home (Home Assistant); physical LED and display; alarms and reminders; 5 min of combined conversation | Pi with the owner |
+| ME4 document intelligence | Laptop Rounds 3-5 (BENCHMARK); Pi batch 1: one cited answer and one abstention on the Harbor set | Unfamiliar ZIP from a phone (inventory ≤ 60 s, first cited answer ≤ 3 min, 95% coverage ≤ 15 min); exact table figure; two-document question; mixed documents-and-web question; visual (chart and slide) answers on the Pi | Pi |
+| Large-file ingestion | Laptop only (2,313 pages in 592 s) | 668 MiB, 1,553-file `site-360` archive on the Pi (laptop copy `scratch/document-scale/zips/site-360.zip`, SHA-256 starting `005481b3`): first cited answer ≤ 3 min, ≥ 95% coverage in 15 min, dashboard ≤ 1.2 GiB, no OOM, pause and resume | Pi |
+| Combined reasoning and tasks | Laptop live GitHub lifecycle (evidence/live-github-qualification.json); Pi: one site task built and tested | Publish (approval; G10 first); GitHub MCP read on the Pi; a SIGKILL mid-task resume on the Pi | live, Pi |
+| Lifecycle and resources | Reboot leaves Swift stopped (verified 2026-11-29, Baseline 2 cleanup); 1.2.0 ready in 1.6 s | Ready-idle CPU ≤ 5%; after `swift stop` no process and the USB devices are free; laptop-independent operation from a phone; restart keeps corpus, conversation, tasks and spend | Pi |
+| Class RAG benchmark | Dev packs and independent ViDoRe V3 packs on the laptop; `crb run --smoke` 30/30 | Pi smoke, Pi ingest time per class pack (≤ 3,300 s), memory and thermals, and the **official run**: not started. It needs the owner's authorization, the teaching team's `CRB_JUDGE_KEY`, about $1.4-1.9 of budget and the 1.2 GB pack download (BENCHMARK, "Remaining gates") | Pi, official |
+| Raspberry Pi 4 | nothing | everything | Pi 4 |
+
+## Continuity
+
+- **Repository.** `main` on GitHub holds everything listed here. Releases are tagged `me4-capability-rc-<rev>`; the newest is `dab8827acca5` (1.2.0), with intermediate tags for 1.0.1 (`06b7726b1635`), 1.0.2 (`8db7605dd637`), 1.1.0 (`94b9fceb05b2`) and 1.1.1 (`480999535a4a`). Commits after the 1.2.0 tag change only documentation and evidence. `me3-voice-agent/` is graded and read-only.
+- **Laptop working copies.** The owner's laptop uses a `main` worktree at `~/worktrees/me4-main`. The root checkout `~/ai231` carries unrelated uncommitted changes that are not Swift's; leave them alone.
+- **Local evidence (ignored, owner's laptop).** `scratch/EVIDENCE-MANIFEST.md` lists every raw store. Batch 1: `scratch/acceptance/live-batch1/` (per-command captures, `results.jsonl`, `MANIFEST.sha256`). Pi cleanup copies: `scratch/pi-cleanup-20261129/` (with `MANIFEST.sha256`). Earlier live runs: `scratch/acceptance/`, `~/benchmarks/`. Test corpora: `scratch/document-scale/zips/` (site-360) and the Harbor ZIP.
+- **Test fixtures and assets.** `scratch/framework-ab/assets.env` sets `ME4_TEST_PI_ASSETS` (BGE, tessdata, wake models) and the other optional test variables. The Python env used for laptop tests is `scratch/envs/release-x86`. uv 0.13.7 is in `~/.local/share/me4-tools/` (`uv.env`) for building the full bundle.
+- **Live-test method.** Batch 1 used a read-only watcher: mark the voice-log byte offset and time, then after each utterance read the new voice-log records, the journal (`journalctl _SYSTEMD_USER_UNIT=me4-pi-lan.service`; `journalctl --user` shows nothing on this Pi), `var/data/jobs.sqlite` and `var/runtime/data/devices.sqlite`. Ask the owner only about physical outcomes.
+- **Open tasks** are the backlog above and the gates in "Outstanding qualification". Nothing is half-done in code.
 
 ## Rules for the next agent
 
@@ -149,13 +211,7 @@ Each gate has a procedure in [../deploy/pi/ACCEPTANCE.md](../deploy/pi/ACCEPTANC
 
 **The owner installs, configures and starts Swift personally**, to prove the documented procedure works without an agent. The agent may prepare a checkout but must not install, initialize, configure or start Swift, and must not restart the old Baseline 2 deployment, until the owner confirms that setup and startup are complete.
 
-1. **Pi connectivity and a read-only look.** The owner confirms the Pi is on the LAN. Then reach it with the SSH alias the owner provides; never sweep the network or retry repeatedly. Record `hostname`, `uname -m`, `python3 --version`, `free -m`, `vcgencmd measure_temp`, `vcgencmd get_throttled`, and `systemctl --user is-active me4-pi-lan me4-pi-lan-jobs me4-echo-cancel` and `is-enabled` for each. Baseline 2 was enabled at boot; if it is running, record `top -b -n1` and `systemd-cgls --user` for the load diagnosis, and stop it only with the owner's permission.
-2. **Stage the approved release from GitHub** without installing it: `python3 swift.py setup --download-only`. Download `swift.py` from `main` as in SETUP.md, "First installation". It must report "downloaded and verified": the bundle matches `release.json` and every file matches `SHA256SUMS`. Then run the release's read-only `setup.py check` and the free `setup.py credentials`. **Pause here** and hand the owner the commands in SETUP.md.
-3. **The owner installs and starts** (ACCEPTANCE steps 0 and 1) with `python3 swift.py setup` and `swift start`, then confirms. Afterwards check:
-   - `swift status` shows ready, and `/api/status` `lifecycle` names no problem other than the unconfigured options;
-   - `swift doctor` passes;
-   - the journal has no traceback;
-   - required credentials: OpenRouter and Deepgram. Optional: Tavily, GitHub, Spotify (`spotify_auth.py`, a one-time sign-in), and Home Assistant (`mcp-services.json`).
+1-3. **Done (2026-11-29).** The owner installed and started Swift 1.2.0 personally; `swift status` reported "Ready in 1.6 s; voice: listening for Hey Swift; everything configured is connected" and `swift doctor` passed (keys accepted, models verified, everything inside the folder). Live batch 1 (below) exercised voice, actions, web, tasks and documents.
 4. **Lifecycle, resources and laptop-independent operation** (ACCEPTANCE steps 1a and 1b).
    - The five states: stopped, initializing, ready and idle, active, stopped again. Ready-idle Swift CPU ≤ 5% of one core; after stop no Swift process remains and the USB audio devices are free; temperature returns towards the stopped baseline.
    - A reboot leaves Swift stopped, with boot start off.
