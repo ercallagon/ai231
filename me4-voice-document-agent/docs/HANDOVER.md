@@ -1,18 +1,18 @@
 # Handover: from the laptop-qualified release to Pi qualification and grading
 
-Current as of 2026-11-29 (user-controlled lifecycle release). The feature freeze is in effect: change code only to fix a defect a gate demonstrates. What was done before is in [HISTORY.md](HISTORY.md); this file is what to do next. The Baseline 3+ handover that this file replaces is in Git history (`git show 5d4d36a:me4-voice-document-agent/docs/HANDOVER.md`).
+Current as of 2026-11-29 (standalone hands-free release). The feature freeze is in effect: change code only to fix a defect a gate demonstrates. What was done before is in [HISTORY.md](HISTORY.md); this file is what to do next. The Baseline 3+ handover that this file replaces is in Git history (`git show 5d4d36a:me4-voice-document-agent/docs/HANDOVER.md`).
 
 ## Current state
 
 | Item | Value |
 | --- | --- |
 | Source of truth | `main` of `https://github.com/ercallagon/ai231`, folder `me4-voice-document-agent/` |
-| Deployable release | tag `me4-capability-rc-385dc8d9a765` → commit `385dc8d9a7651b95e303e4be08589f9a06211ef7` (user-controlled lifecycle; supersedes `me4-capability-rc-5e23e6106d7a`) |
-| Bundle | `swift-me4-385dc8d9a765-aarch64.tar.gz`, code only on top of `57e7ecf065f2` (requirements unchanged), 0.7 MiB |
-| Bundle SHA-256 | `3de97add0f57d23bd2907c29d7dee9526f7a78b82abd1265f117b6a91599cc8c`; reproducible, so building from the tag must give exactly this |
-| Lifecycle | Swift is stopped after boot; install and upgrade never enable or start it. `setup.py start / status / stop / restart`, boot start only by `setup.py boot on` ([SETUP.md](SETUP.md#operation)). The owner installs and starts it personally. |
+| Deployable release | tag `me4-capability-rc-1549fb1d588d` → commit `1549fb1d588dd5858abd0bb2493b82d7e65e896a` (user-controlled lifecycle and standalone hands-free; supersedes `me4-capability-rc-385dc8d9a765`) |
+| Bundle | `swift-me4-1549fb1d588d-aarch64.tar.gz`, code only on top of `57e7ecf065f2` (requirements unchanged), 0.7 MiB |
+| Bundle SHA-256 | `37f668d469de5f03732d88d013b768eea4a9bfa8b468471c1fc67a05bc0830ad`; reproducible, so building from the tag must give exactly this |
+| Lifecycle | Swift is stopped after boot; install and upgrade never enable or start it. `setup.py start / status / stop / restart` (`--mode handsfree|disarmed|text`); with hands-free configured a start listens for "Hey Swift" with no browser; boot start only by `setup.py boot on` ([SETUP.md](SETUP.md#operation)). The owner installs and starts it personally. |
 | On the Pi | Baseline 2, `57e7ecf065f2`, last seen healthy 2026-11-27. The Pi was unreachable on 2026-11-28 and 29 and has not been contacted since. |
-| Laptop qualification of the release | full suite 441 passed, 1 skipped, 0 failed, 0 non-loopback connections (227 s, 490 MiB peak). Without optional assets: 399 passed, 43 skipped, 0 failed. |
+| Laptop qualification of the release | full suite 447 passed, 1 skipped, 0 failed, 0 non-loopback connections (243 s). Without optional assets: 403 passed, 45 skipped, 0 failed. |
 | Provider spend so far | OpenRouter $0.349264 cumulative (ledger `~/benchmarks/spend/openrouter-ledger.jsonl`, local); Tavily and Deepgram within earlier ceilings |
 | Licence | unassigned, pending the owner's review ([LICENSING.md](LICENSING.md); PyMuPDF is AGPL) |
 
@@ -41,10 +41,10 @@ Each gate has a procedure in [../deploy/pi/ACCEPTANCE.md](../deploy/pi/ACCEPTANC
 1. **Pi connectivity and a read-only look.** The owner confirms the Pi is on the LAN. Then reach it with the SSH alias the owner provides; never sweep the network or retry repeatedly. Record `hostname`, `uname -m`, `python3 --version`, `free -m`, `vcgencmd measure_temp`, `vcgencmd get_throttled`, and `systemctl --user is-active me4-pi-lan me4-pi-lan-jobs me4-echo-cancel` and `is-enabled` for each. Baseline 2 was enabled at boot; if it is running, record `top -b -n1` and `systemd-cgls --user` for the load diagnosis, and stop it only with the owner's permission.
 2. **Stage the exact release from GitHub** (UPGRADE.md step 1, "From GitHub"), without touching the running deployment:
    ```bash
-   TAG=me4-capability-rc-385dc8d9a765; DEPLOYED=57e7ecf065f2
-   EXPECT=3de97add0f57d23bd2907c29d7dee9526f7a78b82abd1265f117b6a91599cc8c
+   TAG=me4-capability-rc-1549fb1d588d; DEPLOYED=57e7ecf065f2
+   EXPECT=37f668d469de5f03732d88d013b768eea4a9bfa8b468471c1fc67a05bc0830ad
    ```
-   Then run `python3 ~/swift-me4/releases/385dc8d9a765/deploy/pi/setup.py check` (read-only) and `setup.py credentials` (free, read-only). `check` must report the existing environment as reusable and every credential present. **Pause here** and hand the owner the commands in SETUP.md, "Upgrading an existing installation".
+   Then run `python3 ~/swift-me4/releases/1549fb1d588d/deploy/pi/setup.py check` (read-only) and `setup.py credentials` (free, read-only). `check` must report the existing environment as reusable and every credential present. **Pause here** and hand the owner the commands in SETUP.md, "Upgrading an existing installation".
 3. **The owner installs and starts** (ACCEPTANCE steps 0 and 1). The owner runs `setup.py install` (gate, backup, switch; Swift stays stopped and the old boot start is removed) and `setup.py start`, then confirms. Afterwards check:
    - `setup.py status` shows ready, and `/api/status` `lifecycle` names no problem other than the unconfigured options;
    - the journal has no traceback;
@@ -94,7 +94,6 @@ Each gate has a procedure in [../deploy/pi/ACCEPTANCE.md](../deploy/pi/ACCEPTANC
 | Raspberry Pi 4 | a full ACCEPTANCE run on that board before calling it supported | as for gates 1–8 |
 | Smart Turn endpointing | deferred until labelled Pi pause data exists (DECISIONS) | — |
 | Boot start | only if the owner wants it: `setup.py boot on`, reboot, Swift ready without a login; `boot off` undoes it | $0 |
-| Hands-free without a browser | today a signed-in dashboard must arm "Hey Swift" and keep the tab open. Arming at start is a feature, outside the freeze; the owner decides | — |
 | Licence | the owner's choice; see LICENSING.md | — |
 
 ## GitHub authority and its known limits

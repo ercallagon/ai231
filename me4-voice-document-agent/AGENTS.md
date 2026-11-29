@@ -4,7 +4,7 @@ Start here. This file and the documents it links are the whole handover, so no e
 
 ## What this is
 
-Swift is a voice and document assistant that runs entirely on a Raspberry Pi 5. The Pi is a shared device, so Swift runs only when the owner starts it: stopped after boot, never enabled or started by an install, released completely by `setup.py stop`, and started at boot only after `setup.py boot on`. Two user services, grouped by `me4.target`, run on the Pi:
+Swift is a voice and document assistant that runs entirely on a Raspberry Pi 5. The Pi is a shared device, so Swift runs only when the owner starts it: stopped after boot, never enabled or started by an install, released completely by `setup.py stop`, and started at boot only after `setup.py boot on`. With the hands-free assets configured, a start listens for "Hey Swift" with no browser open (`--mode disarmed` or `text` to opt out). Two user services, grouped by `me4.target`, run on the Pi:
 - `me4-pi-lan`: the HTTPS dashboard, the Pipecat voice host, the turn router and the LangChain agent;
 - `me4-pi-lan-jobs`: LangGraph durable tasks over a SQLite queue.
 
@@ -72,7 +72,7 @@ These are settled. Each has its evidence in HISTORY and DECISIONS. Reopen one on
    ```
 4. On the Pi, follow UPGRADE.md step 1 ("From GitHub"): it fetches the tag, rebuilds, and checks that SHA-256. Then `setup.py check` and `setup.py credentials` (both read-only). The owner runs `setup.py install` (gated; Swift stays stopped) and `setup.py start`; `setup.py rollback` undoes an install.
 
-**Current:** tag `me4-capability-rc-385dc8d9a765`, bundle SHA-256 `3de97add0f57d23bd2907c29d7dee9526f7a78b82abd1265f117b6a91599cc8c`. The Pi still runs `57e7ecf065f2` (Baseline 2, which its old setup enabled at boot).
+**Current:** tag `me4-capability-rc-1549fb1d588d`, bundle SHA-256 `37f668d469de5f03732d88d013b768eea4a9bfa8b468471c1fc67a05bc0830ad`. The Pi still runs `57e7ecf065f2` (Baseline 2, which its old setup enabled at boot).
 
 A code-only bundle refuses if any requirements file changed since the deployed revision. A first install, or new wheels, needs the full bundle (about 252 MiB, built on a Linux computer).
 

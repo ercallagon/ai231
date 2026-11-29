@@ -13,6 +13,20 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 | Polished dashboard | Chromium verified desktop and mobile layout, source citations, tasks, and Pi Start/Stop. A simulated service restart reconnected without replaying the interrupted turn. |
 | Web research | Prior live Tavily qualification returned verified quotes on two scoped questions and abstained on a missing fact. The Pi worker uses the same SQLite job state and retry rules. |
 
+## Standalone hands-free release (2026-11-29; laptop only, Pi not contacted)
+
+Release `me4-capability-rc-1549fb1d588d` (commit `1549fb1d588dd5858abd0bb2493b82d7e65e896a`). Code-only bundle on top of `57e7ecf065f2`, SHA-256 `37f668d469de5f03732d88d013b768eea4a9bfa8b468471c1fc67a05bc0830ad`, built twice here and once from a fresh GitHub clone with identical bytes. It supersedes `me4-capability-rc-385dc8d9a765`. Decision record: DECISIONS, "Standalone hands-free".
+
+| Check | Result | Label |
+| --- | --- | --- |
+| Production entry point in `handsfree` mode, no browser | `python -m me4_voice.voice_server` with the real Sherpa KWS and Silero models. Its readiness line said `voice: listening for Hey Swift`. A stand-in `pw-record` played the recorded room clip `wake.wav` (Pi, 2026-11-24), and the voice log recorded `wake_detected` with no browser connected. SIGTERM exited 0, and neither the capture process nor any other child remained | offline, real process, recorded Pi audio |
+| Through the Pi HTTPS app, recorded wake clip | the start opened the microphone before any browser connected. A tab that connected later was told the running state and got `pi_busy` for push-to-talk. Closing it kept the capture. **Disarm** released it; **Arm** re-armed it unattended. Shutdown released it | offline, recorded Pi audio |
+| `text` mode | Pi arm and push-to-talk refused (`text_only`), no wake models loaded | offline |
+| Unattended owner | one owner at a time; never takes a tab's microphone; a failing capture is given up after 3 quick tries and logged | offline |
+| `setup.py start --mode` | writes the owner-only one-start file; `stop` removes it; an invalid mode is refused | mock (systemctl stubs) |
+| Full suite | 447 passed, 1 skipped (with assets, 243 s); 403 passed, 45 skipped (without); 0 non-loopback connections | offline |
+| Physical hands-free on the Pi with no dashboard | not run; ACCEPTANCE steps 1a and 3 | deferred to hardware |
+
 ## User-controlled lifecycle release (2026-11-29; laptop only, Pi not contacted)
 
 Release `me4-capability-rc-385dc8d9a765` (commit `385dc8d9a7651b95e303e4be08589f9a06211ef7`). Code-only bundle on top of `57e7ecf065f2`, SHA-256 `3de97add0f57d23bd2907c29d7dee9526f7a78b82abd1265f117b6a91599cc8c`, built twice here and once from a fresh GitHub clone with identical bytes. It supersedes `me4-capability-rc-5e23e6106d7a`. Decision record: DECISIONS, "User-controlled lifecycle".

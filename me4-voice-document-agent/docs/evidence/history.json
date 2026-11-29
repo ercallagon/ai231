@@ -1,13 +1,13 @@
 {
  "note": "Machine-readable timeline of Swift ME3 to ME4 releases. Numbers live in results.json; the full records are the linked docs. Labels as in results.json.",
  "current_release": {
-  "tag": "me4-capability-rc-385dc8d9a765",
-  "commit": "385dc8d9a7651b95e303e4be08589f9a06211ef7",
-  "bundle": "swift-me4-385dc8d9a765-aarch64.tar.gz",
+  "tag": "me4-capability-rc-1549fb1d588d",
+  "commit": "1549fb1d588dd5858abd0bb2493b82d7e65e896a",
+  "bundle": "swift-me4-1549fb1d588d-aarch64.tar.gz",
   "code_only_on": "57e7ecf065f2",
-  "bundle_sha256": "3de97add0f57d23bd2907c29d7dee9526f7a78b82abd1265f117b6a91599cc8c",
-  "supersedes": "me4-capability-rc-5e23e6106d7a",
-  "qualified": "laptop only (offline suites, real-process start/stop, $0 live credential checks); not deployed"
+  "bundle_sha256": "37f668d469de5f03732d88d013b768eea4a9bfa8b468471c1fc67a05bc0830ad",
+  "supersedes": "me4-capability-rc-385dc8d9a765",
+  "qualified": "laptop only (offline suites, real-process start and stop with recorded Pi wake audio); not deployed"
  },
  "deployed_on_pi": {
   "commit": "57e7ecf065f2",
@@ -127,6 +127,14 @@
    "bundle_sha256": "3de97add0f57d23bd2907c29d7dee9526f7a78b82abd1265f117b6a91599cc8c",
    "where": "laptop (offline; live $0 credential checks)",
    "record": "STATUS.md#user-controlled-lifecycle-release-2026-11-29-laptop-only-pi-not-contacted"
+  },
+  {
+   "stage": "Standalone hands-free",
+   "date": "2026-11-29",
+   "tag": "me4-capability-rc-1549fb1d588d",
+   "bundle_sha256": "37f668d469de5f03732d88d013b768eea4a9bfa8b468471c1fc67a05bc0830ad",
+   "where": "laptop (offline, recorded Pi audio)",
+   "record": "STATUS.md#standalone-hands-free-release-2026-11-29-laptop-only-pi-not-contacted"
   }
  ],
  "spend": {
