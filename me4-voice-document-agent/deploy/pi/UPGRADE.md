@@ -29,7 +29,25 @@ Databases, uploads, models and logs stay where `pi-lan.env` already points; `che
 
 ## 1. Stage the approved release (services keep running)
 
-On the laptop, build the standalone bundle of the approved commit (network to PyPI is needed here only):
+**From GitHub (the default).** GitHub is the source of truth: the Pi deploys only a commit that has been pushed and tagged, and the bundle is built on the Pi from that tag. Nothing is copied from the laptop. The repository is public, so no GitHub credential is needed. This needs git on the Pi and applies to code-only releases, where the requirements are unchanged since the deployed commit:
+
+```bash
+TAG=<approved tag, e.g. me4-bench-readiness-rc-REV>; DEPLOYED=<12-character commit the Pi runs now>
+EXPECT=<SHA-256 of the approved bundle, recorded with the approval>
+cd ~/swift-me4
+test -d src/.git || git clone --filter=blob:none --no-checkout https://github.com/ercallagon/ai231.git src
+cd src && git sparse-checkout set --no-cone /me4-voice-document-agent/
+git fetch --filter=blob:none origin tag "$TAG" && git -c advice.detachedHead=false checkout --detach "$TAG"
+REV=$(git rev-parse --short=12 HEAD); OUT=$(mktemp -d ~/swift-me4/staging.XXXXXX)
+(umask 022; python3 -I me4-voice-document-agent/deploy/pi/build_release.py bundle HEAD "$OUT" --code-only "$DEPLOYED")
+echo "$EXPECT  $OUT/swift-me4-$REV-aarch64.tar.gz" | sha256sum -c
+test ! -e ../releases/$REV; mkdir -p ../releases; tar -x -C ../releases -f "$OUT/swift-me4-$REV-aarch64.tar.gz"
+(cd ../releases/$REV && sha256sum -c --quiet SHA256SUMS)
+```
+
+The bundle is reproducible: the same commit gives the same bytes, so a matching SHA-256 proves the Pi runs exactly the published revision. If only the `.tar.gz` digest differs (a different gzip build), compare the release's `SHA256SUMS` with the approved bundle's instead. Identical files mean identical code. After the install, `~/swift-me4/releases/$REV/RELEASE` and the services' `PYTHONPATH` name the same commit as `git rev-parse HEAD` on the tag.
+
+**From the laptop (fallback).** Use this for a full bundle with new wheels, or when the Pi cannot reach GitHub. The bundle must still be built from a pushed, tagged commit. On the laptop, build the standalone bundle of the approved commit (network to PyPI is needed here only):
 
 ```bash
 cd ~/ai231/me4-voice-document-agent
