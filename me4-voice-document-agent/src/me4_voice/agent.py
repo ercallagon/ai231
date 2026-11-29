@@ -13,7 +13,7 @@ from time import perf_counter
 from uuid import uuid4
 
 from . import devices, openrouter, progressive, research, tables, task_status
-from .__main__ import VISUAL_QUESTION, ask, retrieve_evidence, verify
+from .__main__ import VISUAL_QUESTION, ask, chart_years, retrieve_evidence, verify
 from .devices import fast_command
 from .index import STOP_WORDS, retrieve, source_current, table_exists
 
@@ -759,6 +759,12 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             result = research.authority_abstention() if scoped_web else outcome("answered", answer)
         elif scoped_web and route in {"documents", "data"}:
             result = research.authority_abstention()
+        elif route == "documents" and tried == "documents" and chart_years(question):
+            # Live 2026-11-29 (q06): the series reply was rejected, then the router's rewording lost the trend and
+            # range, so an endpoint-only answer passed without the complete-series check. Keep the user's words, and
+            # ask once more only when the reply was malformed.
+            result = (ask_sync(db_path, question, bge_model)
+                      if fast.get("reason") in {"incomplete_chart_series", "invalid_model_response"} else fast)
         elif route == "documents" and tried == "documents" and same_question(doc, question):
             result = fast  # the fast path already asked exactly this and abstained; asking again would repeat it
         elif route == "documents":

@@ -15,6 +15,7 @@ from base64 import b64encode
 from decimal import Decimal, InvalidOperation
 import json
 import re
+from pathlib import Path
 
 from . import openrouter
 from .agent_loop import NUMBER, UNIT_CONSTANTS, arithmetic, figures
@@ -323,6 +324,23 @@ def paired_series(answer, quotes):
     return False
 
 
+DOCUMENT_NOUN = r"(?:document|presentation|report|file|source|deck|slides)s?"
+
+
+def without_document_names(text, paths):
+    """text without the figures that only name a cited file: its whole file stem, or "the 2021 [title words]
+    document". Live 2026-11-29 (f04): a correct comparison was refused because "2021" named the second file. A year
+    used as a claim ("approved in 2021", "the 2021 approval in the document") keeps its figure."""
+    for path in paths:
+        stem = Path(path).stem
+        text = re.sub(re.escape(stem) + r"(?!\w)", " ", text, flags=re.I)
+        words = [re.escape(w) for w in re.findall(r"[^\W\d_]+", stem)]
+        gap = rf"(?:(?:{'|'.join(words)})\s+){{0,6}}" if words else ""
+        for year in re.findall(r"(?<!\d)(?:19|20)\d{2}(?!\d)", stem):
+            text = re.sub(rf"\b(?:the|a|an)\s+{year}\s+{gap}{DOCUMENT_NOUN}\b", " ", text, flags=re.I)
+    return text
+
+
 def answer(question, evidence, *, context="", premise=False, max_tokens=1200, style="short", compare_sources=False):
     """Verified short answer: {"status", "answer", "sources", "reason", "usage", "model_requests", "replies"}, where
     replies are the parsed model replies (None when unparseable), for offline re-verification.
@@ -338,7 +356,8 @@ def answer(question, evidence, *, context="", premise=False, max_tokens=1200, st
             prompt += (" Compare what the documents themselves say. State agreement, disagreement, or a difference "
                        "in dates or scope explicitly. Attribute each finding to its document, then explain the "
                        "difference. Cite the supporting claim from each of at least two different files, "
-                       "or abstain if a second file does not support the comparison.")
+                       "or abstain if a second file does not support the comparison. One short contiguous quote "
+                       "per file, on the disputed point, is enough. Name each file by its source label.")
         data, _ = openrouter.request_completion(prompt, evidence.content(question, context), "grounded_answer",
                                                 SCHEMA, max_tokens)
         usages.append(data.get("usage"))
@@ -362,7 +381,10 @@ def answer(question, evidence, *, context="", premise=False, max_tokens=1200, st
             verdict, reason, detail = None, "comparison_needs_two_documents", None
         if verdict and not 1 <= len(text) <= shape["chars"]:
             verdict, reason, detail = None, "invalid_model_response", {"answer_chars": len(text)}
-        if verdict and not figures_supported(text, verdict):
+        claims = without_document_names(text, {evidence.passages[source["id"]]["document"]
+                                               for source in verdict["sources"] if source["evidence_kind"] == "text"}
+                                        ) if verdict and compare_sources else text
+        if verdict and not figures_supported(claims, verdict):
             verdict, reason, detail = None, "unsupported_figure", {"answer": text[:160]}
         if verdict and (dropped := dropped_bounds(text, [source["quote"] for source in verdict["sources"]
                                                          if "quote" in source])):
@@ -384,6 +406,8 @@ def answer(question, evidence, *, context="", premise=False, max_tokens=1200, st
                                                     "at least)." if reason == "dropped_qualifier" else "")
                     + (" The text lists a chart's labels apart from its values, so never pair them."
                        if reason == "unaligned_series" else "")
+                    + (" Omit a quote you cannot copy as contiguous text, and every claim that needs it."
+                       if compare_sources and reason == "unsupported_quote" else "")
                     + shape["lines"])
     return {"status": "abstained", "answer": "I don't know", "sources": [], "reason": reason, "usage": usages,
             "model_requests": len(usages), "rejections": rejections, "replies": replies}
