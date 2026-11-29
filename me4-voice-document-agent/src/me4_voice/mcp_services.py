@@ -29,7 +29,7 @@ import re
 
 CALL_TIMEOUT_S, CONNECT_TIMEOUT_S, MAX_TEXT = 20, 15, 4000
 NAME = re.compile(r"^[a-z][a-z0-9_]{0,19}$")
-DEFAULT_CONFIG = Path.home() / ".config" / "me4-voice" / "mcp-services.json"
+DEFAULT_CONFIG = Path.home() / "ai231" / "me4-voice-document-agent" / "var" / "config" / "mcp-services.json"
 
 
 class ConfigError(ValueError):

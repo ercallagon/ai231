@@ -2,7 +2,7 @@
 
 This is the single on-device acceptance for the Baseline 2 release: Pipecat hands-free conversation, LangChain/LangGraph agent and durable tasks. It runs after the deployment approval and the install in [UPGRADE.md](UPGRADE.md) steps 1–3, and it replaces separate room, resource and document trials. Nothing here pushes to Git. GitHub publishing is tested only against a repository the owner names for the purpose, or skipped.
 
-Label every number **historical Pi**, **Pi (this run)** or **laptop**. Only "Pi (this run)" numbers count. Record each step's PASS or FAIL with the time in `~/swift-me4/acceptance/<REV>/results.jsonl` (one line per step, no transcripts of private speech, no credentials). Any FAIL in steps 1–4 stops the session and goes to rollback (UPGRADE.md step 4). A FAIL later is recorded and triaged, and it doesn't automatically mean rollback.
+Label every number **historical Pi**, **Pi (this run)** or **laptop**. Only "Pi (this run)" numbers count. Record each step's PASS or FAIL with the time in `~/ai231/me4-voice-document-agent/var/runtime/acceptance/<REV>/results.jsonl` (one line per step, no transcripts of private speech, no credentials). Any FAIL in steps 1–4 stops the session and goes to rollback (UPGRADE.md step 4). A FAIL later is recorded and triaged, and it doesn't automatically mean rollback.
 
 ## Provider budget for the whole session
 
@@ -22,18 +22,18 @@ The dashboard's spend card is the running meter. Stop if a ceiling is reached.
 - **Nothing of Swift starts by itself.** After a reboot, before and after login:
   - `systemctl --user list-units --all 'me4*'` lists nothing active;
   - `ls ~/.config/systemd/user/default.target.wants/` has no `me4` entry;
-  - `ps -eo args | grep -E 'me4_voice|swift-me4'` shows no process.
+  - `ps -eo args | grep -E 'me4_voice|me4-voice-document-agent/var'` shows no process.
   
   The 2026-11-29 cause was enabled Baseline 2 units started by the lingering user manager (HANDOVER, "Pi cleanup").
 - Note the baseline with Swift stopped: `free -m`, `vcgencmd measure_temp`, `vcgencmd get_throttled`, the fan speed (`cat /sys/devices/platform/cooling_fan/hwmon/*/fan1_input`), and disk free.
 
 ## 1. Install and explicit start (pass/fail)
 
-- `python3 swift.py setup` (or `swift update`) finishes with "installed and stopped" and nothing in the `systemctl --user` log was enabled or started. The `swift` command (or `swift-me4` when another program has the name) is installed, and `swift doctor` passes. Record:
+- `python3 swift.py setup` (or `python3 swift.py update`) finishes with "installed and stopped" and nothing in the `systemctl --user` log was enabled or started. The `swift` command (or `swift-me4` when another program has the name) is installed, and `python3 swift.py doctor` passes. Record:
   - the environment build time, offline from `wheels/`;
   - the qualification-test time and peak memory under `MemoryMax=1536M`;
   - whether an earlier boot start was removed.
-- `swift start` prints "Swift is ready" with the readiness line, which includes `voice: listening for Hey Swift` when the hands-free assets are configured. Record the time to ready and any part it names.
+- `python3 swift.py start` prints "Swift is ready" with the readiness line, which includes `voice: listening for Hey Swift` when the hands-free assets are configured. Record the time to ready and any part it names.
 - `/api/status` then shows `lifecycle.state` = `ready`, documents ready, speech `asr` and `tts` ready, the answers model configured, the worker running, and spend and context durable.
 - `journalctl --user -u me4-pi-lan -u me4-pi-lan-jobs --since <start>` has no traceback.
 - **Pass:** all of the above.

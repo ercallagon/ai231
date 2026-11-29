@@ -1,6 +1,6 @@
 """Read-only deployment preflight: run with the new PYTHONPATH before switching the Pi services.
 
-    PYTHONPATH=… python3 -m me4_voice.preflight [--env ~/.config/me4-voice/pi-lan.env]
+    PYTHONPATH=… python3 -m me4_voice.preflight [--env ~/ai231/me4-voice-document-agent/var/config/pi-lan.env]
 
 Checks the interpreter, imports, OCR, SQLite FTS5, configured asset paths, optional GPIO, Chromium and the
 GitHub MCP binary checksum. It never prints configuration values that could be secrets, opens no device and
@@ -136,7 +136,7 @@ def capabilities(env):
         missing = sorted({s["credential"] for s in services if s["credential"] and not env.get(s["credential"])})
         yield "optional mcp services", (", ".join(s["label"] for s in services) + (
             f"; credential not set: {', '.join(missing)}" if missing else "")) if services else \
-            "none configured (add ~/.config/me4-voice/mcp-services.json)"
+            "none configured (add ~/ai231/me4-voice-document-agent/var/config/mcp-services.json)"
 
 
 def main(argv=None):

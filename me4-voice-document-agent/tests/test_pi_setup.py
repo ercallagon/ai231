@@ -84,6 +84,15 @@ def setup_module():
     return module
 
 
+CONFIG = "ai231/me4-voice-document-agent/var/config"
+RUNTIME = "ai231/me4-voice-document-agent/var/runtime"
+
+
+def config_tree(home):
+    """The unit files under ~/.config plus Swift's settings, keyed as me4-voice/<file> like before 1.1."""
+    return tree(home / ".config") | {f"me4-voice/{k}": v for k, v in tree(home / CONFIG).items()}
+
+
 def tree(root):
     """Every file's bytes under root, for exact before/after comparisons."""
     return {str(p.relative_to(root)): p.read_bytes() for p in sorted(Path(root).rglob("*")) if p.is_file()}
@@ -116,7 +125,7 @@ class PiSetupTests(unittest.TestCase):
         tls.mkdir(parents=True)
         (tls / "server.pem").write_text("CERT")
         self.private(tls / "server.key", "PRIVATE KEY")
-        self.env = h / ".config/me4-voice/pi-lan.env"
+        self.env = h / f"{CONFIG}/pi-lan.env"
         self.private(self.env, "\n".join([
             "# Pi LAN dashboard", "ME4_PYTHON=/usr/bin/python3.13", f"PYTHONPATH={old / 'src'}:/elsewhere/deps",
             f"ME4_DB={data / 'documents.sqlite'}", f"ME4_JOBS_DB={data / 'jobs.sqlite'}", f"ME4_BGE_MODEL={data / 'bge'}",
@@ -131,7 +140,7 @@ class PiSetupTests(unittest.TestCase):
             self.private(units / f"{service}.service.d/pi-local-providers.conf", "[Service]\n" + "".join(
                 f"EnvironmentFile=%h/ai231/me4/scratch/zip.y/configs/{f}.local.env\n" for f in files))
         # The approved release, staged as UPGRADE.md step 1 does.
-        self.release = h / "swift-me4/releases" / SHA
+        self.release = h / f"{RUNTIME}/releases" / SHA
         shutil.copytree(PROJECT / "src", self.release / "src", ignore=shutil.ignore_patterns("__pycache__"))
         (self.release / "deploy/pi").mkdir(parents=True)
         for name in ("setup.py", "me4-pi-lan.service", "me4-pi-lan-jobs.service", "me4.target",
@@ -161,7 +170,7 @@ class PiSetupTests(unittest.TestCase):
             (self.bin / name).write_text(f"#!{sys.executable}\n{body}")
             (self.bin / name).chmod(0o755)
         (h / "stub-state.json").write_text(json.dumps({"me4-pi-lan": "active", "me4-pi-lan-jobs": "active"}))
-        self.before = tree(h / ".config") | {f"data/{k}": v for k, v in tree(data).items()}
+        self.before = config_tree(h) | {f"data/{k}": v for k, v in tree(data).items()}
 
     @staticmethod
     def private(path, text):
@@ -204,7 +213,7 @@ class PiSetupTests(unittest.TestCase):
         self.assertIn("Credential tavily     (ME4_TAVILY_API_KEY): not configured (optional)", out)
         self.assertIn("ME4_SPOTIFY_CLIENT_SECRET", out)
         self.assertIn("pi-local-providers.conf", out)
-        self.assertEqual(tree(self.home / ".config") | {f"data/{k}": v for k, v in tree(self.home / "data").items()},
+        self.assertEqual(config_tree(self.home) | {f"data/{k}": v for k, v in tree(self.home / "data").items()},
                          self.before)
         self.assertEqual(self.log(), [])
 
@@ -212,7 +221,7 @@ class PiSetupTests(unittest.TestCase):
         code, out = self.install("--run-tests")
         self.assertEqual(code, 0, out)
         self.assertIn(f"Swift {SHA} is installed and stopped", out)
-        config = self.home / ".config/me4-voice"
+        config = self.home / CONFIG
         creds = config / "credentials"
         self.assertEqual(stat.S_IMODE(creds.stat().st_mode), 0o700)
         expected = {"voice.env": "ME4_VOICE_TOKEN", "deepgram.env": "ME4_DEEPGRAM_API_KEY",
@@ -227,7 +236,7 @@ class PiSetupTests(unittest.TestCase):
         self.assertIn(f"PYTHONPATH={self.release / 'src'}\n", env)
         self.assertIn(f"ME4_PYTHON={self.venv / 'bin/python'}\n", env)
         self.assertIn(f"ME4_TLS_KEY={config / 'tls/server.key'}\n", env)
-        self.assertIn(f"ME4_DEVICE_DB={self.home / 'swift-me4/data/devices.sqlite'}\n", env)
+        self.assertIn(f"ME4_DEVICE_DB={self.home / RUNTIME / 'data/devices.sqlite'}\n", env)
         self.assertIn("# Pi LAN dashboard\n", env, "other lines are kept")
         self.assertEqual((config / "tls/server.key").read_text(), "PRIVATE KEY")
         self.assertEqual(stat.S_IMODE((config / "tls/server.key").stat().st_mode), 0o600)
@@ -249,7 +258,7 @@ class PiSetupTests(unittest.TestCase):
         self.assertEqual(order, ["stop", "daemon-reload"], "gate first, then stop, back up, switch; never enable or start")
         self.assertIn("is-active me4-pi-lan\nis-active me4-pi-lan-jobs".split("\n")[0], log)
         self.assertNotIn("SUDO", log)
-        backup = (self.home / "swift-me4/backups/latest").resolve()
+        backup = (self.home / f"{RUNTIME}/backups/latest").resolve()
         self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o700)
         with sqlite3.connect(backup / "me4_jobs_db.sqlite") as db:
             self.assertEqual([r[0] for r in db.execute("SELECT v FROM t")], ["original"])
@@ -268,7 +277,7 @@ class PiSetupTests(unittest.TestCase):
             db.execute("UPDATE t SET v='written by the new release'")
         code, out = self.setup("rollback")
         self.assertEqual(code, 0, out)
-        restored = tree(self.home / ".config")
+        restored = config_tree(self.home)
         for path, content in self.before.items():
             if not path.startswith("data/"):
                 self.assertEqual(restored.get(path), content, path)
@@ -313,7 +322,7 @@ class PiSetupTests(unittest.TestCase):
         self.checkpoints("original")
         code, out = self.install()
         self.assertEqual(code, 0, out)
-        backup = (self.home / "swift-me4/backups/latest").resolve()
+        backup = (self.home / f"{RUNTIME}/backups/latest").resolve()
         self.assertEqual(stat.S_IMODE((backup / "me4_jobs_checkpoints.sqlite").stat().st_mode), 0o600)
         self.checkpoints("written by the new release")
         code, out = self.setup("rollback")
@@ -327,7 +336,7 @@ class PiSetupTests(unittest.TestCase):
         code, out = self.setup("rollback")
         self.assertEqual(code, 0, out)
         self.assertFalse((self.home / "data/jobs.checkpoints.sqlite").exists(), "the old release never resumes them")
-        aside = (self.home / "swift-me4/backups/latest").resolve() / "checkpoints-set-aside.sqlite"
+        aside = (self.home / f"{RUNTIME}/backups/latest").resolve() / "checkpoints-set-aside.sqlite"
         with sqlite3.connect(aside) as db:
             self.assertEqual([r[0] for r in db.execute("SELECT v FROM t")], ["only the new release's"])
 
@@ -354,7 +363,7 @@ class PiSetupTests(unittest.TestCase):
         code, out = self.setup("rollback")
         self.assertEqual(code, 0, out)
         self.assertEqual(json.loads((root / "upload.json").read_text()), {"id": pending, "phase": "indexing"})
-        aside = next((self.home / "swift-me4/backups/latest").resolve().glob("uploads-after-switch-*"))
+        aside = next((self.home / f"{RUNTIME}/backups/latest").resolve().glob("uploads-after-switch-*"))
         self.assertEqual(json.loads((aside / "upload.json").read_text()), {"id": later})
         for identity in (active, pending):
             with sqlite3.connect(root / identity / "documents.sqlite") as db:
@@ -405,7 +414,7 @@ class PiSetupTests(unittest.TestCase):
         code, out = self.install("--start", STUB_HTTP="000")
         self.assertEqual(code, 1, out)
         self.assertIn("Health check failed: the dashboard answered HTTP 000, expected 401. Rolling back.", out)
-        restored = tree(self.home / ".config")
+        restored = config_tree(self.home)
         for path, content in self.before.items():
             if not path.startswith("data/"):
                 self.assertEqual(restored.get(path), content, path)
@@ -494,11 +503,11 @@ class PiSetupTests(unittest.TestCase):
         code, out = self.install()
         self.assertNotEqual(code, 0)
         self.assertIn("Required credential(s) not found: voice. Rerun with --add-credential voice", out)
-        self.assertFalse((self.home / ".config/me4-voice/credentials").exists())
+        self.assertFalse((self.home / f"{CONFIG}/credentials").exists())
         self.assertEqual(self.log(), [])
         code, out = self.install("--add-credential", "voice", "tavily", stdin="typed-voice-token\ntvly-typed\n")
         self.assertEqual(code, 0, out)
-        creds = self.home / ".config/me4-voice/credentials"
+        creds = self.home / f"{CONFIG}/credentials"
         self.assertEqual((creds / "voice.env").read_text(), "ME4_VOICE_TOKEN=typed-voice-token\n")
         self.assertEqual((creds / "tavily.env").read_text(), "ME4_TAVILY_API_KEY=tvly-typed\n")
         self.assertNotIn("typed-voice-token", out)
@@ -509,7 +518,7 @@ class PiSetupTests(unittest.TestCase):
         code, out = self.setup("init")
         self.assertEqual(code, 0, out)
         self.assertIn("Already initialised", out)
-        self.assertEqual(tree(self.home / ".config") | {f"data/{k}": v for k, v in tree(self.home / "data").items()},
+        self.assertEqual(config_tree(self.home) | {f"data/{k}": v for k, v in tree(self.home / "data").items()},
                          self.before)
 
     def test_init_keeps_no_model_file_whose_checksum_differs(self):
@@ -522,17 +531,17 @@ class PiSetupTests(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertIn("does not match its pinned SHA-256", out)
         self.assertFalse(self.env.exists(), "no configuration is written before the models verify")
-        self.assertEqual(list((self.home / "swift-me4/data").rglob("*.onnx")), [])
+        self.assertEqual(list((self.home / f"{RUNTIME}/data").rglob("*.onnx")), [])
 
     @unittest.skipUnless(os.environ.get("ME4_TEST_PI_ASSETS"), "ME4_TEST_PI_ASSETS (verified bge-small, tessdata) not set")
     def test_init_prepares_a_fresh_pi_that_check_then_accepts(self):
-        for fresh in (".config/me4-voice", ".config/systemd", "ai231"):  # a Pi that never ran Swift
+        for fresh in (CONFIG, ".config/systemd", "ai231/me4"):  # a Pi that never ran Swift
             shutil.rmtree(self.home / fresh)
         code, out = self.setup("init", "--assets-from", os.environ["ME4_TEST_PI_ASSETS"], "--hostname", "swift.local")
         self.assertEqual(code, 0, out)
-        config = self.home / ".config/me4-voice"
+        config = self.home / CONFIG
         env = self.env.read_text()
-        root = self.home / "swift-me4"
+        root = self.home / RUNTIME
         self.assertIn(f"ME4_DB={root / 'data/demo.sqlite'}\n", env)
         self.assertIn("ME4_MICROPHONE=plughw:CARD=Device,DEV=0\n", env)
         self.assertIn("ME4_SPEAKER=plughw:CARD=UACDemoV10,DEV=0\n", env, "HDMI is skipped for the USB speaker")
@@ -570,8 +579,8 @@ class PiSetupTests(unittest.TestCase):
                                ME4_ASSETS_FROM=os.environ["ME4_TEST_PI_ASSETS"])
         self.assertEqual(code, 0, out)
         env = self.env.read_text()
-        self.assertIn(f"ME4_WAKE_ASSETS={self.home / 'swift-me4/data/wake/gigaspeech'}\n", env)
-        self.assertIn(f"ME4_SILERO_MODEL={self.home / 'swift-me4/data/wake/silero_vad.onnx'}\n", env)
+        self.assertIn(f"ME4_WAKE_ASSETS={self.home / RUNTIME / 'data/wake/gigaspeech'}\n", env)
+        self.assertIn(f"ME4_SILERO_MODEL={self.home / RUNTIME / 'data/wake/silero_vad.onnx'}\n", env)
 
     def test_hands_free_models_are_downloaded_once_and_kept_only_when_they_verify(self):
         import io

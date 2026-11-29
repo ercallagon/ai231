@@ -23,7 +23,7 @@ from urllib.request import Request, urlopen
 
 REDIRECT = "http://127.0.0.1:8876/callback"
 SCOPES = "user-read-playback-state user-modify-playback-state"
-CREDENTIALS = Path.home() / ".config" / "me4-voice" / "credentials" / "other.env"
+CREDENTIALS = Path.home() / "ai231" / "me4-voice-document-agent" / "var" / "config" / "credentials" / "other.env"
 KEYS = ("ME4_SPOTIFY_CLIENT_ID", "ME4_SPOTIFY_CLIENT_SECRET", "ME4_SPOTIFY_REFRESH_TOKEN")
 
 

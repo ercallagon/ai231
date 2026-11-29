@@ -9,7 +9,7 @@ PartOf=me4-pi-lan.service
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/pipewire -c %h/.config/me4-voice/echo-cancel.conf
+ExecStart=/usr/bin/pipewire -c %h/ai231/me4-voice-document-agent/var/config/echo-cancel.conf
 Restart=on-failure
 RestartSec=2
 LockPersonality=yes

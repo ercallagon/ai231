@@ -1,22 +1,23 @@
 #!/usr/bin/env python3
 """Swift ME4 on the Pi: one idempotent, reversible setup or upgrade from an approved Git release.
 
-Run it from the staged release (UPGRADE.md step 1), as the service user, never as root:
+Everything lives in ~/ai231/me4-voice-document-agent (releases and environments in var/runtime, settings and
+credentials in var/config). Normally swift.py there runs this; directly, from that folder, as the service user:
 
-    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py init         # first time only: config, models, TLS, token
-    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py check        # read-only: what install would do
-    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py credentials  # read-only: are the stored keys accepted?
-    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py install      # gate, back up, switch; Swift stays stopped
-    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py start        # warm start; returns when Swift is ready
-    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py status       # state, readiness, memory, CPU, temperature
-    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py stop         # release every Swift process and device
-    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py boot on|off  # opt in to (or out of) starting at boot
-    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py rollback     # restore the state before the last install
+    python3 var/runtime/releases/REV/deploy/pi/setup.py init         # first time only: config, models, TLS, token
+    python3 var/runtime/releases/REV/deploy/pi/setup.py check        # read-only: what install would do
+    python3 var/runtime/releases/REV/deploy/pi/setup.py credentials  # read-only: are the stored keys accepted?
+    python3 var/runtime/releases/REV/deploy/pi/setup.py install      # gate, back up, switch; Swift stays stopped
+    python3 var/runtime/releases/REV/deploy/pi/setup.py start        # warm start; returns when Swift is ready
+    python3 var/runtime/releases/REV/deploy/pi/setup.py status       # state, readiness, memory, CPU, temperature
+    python3 var/runtime/releases/REV/deploy/pi/setup.py stop         # release every Swift process and device
+    python3 var/runtime/releases/REV/deploy/pi/setup.py boot on|off  # opt in to (or out of) starting at boot
+    python3 var/runtime/releases/REV/deploy/pi/setup.py rollback     # restore the state before the last install
 
 The Pi is shared: Swift is stopped after boot unless the owner ran "boot on". Installing or upgrading never enables
 or starts it ("install --start" starts it once, with automatic rollback if it is not healthy).
 
-Credentials go to owner-only files under ~/.config/me4-voice/credentials/ (one per provider). Existing ones are
+Credentials go to owner-only files under var/config/credentials/ (one per provider). Existing ones are
 collected, without being printed, from where the running services find them today. Only key names and file
 locations are ever printed. Databases stay where they are; install takes consistent copies before switching, and
 rollback restores them, the previous environment file, unit files and drop-ins exactly.
@@ -40,8 +41,12 @@ import tarfile
 import time
 
 HOME = Path.home()
-ROOT = HOME / "swift-me4"
-CONFIG = HOME / ".config" / "me4-voice"
+APP = HOME / "ai231" / "me4-voice-document-agent"  # the one folder Swift uses on the Pi
+ROOT = APP / "var" / "runtime"  # releases, environments, models, backups
+CONFIG = APP / "var" / "config"  # settings, credentials, TLS
+# Where releases before 1.1 kept them; swift.py moves both into APP once, and paths are rewritten on install.
+LEGACY = ((str(HOME / "swift-me4"), str(ROOT)), (str(HOME / ".config" / "me4-voice"), str(CONFIG)),
+          ("%h/.config/me4-voice", "%h/" + str(CONFIG.relative_to(HOME))))
 CREDENTIALS = CONFIG / "credentials"
 TLS = CONFIG / "tls"
 UNITS = HOME / ".config" / "systemd" / "user"
@@ -103,9 +108,16 @@ KEYWORDS = "\u2581HE Y \u2581S W IF T @HEY_SWIFT\n"  # "Hey Swift" in the KWS mo
 WAKE_KEYS = ("ME4_WAKE_ASSETS", "ME4_WAKE_KEYWORDS", "ME4_SILERO_MODEL")
 
 
+def relocate(text):
+    """A path or setting from before 1.1 (~/swift-me4, ~/.config/me4-voice) rewritten into APP."""
+    for old, new in LEGACY:
+        text = text.replace(old, new)
+    return text
+
+
 def hint(command):
-    """How to run a setup command: "swift ..." when called through the swift command, else this script."""
-    return f"swift {command}" if os.environ.get("ME4_CLI") else f"python3 {Path(__file__).resolve()} {command}"
+    """How to run a setup command: "python3 swift.py ..." (from APP) through swift.py, else this script."""
+    return f"python3 swift.py {command}" if os.environ.get("ME4_CLI") else f"python3 {Path(__file__).resolve()} {command}"
 
 
 def asset_url(name):
@@ -258,7 +270,7 @@ def missing_apt():
 
 
 def plan(folder, sha, args):
-    current = read_env(ENV)
+    current = {key: relocate(value) for key, value in read_env(ENV).items()}
     sources = credential_sources(current)
     secrets = {}
     for stem, (key, _, required) in SECRETS.items():
@@ -308,8 +320,9 @@ def next_env(folder, venv, plan_):
         changes["ME4_GITHUB_MCP_COMMAND"] = f"{MCP_BINARY} stdio"
     lines, seen = [], set()
     for line, key in read_lines(ENV) if ENV.is_file() else []:
+        line = relocate(line)
         if key and is_secret(key):
-            continue  # now in ~/.config/me4-voice/credentials/
+            continue  # now in var/config/credentials/
         if key in changes:
             if key in seen:
                 continue
@@ -330,9 +343,9 @@ def dropin_text(service, echo=False):
     lines.append("[Service]")
     for stem, (_, services, _) in SECRETS.items():
         if service in services:
-            lines.append(f"EnvironmentFile=-%h/.config/me4-voice/credentials/{stem}.env")
+            lines.append(f"EnvironmentFile=-{CREDENTIALS}/{stem}.env")
     if service == DASHBOARD:
-        lines.append(f"EnvironmentFile=-%h/.config/me4-voice/credentials/{OTHER}.env")
+        lines.append(f"EnvironmentFile=-{CREDENTIALS}/{OTHER}.env")
     return "\n".join(lines) + "\n"
 
 
@@ -1103,7 +1116,7 @@ def init(args):
         say(f"Dashboard sign-in token created in {token} (owner-only); read it there with cat when signing in.")
     lines = []
     for line in (folder / "deploy/pi/pi-lan.env.example").read_text().splitlines():
-        line = line.replace("/home/pi/swift-me4", str(ROOT)).replace("/home/pi/", f"{HOME}/")
+        line = line.replace("/home/pi/swift-me4", str(ROOT)).replace("/home/pi/.config/me4-voice", str(CONFIG)).replace("/home/pi/", f"{HOME}/")
         if line.startswith("ME4_MICROPHONE="):
             line = f"ME4_MICROPHONE={microphone}"
         elif line.startswith("ME4_SPEAKER="):

@@ -557,7 +557,7 @@ class Handler:
         github = self.github_factory()
         if github is None:
             raise jobs.TaskError("github_not_configured", "No GitHub credential is configured, so Swift cannot work "
-                                 "on GitHub. Add a token in ~/.config/me4-voice/credentials/github.env.",
+                                 "on GitHub. Add a token in ~/ai231/me4-voice-document-agent/var/config/credentials/github.env.",
                                  retryable=True)
         try:
             facts = steps.run("read", lambda: self.read(github, request), done_event="repositories_read",

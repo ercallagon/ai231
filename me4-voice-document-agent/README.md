@@ -45,20 +45,21 @@ Support levels and Pi 4 notes: [docs/SETUP.md](docs/SETUP.md#supported-platforms
 On a Raspberry Pi 5 or 4 (4 GB+, 64-bit Raspberry Pi OS or Debian 13), with a USB microphone and speaker connected, as your normal user:
 
 ```bash
+cd ~/ai231/me4-voice-document-agent          # the one Swift folder (mkdir -p it first on a new Pi)
 curl -fsSLO https://raw.githubusercontent.com/ercallagon/ai231/main/me4-voice-document-agent/deploy/pi/swift.py
 python3 swift.py setup     # packages, verified release, models, audio devices, keys (hidden input); stays stopped
-swift start                # returns when ready, then listens for "Hey Swift"
+python3 swift.py start     # returns when ready, then listens for "Hey Swift"
 ```
 
 | Command | What it does |
 | --- | --- |
-| `swift start` / `swift stop` | Start (models and connections warmed before "ready") / stop and release every process, the microphone and the speaker |
-| `swift status` / `swift restart` | State, readiness and resources / stop, then start |
-| `swift configure` | Change keys (hidden input), microphone, speaker, start mode, boot start (off by default) |
-| `swift update` / `swift rollback` | Install the latest approved, checksum-verified release / go back to the previous one |
-| `swift doctor` / `swift --version` | Read-only health check / installed version |
+| `python3 swift.py start` / `python3 swift.py stop` | Start (models and connections warmed before "ready") / stop and release every process, the microphone and the speaker |
+| `python3 swift.py status` / `python3 swift.py restart` | State, readiness and resources / stop, then start |
+| `python3 swift.py configure` | Change keys (hidden input), microphone, speaker, start mode, boot start (off by default) |
+| `python3 swift.py update` / `python3 swift.py rollback` | Install the latest approved, checksum-verified release / go back to the previous one |
+| `python3 swift.py doctor` / `python3 swift.py --version` | Read-only health check / installed version |
 
-Nothing starts at boot unless you opt in, and setup and updates never start Swift. The dashboard at `https://<pi-name>.local:8765/` is optional. If another program is already called `swift`, the command is installed as `swift-me4`. [Full guide](docs/SETUP.md)
+Nothing starts at boot unless you opt in, and setup and updates never start Swift. The dashboard at `https://<pi-name>.local:8765/` is optional. Everything Swift installs stays in `~/ai231/me4-voice-document-agent` (`var/runtime`, `var/config`); only systemd's unit files are in `~/.config/systemd/user`. Run the commands from that folder. [Full guide](docs/SETUP.md)
 
 | Service | Required? | Used for |
 | --- | --- | --- |
@@ -69,7 +70,7 @@ Nothing starts at boot unless you opt in, and setup and updates never start Swif
 | Spotify (one-time sign-in) | Optional | Music |
 | Home Assistant MCP Server | Optional | Smart home |
 
-A missing optional service never stops Swift. The System view and `swift doctor` say what is not configured.
+A missing optional service never stops Swift. The System view and `python3 swift.py doctor` say what is not configured.
 
 ## Try it
 
@@ -91,7 +92,7 @@ More, with what each shows, plus a guide for testing an unfamiliar document set:
 - **Sent to Deepgram:** audio, only after the local wake word or push-to-talk.
 - **Sent to Tavily:** a phrase from your question.
 - **Guarded:** a private-detail guard stops document text from leaving through web, GitHub or MCP-service queries the model writes.
-- **Credentials:** owner-only files under `~/.config/me4-voice/credentials/`. They are never logged.
+- **Credentials:** owner-only files under `~/ai231/me4-voice-document-agent/var/config/credentials/`. They are never logged.
 
 ## Documentation map
 

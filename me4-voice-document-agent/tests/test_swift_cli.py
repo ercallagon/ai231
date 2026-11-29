@@ -15,6 +15,8 @@ from unittest.mock import patch
 
 PROJECT = Path(__file__).resolve().parents[1]
 CLI = PROJECT / "deploy/pi/swift.py"
+CONFIG = "ai231/me4-voice-document-agent/var/config"
+RUNTIME = "ai231/me4-voice-document-agent/var/runtime"
 GIT_ENV = {"GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@invalid", "GIT_COMMITTER_NAME": "test",
            "GIT_COMMITTER_EMAIL": "test@invalid", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
@@ -38,7 +40,7 @@ class SwiftCommandTests(unittest.TestCase):
         self.swift = load(self.home)
 
     def fake_release(self, rev="abc123def456", version='VERSION = "1.0.0"'):
-        folder = self.home / "swift-me4/releases" / rev
+        folder = self.home / RUNTIME / "releases" / rev
         (folder / "deploy/pi").mkdir(parents=True)
         (folder / "src").mkdir()
         (folder / "RELEASE").write_text(rev + "\n")
@@ -47,7 +49,7 @@ class SwiftCommandTests(unittest.TestCase):
             "def start_swift(): pass\n"
             "print(json.dumps({'argv': sys.argv[1:], 'cli': os.environ.get('ME4_CLI')}))\n")
         (folder / "deploy/pi/swift.py").write_text(f"{version}\n")
-        config = self.home / ".config/me4-voice"
+        config = self.home / CONFIG
         config.mkdir(parents=True, exist_ok=True)
         (config / "pi-lan.env").write_text(f"PYTHONPATH={folder / 'src'}\nME4_PYTHON=/x/venvs/v1/bin/python\n")
         return folder
@@ -62,7 +64,7 @@ class SwiftCommandTests(unittest.TestCase):
         code, out = self.cli("start")
         self.assertNotEqual(code, 0)
         self.assertIn("not set up", out)
-        self.assertIn("swift 1.0.0 (not set up)", self.cli("--version")[1])
+        self.assertIn("swift 1.1.0 (not set up)", self.cli("--version")[1])
         self.fake_release()
         code, out = self.cli("start", "--mode", "text")
         self.assertEqual(code, 0, out)
@@ -77,33 +79,51 @@ class SwiftCommandTests(unittest.TestCase):
         (folder / "deploy/pi/setup.py").write_text("raise SystemExit(5)\n")
         code, out = self.cli("start")
         self.assertNotEqual(code, 0)
-        self.assertIn("predates the swift command", out)
-        self.assertIn("swift pre-1.0.0 build 0123456789ab", self.cli("--version")[1])
+        self.assertIn("predates swift.py", out)
+        self.assertIn("swift pre-1.1.0 build 0123456789ab", self.cli("--version")[1])
 
-    def test_the_swift_name_is_used_only_when_no_other_program_has_it(self):
-        folder = self.fake_release()
-        toolchain = self.home / "usr-bin"
-        toolchain.mkdir()
-        (toolchain / "swift").write_text("#!/bin/sh\necho swift-lang\n")
-        (toolchain / "swift").chmod(0o755)
+    def test_an_older_installation_is_moved_into_the_one_folder_once(self):
+        old_root, old_config = self.home / "swift-me4", self.home / ".config/me4-voice"
+        (old_root / "releases/aaaaaaaaaaaa/src").mkdir(parents=True)
+        (old_root / "releases/aaaaaaaaaaaa/RELEASE").write_text("aaaaaaaaaaaa\n")
+        (old_root / "venvs/v1").mkdir(parents=True)
+        (old_config / "credentials").mkdir(parents=True)
+        (old_config / "credentials/openrouter.env").write_text("ME4_OPENROUTER_API_KEY=keep\n")
+        (old_config / "pi-lan.env").write_text(f"PYTHONPATH={old_root}/releases/aaaaaaaaaaaa/src\n"
+                                               f"ME4_PYTHON={old_root}/venvs/v1/bin/python\n")
+        os.chmod(old_config / "pi-lan.env", 0o600)
+        units = self.home / ".config/systemd/user"
+        (units / "me4-pi-lan.service.d").mkdir(parents=True)
+        (units / "me4-pi-lan.service").write_text("EnvironmentFile=%h/.config/me4-voice/pi-lan.env\n")
+        (units / "me4-pi-lan.service.d/swift-credentials.conf").write_text(
+            f"EnvironmentFile=-{old_config}/credentials/openrouter.env\n")
         local = self.home / ".local/bin"
-        with patch.dict(os.environ, {"PATH": f"{toolchain}:/usr/bin:/bin"}):
-            self.assertEqual(self.swift.link_cli(folder), ["swift-me4"])
-        self.assertFalse((local / "swift").exists(), "the Swift language toolchain keeps its name")
-        self.assertEqual((local / "swift-me4").resolve(), self.swift.CLI.resolve())
-        self.assertEqual(stat.S_IMODE(self.swift.CLI.stat().st_mode), 0o755)
-        with patch.dict(os.environ, {"PATH": f"{local}:/usr/bin:/bin"}):
-            self.assertEqual(self.swift.link_cli(folder), ["swift-me4", "swift"])
-            self.assertEqual(self.swift.link_cli(folder), ["swift-me4", "swift"], "rerunning is harmless")
-            self.assertIsNone(self.swift.foreign_swift())
-        (local / "swift").unlink()
-        (local / "swift").write_text("someone else's script\n")
-        with patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
-            self.assertEqual(self.swift.link_cli(folder), ["swift-me4"])
-        self.assertEqual((local / "swift").read_text(), "someone else's script\n")
+        local.mkdir(parents=True)
+        (local / "swift").symlink_to(old_root / "bin/swift")
+        (local / "other").write_text("someone else's\n")
+        with patch.object(self.swift, "running", return_value=False), patch.object(self.swift.subprocess, "run"):
+            self.swift.migrate()
+            self.swift.migrate()  # nothing left to do: harmless
+        root, config = self.home / RUNTIME, self.home / CONFIG
+        self.assertFalse(old_root.exists() or old_config.exists() or (local / "swift").is_symlink())
+        self.assertEqual((local / "other").read_text(), "someone else's\n")
+        self.assertEqual((config / "credentials/openrouter.env").read_text(), "ME4_OPENROUTER_API_KEY=keep\n")
+        self.assertEqual((config / "pi-lan.env").read_text(), f"PYTHONPATH={root}/releases/aaaaaaaaaaaa/src\n"
+                                                              f"ME4_PYTHON={root}/venvs/v1/bin/python\n")
+        self.assertEqual(stat.S_IMODE((config / "pi-lan.env").stat().st_mode), 0o600)
+        self.assertEqual((units / "me4-pi-lan.service").read_text(),
+                         "EnvironmentFile=%h/ai231/me4-voice-document-agent/var/config/pi-lan.env\n")
+        self.assertIn(f"{config}/credentials/openrouter.env", (units / "me4-pi-lan.service.d/swift-credentials.conf").read_text())
+        self.assertEqual(self.swift.installed(), root / "releases/aaaaaaaaaaaa")
+
+    def test_a_running_swift_is_not_moved(self):
+        (self.home / "swift-me4").mkdir()
+        with patch.object(self.swift, "running", return_value=True), self.assertRaises(SystemExit):
+            self.swift.migrate()
+        self.assertTrue((self.home / "swift-me4").is_dir())
 
     def test_update_keeps_only_the_installed_release_and_the_rollback_target(self):
-        root = self.home / "swift-me4"
+        root = self.home / RUNTIME
         for rev in ("aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc"):
             (root / "releases" / rev).mkdir(parents=True)
         for venv in ("v1", "v2", "v3"):
@@ -114,7 +134,7 @@ class SwiftCommandTests(unittest.TestCase):
         (root / "backups/latest").symlink_to(backup.name)
         (backup / "pi-lan.env").write_text(f"PYTHONPATH={root}/releases/bbbbbbbbbbbb/src\n"
                                            f"ME4_PYTHON={root}/venvs/v2/bin/python\n")
-        env = self.home / ".config/me4-voice/pi-lan.env"
+        env = self.home / CONFIG / "pi-lan.env"
         env.parent.mkdir(parents=True)
         env.write_text(f"PYTHONPATH={root}/releases/aaaaaaaaaaaa/src\nME4_PYTHON={root}/venvs/v1/bin/python\n")
         self.swift.prune()
@@ -125,8 +145,8 @@ class SwiftCommandTests(unittest.TestCase):
     def test_configure_stores_keys_hidden_and_owner_only(self):
         folder = self.fake_release()
         shutil.copy(PROJECT / "deploy/pi/setup.py", folder / "deploy/pi/setup.py")
-        credentials = self.home / ".config/me4-voice/credentials"
-        credentials.mkdir(mode=0o700)
+        credentials = self.home / CONFIG / "credentials"
+        credentials.mkdir(parents=True, mode=0o700)
         (credentials / "tavily.env").write_text("ME4_TAVILY_API_KEY=old\n")
         (credentials / "openrouter.env").write_text("ME4_OPENROUTER_API_KEY=keep-me\n")
         answers = iter(["", "dg-new-value", "-", "gh-new-value"])  # openrouter, deepgram, tavily, github
@@ -144,7 +164,7 @@ class SwiftCommandTests(unittest.TestCase):
         for name in ("deepgram.env", "github.env"):
             self.assertEqual(stat.S_IMODE((credentials / name).stat().st_mode), 0o600)
         checked.assert_called_once_with(folder, "credentials")
-        self.assertIn("ME4_START_MODE=text\n", (self.home / ".config/me4-voice/pi-lan.env").read_text())
+        self.assertIn("ME4_START_MODE=text\n", (self.home / CONFIG / "pi-lan.env").read_text())
 
 
 @unittest.skipUnless(shutil.which("git"), "git not installed")

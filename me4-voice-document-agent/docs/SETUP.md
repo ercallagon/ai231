@@ -34,7 +34,7 @@ Treat a Pi 4 as needing its own qualification run (deploy/pi/ACCEPTANCE.md) befo
 
 ## Installing on a Pi
 
-**Swift runs only when you start it.** The Pi is treated as a shared device: after boot Swift is stopped, and setting it up or updating it never starts it or enables a boot start. `swift start` loads and connects everything a first question needs and returns when Swift is ready. `swift stop` releases every Swift process, the microphone, the speaker and the GPIO pins, and keeps your data, models and indexes. Starting at boot is an explicit opt-in (`swift configure --boot on`).
+**Swift runs only when you start it.** The Pi is treated as a shared device: after boot Swift is stopped, and setting it up or updating it never starts it or enables a boot start. `python3 swift.py start` loads and connects everything a first question needs and returns when Swift is ready. `python3 swift.py stop` releases every Swift process, the microphone, the speaker and the GPIO pins, and keeps your data, models and indexes. Starting at boot is an explicit opt-in (`python3 swift.py configure --boot on`).
 
 You need:
 - a Raspberry Pi 5 (reference) or Pi 4, 4 GB or more, running 64-bit Raspberry Pi OS or Debian 13 (Python 3.13);
@@ -46,61 +46,63 @@ Run everything as your normal user, never with `sudo`.
 
 ### First installation
 
+Everything Swift installs stays in one folder, `~/ai231/me4-voice-document-agent`: releases, the Python environment and models in `var/runtime`, settings, keys and the certificate in `var/config`. Only the systemd unit files are outside, in `~/.config/systemd/user`, where systemd requires them. Run every command from that folder.
+
 ```bash
+cd ~/ai231/me4-voice-document-agent          # the one Swift folder (mkdir -p it first on a new Pi)
 curl -fsSLO https://raw.githubusercontent.com/ercallagon/ai231/main/me4-voice-document-agent/deploy/pi/swift.py
-python3 swift.py setup
+python3 swift.py setup     # packages, verified release, models, audio devices, keys (hidden input); stays stopped
 ```
 
 `setup` does the whole installation on the Pi itself, with no other computer:
 1. Installs missing system packages (`git`, `openssl`, `python3-venv`, Chromium, GPIO libraries) with `sudo apt-get`.
-2. Downloads the latest approved release from GitHub, and builds and checks every pinned Python package. It is placed only if it matches the checksum published with the release and every file matches its own checksum. A mismatch installs nothing.
-3. Finds the USB microphone and speaker, and downloads the retrieval, OCR, wake-phrase and voice-activity models, each checked against a pinned SHA-256. It creates the dashboard's certificate and sign-in token.
-4. Asks for each missing key with hidden input (Enter skips an optional one) and stores it in an owner-only file.
-5. Checks the configuration, credentials, models and dependencies (a few seconds), installs the services, and installs the `swift` command. Regression tests are a developer check, not part of setup (`setup.py install --run-tests`).
+2. Downloads the latest approved release from GitHub and checks it against the published checksum; a mismatch installs nothing. An existing Python environment is reused; a new Pi builds it once from the pinned packages.
+3. Finds the USB microphone and speaker, and downloads the retrieval, OCR, wake-phrase and voice-activity models (each checked against a pinned SHA-256, kept and reused). It creates the dashboard's certificate and sign-in token.
+4. Asks once for each missing key with hidden input (Enter skips an optional one) and stores it in an owner-only file.
+5. Checks the configuration, credentials, models and dependencies (seconds) and installs the services. It runs no regression tests (a developer check: `setup.py install --run-tests`).
 
-The first installation takes about 10–20 minutes, mostly the download and the tests. Swift stays stopped. Then:
+On a Pi that already has the environment and models, setup takes well under a minute. Swift stays stopped and is never enabled at boot. Then:
 
 ```bash
-swift start      # "Swift is ready … voice: listening for Hey Swift"
+python3 swift.py start      # "Swift is ready … voice: listening for Hey Swift"
 ```
 
-If another program is already called `swift`, such as the Swift programming language, setup leaves it alone and installs the command as `swift-me4`. Use that name in place of `swift`. If a new terminal is needed before `swift` is found, setup says so. To keep Swift running after you log out of SSH, setup suggests `sudo loginctl enable-linger $USER`. This never makes Swift start at boot.
+An installation from before version 1.1 (in `~/ai231/me4-voice-document-agent/var/runtime` and `~/ai231/me4-voice-document-agent/var/config`) is moved into the folder by the same `python3 swift.py setup`, with Swift stopped; keys, models, data and the environment are kept and nothing is asked again. To keep Swift running after you log out of SSH, setup suggests `sudo loginctl enable-linger $USER`; this never makes Swift start at boot.
 
 **Options.**
 - `python3 swift.py setup --microphone plughw:CARD=...,DEV=0 --speaker ...` chooses the audio devices.
-- `swift setup --download-only` downloads and verifies a release without installing it.
+- `python3 swift.py setup --download-only` downloads and verifies a release without installing it.
 
 ### Updating
 
 ```bash
-swift update     # installs the latest approved release; data, keys and settings are kept
-swift rollback   # returns to the version before the last update
+cd ~/ai231/me4-voice-document-agent
+python3 swift.py update     # installs the latest approved release; data, keys and settings are kept
+python3 swift.py rollback   # returns to the version before the last update
 ```
 
-`update` checks the same checksums and runs the same tests before switching. If Swift was running, it is started again on the new version, and the update undoes itself if that start is not healthy. A stopped Swift stays stopped. Only the installed version and the one `rollback` returns to are kept on disk.
-
-An installation from before the `swift` command upgrades the same way: download `swift.py` as above and run `python3 swift.py setup`. Existing keys, settings and data are found and kept. Nothing is asked again, and the old boot start, if any, is removed.
+`update` checks the same checksums before switching. If Swift was running, it is started again on the new version, and the update undoes itself if that start is not healthy. A stopped Swift stays stopped. Only the installed version and the one `rollback` returns to are kept on disk.
 
 The manual, maintainer-level procedure (building bundles, `setup.py` subcommands) is in [UPGRADE.md](../deploy/pi/UPGRADE.md).
 
 ### Operation
 
 ```bash
-swift start                  # warm start; then listens for "Hey Swift" with no browser needed
-swift start --mode text      # this start only: no Pi audio (also --mode disarmed: arm it from the dashboard)
-swift status                 # running or stopped, readiness, memory, CPU, boot setting, temperature
-swift stop                   # stop everything Swift owns and confirm no Swift process remains
-swift restart                # stop, then start (after a configuration change)
-swift configure              # change keys (hidden input)
-swift configure --microphone auto --speaker auto     # detect the USB devices again
-swift configure --start-mode text                    # default start without Pi audio (or handsfree, disarmed)
-swift configure --boot on    # opt in: start Swift at boot (off by default); --boot off undoes it
-swift doctor                 # read-only health check: files, models, audio, keys, automatic starts, update
-swift --version
+python3 swift.py start                  # warm start; then listens for "Hey Swift" with no browser needed
+python3 swift.py start --mode text      # this start only: no Pi audio (also --mode disarmed: arm it from the dashboard)
+python3 swift.py status                 # running or stopped, readiness, memory, CPU, boot setting, temperature
+python3 swift.py stop                   # stop everything Swift owns and confirm no Swift process remains
+python3 swift.py restart                # stop, then start (after a configuration change)
+python3 swift.py configure              # change keys (hidden input)
+python3 swift.py configure --microphone auto --speaker auto     # detect the USB devices again
+python3 swift.py configure --start-mode text                    # default start without Pi audio (or handsfree, disarmed)
+python3 swift.py configure --boot on    # opt in: start Swift at boot (off by default); --boot off undoes it
+python3 swift.py doctor                 # read-only health check: files, models, audio, keys, automatic starts, update
+python3 swift.py --version
 journalctl --user -b -u me4-pi-lan -u me4-pi-lan-jobs   # logs (no document text or secrets)
 ```
 
-**The dashboard is optional.** Open `https://<pi-name>.local:8765/` from a laptop or phone on the same network. Import `~/.config/me4-voice/tls/ca.pem` on that device once, checking it against the fingerprint setup printed. Sign in with the token: `grep -m1 '^ME4_VOICE_TOKEN=' ~/.config/me4-voice/credentials/voice.env | cut -d= -f2-`. A fresh installation has no documents yet; upload a ZIP of your documents in the dashboard's Documents view.
+**The dashboard is optional.** Open `https://<pi-name>.local:8765/` from a laptop or phone on the same network. Import `~/ai231/me4-voice-document-agent/var/config/tls/ca.pem` on that device once, checking it against the fingerprint setup printed. Sign in with the token: `grep -m1 '^ME4_VOICE_TOKEN=' ~/ai231/me4-voice-document-agent/var/config/credentials/voice.env | cut -d= -f2-`. A fresh installation has no documents yet; upload a ZIP of your documents in the dashboard's Documents view.
 
 **Start** returns when the dashboard reports ready. It prints, for example, `Ready in 6.2 s; voice: listening for Hey Swift; everything configured is connected`, or names what needs attention: `speech` (Deepgram), `documents`, `github_reads`, `mcp_services` or `audio`. A part that is not configured is reported, never hidden, and typed questions keep working without voice. If Swift is not healthy within 60 s, `start` stops it again and prints the log command.
 
@@ -111,10 +113,10 @@ journalctl --user -b -u me4-pi-lan -u me4-pi-lan-jobs   # logs (no document text
 | Mode | Set by | Microphone |
 | --- | --- | --- |
 | `handsfree` | the default (setup installs the wake-phrase models) | opened at start; Swift listens for "Hey Swift" with no dashboard open. The readiness line says `voice: listening for Hey Swift` |
-| `disarmed` | `swift configure --start-mode disarmed`, or `swift start --mode disarmed` | closed until a signed-in dashboard selects **Arm Hey Swift** (that tab then owns it) or uses push-to-talk |
-| `text` | `swift configure --start-mode text`, or `swift start --mode text` | never opened; Pi voice controls are refused and typed questions work |
+| `disarmed` | `python3 swift.py configure --start-mode disarmed`, or `python3 swift.py start --mode disarmed` | closed until a signed-in dashboard selects **Arm Hey Swift** (that tab then owns it) or uses push-to-talk |
+| `text` | `python3 swift.py configure --start-mode text`, or `python3 swift.py start --mode text` | never opened; Pi voice controls are refused and typed questions work |
 
-`swift start --mode MODE` applies to that start only; `stop` and a reboot return to the configured mode.
+`python3 swift.py start --mode MODE` applies to that start only; `stop` and a reboot return to the configured mode.
 - In `handsfree` mode the dashboard is optional. A dashboard that is open shows the live session, and closing the tab changes nothing.
 - **Disarm Hey Swift** releases the microphone until someone arms it again or Swift restarts.
 - One owner holds the microphone at a time, so push-to-talk needs a disarm first.
@@ -130,20 +132,20 @@ journalctl --user -b -u me4-pi-lan -u me4-pi-lan-jobs   # logs (no document text
 
 | Service | Needed for | How |
 | --- | --- | --- |
-| OpenRouter | Answers (required) | asked by `swift setup`; change it with `swift configure` |
-| Deepgram | Voice (required for speech; typing works without) | asked by `swift setup`; `swift configure` |
-| Tavily | Web research (optional) | asked by `swift setup`; `swift configure` |
-| GitHub | Reading, publishing and managing repositories (optional) | A fine-grained token for the repositories Swift may manage: Administration, Contents, Pages, Issues, Pull requests and Actions, read and write. Enter it at `swift setup` or with `swift configure`. For the official MCP server add `--github-mcp-archive` (UPGRADE.md). |
-| Spotify | Music (optional; Premium) | Create an app at developer.spotify.com with the redirect URI `http://127.0.0.1:8876/callback`, then run `python3 ~/swift-me4/releases/REV/src/me4_voice/spotify_auth.py` and follow it. Then `swift restart`. |
-| Home Assistant | Smart home (optional) | Enable Home Assistant's **Model Context Protocol Server** integration and create a long-lived access token. Copy `deploy/pi/mcp-services.example.json` to `~/.config/me4-voice/mcp-services.json` and list the tools to allow. Add `ME4_HOME_ASSISTANT_TOKEN=...` to `~/.config/me4-voice/credentials/other.env` (mode 600), then `swift restart`. |
+| OpenRouter | Answers (required) | asked by `python3 swift.py setup`; change it with `python3 swift.py configure` |
+| Deepgram | Voice (required for speech; typing works without) | asked by `python3 swift.py setup`; `python3 swift.py configure` |
+| Tavily | Web research (optional) | asked by `python3 swift.py setup`; `python3 swift.py configure` |
+| GitHub | Reading, publishing and managing repositories (optional) | A fine-grained token for the repositories Swift may manage: Administration, Contents, Pages, Issues, Pull requests and Actions, read and write. Enter it at `python3 swift.py setup` or with `python3 swift.py configure`. For the official MCP server add `--github-mcp-archive` (UPGRADE.md). |
+| Spotify | Music (optional; Premium) | Create an app at developer.spotify.com with the redirect URI `http://127.0.0.1:8876/callback`, then run `python3 ~/ai231/me4-voice-document-agent/var/runtime/releases/REV/src/me4_voice/spotify_auth.py` and follow it. Then `python3 swift.py restart`. |
+| Home Assistant | Smart home (optional) | Enable Home Assistant's **Model Context Protocol Server** integration and create a long-lived access token. Copy `deploy/pi/mcp-services.example.json` to `~/ai231/me4-voice-document-agent/var/config/mcp-services.json` and list the tools to allow. Add `ME4_HOME_ASSISTANT_TOKEN=...` to `~/ai231/me4-voice-document-agent/var/config/credentials/other.env` (mode 600), then `python3 swift.py restart`. |
 
-A missing optional service never stops Swift. `swift doctor` and the dashboard's System view name what is not configured.
+A missing optional service never stops Swift. `python3 swift.py doctor` and the dashboard's System view name what is not configured.
 
 ### Optional hardware and features
 
 | Feature | How | Reference |
 | --- | --- | --- |
-| Hands-free "Hey Swift" | On by default: `swift setup` installs the wake-phrase and voice-activity models. `swift configure --start-mode text` turns Pi audio off | [README-lan.md](../deploy/pi/README-lan.md#optional-hands-free-setup) |
+| Hands-free "Hey Swift" | On by default: `python3 swift.py setup` installs the wake-phrase and voice-activity models. `python3 swift.py configure --start-mode text` turns Pi audio off | [README-lan.md](../deploy/pi/README-lan.md#optional-hands-free-setup) |
 | Full-duplex barge-in | PipeWire echo canceller: `deploy/pi/setup-echo-cancel.sh`, then `install --set ME4_MICROPHONE=pipewire:me4.aec.source --set ME4_SPEAKER=pipewire:me4.aec.sink --set ME4_PI_ECHO_CANCEL=1`. It then starts and stops with Swift | [README-lan.md](../deploy/pi/README-lan.md#optional-full-duplex-barge-in) |
 | RGB LED and TM1637 display | `--set ME4_DEVICE_BACKEND=pi`; the account must be in the `gpio` group | `pi-lan.env.example` |
 | Visual answers from photo pixels | `--set ME4_VISUAL_ANSWERS=1` (sends those pixels to the vision model) | `pi-lan.env.example` |

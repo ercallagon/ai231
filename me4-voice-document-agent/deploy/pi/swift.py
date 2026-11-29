@@ -1,24 +1,26 @@
 #!/usr/bin/env python3
-"""swift: set up, run and update Swift (ME4) on a Raspberry Pi.
+"""swift.py: set up, run and update Swift (ME4) on a Raspberry Pi, all inside ~/ai231/me4-voice-document-agent.
 
-    swift setup        first time: dependencies, models, microphone and speaker, keys (hidden input); stays stopped
-    swift start        load and connect everything, then listen for "Hey Swift"; returns when ready
-    swift stop         stop Swift and release every process, the microphone and the speaker
-    swift status       running or stopped, readiness, memory, CPU, boot setting, temperature
-    swift restart      stop, then start
-    swift configure    change keys (hidden input), microphone, speaker, start mode or boot start
-    swift update       install the latest approved release (verified), keeping data and keys
-    swift rollback     go back to the version before the last update
-    swift doctor       read-only health check of the installation, keys, audio and system
-    swift --version
+    python3 swift.py setup        first time: dependencies, models, microphone and speaker, keys (hidden input)
+    python3 swift.py start        load and connect everything, then listen for "Hey Swift"; returns when ready
+    python3 swift.py stop         stop Swift and release every process, the microphone and the speaker
+    python3 swift.py status       running or stopped, readiness, memory, CPU, boot setting, temperature
+    python3 swift.py restart      stop, then start
+    python3 swift.py configure    change keys (hidden input), microphone, speaker, start mode or boot start
+    python3 swift.py update       install the latest approved release (verified), keeping data and keys
+    python3 swift.py rollback     go back to the version before the last update
+    python3 swift.py doctor       read-only health check of the installation, keys, audio and system
+    python3 swift.py --version
 
-First installation on a Pi (Raspberry Pi OS or Debian 13, 64-bit, as your normal user):
+Installation (Raspberry Pi OS or Debian 13, 64-bit, as your normal user):
 
+    mkdir -p ~/ai231/me4-voice-document-agent && cd ~/ai231/me4-voice-document-agent
     curl -fsSLO https://raw.githubusercontent.com/ercallagon/ai231/main/me4-voice-document-agent/deploy/pi/swift.py
     python3 swift.py setup
 
-This file is a thin front end. The work is done by the installed release's setup.py (installer and lifecycle),
-which it runs with ME4_CLI=1. Releases, their checksums and the rollback backup stay under ~/swift-me4.
+This file is a thin front end over the installed release's setup.py (installer and lifecycle). Releases and
+environments live in var/runtime, settings and credentials in var/config. Setup never starts Swift or enables it
+at boot; only the systemd unit files sit outside the folder, in ~/.config/systemd/user, where systemd needs them.
 """
 
 import argparse
@@ -35,17 +37,19 @@ import sys
 import tarfile
 import tempfile
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 REPOSITORY = "https://github.com/ercallagon/ai231.git"
 PROJECT = "me4-voice-document-agent"
 RELEASE_FILE = f"{PROJECT}/deploy/pi/release.json"  # on main: the approved release and its bundle checksums
 HOME = Path.home()
-ROOT = HOME / "swift-me4"
-CONFIG = HOME / ".config" / "me4-voice"
+APP = HOME / "ai231" / PROJECT  # the one folder Swift uses
+ROOT = APP / "var" / "runtime"
+CONFIG = APP / "var" / "config"
+UNITS = HOME / ".config" / "systemd" / "user"
+LEGACY = ((HOME / "swift-me4", ROOT), (HOME / ".config" / "me4-voice", CONFIG))  # before 1.1
 ENV = CONFIG / "pi-lan.env"
 CREDENTIALS = CONFIG / "credentials"
-LOCAL_BIN = HOME / ".local" / "bin"
-CLI = ROOT / "bin" / "swift"
+CLI = APP / "swift.py"
 PYTHON = "/usr/bin/python3.13"
 PREREQUISITES = ("git", "openssl", "python3-venv")
 # uv builds the full bundle on a Pi that has no Swift environment yet (first installation only).
@@ -90,7 +94,8 @@ def installed():
     """The release the services run (from pi-lan.env), or None before the first setup."""
     source = read_env(ENV).get("PYTHONPATH", "")
     folder = Path(source).parent if source.endswith("/src") else None
-    return folder if folder and (folder / "RELEASE").is_file() and folder.parent == ROOT / "releases" else None
+    return folder if folder and (folder / "RELEASE").is_file() and \
+        folder.resolve().parent == (ROOT / "releases").resolve() else None
 
 
 def version_of(folder):
@@ -127,7 +132,7 @@ def running():
 # ---------- approved release: fetch, build, verify ----------
 
 def approved(repository):
-    """The approved release named on main, read from a sparse checkout of the repository under ~/swift-me4/src."""
+    """The approved release named on main, read from a sparse checkout of the repository in var/runtime/src."""
     source = ROOT / "src"
     if not (source / ".git").is_dir():
         ROOT.mkdir(parents=True, exist_ok=True)
@@ -185,7 +190,7 @@ def ensure_uv():
 
 def stage(meta, force_full=False):
     """Build the approved release from its tag, check the bundle against the published SHA-256 and every file
-    against SHA256SUMS, and only then place it in ~/swift-me4/releases. A mismatch changes nothing."""
+    against SHA256SUMS, and only then place it in var/runtime/releases. A mismatch changes nothing."""
     rev = meta["commit"][:12]
     target = ROOT / "releases" / rev
     if target.exists():
@@ -231,46 +236,55 @@ def stage(meta, force_full=False):
     return target
 
 
-# ---------- the swift command on PATH ----------
+# ---------- one folder ----------
 
-def foreign_swift():
-    """Another program called swift on PATH (for example the Swift language toolchain), or None."""
-    ours = CLI.resolve() if CLI.exists() else None
-    for directory in os.environ.get("PATH", "").split(os.pathsep):
-        candidate = Path(directory or ".") / "swift"
-        if candidate.is_file() and os.access(candidate, os.X_OK) and candidate.resolve() != ours:
-            return candidate
-    link = LOCAL_BIN / "swift"
-    if (link.exists() or link.is_symlink()) and not (link.is_symlink() and link.resolve() == ours):
-        return link
-    return None
-
-
-def link_cli(folder):
-    """Install this release's front end as ~/swift-me4/bin/swift, linked from ~/.local/bin as swift-me4 and, when
-    no other program uses the name, swift."""
-    CLI.parent.mkdir(parents=True, exist_ok=True)
-    partial = CLI.with_name(".swift.partial")
+def install_cli(folder):
+    """swift.py in APP becomes the installed release's own front end."""
+    APP.mkdir(parents=True, exist_ok=True)
+    partial = APP / ".swift.py.partial"
     shutil.copyfile(folder / "deploy" / "pi" / "swift.py", partial)
     partial.chmod(0o755)
     os.replace(partial, CLI)
-    LOCAL_BIN.mkdir(parents=True, exist_ok=True)
-    names = []
-    for name in ("swift-me4", "swift"):
-        link = LOCAL_BIN / name
-        if name == "swift" and (other := foreign_swift()):
-            say(f"Another program is already called swift ({other}); it was left alone. Use swift-me4 instead.")
-            continue
-        if link.exists() and not link.is_symlink():
-            say(f"{link} exists and is not Swift's; it was left alone.")
-            continue
-        if link.is_symlink():
-            link.unlink()
-        link.symlink_to(CLI)
-        names.append(name)
-    if str(LOCAL_BIN) not in os.environ.get("PATH", "").split(os.pathsep):
-        say(f"Open a new terminal (or log in again) so that {LOCAL_BIN} is on your PATH.")
-    return names
+
+
+def migrate():
+    """Releases before 1.1 kept Swift in ~/swift-me4 and ~/.config/me4-voice. Move both into APP once (Swift
+    stopped), rewrite the paths in the settings, backups and unit files, and remove the old command links."""
+    pending = [(old, new) for old, new in LEGACY if old.exists() or old.is_symlink()]
+    links = [HOME / ".local" / "bin" / name for name in ("swift", "swift-me4")]
+    links = [link for link in links if link.is_symlink() and "swift-me4/bin/swift" in os.readlink(link)]
+    if not pending and not links:
+        return
+    if running():
+        raise SystemExit("Swift is running: stop it first (python3 swift.py stop), then run setup again.")
+    for old, new in pending:
+        if old.is_symlink():
+            if old.resolve() != new.resolve():
+                raise SystemExit(f"{old} links to {old.resolve()}, not {new}; nothing was moved.")
+            old.unlink()
+        elif new.exists():
+            raise SystemExit(f"Both {old} and {new} exist; keep one and run setup again. Nothing was moved.")
+        else:
+            new.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            shutil.move(str(old), str(new))
+    rewrite = [*CONFIG.glob("pi-lan.env*"), *(ROOT / "backups").glob("*/pi-lan.env"), *(ROOT / "backups").glob("*/*.service"),
+               *(ROOT / "backups").glob("*/dropins/*/*.conf"), *UNITS.glob("me4*.service"), *UNITS.glob("me4*.service.d/*.conf")]
+    pairs = [(str(old), str(new)) for old, new in LEGACY] + [("%h/.config/me4-voice", f"%h/{CONFIG.relative_to(HOME)}")]
+    for path in rewrite:
+        text = path.read_text()
+        new_text = text
+        for old, new in pairs:
+            new_text = new_text.replace(old, new)
+        if new_text != text:
+            mode = path.stat().st_mode & 0o777
+            partial = path.with_name(path.name + ".partial")
+            partial.write_text(new_text)
+            partial.chmod(mode)
+            os.replace(partial, path)
+    for link in links:
+        link.unlink()
+    subprocess.run(["systemctl", "--user", "daemon-reload"], check=False)
+    say(f"Moved Swift's files into {APP}/var (from ~/swift-me4 and ~/.config/me4-voice).")
 
 
 def prune():
@@ -299,7 +313,7 @@ def prune():
 
 def preflight():
     if os.geteuid() == 0:
-        raise SystemExit("Run swift as your normal user, not with sudo.")
+        raise SystemExit("Run swift.py as your normal user, not with sudo.")
     if not Path(PYTHON).is_file():
         raise SystemExit("Swift needs Python 3.13 (Raspberry Pi OS or Debian 13, 64-bit). Nothing was changed.")
     missing = [p for p in PREREQUISITES if "install ok installed" not in subprocess.run(
@@ -313,15 +327,17 @@ def setup(args, update=False):
     preflight()
     current = installed()
     if update and current is None:
-        raise SystemExit("Swift is not set up yet. Run: swift setup")
+        raise SystemExit("Swift is not set up yet. Run: python3 swift.py setup")
+    migrate()
+    current = installed()
     meta = approved(args.repository)
     if update and current and current.name == meta["commit"][:12] and not args.download_only:
-        link_cli(current)
+        install_cli(current)
         say(f"Swift is up to date (version {meta['version']}).")
         return 0
     folder = stage(meta, args.full)
     if args.download_only:
-        say(f"Downloaded and verified; nothing installed. Install it with: swift {'update' if current else 'setup'}")
+        say(f"Downloaded and verified; nothing installed. Install it with: python3 swift.py {'update' if current else 'setup'}")
         return 0
     if not ENV.is_file():
         say("Setting up this Pi: microphone and speaker, models, dashboard certificate and sign-in token ...")
@@ -338,13 +354,12 @@ def setup(args, update=False):
     if code := setup_py(folder, "install", *(["--add-credential", *missing] if missing else []),
                         *(["--start"] if was_running else [])):
         return code
-    names = link_cli(folder)
+    install_cli(folder)
     prune()
     if not module(folder).lingering():
         say(f"So that Swift keeps running after you log out, run once: sudo loginctl enable-linger {getpass.getuser()}")
-    command = names[-1] if names else "~/.local/bin/swift-me4"
-    say(f"Swift {meta['version']} is {'running' if was_running else 'installed and stopped'}."
-        + ("" if was_running else f" Start it with: {command} start"))
+    say(f"Swift {meta['version']} is {'running' if was_running else 'installed and stopped'} in {APP}."
+        + ("" if was_running else " Start it with: python3 swift.py start"))
     return 0
 
 
@@ -386,9 +401,9 @@ def configure(args):
     if args.boot and setup_py(folder, "boot", args.boot):
         return 1
     if changed and setup_py(folder, "credentials"):
-        say("A key was not accepted; run swift configure again to correct it.")
+        say("A key was not accepted; run python3 swift.py configure again to correct it.")
     if (changed or settings) and running():
-        say("Swift is running: restart it to use the new settings (swift restart).")
+        say("Swift is running: restart it to use the new settings (python3 swift.py restart).")
     return 0
 
 
@@ -410,20 +425,20 @@ def doctor(args):
         try:
             meta = approved(args.repository)
             check(meta["commit"][:12] == folder.name, "this is the latest approved version",
-                  f"version {meta['version']} is available: swift update", warn=True)
+                  f"version {meta['version']} is available: python3 swift.py update", warn=True)
         except (subprocess.CalledProcessError, OSError, ValueError):
             check(False, "", "could not reach GitHub to check for updates", warn=True)
     values = read_env(ENV)
     python = Path(values.get("ME4_PYTHON", ""))
     check((python.parents[1] / ".complete").is_file() if python.parts else False, "Python environment complete",
-          "Python environment incomplete: swift update rebuilds it")
+          "Python environment incomplete: python3 swift.py update rebuilds it")
     for key, label in (("ME4_BGE_MODEL", "retrieval model"), ("ME4_TESSDATA", "OCR model")):
         check(Path(values.get(key, "/nonexistent")).exists(), f"{label} present", f"{label} missing ({key})")
     tools = module(folder)
     wake = Path(values.get("ME4_WAKE_ASSETS", "/nonexistent")).parent
     wake_ok = all((wake / name).is_file() and sha256(wake / name) == digest
                   for name, digest in getattr(tools, "WAKE_FILES", {}).items())
-    check(wake_ok, "hands-free models verified", "hands-free models missing or changed (swift update restores them)",
+    check(wake_ok, "hands-free models verified", "hands-free models missing or changed (python3 swift.py update restores them)",
           warn=values.get("ME4_START_MODE") == "text")
     for key, label in (("ME4_MICROPHONE", "microphone"), ("ME4_SPEAKER", "speaker")):
         device = values.get(key, "")
@@ -432,13 +447,13 @@ def doctor(args):
             say(f"OK    {label}: PipeWire node, checked when Swift starts")
         else:
             check(bool(card) and Path(f"/proc/asound/{card[1]}").exists(), f"{label} connected ({device})",
-                  f"{label} not found ({device or 'not configured'}): connect it or run swift configure --{label} auto")
+                  f"{label} not found ({device or 'not configured'}): connect it or run python3 swift.py configure --{label} auto")
     links = tools.legacy_boot_links() if hasattr(tools, "legacy_boot_links") else []
     check(not links, f"no automatic start (boot start: {tools.boot_state()})",
-          f"an old automatic start is registered: {', '.join(map(str, links))}; swift update removes it")
-    other = foreign_swift()
-    check(other is None, "the swift command is Swift's", f"swift is another program ({other}); use swift-me4", warn=True)
-    free = shutil.disk_usage(HOME).free / 2**30
+          f"an old automatic start is registered: {', '.join(map(str, links))}; python3 swift.py update removes it")
+    old = [str(old) for old, _ in LEGACY if old.exists() or old.is_symlink()]
+    check(not old, f"everything is inside {APP}", f"old locations remain ({', '.join(old)}): python3 swift.py setup moves them")
+    free = shutil.disk_usage(APP).free / 2**30
     check(free >= 2, f"{free:.1f} GiB free", f"only {free:.1f} GiB free", warn=True)
     say("Keys (free read-only checks with each provider):")
     if setup_py(folder, "credentials"):
@@ -450,7 +465,7 @@ def doctor(args):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="swift", description=__doc__.splitlines()[0],
+    parser = argparse.ArgumentParser(prog="swift.py", description=__doc__.splitlines()[0],
                                      formatter_class=argparse.RawDescriptionHelpFormatter,
                                      epilog="\n".join(__doc__.splitlines()[2:12]))
     parser.add_argument("--version", action="store_true", help="show the installed version")
@@ -488,7 +503,7 @@ def main(argv=None):
         parser.print_help()
         return 0
     if os.geteuid() == 0:
-        raise SystemExit("Run swift as your normal user, not with sudo.")
+        raise SystemExit("Run swift.py as your normal user, not with sudo.")
     if args.command in ("setup", "update"):
         return setup(args, update=args.command == "update")
     if args.command == "configure":
@@ -497,7 +512,7 @@ def main(argv=None):
         return doctor(args)
     folder = require_installed()
     if args.command != "rollback" and "def start_swift" not in (folder / "deploy/pi/setup.py").read_text():
-        raise SystemExit("The installed version predates the swift command; run swift update first.")
+        raise SystemExit("The installed version predates swift.py; run python3 swift.py update first.")
     extra = ["--mode", args.mode] if getattr(args, "mode", None) else []
     code = setup_py(folder, args.command, *extra)
     if args.command == "rollback" and code == 0 and (back := installed()):

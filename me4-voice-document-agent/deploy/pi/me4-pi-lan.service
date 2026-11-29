@@ -15,7 +15,7 @@ NotifyAccess=main
 TimeoutStartSec=180
 # A graceful stop closes sockets, speech children, MCP servers and any import stage; then systemd stops the cgroup.
 TimeoutStopSec=30
-EnvironmentFile=%h/.config/me4-voice/pi-lan.env
+EnvironmentFile=%h/ai231/me4-voice-document-agent/var/config/pi-lan.env
 # setup.py start --mode writes this one-start override (handsfree, disarmed or text); it is gone after a reboot.
 EnvironmentFile=-%t/me4-voice-start.env
 Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1

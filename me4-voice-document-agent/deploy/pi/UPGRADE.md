@@ -1,10 +1,10 @@
 # One-time Pi setup and upgrade (idempotent, reversible)
 
-> **Ordinary installations use the `swift` command:** `swift update` and `swift rollback` ([SETUP.md](../../docs/SETUP.md#updating)). This file is the maintainer's manual procedure behind them: release bundles, `setup.py` subcommands and the publishing of `release.json`.
+> **Ordinary installations use the `swift` command:** `python3 swift.py update` and `python3 swift.py rollback` ([SETUP.md](../../docs/SETUP.md#updating)). This file is the maintainer's manual procedure behind them: release bundles, `setup.py` subcommands and the publishing of `release.json`.
 
 Swift runs on the Pi as two user services: `me4-pi-lan` (the dashboard and voice) and `me4-pi-lan-jobs` (the worker). `deploy/pi/setup.py` moves them to an approved commit in one command. It:
 - builds or reuses a pinned Python environment, offline, from the release bundle's own wheels;
-- moves every credential to permanent owner-only files under `~/.config/me4-voice/`;
+- moves every credential to permanent owner-only files under `~/ai231/me4-voice-document-agent/var/config/`;
 - rewrites the systemd references;
 - runs preflight (configuration, credentials, models, imports) before anything is switched; the ARM64 regression tests run only with `--run-tests`, a developer check;
 - stops the current ingestion scope at its durable checkpoint and backs up the configuration, databases and current upload pointers before switching;
@@ -18,13 +18,13 @@ Running it again at the same commit changes nothing. Day-to-day `start`, `stop`,
 
 | Path | Holds |
 |---|---|
-| `~/swift-me4/releases/REV/` | the approved code (`src`, `tests`, `deploy`, requirements), its `wheels/`, `SHA256SUMS` and a `RELEASE` marker |
-| `~/swift-me4/venvs/<hash>/` | the Python environment, keyed by the requirement files, the platform lock and Python version; `freeze.txt` records it |
-| `~/swift-me4/backups/<time>-before-REV/` | the previous `pi-lan.env`, unit files, drop-ins and consistent database copies (owner-only); `latest` points to the newest |
-| `~/swift-me4/bin/github-mcp-server-2.1.0` | the official GitHub MCP server, when installed |
-| `~/.config/me4-voice/pi-lan.env` | non-secret settings only |
-| `~/.config/me4-voice/credentials/*.env` | one owner-only file per provider: `voice` (dashboard token), `deepgram`, `openrouter`, optional `tavily` and `github`, and `other` for any other secret setting found in `pi-lan.env` |
-| `~/.config/me4-voice/tls/` | the dashboard's existing TLS certificate and key, copied unchanged, so browsers keep trusting them |
+| `~/ai231/me4-voice-document-agent/var/runtime/releases/REV/` | the approved code (`src`, `tests`, `deploy`, requirements), its `wheels/`, `SHA256SUMS` and a `RELEASE` marker |
+| `~/ai231/me4-voice-document-agent/var/runtime/venvs/<hash>/` | the Python environment, keyed by the requirement files, the platform lock and Python version; `freeze.txt` records it |
+| `~/ai231/me4-voice-document-agent/var/runtime/backups/<time>-before-REV/` | the previous `pi-lan.env`, unit files, drop-ins and consistent database copies (owner-only); `latest` points to the newest |
+| `~/ai231/me4-voice-document-agent/var/runtime/bin/github-mcp-server-2.1.0` | the official GitHub MCP server, when installed |
+| `~/ai231/me4-voice-document-agent/var/config/pi-lan.env` | non-secret settings only |
+| `~/ai231/me4-voice-document-agent/var/config/credentials/*.env` | one owner-only file per provider: `voice` (dashboard token), `deepgram`, `openrouter`, optional `tavily` and `github`, and `other` for any other secret setting found in `pi-lan.env` |
+| `~/ai231/me4-voice-document-agent/var/config/tls/` | the dashboard's existing TLS certificate and key, copied unchanged, so browsers keep trusting them |
 | `~/.config/systemd/user/me4-pi-lan*.service.d/swift-credentials.conf` | the only drop-ins: each service loads just the credential files it uses (the worker gets no Deepgram key or dashboard token); with `ME4_PI_ECHO_CANCEL=1` the dashboard's also pulls in the echo canceller |
 | `~/.config/systemd/user/me4.target` | Swift as a whole. `start` and `stop` act on it; `boot on` enables it. The service units have no `[Install]` section, so nothing else can start them at boot |
 
@@ -37,18 +37,18 @@ Databases, uploads, models and logs stay where `pi-lan.env` already points; `che
 ```bash
 TAG=<approved tag, e.g. me4-bench-readiness-rc-REV>; DEPLOYED=<12-character commit the Pi runs now>
 EXPECT=<SHA-256 of the approved bundle, recorded with the approval>
-cd ~/swift-me4
+cd ~/ai231/me4-voice-document-agent/var/runtime
 test -d src/.git || git clone --filter=blob:none --no-checkout https://github.com/ercallagon/ai231.git src
 cd src && git sparse-checkout set --no-cone /me4-voice-document-agent/
 git fetch --filter=blob:none origin tag "$TAG" && git -c advice.detachedHead=false checkout --detach "$TAG"
-REV=$(git rev-parse --short=12 HEAD); OUT=$(mktemp -d ~/swift-me4/staging.XXXXXX)
+REV=$(git rev-parse --short=12 HEAD); OUT=$(mktemp -d ~/ai231/me4-voice-document-agent/var/runtime/staging.XXXXXX)
 (umask 022; python3 -I me4-voice-document-agent/deploy/pi/build_release.py bundle HEAD "$OUT" --code-only "$DEPLOYED")
 echo "$EXPECT  $OUT/swift-me4-$REV-aarch64.tar.gz" | sha256sum -c
 test ! -e ../releases/$REV; mkdir -p ../releases; tar -x -C ../releases -f "$OUT/swift-me4-$REV-aarch64.tar.gz"
 (cd ../releases/$REV && sha256sum -c --quiet SHA256SUMS)
 ```
 
-The bundle is reproducible: the same commit gives the same bytes, so a matching SHA-256 proves the Pi runs exactly the published revision. If only the `.tar.gz` digest differs (a different gzip build), compare the release's `SHA256SUMS` with the approved bundle's instead. Identical files mean identical code. After the install, `~/swift-me4/releases/$REV/RELEASE` and the services' `PYTHONPATH` name the same commit as `git rev-parse HEAD` on the tag.
+The bundle is reproducible: the same commit gives the same bytes, so a matching SHA-256 proves the Pi runs exactly the published revision. If only the `.tar.gz` digest differs (a different gzip build), compare the release's `SHA256SUMS` with the approved bundle's instead. Identical files mean identical code. After the install, `~/ai231/me4-voice-document-agent/var/runtime/releases/$REV/RELEASE` and the services' `PYTHONPATH` name the same commit as `git rev-parse HEAD` on the tag.
 
 **From the laptop (fallback).** Use this for a full bundle with new wheels, or when the Pi cannot reach GitHub. The bundle must still be built from a pushed, tagged commit. On the laptop, build the standalone bundle of the approved commit (network to PyPI is needed here only):
 
@@ -62,7 +62,7 @@ It writes `swift-me4-REV-aarch64.tar.gz` and its `.sha256`. The bundle holds the
 ```bash
 REV=<the 12-character commit the bundle names>
 scp ~/swift-release/swift-me4-$REV-aarch64.tar.gz* USER@PI:swift-me4/
-ssh USER@PI "set -eu; cd ~/swift-me4; sha256sum -c swift-me4-$REV-aarch64.tar.gz.sha256; test ! -e releases/$REV;
+ssh USER@PI "set -eu; cd ~/ai231/me4-voice-document-agent/var/runtime; sha256sum -c swift-me4-$REV-aarch64.tar.gz.sha256; test ! -e releases/$REV;
     mkdir -p releases; tar -x -C releases -f swift-me4-$REV-aarch64.tar.gz; cd releases/$REV; sha256sum -c --quiet SHA256SUMS"
 ```
 
@@ -85,7 +85,7 @@ scp github-mcp-server_Linux_arm64.tar.gz USER@PI:swift-me4/
 ## 2. Check (read-only)
 
 ```bash
-python3 ~/swift-me4/releases/REV/deploy/pi/setup.py check
+python3 ~/ai231/me4-voice-document-agent/var/runtime/releases/REV/deploy/pi/setup.py check
 ```
 
 This prints:
@@ -99,8 +99,8 @@ It changes nothing.
 ## 3. Install
 
 ```bash
-python3 ~/swift-me4/releases/REV/deploy/pi/setup.py install \
-  [--add-credential tavily github] [--github-mcp-archive ~/swift-me4/github-mcp-server_Linux_arm64.tar.gz]
+python3 ~/ai231/me4-voice-document-agent/var/runtime/releases/REV/deploy/pi/setup.py install \
+  [--add-credential tavily github] [--github-mcp-archive ~/ai231/me4-voice-document-agent/var/runtime/github-mcp-server_Linux_arm64.tar.gz]
 ```
 
 `--add-credential` asks, with input hidden, for any listed credential that isn't found. Press Enter to skip an optional one. Required credentials that can't be found stop the run before any change.
@@ -109,8 +109,8 @@ The run, in order:
 1. Refuses, before any change, while a background task is unfinished. Installs missing system packages, then builds the environment from the release's `wheels/` only (`--no-index --only-binary :all: --require-hashes` against `deploy/pi/requirements-aarch64.lock`). No Python package is downloaded on the Pi. The environment is reused afterwards.
 2. Collects credentials, then writes `pi-lan.env.REV`, the new non-secret settings:
    - `ME4_PYTHON` and `PYTHONPATH` point at the release;
-   - the TLS paths point at `~/.config/me4-voice/tls/`;
-   - `ME4_DEVICE_DB=~/swift-me4/data/devices.sqlite`, if unset;
+   - the TLS paths point at `~/ai231/me4-voice-document-agent/var/config/tls/`;
+   - `ME4_DEVICE_DB=~/ai231/me4-voice-document-agent/var/runtime/data/devices.sqlite`, if unset;
    - `ME4_CHROMIUM=/usr/bin/chromium`;
    - `ME4_GITHUB_MCP_COMMAND`, if the MCP server is installed.
 3. **Gates on preflight and the qualification tests.** Preflight must print `Ready.`, and the `qualification-tests.txt` modules must pass under the worker's own limits, `TasksMax=256` and `MemoryMax=1536M`. On failure it prints `Not switched`; the running services are untouched.
@@ -123,7 +123,7 @@ With `--start`, it then starts Swift and checks health within 60 s: both service
 ## 4. Rollback
 
 ```bash
-python3 ~/swift-me4/releases/REV/deploy/pi/setup.py rollback [~/swift-me4/backups/<time>-before-REV] [--discard-tasks] [--start]
+python3 ~/ai231/me4-voice-document-agent/var/runtime/releases/REV/deploy/pi/setup.py rollback [~/ai231/me4-voice-document-agent/var/runtime/backups/<time>-before-REV] [--discard-tasks] [--start]
 ```
 
 Without an argument, the latest backup is used. A manual rollback refuses while a background task is unfinished, because the restored task database would drop it; finish or cancel it, or pass `--discard-tasks`. Rollback:
@@ -174,9 +174,9 @@ The steps leave only these traces, all removed by rollback: new turns, one local
 
 **Pass:** steps 1–3 and 6–8 pass, plus 4–5 when the key is configured. Step 9 is separate hardware evidence. Mock and offline results never count toward this acceptance.
 
-## Publishing a release for `swift update`
+## Publishing a release for `python3 swift.py update`
 
-`swift setup` and `swift update` install the release that `deploy/pi/release.json` on `main` names. After tagging a release and building it reproducibly (twice locally, once from a fresh clone):
+`python3 swift.py setup` and `python3 swift.py update` install the release that `deploy/pi/release.json` on `main` names. After tagging a release and building it reproducibly (twice locally, once from a fresh clone):
 1. Build the code-only bundle, `bundle TAG OUT --code-only DEPLOYED`, and the full bundle, `bundle TAG OUT` (with uv). Record both SHA-256 values.
 2. Commit `release.json` on `main` with `version`, `tag`, `commit` (40 hex), `code_only_on`, `code_sha256` and `full_sha256`, then push.
 

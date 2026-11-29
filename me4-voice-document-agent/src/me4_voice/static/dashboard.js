@@ -604,7 +604,7 @@ function renderStatus() {
 
 function servicesCard(v) {
   if (!v || (!v.configured && !v.error)) {
-    return serviceCard("Connected services", "", "None", [["Add", "List MCP services (for example Home Assistant) in ~/.config/me4-voice/mcp-services.json"]]);
+    return serviceCard("Connected services", "", "None", [["Add", "List MCP services (for example Home Assistant) in ~/ai231/me4-voice-document-agent/var/config/mcp-services.json"]]);
   }
   if (v.error) return serviceCard("Connected services", "warn", "Config error", [["File", v.error]]);
   const up = v.services.filter((x) => x.connected).length;

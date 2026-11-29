@@ -9,7 +9,7 @@ PartOf=me4.target
 [Service]
 Type=exec
 TimeoutStopSec=30
-EnvironmentFile=%h/.config/me4-voice/pi-lan.env
+EnvironmentFile=%h/ai231/me4-voice-document-agent/var/config/pi-lan.env
 Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 # Nothing leaves the Pi for tracing or model downloads (LangChain/LangGraph, FastEmbed).
 Environment=LANGSMITH_TRACING=false HF_HUB_OFFLINE=1
