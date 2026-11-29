@@ -1,0 +1,52 @@
+{
+ "label": "offline measurement (official server against a loopback fake API; no model calls)",
+ "server": "github-mcp-server 2.1.0",
+ "official_default_tools": 44,
+ "official_all_tools": 77,
+ "official_all_read_only": 50,
+ "official_all_chars": 89842,
+ "swift_core_tool_chars": 3985,
+ "swift_core_tools": 8,
+ "read_allowlist_tools": 22,
+ "read_allowlist_chars": 30225,
+ "read_allowlist_missing_from_server": [],
+ "always_offered_tools": 4,
+ "always_offered_chars": 4482,
+ "worker_write_tools": [
+  "create_repository",
+  "push_files",
+  "create_branch",
+  "create_pull_request",
+  "merge_pull_request",
+  "issue_write",
+  "add_issue_comment",
+  "fork_repository",
+  "actions_run_trigger"
+ ],
+ "per_question": {
+  "What are my latest repositories?": {
+   "tools": 6,
+   "chars": 7100
+  },
+  "Show the README of octo/lib": {
+   "tools": 4,
+   "chars": 4482
+  },
+  "Which issues are open in octo/lib and why is the CI failing?": {
+   "tools": 10,
+   "chars": 15516
+  },
+  "Compare the architecture of octo/lib and octo/app": {
+   "tools": 5,
+   "chars": 5389
+  },
+  "What changed in the last release of octo/lib?": {
+   "tools": 9,
+   "chars": 8962
+  },
+  "Who maintains octo/lib and where is the parser implemented?": {
+   "tools": 6,
+   "chars": 6987
+  }
+ }
+}

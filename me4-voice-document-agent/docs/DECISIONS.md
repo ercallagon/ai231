@@ -1,5 +1,36 @@
 # Architecture decisions
 
+## Capability completion (2026-11-29; laptop only, Pi not contacted)
+
+- **GitHub from one instruction (`github_task`).** One durable worker task per GitHub request.
+  - One structured planning call proposes up to 10 operations from a fixed vocabulary of 15. It is not an open-ended agent loop with write tools.
+  - Deterministic rules then check each step against the user's own words:
+    - **Scope:** only repositories the instruction names, the plan creates or forks, or the conversation's earlier tasks touched.
+    - **Verbs:** merge, archive, rename, close, delete/remove and run/trigger must be said.
+    - **Ownership:** writes go only to the account's own repositories, except issues, comments, forks and pull requests on a named repository.
+    - **Never:** force-pushes, visibility or security settings, credentials in files, and `.github/workflows` without the word "workflow" or "action".
+  - Every step reads first, writes, then reads back from GitHub. A rename stays idempotent through the repository ID.
+  - An invalid plan is refused, never repaired by the model.
+- **Authorization.** A typed request from a signed-in dashboard (token configured) authorizes its own ordinary steps. That covers site publishing that the words ask for.
+  - Spoken requests, and requests to an unauthenticated local dashboard, wait for one approval in Tasks.
+  - Deletion always waits.
+  - The authorization is saved with the plan digest, so retries and recovery keep it.
+- **Official GitHub MCP for writes where it has a tool.**
+  - It is used for `create_branch`, `create_pull_request`, `merge_pull_request`, `issue_write` (create), `add_issue_comment`, `fork_repository` and `actions_run_trigger`, with REST as the fallback.
+  - REST covers what the server lacks or cannot do against GitHub's contract: Pages, releases, repository update, topics, archive, delete, and issue close (its `issue_write` update resolves the issue through GraphQL first).
+  - The worker's MCP allowlist names exactly these tools.
+- **Selective GitHub reads.** The agent always sees 4 read tools and gains others by keyword groups (code, tree, issues, pull requests, releases, branches, Actions logs, users), up to 22. Schema size per turn is 4.5–15.5 k characters, against 89.8 k for all 77 server tools (`experiments/mcp_tool_selection.py`). Routing accuracy under the selection was not re-measured live.
+- **Optional MCP services (`mcp_services.py`) instead of per-vendor code.**
+  - A private JSON file lists standards MCP servers (streamable HTTP or stdio) with an allowlist, the tools that act, the words that make them relevant, and the name of the credential's variable.
+  - The dashboard holds each session in the background. A missing or failing service is reported, never fatal.
+  - Arguments pass the private-detail guard, and actions are reported from the service's outcome.
+  - Home Assistant's official MCP Server is the reference target. It is not tested against a real instance.
+- **Spotify stays a direct Web API client,** with named search-and-play and a one-time PKCE sign-in (`spotify_auth.py`), as in ME3. There is no self-hostable official Spotify MCP server.
+- **Tavily stays REST.** Quote verification needs the raw page text and per-call credit accounting; Tavily's MCP server adds a hop and no capability.
+- **Time in the user's zone** (`ME4_TIMEZONE`, else the host's), as ME3 answered. The UTC answer was a regression.
+- **First-time Pi setup is `setup.py init`.** It writes the template for the service account, finds the USB audio, verifies the pinned models, issues TLS and generates the token, and refuses when a configuration exists. `install`, `check` and `rollback` are unchanged.
+- **No licence assigned.** The dependency and model review is in [LICENSING.md](LICENSING.md); PyMuPDF's AGPL is the deciding constraint for whoever chooses one.
+
 ## Class RAG benchmark adapter (2026-11-28; laptop only)
 
 - Serve me4-rag-bench through `bench_adapter.py`, a stdlib HTTP adapter over Swift's progressive ingest, hybrid retrieval and pinned OpenRouter route, with one index per collection. A page's markdown is its text and its PNG is its original image; OCR runs only for empty markdown. No benchmark-only retriever or framework was added.

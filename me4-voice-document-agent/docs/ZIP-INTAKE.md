@@ -8,7 +8,7 @@ The Pi keeps each archive, extracted originals, and progressive database in a pr
 
 To enable browser intake, configure the Pi HTTPS service with `--uploads-dir`, `--tessdata` and `--bge-model`. Allow time for larger archives and scanned pages. ZIP data is extracted and indexed locally. A live document answer sends retrieved excerpts to the configured model provider.
 
-Voice uses the dashboard's existing Pi USB Start and Stop controls. ME3's “Hey Swift” wakeword is not integrated in ME4.
+Voice uses the dashboard's Pi USB Start and Stop controls, or the optional hands-free “Hey Swift” mode ([SETUP.md](SETUP.md#optional-hardware-and-features)).
 
 ## Pi command-line workflow
 

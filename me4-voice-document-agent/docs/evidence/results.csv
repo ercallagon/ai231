@@ -1,0 +1,41 @@
+stage,metric,value,unit,label,revision,source
+Baseline 2,boot to both services active,8,s,pi,57e7ecf,STATUS.md#baseline-2-pi-deployment-and-software-acceptance-2026-11-26-to-27-pi-closed-out-early
+Baseline 2,dashboard idle PSS,359-361,MiB,pi,57e7ecf,STATUS.md (Baseline 2 Pi)
+Baseline 2,worker idle PSS,18,MiB,pi,57e7ecf,STATUS.md (Baseline 2 Pi)
+Baseline 2,qualification gate peak memory,758,MiB,pi,57e7ecf,STATUS.md (Baseline 2 Pi)
+Baseline 2,dashboard / worker memory during a site build with Chromium,454 / 270,MiB,pi,57e7ecf,STATUS.md (Baseline 2 Pi)
+Baseline 2,armed hands-free CPU p50 (+ echo canceller),8.3 (+3.7),% of one core,pi,57e7ecf,STATUS.md (Baseline 2 Pi)
+Baseline 2,rollback to the previous release,1.1,s,pi,57e7ecf,STATUS.md (Baseline 2 Pi)
+Baseline 2,"site-360 (1,553 files) first native evidence",none after ~33 min (failed),,pi,57e7ecf,STATUS.md (Baseline 2 Pi)
+Baseline 3,site-360 native publish,547 -> 54.1,s,offline,803ec889517f,STATUS.md#baseline-3-initial-ingestion-retrieval-and-observability-2026-11-27-to-28-laptop-only
+Baseline 3,site-360 lexical retrieval p50,784 -> 87,ms,offline,803ec889517f,STATUS.md (Baseline 3)
+Baseline 3,site-24 cold ingest (125 files),1561 -> 128,s,offline,803ec889517f,STATUS.md (Baseline 3)
+Baseline 3,site-24 ingest peak RSS,891 -> 453,MiB,offline,803ec889517f,STATUS.md (Baseline 3)
+Baseline 3,site-24 Recall@6,19/22 -> 19/22,,offline,803ec889517f,STATUS.md (Baseline 3)
+Baseline 3,"router: correct routes, effort low -> minimal (16 cases x 2)",31/32 -> 32/32,,live,803ec889517f,STATUS.md (Baseline 3)
+Baseline 3,"router p50, effort low -> minimal",1.3 -> 1.0,s,live,803ec889517f,STATUS.md (Baseline 3)
+Baseline 3,code-only release bundle,252 -> 0.6,MiB,offline,803ec889517f,STATUS.md (Baseline 3)
+Baseline 3+,"unfamiliar visuals, top-3 retrieval (held-out 4)",0/4 -> 4/4,,live,5d4d36a,STATUS.md#baseline-3-laptop-development-2026-11-28-laptop-only-not-deployed
+Baseline 3+,"caption cost for 8 images (re-run reuses all, $0)",0.0052,USD,live,5d4d36a,STATUS.md (Baseline 3+)
+Baseline 3+,fresh index from an 80 KiB knowledge package,0.82,s,offline,5d4d36a,STATUS.md (Baseline 3+)
+Round 1,crb dev smoke (no judge),"30/30, nDCG@10 81.7",,live,f11262f,BENCHMARK.md#evidence-laptop
+Round 1,held-out page nDCG@10 pharma / finance / energy (BM25 55.9 / 53.1 / 16.4),56.7 / 50.9 / 25.2,,offline,f11262f,BENCHMARK.md#held-out-page-retrieval-crbs-metric-code-no-model-calls-final-code
+Round 2,held-out page nDCG@10 pharma / finance / energy,58.9 / 53.0 / 28.0,,offline,42067e7,BENCHMARK.md#round-2-benchmark-driven-optimisation-after-f11262f-laptop-no-paid-inference
+Round 2,laptop retrieval p50,118-157,ms,offline,42067e7,BENCHMARK.md (Round 2)
+Round 3,"Experiment A answered in one pass (12 held-out picks), round 1 -> round 2 code","6/12 -> 8/12, 0 wrong",,live,4cccb4b,BENCHMARK.md#round-3-live-answer-validation-and-evidence-selection-after-2357c9c
+Round 3,Experiment A p50 latency,2.83 -> 2.01,s,live,4cccb4b,BENCHMARK.md (Round 3)
+Round 4,"production acceptance, 14 frozen cases (correct/partial/incorrect/missing), baseline -> latest per case",7/1/2/4 -> 12/1/0/1,,live,e33cd75,BENCHMARK.md#round-4-live-document-intelligence-after-f61a56a
+Round 4,"Experiment C, 5 vs 8 e2e pages (correct/partial/incorrect/missing)",2/3/2/7 vs 2/5/0/7,,live,f61a56a,BENCHMARK.md (Round 4)
+Round 5,"final acceptance, 16 frozen cases (correct/correct abstention/partial/missing/wrong)",11/1/2/2/0,,live,3993058,BENCHMARK.md#round-5-targeted-live-performance-and-reliability-after-1e85c7f
+Round 5,median latency direct / in-depth / complex,1.89 / 3.26 / 4.22,s,live,3993058,BENCHMARK.md (Round 5)
+Round 5,final acceptance cost (30 model calls),0.023597,USD,live,3993058,BENCHMARK.md (Round 5)
+Rounds 1-5,cumulative OpenRouter spend,0.304897,USD,live,054c41a,STATUS.md (Round 5)
+Voice,"ASR word errors, 13 recorded room turns (open after endpoint -> streamed from onset)",14.6 -> 3.7,%,live,,STATUS.md#streaming-hands-free-asr-me3-parity
+Voice,endpoint to transcript p50,2.81 -> 0.51,s,live,,STATUS.md (Streaming hands-free ASR)
+Voice,"echo return loss enhancement, playback only / double-talk",36.8 / 34.8,dB,pi_replay,,STATUS.md#wake-once-sessions-and-speech-barge-in
+Voice,false interruptions on echo-cancelled replay (+40 dB residual),0,,pi_replay,,STATUS.md (Wake-once sessions)
+Voice,"speech onset to audible stop, six room barge-ins",0.5-0.7,s,pi,c0ffee8,STATUS.md (Streaming hands-free ASR)
+Voice,push-to-talk first reply audio after Stop,4.32,s,pi,16da5e5,STATUS.md#submission-checkpoint
+Documents,190 MiB archive: first verified citation after ingest start,1.81,s,pi,16da5e5,STATUS.md#submission-checkpoint
+Regression,full suite with assets (passed / skipped),378 / 1,,offline,054c41a,STATUS.md (Round 5)
+Official benchmark,class-v1 scores,"not run (needs authorization, the 1.2 GB fetch and the class judge key)",,official_benchmark,,BENCHMARK.md#expected-official-costs-and-resources-class-v1-533-retrieval-questions-200-gold-200-e2e-and-400-crag-answers

@@ -1,34 +1,122 @@
-# Swift ME4
+# Swift ME4: a Pi-hosted voice and document agent
 
-Swift is a Pi-hosted document and web research agent. The laptop opens the dashboard over the LAN. The Pi handles ZIP intake, indexing, original-source citation checks, USB microphone capture, and speaker playback.
+Swift is a voice assistant that runs on a Raspberry Pi 5. It succeeds ME3's full-duplex Swift. It answers from your own documents with verified citations, researches the web, controls local devices and media, builds and publishes small apps, and manages GitHub repositories from one instruction. Laptops and phones open its dashboard over the LAN, so there is no laptop backend. Language, speech and search come from cloud providers called by the Pi.
 
-## Demo
+## What it does
 
-1. Bring up the Pi and open the authenticated HTTPS dashboard. [Pi setup](deploy/pi/README-lan.md)
-2. Open **Documents**, select the professor's ZIP, and choose **Upload and index**. Switch to Conversation when Swift reports searchable evidence. The Pi can continue OCR and semantic embedding in the background. [ZIP workflow and limits](docs/ZIP-INTAKE.md)
-3. Ask Swift by typing or use **Start voice** and **Stop voice**. Swift chooses an answer, local utility, document search, public web research, or both sources. Check the original file locator or publisher link beside each quote. Open **Web options** to force web research, limit the domain, or send a question to the worker with **Run in background**.
+- **Conversation.**
+  - Typed, push-to-talk, or hands-free "Hey Swift" with full-duplex barge-in on echo-cancelled audio.
+  - Streaming speech recognition and synthesis through Swift's own speech MCP servers.
+  - Multi-turn context.
+- **Documents.**
+  - Upload a ZIP of PDF, PPTX, DOCX, XLSX, CSV, Markdown, TXT or photos.
+  - Indexing is progressive (native text first, then OCR and BGE embeddings), and answers cite the original file, page or row, with each quote verified.
+  - Exact table calculations with no model-written SQL.
+  - Optional visual answers from the original pixels.
+- **Web research.** Tavily results, with quotes verified against the fetched page, publisher dates and a preference for first-party sources.
+- **Everyday actions.** Time, weather, timers, alarms, reminders, the RGB LED and display, Spotify (a named song or playlist, pause, skip, volume), and any smart home exposed through MCP (Home Assistant's official MCP server).
+- **Apps and GitHub.**
+  - "Build and publish a page that …" generates a site, tests it in sandboxed Chromium, then publishes it to GitHub Pages and verifies it.
+  - "Rename it and publish a v1.0 release" or "open a pull request and merge it" runs as one durable GitHub task. Every step is checked against your words and read back from GitHub.
+  - Repository research uses the official GitHub MCP server.
+- **Durable tasks.** Background work survives restarts and crashes. You can ask "how is it going?", continue, or stop.
 
-PDF, PPTX, DOCX, XLSX, CSV, Markdown and TXT are indexed. Spreadsheet and CSV tables also answer exact calculations (totals, averages, counts, minimums, maximums, lookups), cited by file, sheet and row. Follow-ups use server-held conversation context. Conversation persistence and the “Hey Swift” wakeword remain open.
+The full ME3-to-ME4 comparison, the tool and MCP catalog, and the evidence for each row are in [docs/CAPABILITIES.md](docs/CAPABILITIES.md).
 
-## Data and services
+## Architecture
 
-Archives, extracted originals, OCR, and the SQLite index stay on the Pi. OpenRouter receives the current question and, when present, the previous question for routing. Grounded answers send retrieved evidence for quote selection. Deepgram handles speech recognition and synthesis. Automatic web research sends a selected phrase from the current question to Tavily. Use approved documents and provider accounts for the demo. Keep API credentials and TLS private keys in owner-only local files.
+Two user services on the Pi:
+- `me4-pi-lan` runs the HTTPS dashboard, the Pipecat voice pipeline, the router, and the LangChain agent on LangGraph.
+- `me4-pi-lan-jobs` runs the LangGraph task worker over a SQLite queue.
 
-The document QA CLI also runs without the dashboard. It supports native-first indexing and can reuse committed OCR and embedding work after interruption. [CLI and ZIP commands](docs/ZIP-INTAKE.md)
+Documents, indexes and task state stay on the Pi. Diagram and module map: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Decisions and their evidence: [docs/DECISIONS.md](docs/DECISIONS.md).
 
-## Focused tests
+## Hardware and platforms
 
-From the ME4 directory on Linux with SQLite FTS5 and OpenSSL:
+- **Reference device:** Raspberry Pi 5 (4 GB) with 64-bit Raspberry Pi OS or Debian 13, Python 3.13, a USB microphone and a USB speaker.
+- **Optional hardware:** an RGB LED and a TM1637 display on ME2/ME3's pins.
+- **Raspberry Pi 4 (4 GB or more):** expected to work, but not tested.
+- **Development** runs on Linux or WSL2.
+
+Support levels and Pi 4 notes: [docs/SETUP.md](docs/SETUP.md#supported-platforms).
+
+## Quick start (Pi)
 
 ```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements-test.txt
-PYTHONPATH=src .venv/bin/python -m pytest -q \
-  tests/test_document_qa.py tests/test_progressive_ingest.py \
-  tests/test_visual_hints.py tests/test_visual_answers.py \
-  tests/test_zip_intake.py tests/test_corpus_upload.py \
-  tests/test_dashboard_api.py tests/test_pi_lan_dashboard.py tests/test_voice_auth.py tests/test_speech_mcp.py \
-  tests/test_agent_turn.py tests/test_pi_ptt.py tests/test_research.py tests/test_jobs.py
+# 1. Stage a release bundle built from a pushed tag (deploy/pi/UPGRADE.md, step 1)
+python3 ~/swift-me4/releases/REV/deploy/pi/setup.py init                                   # first time only
+python3 ~/swift-me4/releases/REV/deploy/pi/setup.py install --add-credential deepgram openrouter tavily github
 ```
 
-These tests use synthetic fixtures and local sockets. They do not require downloads of model weights or live calls to AI providers. [Submission status](docs/STATUS.md) · [Architecture decisions](docs/DECISIONS.md)
+Then import the printed CA certificate on your laptop or phone, open `https://<pi-name>.local:8765/`, and sign in with the generated token. Both services start at boot. `setup.py check`, `install` and `rollback` handle upgrades and undo them. [Full guide](docs/SETUP.md) · [Upgrades](deploy/pi/UPGRADE.md)
+
+| Service | Required? | Used for |
+| --- | --- | --- |
+| OpenRouter | Yes | Routing, answers, agent, planning |
+| Deepgram | For voice | Speech recognition and synthesis |
+| Tavily | Optional | Web research |
+| GitHub token (+ official MCP server) | Optional | Repository research, publishing, management |
+| Spotify (one-time sign-in) | Optional | Music |
+| Home Assistant MCP Server | Optional | Smart home |
+
+A missing optional service never stops Swift. The System view and `setup.py check` say what is not configured.
+
+## Try it
+
+- "What does the travel policy say about receipts?" … "And for international trips?"
+- "What is the total spend for March in the budget?"
+- "Compare our onboarding guide with the official Python packaging guidance."
+- "Set a timer for 10 minutes." "Play Clair de Lune by Debussy." "Turn on the kitchen light."
+- "Create a public repository called tide-clock with a page that shows the next tide, and publish it." … "Rename it to tide-times and publish a v1.0 release."
+
+More, with what each shows, plus a guide for testing an unfamiliar document set: [docs/SETUP.md](docs/SETUP.md#demonstration-commands).
+
+## Data and privacy
+
+- **Stays on the Pi:** archives, extracted originals, OCR output and the index.
+- **Sent to OpenRouter:**
+  - the current question, and the previous one for routing;
+  - for grounded answers, the retrieved excerpts;
+  - for visual answers, only the original pixels in question, and only when enabled.
+- **Sent to Deepgram:** audio, only after the local wake word or push-to-talk.
+- **Sent to Tavily:** a phrase from your question.
+- **Guarded:** a private-detail guard stops document text from leaving through web, GitHub or MCP-service queries the model writes.
+- **Credentials:** owner-only files under `~/.config/me4-voice/credentials/`. They are never logged.
+
+## Benchmark and evidence
+
+- **Class RAG benchmark** (me4-rag-bench): it runs against `bench_adapter.py`. Readiness, Rounds 1–5, costs, and the Pi commands for the official run are in [docs/BENCHMARK.md](docs/BENCHMARK.md#pi-setup-preflight-and-smoke-for-the-next-pi-session-not-run). The official run has not been made yet; it needs authorization.
+- **Status:** dated results for each baseline and round in [docs/STATUS.md](docs/STATUS.md).
+- **Curated evidence:** labelled JSON and CSV summaries (Pi, replay, live, offline) in [docs/evidence/](docs/evidence/).
+- **Experiment scripts:** in `experiments/`.
+
+## Tests
+
+```bash
+python3.13 -m venv .venv && .venv/bin/python -m pip install -r requirements-test.txt
+PYTHONPATH=src .venv/bin/python -m pytest -q
+```
+
+The suite uses synthetic fixtures, local sockets and doubles. It makes no provider calls, and a socket guard refuses non-loopback connections. Optional assets enable further tests ([SETUP.md](docs/SETUP.md#development-computer-linux-wsl2-macos-untested)).
+
+## Known limitations
+
+- **Pi qualification pending.** The current release candidate is laptop-qualified only; the Pi has not been reachable since Baseline 2. Pending on the Pi:
+  - physical voice on the Pipecat host;
+  - ARM64 ingestion throughput on large archives;
+  - the execution-placement check.
+- **Not verified live:** GitHub writes from the GitHub task, Home Assistant, Spotify, and the GPIO LED and display. Each is tested offline against doubles or the official server binary.
+- **Calls and SMS** are declined: they were never verified in ME3.
+- **Cross-document contradictions** and some chart questions can come back partial or missing (Round 5). A missed first "Hey Swift" in one room trial is still open.
+- **Licence:** none is granted yet. See [docs/LICENSING.md](docs/LICENSING.md) for the dependency and model review; PyMuPDF is AGPL.
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| `src/me4_voice/` | The application (one package; `python -m me4_voice` is the document CLI) |
+| `tests/` | Unit, contract and end-to-end tests with local doubles |
+| `deploy/pi/` | Installer, release builder, systemd units, configuration templates, Pi acceptance plan |
+| `configs/` | Local, ignored provider files for development (`*.local.env`) |
+| `docs/` | Status, decisions, architecture, capabilities, setup, benchmark, licensing, curated evidence |
+| `experiments/` | Reproducible measurement scripts |

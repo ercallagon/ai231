@@ -1,0 +1,372 @@
+{
+ "note": "Headline measurements copied from STATUS.md and BENCHMARK.md, each with its label and revision. Raw run files stay in the project's ignored scratch/ evidence store. Projections are never included.",
+ "labels": {
+  "pi": "measured on the Raspberry Pi 5 (4 GB)",
+  "pi_replay": "real Pi room or echo-canceller recordings replayed through the code",
+  "live": "real providers called from the laptop (WSL2)",
+  "offline": "laptop, no provider calls (doubles, stored vectors or recorded replies)",
+  "official_benchmark": "the class benchmark's official run"
+ },
+ "results": [
+  {
+   "stage": "Baseline 2",
+   "metric": "boot to both services active",
+   "value": 8,
+   "unit": "s",
+   "label": "pi",
+   "revision": "57e7ecf",
+   "source": "STATUS.md#baseline-2-pi-deployment-and-software-acceptance-2026-11-26-to-27-pi-closed-out-early"
+  },
+  {
+   "stage": "Baseline 2",
+   "metric": "dashboard idle PSS",
+   "value": "359-361",
+   "unit": "MiB",
+   "label": "pi",
+   "revision": "57e7ecf",
+   "source": "STATUS.md (Baseline 2 Pi)"
+  },
+  {
+   "stage": "Baseline 2",
+   "metric": "worker idle PSS",
+   "value": 18,
+   "unit": "MiB",
+   "label": "pi",
+   "revision": "57e7ecf",
+   "source": "STATUS.md (Baseline 2 Pi)"
+  },
+  {
+   "stage": "Baseline 2",
+   "metric": "qualification gate peak memory",
+   "value": 758,
+   "unit": "MiB",
+   "label": "pi",
+   "revision": "57e7ecf",
+   "source": "STATUS.md (Baseline 2 Pi)"
+  },
+  {
+   "stage": "Baseline 2",
+   "metric": "dashboard / worker memory during a site build with Chromium",
+   "value": "454 / 270",
+   "unit": "MiB",
+   "label": "pi",
+   "revision": "57e7ecf",
+   "source": "STATUS.md (Baseline 2 Pi)"
+  },
+  {
+   "stage": "Baseline 2",
+   "metric": "armed hands-free CPU p50 (+ echo canceller)",
+   "value": "8.3 (+3.7)",
+   "unit": "% of one core",
+   "label": "pi",
+   "revision": "57e7ecf",
+   "source": "STATUS.md (Baseline 2 Pi)"
+  },
+  {
+   "stage": "Baseline 2",
+   "metric": "rollback to the previous release",
+   "value": 1.1,
+   "unit": "s",
+   "label": "pi",
+   "revision": "57e7ecf",
+   "source": "STATUS.md (Baseline 2 Pi)"
+  },
+  {
+   "stage": "Baseline 2",
+   "metric": "site-360 (1,553 files) first native evidence",
+   "value": "none after ~33 min (failed)",
+   "unit": "",
+   "label": "pi",
+   "revision": "57e7ecf",
+   "source": "STATUS.md (Baseline 2 Pi)"
+  },
+  {
+   "stage": "Baseline 3",
+   "metric": "site-360 native publish",
+   "value": "547 -> 54.1",
+   "unit": "s",
+   "label": "offline",
+   "revision": "803ec889517f",
+   "source": "STATUS.md#baseline-3-initial-ingestion-retrieval-and-observability-2026-11-27-to-28-laptop-only"
+  },
+  {
+   "stage": "Baseline 3",
+   "metric": "site-360 lexical retrieval p50",
+   "value": "784 -> 87",
+   "unit": "ms",
+   "label": "offline",
+   "revision": "803ec889517f",
+   "source": "STATUS.md (Baseline 3)"
+  },
+  {
+   "stage": "Baseline 3",
+   "metric": "site-24 cold ingest (125 files)",
+   "value": "1561 -> 128",
+   "unit": "s",
+   "label": "offline",
+   "revision": "803ec889517f",
+   "source": "STATUS.md (Baseline 3)"
+  },
+  {
+   "stage": "Baseline 3",
+   "metric": "site-24 ingest peak RSS",
+   "value": "891 -> 453",
+   "unit": "MiB",
+   "label": "offline",
+   "revision": "803ec889517f",
+   "source": "STATUS.md (Baseline 3)"
+  },
+  {
+   "stage": "Baseline 3",
+   "metric": "site-24 Recall@6",
+   "value": "19/22 -> 19/22",
+   "unit": "",
+   "label": "offline",
+   "revision": "803ec889517f",
+   "source": "STATUS.md (Baseline 3)"
+  },
+  {
+   "stage": "Baseline 3",
+   "metric": "router: correct routes, effort low -> minimal (16 cases x 2)",
+   "value": "31/32 -> 32/32",
+   "unit": "",
+   "label": "live",
+   "revision": "803ec889517f",
+   "source": "STATUS.md (Baseline 3)"
+  },
+  {
+   "stage": "Baseline 3",
+   "metric": "router p50, effort low -> minimal",
+   "value": "1.3 -> 1.0",
+   "unit": "s",
+   "label": "live",
+   "revision": "803ec889517f",
+   "source": "STATUS.md (Baseline 3)"
+  },
+  {
+   "stage": "Baseline 3",
+   "metric": "code-only release bundle",
+   "value": "252 -> 0.6",
+   "unit": "MiB",
+   "label": "offline",
+   "revision": "803ec889517f",
+   "source": "STATUS.md (Baseline 3)"
+  },
+  {
+   "stage": "Baseline 3+",
+   "metric": "unfamiliar visuals, top-3 retrieval (held-out 4)",
+   "value": "0/4 -> 4/4",
+   "unit": "",
+   "label": "live",
+   "revision": "5d4d36a",
+   "source": "STATUS.md#baseline-3-laptop-development-2026-11-28-laptop-only-not-deployed"
+  },
+  {
+   "stage": "Baseline 3+",
+   "metric": "caption cost for 8 images (re-run reuses all, $0)",
+   "value": 0.0052,
+   "unit": "USD",
+   "label": "live",
+   "revision": "5d4d36a",
+   "source": "STATUS.md (Baseline 3+)"
+  },
+  {
+   "stage": "Baseline 3+",
+   "metric": "fresh index from an 80 KiB knowledge package",
+   "value": 0.82,
+   "unit": "s",
+   "label": "offline",
+   "revision": "5d4d36a",
+   "source": "STATUS.md (Baseline 3+)"
+  },
+  {
+   "stage": "Round 1",
+   "metric": "crb dev smoke (no judge)",
+   "value": "30/30, nDCG@10 81.7",
+   "unit": "",
+   "label": "live",
+   "revision": "f11262f",
+   "source": "BENCHMARK.md#evidence-laptop"
+  },
+  {
+   "stage": "Round 1",
+   "metric": "held-out page nDCG@10 pharma / finance / energy (BM25 55.9 / 53.1 / 16.4)",
+   "value": "56.7 / 50.9 / 25.2",
+   "unit": "",
+   "label": "offline",
+   "revision": "f11262f",
+   "source": "BENCHMARK.md#held-out-page-retrieval-crbs-metric-code-no-model-calls-final-code"
+  },
+  {
+   "stage": "Round 2",
+   "metric": "held-out page nDCG@10 pharma / finance / energy",
+   "value": "58.9 / 53.0 / 28.0",
+   "unit": "",
+   "label": "offline",
+   "revision": "42067e7",
+   "source": "BENCHMARK.md#round-2-benchmark-driven-optimisation-after-f11262f-laptop-no-paid-inference"
+  },
+  {
+   "stage": "Round 2",
+   "metric": "laptop retrieval p50",
+   "value": "118-157",
+   "unit": "ms",
+   "label": "offline",
+   "revision": "42067e7",
+   "source": "BENCHMARK.md (Round 2)"
+  },
+  {
+   "stage": "Round 3",
+   "metric": "Experiment A answered in one pass (12 held-out picks), round 1 -> round 2 code",
+   "value": "6/12 -> 8/12, 0 wrong",
+   "unit": "",
+   "label": "live",
+   "revision": "4cccb4b",
+   "source": "BENCHMARK.md#round-3-live-answer-validation-and-evidence-selection-after-2357c9c"
+  },
+  {
+   "stage": "Round 3",
+   "metric": "Experiment A p50 latency",
+   "value": "2.83 -> 2.01",
+   "unit": "s",
+   "label": "live",
+   "revision": "4cccb4b",
+   "source": "BENCHMARK.md (Round 3)"
+  },
+  {
+   "stage": "Round 4",
+   "metric": "production acceptance, 14 frozen cases (correct/partial/incorrect/missing), baseline -> latest per case",
+   "value": "7/1/2/4 -> 12/1/0/1",
+   "unit": "",
+   "label": "live",
+   "revision": "e33cd75",
+   "source": "BENCHMARK.md#round-4-live-document-intelligence-after-f61a56a"
+  },
+  {
+   "stage": "Round 4",
+   "metric": "Experiment C, 5 vs 8 e2e pages (correct/partial/incorrect/missing)",
+   "value": "2/3/2/7 vs 2/5/0/7",
+   "unit": "",
+   "label": "live",
+   "revision": "f61a56a",
+   "source": "BENCHMARK.md (Round 4)"
+  },
+  {
+   "stage": "Round 5",
+   "metric": "final acceptance, 16 frozen cases (correct/correct abstention/partial/missing/wrong)",
+   "value": "11/1/2/2/0",
+   "unit": "",
+   "label": "live",
+   "revision": "3993058",
+   "source": "BENCHMARK.md#round-5-targeted-live-performance-and-reliability-after-1e85c7f"
+  },
+  {
+   "stage": "Round 5",
+   "metric": "median latency direct / in-depth / complex",
+   "value": "1.89 / 3.26 / 4.22",
+   "unit": "s",
+   "label": "live",
+   "revision": "3993058",
+   "source": "BENCHMARK.md (Round 5)"
+  },
+  {
+   "stage": "Round 5",
+   "metric": "final acceptance cost (30 model calls)",
+   "value": 0.023597,
+   "unit": "USD",
+   "label": "live",
+   "revision": "3993058",
+   "source": "BENCHMARK.md (Round 5)"
+  },
+  {
+   "stage": "Rounds 1-5",
+   "metric": "cumulative OpenRouter spend",
+   "value": 0.304897,
+   "unit": "USD",
+   "label": "live",
+   "revision": "054c41a",
+   "source": "STATUS.md (Round 5)"
+  },
+  {
+   "stage": "Voice",
+   "metric": "ASR word errors, 13 recorded room turns (open after endpoint -> streamed from onset)",
+   "value": "14.6 -> 3.7",
+   "unit": "%",
+   "label": "live",
+   "revision": "",
+   "source": "STATUS.md#streaming-hands-free-asr-me3-parity"
+  },
+  {
+   "stage": "Voice",
+   "metric": "endpoint to transcript p50",
+   "value": "2.81 -> 0.51",
+   "unit": "s",
+   "label": "live",
+   "revision": "",
+   "source": "STATUS.md (Streaming hands-free ASR)"
+  },
+  {
+   "stage": "Voice",
+   "metric": "echo return loss enhancement, playback only / double-talk",
+   "value": "36.8 / 34.8",
+   "unit": "dB",
+   "label": "pi_replay",
+   "revision": "",
+   "source": "STATUS.md#wake-once-sessions-and-speech-barge-in"
+  },
+  {
+   "stage": "Voice",
+   "metric": "false interruptions on echo-cancelled replay (+40 dB residual)",
+   "value": 0,
+   "unit": "",
+   "label": "pi_replay",
+   "revision": "",
+   "source": "STATUS.md (Wake-once sessions)"
+  },
+  {
+   "stage": "Voice",
+   "metric": "speech onset to audible stop, six room barge-ins",
+   "value": "0.5-0.7",
+   "unit": "s",
+   "label": "pi",
+   "revision": "c0ffee8",
+   "source": "STATUS.md (Streaming hands-free ASR)"
+  },
+  {
+   "stage": "Voice",
+   "metric": "push-to-talk first reply audio after Stop",
+   "value": 4.32,
+   "unit": "s",
+   "label": "pi",
+   "revision": "16da5e5",
+   "source": "STATUS.md#submission-checkpoint"
+  },
+  {
+   "stage": "Documents",
+   "metric": "190 MiB archive: first verified citation after ingest start",
+   "value": 1.81,
+   "unit": "s",
+   "label": "pi",
+   "revision": "16da5e5",
+   "source": "STATUS.md#submission-checkpoint"
+  },
+  {
+   "stage": "Regression",
+   "metric": "full suite with assets (passed / skipped)",
+   "value": "378 / 1",
+   "unit": "",
+   "label": "offline",
+   "revision": "054c41a",
+   "source": "STATUS.md (Round 5)"
+  },
+  {
+   "stage": "Official benchmark",
+   "metric": "class-v1 scores",
+   "value": "not run (needs authorization, the 1.2 GB fetch and the class judge key)",
+   "unit": "",
+   "label": "official_benchmark",
+   "revision": "",
+   "source": "BENCHMARK.md#expected-official-costs-and-resources-class-v1-533-retrieval-questions-200-gold-200-e2e-and-400-crag-answers"
+  }
+ ]
+}
