@@ -29,7 +29,7 @@ CORE_FIELDS = ("route", "answer", "document_query", "web_clause")
 TASK_FIELDS = ("task_goal", "task_publish", "task_edit")
 ACTION_FIELDS = ("action", "action_value")
 STATUS_FIELDS = ("task_op", "task_ref")
-ROUTE_FIELDS = CORE_FIELDS + TASK_FIELDS + ACTION_FIELDS + STATUS_FIELDS + ("task_repository",)
+ROUTE_FIELDS = CORE_FIELDS + TASK_FIELDS + ACTION_FIELDS + STATUS_FIELDS + ("task_repository", "web_subject")
 REPOSITORY_RE = re.compile(r"^(?:https://github\.com/)?(?:[A-Za-z0-9][A-Za-z0-9-]{0,38}/)?[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
 ACTIONS = tuple(devices.ACTIONS)
 PHONE_UNAVAILABLE = ("Calls and messages aren't set up on this Swift. They were experimental in ME3 and never "
@@ -42,6 +42,7 @@ ROUTE_SCHEMA = {
         "answer": {"type": "string"},
         "document_query": {"type": "string"},
         "web_clause": {"type": "integer"},
+        "web_subject": {"type": "string"},
         "task_goal": {"type": "string"},
         "task_publish": {"type": "boolean"},
         "task_edit": {"type": "boolean"},
@@ -66,7 +67,10 @@ ROUTE_PROMPT = (
     "questions about the user's indexed material, including subjects that match those files, even when "
     "the user does not mention documents, and for document follow-ups. If indexed_visuals_available is true, "
     "Swift can inspect the original document images even when document_matches is empty. "
-    "Use web for public facts needing verification or current information, even if web_research_available is false. When the user "
+    "Use direct for stable, widely known facts such as capitals, definitions and settled history. "
+    "Use web for changing facts such as populations, prices, schedules and news, or when the user asks for sources. "
+    "Apply this rule to each follow-up. Use web for other public facts needing verification, even if "
+    "web_research_available is false. When the user "
     "corrects or refines an earlier request, route the corrected request. "
     "Use combined only when the user needs both their indexed material and public evidence for one comparison "
     "without arithmetic; any how much, total, difference or percentage that needs figures from more than one "
@@ -76,7 +80,11 @@ ROUTE_PROMPT = (
     "to resolve a reference or a correction. For web or combined, set web_clause to the number of a "
     "public-only clause from web_clauses. Never choose a clause with private or local document details. "
     "For combined, choose only a public subclause, never clause 1 (the full question). "
-    "Clarify if no clause is safe and specific enough. Set web_clause to 0 for other routes. "
+    "If public_subject_candidate is supplied and the web clause depends on a prior answer (for example, "
+    "an unresolved it, they or there), copy only the exact public entity being asked about "
+    "from that answer into web_subject. Never copy personal, "
+    "private or document details. Clarify if the public subject is unclear. For all other requests leave "
+    "web_subject empty. Clarify if no clause is safe and specific enough. Set web_clause to 0 for other routes. "
     "indexed_tables lists spreadsheet and CSV tables (file, sheet, columns, row count). Use data for exact "
     "calculations or lookups over those tables: totals, averages, counts, minimums, maximums, or values in "
     "rows matching conditions; write the standalone question in document_query. Use agent instead when two or "
@@ -241,7 +249,7 @@ def web_clauses(question):
     return dict(enumerate(choices[:6], start=1))
 
 
-def decision(completion, clauses, computed=False):
+def decision(completion, clauses, computed=False, *, public_subject_candidate=""):
     try:
         choice = completion["choices"][0]
         if choice["finish_reason"] != "stop":
@@ -252,7 +260,7 @@ def decision(completion, clauses, computed=False):
     if isinstance(value, dict) and set(CORE_FIELDS) <= set(value) <= set(ROUTE_FIELDS):
         # An older router reply lacks later optional fields: each one defaults to "not used".
         value = {"task_goal": "", "task_publish": False, "task_edit": False, "action": "", "action_value": "",
-                 "task_op": "", "task_ref": "", "task_repository": ""} | value
+                 "task_op": "", "task_ref": "", "task_repository": "", "web_subject": ""} | value
     if (isinstance(value, dict) and value.get("route") == "task" and set(value) == set(ROUTE_FIELDS)
             and not value.get("task_repository") and (str(value.get("document_query") or "").strip()
                                                       or value.get("web_clause"))):
@@ -281,7 +289,7 @@ def decision(completion, clauses, computed=False):
             or type(value["web_clause"]) is not int
             or any(not isinstance(value[key], str)
                    for key in ("route", "answer", "document_query", "task_goal", "action", "action_value",
-                               "task_op", "task_ref", "task_repository"))
+                               "task_op", "task_ref", "task_repository", "web_subject"))
             or any(type(value[key]) is not bool for key in ("task_publish", "task_edit"))):
         return None
     route, answer, doc = (value[field].strip() for field in ("route", "answer", "document_query"))
@@ -317,7 +325,16 @@ def decision(completion, clauses, computed=False):
         task = {"action": action, "value": action_value}
     elif route == "task_status":
         task = {"op": op, "ref": ref}
-    return route, answer, doc, clauses.get(number, ""), task
+    web_query = clauses.get(number, "")
+    if route == "web" and public_subject_candidate and continues(web_query):
+        subject = value["web_subject"].strip()
+        # Use a short verbatim span, never the entire previous turn or a model-written query.
+        if not (1 <= len(subject) <= 80 and len(subject.split()) <= 8
+                and re.fullmatch(r"[^\W_]+(?:[ .’'-][^\W_]+)*", subject)
+                and re.search(rf"(?<!\w){re.escape(subject)}(?!\w)", public_subject_candidate)):
+            return "clarify", "Which public place or topic do you mean?", "", "", None
+        web_query = f"{subject}: {web_query}"
+    return route, answer, doc, web_query, task
 
 
 def open_index(path):
@@ -699,6 +716,10 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             # continues (both are the user's own words).
             probe = document_probe(db_path, f"{prior_question} {question}")
         local_followup = bool(prior_question and last.get("route") == "documents")
+        public_subject_candidate = (
+            str(last.get("swift") or "").strip()[:CONTEXT_ANSWER_CHARS]
+            if last.get("route") == "direct" and last.get("status") == "answered" and continues(question) else ""
+        )
         indexed_tables = table_summary(db_path)
         request = (ROUTE_PROMPT, json.dumps({
             "question": question, "recent_turns": recent_context(history), "document_matches": probe,
@@ -708,7 +729,9 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             # did not know the official MCP read tools were connected.
             "github_reads": sorted(getattr(reads, "tools", None) or []),
             "connected_services": services.context() if services else [],
-        } | ({"indexed_visuals_available": True} if visuals else {}), ensure_ascii=False), "swift_route", ROUTE_SCHEMA)
+        } | ({"indexed_visuals_available": True} if visuals else {})
+          | ({"public_subject_candidate": public_subject_candidate} if public_subject_candidate else {}),
+            ensure_ascii=False), "swift_route", ROUTE_SCHEMA)
         if on_text is None or local_followup or scoped_web or COMPUTED.search(question):
             completion, routing_ms = openrouter.request_completion(*request, max_tokens=ROUTE_MAX_TOKENS, effort=ROUTE_EFFORT)
         else:
@@ -722,7 +745,9 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
 
             completion, routing_ms = openrouter.stream_completion(*request, arrived, max_tokens=ROUTE_MAX_TOKENS, effort=ROUTE_EFFORT)
         routing_usage, routed_by = completion.get("usage"), completion.get("provider")  # AI Studio or its fallback
-        route, answer, doc, web_query, task = decision(completion, clauses, bool(COMPUTED.search(question))) or (
+        route, answer, doc, web_query, task = decision(
+            completion, clauses, bool(COMPUTED.search(question)), public_subject_candidate=public_subject_candidate
+        ) or (
             "clarify", "I could not choose a reliable source. Try naming the document or public topic.", "", "", None)
         if route in {"clarify", "direct"} and local_followup:
             # Follow-ups to a cited answer must verify it again instead of repeating an uncited fact from history.

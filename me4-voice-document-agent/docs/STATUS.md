@@ -13,9 +13,13 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 | Polished dashboard | Chromium verified desktop and mobile layout, source citations, tasks, and Pi Start/Stop. A simulated service restart reconnected without replaying the interrupted turn. |
 | Web research | Prior live Tavily qualification returned verified quotes on two scoped questions and abstained on a missing fact. The Pi worker uses the same SQLite job state and retry rules. |
 
+## G4 contextual follow-up (2026-11-29, live items on laptop, unreleased)
+
+Five frozen route checks passed with OpenRouter. C02 used the direct Canberra reply to scope the population follow-up and verified an exact synthetic quote and URL. Seven calls cost $0.00320 with zero Tavily or Deepgram usage. Offline: 24 tests and 47 subtests passed, with zero non-loopback connection attempts. G5 web selection is unchanged and substantive latency remains open. See HANDOVER for replay boundaries.
+
 ## Offline fixes after Pi batch 1 (2026-11-29; offline, not released)
 
-`1d9d803` (G1 long creative answers; G2 logging interrupted turns), `f57ecac` (G5 local chime acknowledgement on web, combined and agent routes), `0a7931f` (G3 spoken citations without IPA markup or repeated sites). Focused suites: 117 passed, 2 skipped, 0 non-loopback connections; the full suite was not run. No provider calls and no Pi contact. Not yet released or heard on the Pi. Open: G4 (router prompt, needs a live replay) and G5's substantive latency (needs a live A/B). Details: HANDOVER, "Offline fixes after batch 1".
+`1d9d803` (G1 long creative answers; G2 logging interrupted turns), `f57ecac` (G5 local chime acknowledgement on web, combined and agent routes), `0a7931f` (G3 spoken citations without IPA markup or repeated sites). Focused suites: 117 passed, 2 skipped, 0 non-loopback connections; the full suite was not run. No provider calls and no Pi contact. Not yet released or heard on the Pi. G4 and the G5 selector were qualified in subsequent laptop runs. The substantive latency target remains open. Details: HANDOVER, "Offline fixes after batch 1".
 
 ## Pi live acceptance batch 1 (2026-11-29; Pi, Swift 1.2.0)
 

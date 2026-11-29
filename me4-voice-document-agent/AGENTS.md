@@ -42,6 +42,9 @@ These are settled. Each has its evidence in HISTORY and DECISIONS. Reopen one on
 
 ## Working principles
 
+- ME4 extends ME3. Reuse validated functionality and fix demonstrated weaknesses.
+- Maximize verified progress per token and tool call. Inspect relevant code only, reuse evidence, run focused tests, and stop when the objective is met.
+- Avoid repeated audits, speculative improvements, and unnecessary deployment cycles.
 - **Feature freeze.** Fix only defects that a gate demonstrates. Prefer simple, mature components. Replace one only after a focused comparison on the same workload.
 - **One objective per run**, with pass or fail criteria. Start with focused tests and real smoke checks; run the full suite at milestones.
 - **Fail fast.** On a provider, authentication, quota or architecture blocker, record it, stop retrying, and resolve it or switch.

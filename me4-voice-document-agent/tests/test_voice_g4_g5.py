@@ -2,10 +2,11 @@ from datetime import date
 import importlib.util
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from me4_voice import openrouter, research
+from me4_voice import agent, openrouter, research
 from test_research_time import FakeTavily
 
 
@@ -14,6 +15,40 @@ SPEC = importlib.util.spec_from_file_location("voice_g4_g5", EXPERIMENTS / "voic
 experiment = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(experiment)
 FIXTURE = json.loads((EXPERIMENTS / "voice_g4_g5_cases.json").read_text())
+
+
+class ContextualRoutingReplayTests(TestCase):
+    def test_followup_dispatches_only_a_verbatim_public_subject(self):
+        stable, followup = FIXTURE["routing"][:2]
+        question = followup["question"]
+        prior = {"user": stable["question"], "swift": followup["previous_answer"],
+                 "route": "direct", "status": "answered"}
+        for subject, history, expected in (
+            ("Canberra", [prior], f"Canberra: {question}"),
+            ("Sydney", [prior], None),
+            ("", [prior], None),
+            ("Canberra", [prior | {"route": "documents"}], question),
+        ):
+            def respond(prompt, content, name, schema, **options):
+                offered = json.loads(content)
+                self.assertEqual(offered.get("public_subject_candidate"),
+                                 prior["swift"] if history[0]["route"] == "direct" else None)
+                reply = {"route": "web", "answer": "", "document_query": "", "web_clause": 1,
+                         "web_subject": subject}
+                return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(reply)}}]}, 1
+
+            with self.subTest(subject=subject, prior_route=history[0]["route"]), TemporaryDirectory() as temp, \
+                    patch.object(openrouter, "request_completion", side_effect=respond) as router, \
+                    patch.object(research, "research", return_value={"status": "answered", "answer": "fixture",
+                                 "reason": None, "sources": [], "timing_ms": {}}) as web:
+                result = agent.turn(Path(temp) / "empty.sqlite", question, history=history, web=True)
+                self.assertEqual(router.call_count, 1)
+                if expected:
+                    self.assertEqual(result["route"], "web")
+                    web.assert_called_once_with(expected)
+                else:
+                    self.assertEqual(result["route"], "clarify")
+                    web.assert_not_called()
 
 
 class LatencyReplayTests(TestCase):
