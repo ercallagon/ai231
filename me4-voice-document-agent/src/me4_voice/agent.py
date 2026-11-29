@@ -13,7 +13,7 @@ from time import perf_counter
 from uuid import uuid4
 
 from . import devices, openrouter, progressive, research, tables, task_status
-from .__main__ import VISUAL_QUESTION, ask, chart_years, retrieve_evidence, verify
+from .__main__ import AGREEMENT, VISUAL_QUESTION, ask, chart_years, in_depth, retrieve_evidence, verify
 from .devices import fast_command
 from .index import STOP_WORDS, retrieve, source_current, table_exists
 
@@ -183,7 +183,7 @@ ROUTE_EFFORT = "minimal"
 # to about 250 words; the router gets room to finish one.
 MAX_DIRECT_ANSWER = 3000
 # Pi 2026-11-29 (batch 1, C02/C06/C07): first audio 6-12.7 s on these routes, silent until the answer.
-SLOW_ROUTES = frozenset({"web", "combined", "agent"})
+SLOW_ROUTES = frozenset({"web", "combined", "agent", "task"})
 ROUTE_MAX_TOKENS = 2048
 ESCALATE = {"data": {"plan_refused", "plan_invalid", "no_matching_rows", "subject_not_in_table"},
             "documents": {"no_retrieval_matches"}}
@@ -544,6 +544,11 @@ def fast_answer(db_path, bge_model, question, kind):
         return None
 
 
+def complex_question(question):
+    """A document question that takes a written, compared or visual answer, so it is worth acknowledging."""
+    return bool(in_depth(question) or AGREEMENT.search(question) or VISUAL_QUESTION.search(question))
+
+
 def same_question(first, second):
     fold = lambda text: re.findall(r"[^\W_]+", text.casefold())
     return fold(first) == fold(second)
@@ -658,7 +663,8 @@ def turn(*args, **kwargs):
 
 def routed_turn(db_path, question, bge_model=None, *, previous_question="", history=None, web=None, tasks=None,
                 devices=None, operation_id=None, desk=None, cancelled=None, reads=None, on_text=None, services=None, on_route=None):
-    """One typed or spoken turn. on_route(route), when given, hears once that the router chose a slow route (SLOW_ROUTES), so a voice host can acknowledge before the answer is ready. on_text(new text, closed), when given, receives a direct answer while it streams
+    """One typed or spoken turn. on_route(route), when given, hears that slow work is starting
+    (SLOW_ROUTES, or "documents" for a complex question), so a voice host can acknowledge it; it never blocks. on_text(new text, closed), when given, receives a direct answer while it streams
     (a voice host speaks it as it arrives; closed once the answer is complete, before the rest of the router's reply
     arrives); every other route, and the checked result, are unchanged."""
     started = perf_counter()
@@ -669,6 +675,13 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
     route, routing_ms, routing_usage, probe, routed_by = None, None, None, [], None
     fast, fast_match = None, None
     scoped_web = research.requires_authority(question)
+
+    def announce(route):
+        if on_route is not None and not (cancelled is not None and cancelled.is_set()) and (
+                route in SLOW_ROUTES or route in {"documents", "data"} and complex_question(question)):
+            on_route("documents" if route == "data" else route)
+        return True
+
     visuals = ready_visuals(db_path, question, bge_model) if 1 <= len(question) <= MAX_QUESTION else False
     if not 1 <= len(question) <= MAX_QUESTION:
         route = "clarify"
@@ -686,8 +699,10 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
         route, result = "task_status", answer
     elif (visuals and LOCAL_VISUAL.search(question) and not (scoped_web or MIXED_VISUAL.search(question)
                                                            or COMPUTED.search(question))):
+        announce("documents")
         route, result = "documents", ask_sync(db_path, question, bge_model)
     elif ((fast_match := fast_documents(db_path, question, history)) is not None
+          and announce(fast_match["kind"])
           and (fast := fast_answer(db_path, bge_model, question, fast_match["kind"])) is not None
           and fast["status"] == "answered"):
         route, result = fast_match["kind"], fast | {"fast_route": fast_match}
@@ -755,8 +770,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             web_query = clauses[joined]
         if route in {"direct", "clarify"} and ACTION_CLAIM.search(answer):
             answer = NO_ACTION if route == "direct" else "Which do you mean? I haven't changed anything."
-        if on_route is not None and route in SLOW_ROUTES and not (cancelled is not None and cancelled.is_set()):
-            on_route(route)
+        announce(route)
         if cancelled is not None and cancelled.is_set() and route in {"action", "agent"}:
             # The user interrupted while the router decided: no device changes and no agent run starts. A routed
             # task still starts (interruption never cancels work), as does an explicit task request.
@@ -824,6 +838,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
         else:
             result = outcome("abstained", answer, "route_uncertain")
         if route in ESCALATE and result["status"] != "answered" and result.get("reason") in ESCALATE[route]:
+            announce("agent")
             escalated = compose(db_path, bge_model, question, history, web, tasks, devices, desk, operation_id,
                                 cancelled, reads, probe, services)
             if escalated["status"] == "answered":  # else keep the single route's more specific abstention

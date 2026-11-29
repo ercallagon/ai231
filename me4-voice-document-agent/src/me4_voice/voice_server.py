@@ -405,10 +405,38 @@ class VoiceApp:
         self.unattended = Unattended(self)
         self.handsfree_playback = None
         self.idle_speaker = asyncio.Lock()
+        self.acknowledgements, self.acknowledging = {}, None
 
     @property
     def duplex(self):
         return self.wake is not None and self.wake.duplex
+
+    def prepare_acknowledgements(self):
+        """Synthesize the short spoken acknowledgements once, in the background; a failure only leaves them out."""
+        from .voice_pipeline import ACKNOWLEDGEMENTS
+
+        async def synthesize():
+            for text in dict.fromkeys(ACKNOWLEDGEMENTS.values()):
+                if text in self.acknowledgements:
+                    continue
+                trace, pcm, usage = {"session_id": uuid4().hex, "request_id": uuid4().hex}, bytearray(), None
+                try:
+                    async with asyncio.timeout(10), aclosing(self.speech.synthesize(text, trace)) as audio:
+                        async for item in audio:
+                            if isinstance(item, dict):
+                                usage = item
+                            else:
+                                pcm += item
+                except (SpeechError, aiohttp.ClientError, TimeoutError, OSError, RuntimeError) as error:
+                    self.log({"at": time(), "errors": [error.fields("acknowledgement") if isinstance(
+                        error, SpeechError) else {"stage": "acknowledgement", "error": type(error).__name__}]})
+                    return
+                if usage is not None and pcm:  # complete audio only
+                    self.acknowledgements[text] = bytes(pcm)
+                    self.log({"at": time(), "acknowledgement_cached": text, "tts_usage": usage})
+
+        if self.acknowledging is None or self.acknowledging.done():
+            self.acknowledging = asyncio.create_task(synthesize())
 
     def document_db(self):
         return self.uploads.active_db if self.uploads else self.db_path
@@ -1093,6 +1121,8 @@ async def warm(voice, bge_model, pi_devices, deadline_s=60):
         else:
             task.cancel()
             report[name] = {"state": "timed out" if not task.done() else "failed"}
+    if pi_devices and getattr(voice, "start_mode", "disarmed") != "text":
+        voice.prepare_acknowledgements()  # in the background: never holds the start
     report["context"] = await asyncio.to_thread(voice.conversations.stats)
     report["hands_free"] = await arm_at_start(voice, pi_devices)
     problems = [name for name, part in report.items() if readiness_problem(name, part)]

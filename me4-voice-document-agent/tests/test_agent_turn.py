@@ -77,7 +77,7 @@ class AgentTurnTests(unittest.TestCase):
             result = agent.turn(self.db, "Tell me a long story about a lighthouse keeper.", web=False,
                                 on_route=routes.append)
         self.assertEqual(result["answer"], story.strip())
-        self.assertEqual(routes, [], "a direct answer gets no acknowledgement chime")
+        self.assertEqual(routes, [], "a direct answer gets no acknowledgement")
         with patch.object(agent.openrouter, "request_completion", return_value=(completion(
                 fields | {"route": "web", "web_clause": 1}), 5.0)), patch.object(
                 agent.research, "research", return_value=agent.research.abstain("insufficient_evidence") | {"timing_ms": {}}):

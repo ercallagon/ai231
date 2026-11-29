@@ -82,10 +82,14 @@ class Played(SystemFrame):
     """Upstream: the reply's audio drained (or there was none)."""
     first_audio: float | None = None
     drained: float | None = None
-    cue: float | None = None
+    acknowledged: float | None = None
+    held: float = 0.0
 
 
-CUE = pi_ptt.cue_pcm()
+ACKNOWLEDGEMENTS = {"web": "Let me check that.", "combined": "Let me check that.",
+                    "documents": "Let me look through the documents.",
+                    "agent": "Let me work on that.", "task": "Let me work on that."}
+ACK_AFTER_S, ACK_GRACE_S = .65, .15  # after the endpoint (ME3's delay), and after slow work starts
 WAKE_CUE = pi_ptt.cue_pcm((440, 550), duration=.07)
 
 
@@ -96,9 +100,9 @@ class WakeCue(DataFrame):
 
 
 @dataclass
-class Cue(DataFrame):
-    """Downstream: the "working on it" chime for a slow route. A DataFrame, so an interruption drops it."""
-    audio: bytes = CUE
+class Acknowledgement(DataFrame):
+    """Downstream: a cached spoken phrase while slow work runs. A DataFrame, so an interruption drops it."""
+    audio: bytes = b""
 
 
 class Session:
@@ -378,12 +382,15 @@ class Reply:
     def __init__(self, question):
         self.gate, self.texts, self.started = SpeakGate(question), asyncio.Queue(), False
         self.loop, self.played, self.consumer = asyncio.get_running_loop(), asyncio.Future(), None
-        self.slow = asyncio.Event()
+        self.slow, self.slow_route, self.ready = asyncio.Event(), None, False
 
     def on_route(self, route):
-        """agent.turn's on_route (a slow route was chosen), called from the agent's worker thread."""
+        """agent.turn's on_route (slow work is starting), called from the agent's worker thread; the first wins."""
+        def announced():
+            self.slow_route = self.slow_route or route
+            self.slow.set()
         try:
-            self.loop.call_soon_threadsafe(self.slow.set)
+            self.loop.call_soon_threadsafe(announced)
         except RuntimeError:
             pass
 
@@ -428,7 +435,7 @@ class SwiftTurn(FrameProcessor):
         self.reply = reply = Reply(text)
         self.tts.reply = {"trace": transcriber.trace, "usage": None, "error": None}
         reply.consumer = asyncio.create_task(self.stream(reply))
-        cue = asyncio.create_task(self.acknowledge(reply))
+        cue = asyncio.create_task(self.acknowledge(reply, transcriber.endpoint_at))
         try:
             await self.push_frame(OpenSpeaker())
             await s.ws.send_json({"type": "pi_answering", **transcriber.trace})
@@ -459,13 +466,18 @@ class SwiftTurn(FrameProcessor):
         await self.push_frame(CloseSpeaker())
         await self.push_frame(TurnDone(context.get("control")), UP)
 
-    async def acknowledge(self, reply):
-        """Pi 2026-11-29: web and agent turns were silent for 6-12.7 s. When the router picks a slow route and
-        nothing has been said yet, play the local chime. The spoken "Let me check." was measured and removed
-        (2026-11-26): it waited for an Aura round trip (p50 2.95 s) and held the answer 0.66 s behind it."""
+    async def acknowledge(self, reply, endpoint):
+        """Say a short cached phrase when slow work is still running (ME3's research_operation_with_ack: the work
+        starts first, and the phrase is dropped if it finished). The audio is synthesized at start, so it costs no
+        round trip (live TTS made the 2026-11-26 version p50 2.95 s) and never uses the answer's TTS queue."""
         await reply.slow.wait()
-        if not reply.started:
-            await self.push_frame(Cue())
+        await asyncio.sleep(max(ACK_GRACE_S, endpoint + ACK_AFTER_S - perf_counter()))
+        if reply.started or reply.ready:
+            return
+        if audio := self.s.app.acknowledgements.get(ACKNOWLEDGEMENTS[reply.slow_route]):
+            await self.push_frame(Acknowledgement(audio=audio))
+        else:
+            self.s.app.prepare_acknowledgements()  # not cached yet (offline at start): ready for a later turn
 
     async def stream(self, reply):
         while (item := await reply.texts.get()) is not None:
@@ -482,6 +494,7 @@ class SwiftTurn(FrameProcessor):
         """VoiceApp.turn's speech output for the checked reply: says what the stream hasn't, ends the response and
         waits for playback; returns (usage, error)."""
         reply = self.reply
+        reply.ready = True
         reply.texts.put_nowait(None)
         await reply.consumer  # every streamed sentence already released is queued ahead of the rest
         rest, continued = reply.gate.rest(text)
@@ -493,8 +506,9 @@ class SwiftTurn(FrameProcessor):
         if reply.started:
             await self.push_frame(LLMFullResponseEndFrame())
             played = await reply.played
-            if played.cue is not None:
-                timings["acknowledgement_ms"] = round((played.cue - stop) * 1000, 1)
+            if played.acknowledged is not None:
+                timings["acknowledgement_ms"] = round((played.acknowledged - stop) * 1000, 1)
+                timings["answer_held_ms"] = round(played.held * 1000, 1)  # waited for the phrase to end
             if played.first_audio is not None:
                 timings["first_audio_sent_ms"] = round((played.first_audio - stop) * 1000, 1)
                 timings["playback_drain_ms"] = round((played.drained - stop) * 1000, 1)
@@ -541,7 +555,8 @@ class Playback(FrameProcessor):
 
     def __init__(self, session):
         super().__init__()
-        self.s, self.speaker, self.first, self.fenced, self.cue = session, None, None, False, None
+        self.s, self.speaker, self.first, self.fenced = session, None, None, False
+        self.ack_speaker, self.ack, self.acknowledged, self.held = None, None, None, 0.0
 
     async def process_frame(self, frame, direction):
         await super().process_frame(frame, direction)  # an interruption has already dropped queued audio
@@ -551,27 +566,49 @@ class Playback(FrameProcessor):
         elif isinstance(frame, WakeCue):
             if self.speaker is None:
                 await self.local_cue(frame.audio, quiet=not self.s.app.duplex)
-        elif isinstance(frame, Cue):
-            if self.speaker is not None and not self.fenced and self.first is None:
-                self.cue = perf_counter()
-                await self.speaker.write(frame.audio)
+        elif isinstance(frame, Acknowledgement):
+            if self.speaker is not None and not self.fenced and self.first is None and self.ack is None:
+                self.ack_speaker = pi_ptt.Speaker(self.s.devices[1])
+                self.ack = asyncio.create_task(self.play_acknowledgement(self.ack_speaker, frame.audio))
         elif isinstance(frame, TTSAudioRawFrame):
+            if self.first is None:
+                await self.after_acknowledgement()
             if self.speaker is not None and not self.fenced:
                 self.first = self.first or perf_counter()
                 await self.speaker.write(frame.audio)
         elif isinstance(frame, LLMFullResponseEndFrame):
+            await self.after_acknowledgement()
             # The reply's end, which the TTS service queues behind all of its audio. (Its stop frame is not the
             # end: it also follows 3 s without audio, as while a held sentence waits for the model.)
             if self.speaker is not None and self.first is not None:
                 await self.speaker.finish()
-            await self.push_frame(Played(self.first, perf_counter(), self.cue), UP)
-            self.first = self.cue = None
+            await self.push_frame(Played(self.first, perf_counter(), self.acknowledged, self.held), UP)
+            self.first, self.acknowledged, self.held = None, None, 0.0
         elif isinstance(frame, CloseSpeaker):
             await self.close()
         elif isinstance(frame, InterruptionFrame):
             await self.close()
         else:
             await self.push_frame(frame, direction)
+
+    async def play_acknowledgement(self, speaker, audio):
+        """Its own player, drained and closed: the answer's player never sits open and empty while work runs."""
+        try:
+            async with asyncio.timeout(4):
+                async with speaker:
+                    self.acknowledged = perf_counter()
+                    await speaker.write(audio)
+                    await speaker.finish()
+        except (OSError, TimeoutError) as error:
+            if not self.fenced:
+                self.s.app.log({"at": time(), "errors": [{"stage": "acknowledgement", "error": type(error).__name__}]})
+
+    async def after_acknowledgement(self):
+        """Speech never overlaps: the answer starts when the phrase ends (it is ready and queued meanwhile)."""
+        if self.ack is not None and not self.ack.done():
+            waiting = perf_counter()
+            await asyncio.gather(self.ack, return_exceptions=True)
+            self.held += perf_counter() - waiting
 
     async def local_cue(self, audio, *, quiet):
         self.s.quiet = quiet
@@ -601,6 +638,8 @@ class Playback(FrameProcessor):
     async def silence(self):
         """A barge-in: stop the speaker now and write nothing more until the next reply opens one."""
         self.fenced = True
+        if self.ack_speaker is not None:
+            await self.ack_speaker.stop()
         if self.speaker is None:
             return False
         await self.speaker.stop()
@@ -608,6 +647,12 @@ class Playback(FrameProcessor):
 
     async def close(self):
         speaker, self.speaker, self.first = self.speaker, None, None
+        ack, ack_speaker, self.ack, self.ack_speaker = self.ack, self.ack_speaker, None, None
+        self.acknowledged, self.held = None, 0.0
+        if ack_speaker is not None:
+            await ack_speaker.stop()
+            ack.cancel()
+            await asyncio.gather(ack, return_exceptions=True)
         if speaker is not None:
             await speaker.__aexit__(None, None, None)
 

@@ -64,7 +64,7 @@ class SwiftCommandTests(unittest.TestCase):
         code, out = self.cli("start")
         self.assertNotEqual(code, 0)
         self.assertIn("not set up", out)
-        self.assertIn("swift 1.3.0 (not set up)", self.cli("--version")[1])
+        self.assertIn("swift 1.3.1 (not set up)", self.cli("--version")[1])
         self.fake_release()
         code, out = self.cli("start", "--mode", "text")
         self.assertEqual(code, 0, out)
@@ -80,7 +80,7 @@ class SwiftCommandTests(unittest.TestCase):
         code, out = self.cli("start")
         self.assertNotEqual(code, 0)
         self.assertIn("predates the swift command", out)
-        self.assertIn("swift pre-1.3.0 build 0123456789ab", self.cli("--version")[1])
+        self.assertIn("swift pre-1.3.1 build 0123456789ab", self.cli("--version")[1])
 
     def test_an_older_installation_is_moved_into_the_one_folder_once(self):
         old_root, old_config = self.home / "swift-me4", self.home / ".config/me4-voice"
@@ -118,7 +118,7 @@ class SwiftCommandTests(unittest.TestCase):
 
     def test_the_command_is_swift_unless_another_program_has_the_name(self):
         folder = self.fake_release()
-        (folder / "deploy/pi/swift.py").write_text("#!/usr/bin/python3\nVERSION = \"1.3.0\"\n")
+        (folder / "deploy/pi/swift.py").write_text("#!/usr/bin/python3\nVERSION = \"1.3.1\"\n")
         (self.home / "ai231/me4-voice-document-agent/swift.py").write_text("1.1 front end\n")
         local = self.home / ".local/bin"
         with patch.dict(os.environ, {"PATH": f"{local}:/usr/bin:/bin"}):
@@ -136,7 +136,7 @@ class SwiftCommandTests(unittest.TestCase):
         with patch.dict(os.environ, {"PATH": f"{toolchain}:{local}:/usr/bin:/bin"}):
             self.assertEqual(self.swift.install_cli(folder), "swift-me4")
         self.assertFalse((local / "swift").exists(), "the Swift language keeps its name")
-        self.assertEqual(self.cli("--version", path=f"{local}:/usr/bin:/bin")[1].strip(), "swift 1.3.0")
+        self.assertEqual(self.cli("--version", path=f"{local}:/usr/bin:/bin")[1].strip(), "swift 1.3.1")
 
     def test_home_assistant_is_set_up_without_editing_a_file(self):
         folder = self.fake_release()

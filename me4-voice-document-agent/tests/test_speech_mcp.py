@@ -10,6 +10,7 @@ import sqlite3
 import ssl
 import subprocess
 import sys
+import threading
 import time
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -674,27 +675,99 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
         await receive("pi_handsfree", state="wake")
         return session
 
-    async def test_a_slow_route_plays_the_local_chime_before_its_answer_and_a_direct_one_does_not(self):
-        from me4_voice import voice_pipeline
+    async def slow_session(self, work_s, *, cached=True, interrupt=False):
+        """One slow web turn. Records when the work started and when each player started and ended."""
+        from me4_voice import pi_ptt, voice_pipeline
+
+        seen, phrase, begun = {}, b"\x01\x02" * 400, threading.Event()
 
         def slow_turn(db_path, question, *args, on_route=None, **options):
-            on_route("web")  # the router chose web research: Swift acknowledges, then the answer follows
-            time.sleep(.3)
+            on_route("web")
+            seen["work"] = time.perf_counter()
+            begun.set()
+            time.sleep(work_s)
+            seen["done"] = time.perf_counter()
             return {"status": "answered", "route": "web", "answer": "The square is open.", "sources": []}
 
         s = await self.scripted_session()
-        self.transcripts = ["Hey Swift, Is the public square open today?"]
-        with patch.object(voice_server.agent, "turn", side_effect=slow_turn):
+        app = s.client.server.app[voice_server.VOICE]
+        await self.speech.health()  # as after a start: the TTS child is already running
+        if cached:
+            app.acknowledgements[voice_pipeline.ACKNOWLEDGEMENTS["web"]] = phrase
+        base, players = pi_ptt.Speaker, []
+
+        class Timed(base):
+            async def write(self, pcm):
+                if pcm == phrase:
+                    self.phrase, seen["ack"] = True, time.perf_counter()
+                    players.append(self)
+                elif pcm != voice_pipeline.WAKE_CUE:
+                    seen.setdefault("answer", time.perf_counter())
+                await super().write(pcm)
+
+            async def finish(self):  # the phrase takes 0.4 s to play
+                end = time.perf_counter() + .4
+                while getattr(self, "phrase", False) and not self.stopped and time.perf_counter() < end:
+                    await asyncio.sleep(.01)
+                if getattr(self, "phrase", False):
+                    seen["ack_end"] = time.perf_counter()
+
+        self.transcripts = ["Hey Swift, Is the public square open today?", "Stop."]
+        with patch.object(pi_ptt, "Speaker", Timed), patch.object(voice_server.agent, "turn", side_effect=slow_turn):
             await s.feed(b"W")
             await s.receive("pi_handsfree", reason="wake_detected")
             await s.feed(b"U")
-            _, result, done = await s.finished_turn("Is the public square open today?")
-        played = bytes(s.sinks[0].played)
-        self.assertTrue(played.startswith(voice_pipeline.CUE), "the chime plays first")
-        self.assertEqual(played[len(voice_pipeline.CUE):], OUTPUT, "then the whole answer, unchanged")
-        self.assertLess(done["timings"]["acknowledgement_ms"], done["timings"]["first_audio_sent_ms"])
+            if interrupt:
+                for _ in range(300):
+                    if players:
+                        break
+                    await asyncio.sleep(.01)
+                await s.feed(b"B")
+                for _ in range(100):
+                    barge = await s.receive_any()
+                    if barge.get("reason") == "barge_in":
+                        break
+                seen["stopped"], seen["barge"] = players[0].stopped, barge
+                await s.feed(b"U")
+                await s.receive("pi_handsfree", reason="vad_endpoint")
+                await asyncio.sleep(work_s)
+                return seen, None, app
+            _, _, done = await s.finished_turn("Is the public square open today?")
         await s.ws.send_json({"type": "disarm"})
         await s.receive("pi_handsfree", state="idle")
+        return seen, done["timings"], app
+
+    async def test_work_runs_while_the_acknowledgement_plays_and_the_answer_follows_it(self):
+        seen, timings, _ = await self.slow_session(1.6)
+        self.assertLess(seen["work"], seen["ack"], "the work starts before the phrase")
+        self.assertLess(seen["ack_end"], seen["done"], "and runs through it")
+        self.assertLess(seen["done"], seen["answer"])
+        self.assertLess(timings["acknowledgement_ms"], timings["first_audio_sent_ms"])
+        self.assertEqual(timings["answer_held_ms"], 0.0)
+
+    async def test_an_answer_ready_during_the_phrase_waits_only_for_its_end(self):
+        seen, timings, _ = await self.slow_session(.8)
+        self.assertLess(seen["ack"], seen["done"])
+        self.assertGreaterEqual(seen["answer"], seen["ack_end"], "no overlapping speech")
+        self.assertLess(seen["answer"] - seen["ack_end"], .3)
+        self.assertGreater(timings["answer_held_ms"], 0)
+
+    async def test_quick_work_says_nothing_extra(self):
+        seen, timings, _ = await self.slow_session(.05)
+        self.assertNotIn("ack", seen)
+        self.assertNotIn("acknowledgement_ms", timings)
+
+    async def test_an_uncached_phrase_never_delays_the_turn_and_is_prepared_for_later(self):
+        seen, timings, app = await self.slow_session(1.2, cached=False)
+        self.assertNotIn("acknowledgement_ms", timings)
+        await asyncio.wait_for(app.acknowledging, 8)
+        self.assertEqual(app.acknowledgements["Let me check that."], OUTPUT)
+
+    async def test_a_barge_in_stops_the_phrase_and_the_dropped_answer_never_plays(self):
+        seen, _, _ = await self.slow_session(1.6, interrupt=True)
+        self.assertTrue(seen["stopped"])
+        self.assertIsNotNone(seen["barge"]["speaker_stop_ms"])
+        self.assertNotIn("answer", seen)
 
     async def test_speech_barge_in_stops_reply_fences_stale_audio_and_keeps_question_context(self):
         s = await self.scripted_session()
