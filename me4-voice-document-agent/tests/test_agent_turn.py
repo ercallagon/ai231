@@ -347,6 +347,57 @@ class RoutingContextAndCapabilityTests(unittest.TestCase):
                 _, payloads = self.run_turn(question, route("clarify", answer="Which one?"))
                 self.assertEqual(payloads[0][0], "swift_route")
 
+    def test_current_public_query_skips_only_the_redundant_router_round_trip(self):
+        question = "Latest news about the Raspberry Pi 5?"
+        sourced = {"status": "answered", "answer": "A recent report says …", "sources": [
+            {"id": "W1", "url": "https://example.test/news", "quote": "A recent report says …"}],
+            "timing_ms": {"total": 7.0}}
+        routes = []
+        with patch.object(agent.research, "research", return_value=sourced) as web_call, \
+                patch.object(agent.openrouter, "request_completion", side_effect=AssertionError("router must be skipped")):
+            result = agent.turn(self.db, question, web=True, on_route=routes.append)
+        self.assertEqual((result["route"], result["status"], result["sources"]),
+                         ("web", "answered", sourced["sources"]))
+        self.assertIsNone(result["timings"]["routing_ms"])
+        self.assertEqual(routes, ["web"], "the immediate chime/ack path is retained")
+        web_call.assert_called_once_with(question)
+
+        # A current-looking query that matches local material stays with the contextual router.
+        _, payloads = self.run_turn("What's the latest guidance on the Lumen beacon restart?",
+                                    route("clarify", answer="Which guidance?"))
+        self.assertEqual(payloads[0][0], "swift_route")
+        _, payloads = self.run_turn("Latest news about the Raspberry Pi 5 and build a site about it.",
+                                    route("clarify", answer="What should the site contain?"))
+        self.assertEqual(payloads[0][0], "swift_route", "compound research/build requests keep agent routing")
+
+        direct, _ = self.run_turn("What is the capital of Australia?", route("direct", answer="Canberra."))
+        self.assertEqual((direct["route"], direct["answer"]), ("direct", "Canberra."),
+                         "stable facts still follow G4's verified router policy")
+
+    def test_document_agreement_reuses_g15_verified_path_instead_of_agent_routing(self):
+        from me4_voice.index import ingest
+
+        other = self.original.parent / "Assurance report.md"
+        self.original.write_text(f"{WAIT}\n\n2025 annual reported amount was 18 units.\n", encoding="utf-8")
+        other.write_text("# Assurance report\n\n2025 annual reported amount was 16 units.\n", encoding="utf-8")
+        with closing(sqlite3.connect(self.db)) as db:
+            ingest(db, self.original.parent)
+        question = "Do the reports agree on the 2025 reported amount?"
+        self.assertGreaterEqual(len({row["file"] for row in agent.document_probe(self.db, question)}), 2)
+        verified = {"status": "answered", "answer": "The reports disagree: one says 18 and the other 16.",
+                    "sources": [{"id": "a", "path": str(self.original), "locator": "lines 5–5",
+                                 "quote": "2025 annual reported amount was 18 units."},
+                                {"id": "b", "path": str(other), "locator": "lines 3–3",
+                                 "quote": "2025 annual reported amount was 16 units."}]}
+        with patch.object(agent, "ask_sync", return_value=verified) as answer, \
+                patch.object(agent.openrouter, "request_completion", side_effect=AssertionError("router must be skipped")):
+            result = agent.turn(self.db, question, web=False)
+        self.assertEqual((result["route"], result["status"], result["answer"]),
+                         ("documents", "answered", verified["answer"]))
+        self.assertEqual(result["sources"], verified["sources"])
+        self.assertTrue(result["fast_route"]["agreement"])
+        answer.assert_called_once_with(self.db, question, None)
+
     def test_document_subjects_route_without_a_document_cue_and_no_text_reaches_the_router(self):
         question = "Tell me how long the beacon must wait before restart."
         result, payloads = self.run_turn(question, route("documents", doc=question), self.cited())

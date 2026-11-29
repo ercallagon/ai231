@@ -502,6 +502,18 @@ FAST_FUNCTION_WORDS = STOP_WORDS | set(
     "summarise summarize kind kinds thing things why also been being".split())
 FAST_COVERAGE, TABULAR = 0.6, {".csv", ".tsv", ".xlsx", ".xlsm"}
 SUFFIX = re.compile(r"(?:ations?|ions?|ings?|ies|ied|ed|es|s|al|ly|ment)$")
+FAST_PUBLIC_CURRENT = re.compile(r"\b(?:latest|newest|most recent|current(?:ly)?|breaking|today|right now|this week|"
+                                r"this month)\b", re.I)
+FAST_PUBLIC_EXCLUDE = re.compile(r"\b(?:github|repositories?|repos?|commits?|pull requests?|issues?|tasks?|jobs?|"
+                                 r"compare|comparison|versus|vs|against|difference|total|sum|percent(?:age)?|and|also|"
+                                 r"then|while|build|make|create|publish|deploy|write|explain|describe|list|"
+                                 r"summari[sz]e|timers?|alarms?|reminders?|volume|music|lights?)\b|"
+                                 r"\b(?:my|our|these|those)\s+(?:indexed\s+)?(?:documents?|files?|manuals?|reports?|"
+                                 r"tables?|spreadsheets?|charts?|slides?)\b|"
+                                 r"\b(?:from|in|within|according to)\s+(?:(?:my|our|the|these|those)\s+)?"
+                                 r"(?:documents?|files?|manuals?|reports?|tables?|spreadsheets?|charts?|slides?)\b", re.I)
+FAST_AGREEMENT_EXCLUDE = re.compile(r"\b(?:web|online|internet|public|official|website|github|repository|repo|"
+                                   r"commits?|pull requests?|issues?)\b", re.I)
 
 
 def stems(words):
@@ -515,6 +527,16 @@ def fast_documents(db_path, question, history):
     follow-up (continues) always goes to the router, which resolves it against recent_turns. "Do the documents
     agree?" stays here: live round 5, the router sent it to combined or replied invalidly, and the agent (16.5 s)
     searched the wrong deck, while one hybrid retrieval ranked both documents' passages first."""
+    if (AGREEMENT.search(question) and not history and not research.requires_authority(question)
+            and not FAST_AGREEMENT_EXCLUDE.search(question) and not COMPUTED.search(question)):
+        matches = document_probe(db_path, question)
+        files = {match["file"] for match in matches}
+        # G15 verifies attributed agreement from two original documents in one grounded answer call. Keep any
+        # structured-data comparison in the existing planner/agent path.
+        if len(files) >= 2 and not any(Path(name).suffix.casefold() in TABULAR for name in files):
+            return {"kind": "documents", "file": matches[0]["file"], "locator": matches[0]["locator"],
+                    "matched": [], "coverage": 1.0, "agreement": True}
+        return None
     if (not FAST_FORM.search(question) or FAST_EXCLUDE.search(question) or research.requires_authority(question)
             or continues(question)):
         return None
@@ -570,6 +592,17 @@ def documents_fallback(db_path, bge_model, question, reason):
     if result.get("status") == "answered":
         return result | {"fallback": reason}
     return None
+
+
+def public_research(question, scoped_web):
+    """Run the established research pipeline with the same date, source and quote verification."""
+    try:
+        result = (research.research(question, authority_question=question) if scoped_web else
+                  research.research(question))
+        result["timings"] = result.pop("timing_ms")
+    except (OSError, RuntimeError, ValueError):
+        result = outcome("abstained", "Web research failed, so I couldn't verify a public answer.", "web_failed")
+    return result
 
 
 def table_summary(db_path):
@@ -721,6 +754,15 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
           and (fast := fast_answer(db_path, bge_model, question, fast_match["kind"])) is not None
           and fast["status"] == "answered"):
         route, result = fast_match["kind"], fast | {"fast_route": fast_match}
+    elif (FAST_PUBLIC_CURRENT.search(question) and not history and not FAST_PUBLIC_EXCLUDE.search(question)
+          and not COMPUTED.search(question) and not AGREEMENT.search(question) and not LOCAL_VISUAL.search(question)
+          and not document_probe(db_path, question)):
+        # Explicit currentness plus no local/context/tool intent is enough to enter source-verified research.
+        # The router would only choose `web` before the same search and selector, adding a serial model round-trip.
+        route = "web"
+        announce("web")
+        result = (public_research(question, scoped_web) if web else
+                  outcome("abstained", WEB_UNAVAILABLE, "web_unavailable"))
     else:
         # A question the fast path already asked the documents, and they abstained, is not asked again.
         tried = fast_match["kind"] if fast is not None else None
@@ -814,13 +856,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             result = (not scoped_web and probe and fallback("web_unavailable")) or outcome(
                 "abstained", WEB_UNAVAILABLE, "web_unavailable")
         elif route == "web":
-            try:
-                result = (research.research(web_query, authority_question=question) if scoped_web else
-                          research.research(web_query))
-                result["timings"] = result.pop("timing_ms")
-            except (OSError, RuntimeError, ValueError):
-                result = outcome("abstained", "Web research failed, so I couldn't verify a public answer.",
-                                 "web_failed")
+            result = public_research(web_query, scoped_web)
             if result["status"] != "answered" and probe and not scoped_web:
                 result = fallback("web_" + str(result["reason"])) or result
         elif route == "combined" and not web:

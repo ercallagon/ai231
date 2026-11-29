@@ -13,6 +13,10 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 | Polished dashboard | Chromium verified desktop and mobile layout, source citations, tasks, and Pi Start/Stop. A simulated service restart reconnected without replaying the interrupted turn. |
 | Web research | Prior live Tavily qualification returned verified quotes on two scoped questions and abstained on a missing fact. The Pi worker uses the same SQLite job state and retry rules. |
 
+## G5 focused dispatch correction (2026-11-30; offline, after `ba7d5bf`)
+
+Current public queries with no local/context/tool intent skip one route-model round trip and enter the existing freshness- and citation-verified web pipeline. Explicit two-file, non-tabular agreement questions reuse G15's grounded comparison instead of the general agent loop. Direct stable facts, ordinary document fast answers, computations, source guards, and concurrent voice acknowledgements are unchanged. Forty-run offline dispatch p50/p95 was 0.617/0.827 ms for current-web dispatch and 0.764/1.233 ms for document-agreement dispatch (provider calls stubbed; excludes external latency). Focused checks: 65 passed, 56 subtests, and one existing deprecation warning. No provider calls or Pi contact. Live answer latency and the 2.5/4.5 s gates remain open. See HANDOVER, “G5 offline dispatch correction”.
+
 ## Pi live acceptance batch 2 (2026-11-29; Pi, Swift 1.3.1)
 
 Nine steps with the owner: 3 PASS, 5 PARTIAL, 1 FAIL. A chart question returned a confident wrong figure with an unsupporting citation (step 4, G18, release-blocking). Exact facts, abstention, barge-in, volume and mute passed; spoken acknowledgements came at 1.57-2.51 s with `answer_held_ms` 0; most cited answers missed 4.5 s (4.1-13.9 s). Settings: `ME4_VISUAL_ANSWERS=1`, captions off. OpenRouter $0.0302 recorded, Tavily 3. Details and gaps in HANDOVER; evidence in [evidence/pi-live-batch2.json](evidence/pi-live-batch2.json).
