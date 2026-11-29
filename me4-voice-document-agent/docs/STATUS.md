@@ -1,6 +1,6 @@
 # Submission checkpoint
 
-Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. The submitted workflow covers browser ZIP intake, progressive document search, cited answers, browser-controlled Pi USB voice, web research, and durable task status. The last deployed implementation checkpoint is `16da5e5`. The submission checkpoint adds setup files and documentation for reproducing that deployment.
+Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. The submitted workflow covers browser ZIP intake, progressive document search, cited answers, browser-controlled Pi USB voice, web research, and durable task status. The last deployed implementation checkpoint is `16da5e5`. The submission checkpoint adds setup files and documentation for reproducing that deployment. (The Pi later ran Baseline 2, `57e7ecf065f2`; every candidate since is laptop-qualified and waits for the Pi.)
 
 | Verified workflow | Result |
 | --- | --- |
@@ -10,6 +10,30 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 | Progressive scale | A 190 MiB Pi archive fixture produced its first verified citation in 1.81 s after ingest start. The run finished in 7 min 19 s with a forced restart and preserved committed native and OCR work. |
 | Polished dashboard | Chromium verified desktop and mobile layout, source citations, tasks, and Pi Start/Stop. A simulated service restart reconnected without replaying the interrupted turn. |
 | Web research | Prior live Tavily qualification returned verified quotes on two scoped questions and abstained on a missing fact. The Pi worker uses the same SQLite job state and retry rules. |
+
+## Capability completion (2026-11-29; laptop only, Pi not contacted)
+
+Commits `14ec12a`..`e056bf9` on `codex/me4-bench-readiness`, after Round 5's `8a90052`. The Pi remained unreachable and was not contacted. No provider calls were made: the OpenRouter ledger is unchanged since Round 5 ($0.304897 cumulative), with 0 Tavily credits and no Deepgram. All new evidence is offline (doubles, the official GitHub MCP server against the fake API, a real dashboard on loopback). Details: [CAPABILITIES.md](CAPABILITIES.md), [DECISIONS.md](DECISIONS.md#capability-completion-2026-11-29-laptop-only-pi-not-contacted).
+
+| Objective | Result | Evidence |
+| --- | --- | --- |
+| ME3 parity audit | Every ME3 capability is mapped in CAPABILITIES.md. Three regressions were restored: named-song and playlist search, the local time zone (UTC before), and a one-time Spotify sign-in. Calls and SMS stay declined (never verified in ME3); VPN start is no longer needed. | `test_devices.py`, `test_agent_turn.py`, `test_spotify_auth.py` |
+| GitHub from one instruction | `github_task`: up to 10 planned operations from 15 kinds. Scope, verb and ownership rules come from the user's words. Each step reads first and is read back from GitHub. A signed-in typed request needs no approval; spoken requests and deletions need one. Follow-ups reach the conversation's repositories. | 33 tests (14 through the official binary): `test_github_task.py` |
+| Selective MCP reads | 4 always-offered tools plus keyword groups, up to 22. 4.5–15.5 k schema characters per turn, against 89.8 k for all 77 official tools. | `evidence/mcp-tool-selection.json` |
+| Optional MCP services | Streamable HTTP (bearer credential) and stdio, with an allowlist, word-based offering, outcome receipts and the leak guard. Missing, unreachable or misconfigured services never stop startup. Home Assistant is the example; it is not tested against a real instance. | 9 tests, `test_mcp_services.py`. Real dashboard on loopback: 1 of 2 connected and 1 unavailable (by error type), with the new System card rendered in headless Chromium. |
+| One-time setup | `setup.py init` prepares a Pi that never ran Swift. It refuses a second run, keeps no model whose SHA-256 differs, and never prints the token. `check` then accepts it. | `test_pi_setup.py` (sandbox, 4 new tests) |
+| Portability | No user-specific path, LAN address, username or network name remains in tracked ME4 files. Test Chromium is found from the environment or PATH. A browser-only test now skips without Chromium. | `git grep`; suite without optional assets (below) |
+| Documentation | README, ARCHITECTURE, CAPABILITIES, SETUP (platforms, Pi 4 expected but not tested, surprise-document guide, demo commands), LICENSING (no licence assigned; PyMuPDF is AGPL), curated `evidence/`. The root README lists ME1–ME4. | `docs/` |
+| Regression | Full suite with assets at `e056bf9`: 428 passed, 1 skipped, 227 subtests, 268 s, 504 MiB peak RSS; 0 non-loopback connections. Without any optional asset (no Chromium, MCP binary, Tesseract, models or recordings; minimal PATH): 387 passed, 42 skipped, 0 failed, 152 s | `scratch/completion/suite-e056bf9.log`, `suite-noassets-e056bf9.log` |
+| Release candidate | `swift-me4-e056bf9d0762-aarch64.tar.gz`, code only on `57e7ecf065f2` (requirements unchanged), 0.7 MiB, SHA-256 `0b49a2ef669e964f277bafd57355572fb50946a4f08219ebbd38ff4448f8b6d9`. Built twice and again from a fresh sparse clone, with identical bytes. Not pushed or deployed. | `scratch/completion/release/` |
+
+**Not verified, needing spend, accounts or the Pi:**
+- a live GitHub task against the account;
+- live planner calls;
+- Home Assistant, Spotify and the GPIO devices;
+- Pi qualification of this candidate;
+- physical voice;
+- the official benchmark.
 
 ## Class RAG benchmark readiness (2026-11-28; laptop only, not deployed)
 
