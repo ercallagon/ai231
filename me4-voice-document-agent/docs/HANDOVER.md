@@ -68,6 +68,12 @@ ME3's `WakeGate` admits wake audio only until activation, then forwards subseque
 
 ME4 now closes and discards only an exact wakeword-only ASR result before emitting an answering event; it resumes the same conversation without an agent call or answer. A wake phrase followed by a question is unchanged. Focused offline checks: **2 passed in 1.29 s** (wake-only suppression, prefixed-question preservation, and the existing barge-in fence). The Pi replay remains necessary to confirm the observed live case.
 
+### G18/G15 offline correction (2026-11-29)
+
+Batch 2 confirms the Lumenford request was routed `data` → `agent`; the recorded OCR citation contains chart ticks, years and values in separate runs, but no original-pixel source. Source inspection confirmed the general agent loop can collect numbers across quotes without preserving series alignment, while G15's `ask_sync` path already checks chart answers against original page pixels. The exact spoken query/transcript was not retained, so the offline replay reproduces the recorded route and failure shape rather than claiming an exact audio replay.
+
+Visual questions with a local visual/text match or ready visual retrieval now take G15's document verifier before data/router/agent dispatch, including computed chart questions. If original pixels do not support an answer, the turn abstains and drops OCR-only citations; an explicit authority-scoped web request combined with a local chart also abstains rather than mixing unverifiable sources. No chart/document answers are hardcoded. Focused offline verification: **4 passed** (Lumenford-style route preemption with a pixel citation, an independent OCR-only chart abstention, G15's unaligned-series rejection and grounded synthesis/citation checks). The existing CSV test nodes were attempted but could not initialize because the selected established venv lacks `python-pptx`; the table implementation was not changed. Live/Pi chart accuracy and multi-source visual comparison remain unqualified.
+
 ## Release 1.3.1: spoken acknowledgements (2026-11-29)
 
 Tag `me4-capability-rc-3ca82a135356`, code-only SHA-256 `15c54a031f3d9d71a0b9b2a2af36b85eb1413a801a79a4fcb4393cbfa35f1ad6` (two builds and a fresh GitHub clone agree), full `e97f66a43cff578f5965bf37ac886069f439e2982069b65400e7de2547228818`. Install with `swift update`.

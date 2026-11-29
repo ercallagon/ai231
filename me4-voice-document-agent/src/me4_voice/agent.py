@@ -354,6 +354,16 @@ def ask_sync(db_path, question, bge_model):
         return ask(db, question, bge_model, visual_answers=visual_answers_enabled())
 
 
+def visual_document_answer(db_path, question, bge_model):
+    """Use the shared original-pixel verifier for visual document questions; OCR text alone cannot pair a chart."""
+    result = ask_sync(db_path, question, bge_model)
+    if (result.get("status") == "answered"
+            and not any(source.get("evidence_kind") == "pixels" for source in result.get("sources", []))):
+        return result | {"status": "abstained", "answer": "I couldn't verify this visual answer from the original page.",
+                         "sources": [], "reason": "visual_evidence_required"}
+    return result
+
+
 def ready_visuals(db_path, question, bge_model):
     if not bge_model or not visual_answers_enabled() or not VISUAL_QUESTION.search(question):
         return False
@@ -697,10 +707,15 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
     elif desk is not None and (command := task_status.command(question)) and (
             answer := desk.run(*command, fast=True)) is not None:  # no model call; unknown references fall through
         route, result = "task_status", answer
-    elif (visuals and LOCAL_VISUAL.search(question) and not (scoped_web or MIXED_VISUAL.search(question)
-                                                           or COMPUTED.search(question))):
+    elif (VISUAL_QUESTION.search(question)
+          and (LOCAL_VISUAL.search(question) or visuals or document_probe(db_path, question))):
+        # G18: a failed table plan escalated chart OCR to the general agent, bypassing G15's original-pixel
+        # verifier. Route local visual questions, including calculated ones, through G15 before any agent route.
         announce("documents")
-        route, result = "documents", ask_sync(db_path, question, bge_model)
+        route = "documents"
+        result = (outcome("abstained", "I can't verify a chart answer from both its original pixels and requested "
+                           "public sources in one turn.", "visual_mixed_evidence_unavailable") if scoped_web else
+                  visual_document_answer(db_path, question, bge_model))
     elif ((fast_match := fast_documents(db_path, question, history)) is not None
           and announce(fast_match["kind"])
           and (fast := fast_answer(db_path, bge_model, question, fast_match["kind"])) is not None
