@@ -23,7 +23,8 @@ import ssl
 import sys
 import threading
 import traceback
-from time import perf_counter, time
+import subprocess
+from time import perf_counter, sleep, time
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -841,8 +842,125 @@ def index_summary(db_path):
             "state": index["state"] if index else "ready", "dense_ready": progressive.dense_ready(index) if index else False}
 
 
+def notify(state):
+    """systemd's sd_notify (Type=notify readiness), without a dependency. A no-op outside systemd."""
+    address = os.environ.get("NOTIFY_SOCKET", "")
+    if not address:
+        return
+    import socket
+
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_CLOEXEC) as channel:
+        channel.connect("\0" + address[1:] if address.startswith("@") else address)
+        channel.sendall(state.encode())
+
+
+def audio_device_present(device):
+    """Whether a configured capture or playback device exists now; none is opened. None when it cannot be told."""
+    if node := pi_ptt.pipewire_node(device):
+        try:
+            graph = json.loads(subprocess.run(["pw-dump"], capture_output=True, text=True, timeout=5).stdout or "[]")
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            return None
+        return any(item.get("type") == "PipeWire:Interface:Node"
+                   and (item.get("info") or {}).get("props", {}).get("node.name") == node for item in graph)
+    card = re.search(r"CARD=([^,]+)", device)
+    return Path("/proc/asound", card[1]).exists() if card else None
+
+
+def audio_ready(devices, wait_s=10):
+    """The microphone and speaker exist. The echo canceller's nodes appear a moment after it starts."""
+    deadline = perf_counter() + wait_s
+    while True:
+        found = {role: audio_device_present(device) for role, device in zip(("microphone", "speaker"), devices)}
+        if all(state is not False for state in found.values()) or perf_counter() > deadline:
+            return {role: {True: "present", False: "missing", None: "unchecked"}[state] for role, state in found.items()}
+        sleep(.5)
+
+
+def warm_documents(db_path, bge_model):
+    """Open the active index and run one retrieval: loads BGE and its ONNX session, the vector matrix and the
+    SQLite pages, so the first question pays none of it. No model call is made."""
+    if not db_path or not Path(db_path).is_file():
+        return {"state": "empty", "detail": "no documents yet; upload a ZIP"}
+    started = perf_counter()
+    with agent.open_index(db_path) as db:
+        _, index, _ = agent.retrieve_evidence(db, "warm up", bge_model)
+    return {"state": "ready", "retrieval": (index or {}).get("retrieval", "fts5"),
+            "ms": round((perf_counter() - started) * 1000)}
+
+
+async def warm(voice, bge_model, pi_devices, deadline_s=60):
+    """Explicit start: start the speech children, load retrieval, connect MCP services, check audio and the
+    restored context before the service reports ready. A part that fails is reported, never hidden."""
+    started = perf_counter()
+    notify("STATUS=Loading models and connecting services")
+    report = {}
+
+    async def speech():
+        return await voice.speech.health()
+
+    async def documents():
+        try:
+            return await asyncio.to_thread(warm_documents, voice.document_db(), bge_model)
+        except (OSError, ValueError, sqlite3.Error) as error:
+            return {"state": "failed", "detail": type(error).__name__}
+
+    async def github():
+        await voice.reads.ready.wait()
+        return {"tools": len(voice.reads.tools), "error": voice.reads.error}
+
+    async def services():
+        await asyncio.gather(*(s.attempted.wait() for s in voice.services.services.values()))
+        return {s.name: "connected" if s.tools else s.error or "unavailable" for s in voice.services.services.values()}
+
+    parts = {"speech": speech(), "documents": documents()}
+    if getattr(voice, "reads", None) is not None:
+        parts["github_reads"] = github()
+    if getattr(voice, "services", None):
+        parts["mcp_services"] = services()
+    if pi_devices:
+        parts["audio"] = asyncio.to_thread(audio_ready, pi_devices)
+    tasks = {name: asyncio.ensure_future(part) for name, part in parts.items()}
+    await asyncio.wait(tasks.values(), timeout=deadline_s)
+    for name, task in tasks.items():
+        if task.done() and not task.cancelled() and task.exception() is None:
+            report[name] = task.result()
+        else:
+            task.cancel()
+            report[name] = {"state": "timed out" if not task.done() else "failed"}
+    report["context"] = await asyncio.to_thread(voice.conversations.stats)
+    report["hands_free"] = "available (arm it in the dashboard)" if voice.wake is not None else "not configured"
+    problems = [name for name, part in report.items() if readiness_problem(name, part)]
+    voice.readiness = {"state": "ready", "ms": round((perf_counter() - started) * 1000), "problems": problems,
+                       **report}
+    return voice.readiness
+
+
+def readiness_problem(name, part):
+    if name == "speech":
+        return any(child.get("state") != "ready" for child in part.values()) if "state" not in part else True
+    if name == "documents":
+        return part.get("state") not in {"ready", "empty"}
+    if name == "github_reads":
+        return bool(part.get("error")) or "state" in part
+    if name == "mcp_services":
+        return "state" in part or any(state != "connected" for state in part.values())
+    if name == "audio":
+        return "state" in part or "missing" in part.values()
+    return False
+
+
+def readiness_line(readiness):
+    problems = readiness["problems"]
+    return (f"Ready in {readiness['ms'] / 1000:.1f} s" + (f"; check: {', '.join(problems)}" if problems else
+                                                          "; everything configured is connected"))
+
+
+VOICE = web.AppKey("voice", VoiceApp)
+
+
 def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None, token=None, pi_devices=None,
-              uploads=None, speech=None, wake=None, devices=None):
+              uploads=None, speech=None, wake=None, devices=None, warm_start=False):
     if jobs_db:
         jobs.initialize(jobs_db)
     conversations = Conversations(jobs_db)  # durable beside the jobs when configured
@@ -852,6 +970,8 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
         raise ValueError("Hands-free audio requires authenticated Pi HTTPS mode.")
     voice = VoiceApp(db_path, bge_model, log_path, keyterms, uploads, speech, wake, conversations)
     voice.jobs_db = jobs_db
+    voice.conversations = conversations
+    voice.readiness = {"state": "starting"}
     voice.authenticated = token is not None  # typed turns then come from a signed-in dashboard
     voice.devices = devices = devices or device_actions.Devices()  # simulated, in memory, unless configured
     job_routes = JobRoutes(jobs_db)
@@ -905,6 +1025,7 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
                 "devices": {"backend": devices.backend, "media": devices.media.configured,
                             "active_schedules": len(devices.schedules())},
                 "access": {"token_required": token is not None},
+                "lifecycle": voice.readiness,
             }
         snapshot, services = await asyncio.gather(asyncio.to_thread(collect), voice.speech.health())
         snapshot["speech"].update(mcp=services, configured=all(s["state"] == "ready" for s in services.values()),
@@ -958,11 +1079,17 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
                     web.get("/api/devices", device_status), web.post("/api/devices/action", device_action),
                     web.get("/api/conversations/{conversation_id}", voice.conversation_view),
                     web.delete("/api/conversations/{conversation_id}", voice.conversation_clear)])
+    if warm_start:  # on_startup runs after every cleanup context above has started
+        async def warm_up(app):
+            await warm(voice, bge_model, pi_devices)
+
+        app.on_startup.append(warm_up)
     if uploads:
         app.cleanup_ctx.append(uploads.lifecycle)
         app.add_routes([web.get("/api/documents/upload", uploads.status),
                         web.post("/api/documents/upload", uploads.receive),
                         web.post("/api/documents/upload/retry", uploads.retry)])
+    app[VOICE] = voice
     return app
 
 
@@ -1045,9 +1172,15 @@ def main():
     devices = device_actions.Devices(args.device_db)
     print(f"Device actions: {devices.backend}" + (f", durable at {args.device_db}" if args.device_db else ", in memory"),
           flush=True)
-    web.run_app(build_app(args.db, args.bge_model, args.log, keyterms, args.jobs_db, token, pi_devices, uploads,
-                          wake=wake, devices=devices),
-                host=args.host, port=args.port, ssl_context=tls)
+    app = build_app(args.db, args.bge_model, args.log, keyterms, args.jobs_db, token, pi_devices, uploads,
+                    wake=wake, devices=devices, warm_start=True)
+
+    def listening(message):  # aiohttp calls this once the sockets listen, after the warm start
+        line = readiness_line(app[VOICE].readiness)
+        print(f"{message}\n{line}", flush=True)
+        notify(f"READY=1\nSTATUS={line}")
+
+    web.run_app(app, host=args.host, port=args.port, ssl_context=tls, print=listening)
 
 
 if __name__ == "__main__":

@@ -171,6 +171,33 @@ def test_duplicate_upload_reopens_ready_index_and_only_approved_package_is_used(
     asyncio.run(exercise())
 
 
+def test_a_start_pauses_unfinished_indexing_until_the_owner_resumes_it(tmp_path, monkeypatch):
+    async def exercise():
+        uploads = CorpusUpload(tmp_path/"uploads", tmp_path/"baseline.sqlite", tmp_path, tmp_path)
+        identity = "a"*32
+        uploads.root.mkdir(mode=0o700)
+        folder = uploads.root/identity
+        folder.mkdir()
+        (folder/"archive.zip").write_bytes(archive())
+        save(folder/"files.json", [])
+        save(uploads.root/"upload.json", {"id": identity, "name": "big.zip", "phase": "indexing", "bytes": 12})
+        resumed = []
+
+        async def process(folder):
+            resumed.append(folder)
+            uploads.update("complete")
+
+        monkeypatch.setattr(uploads, "process", process)
+        async with asynccontextmanager(uploads.lifecycle)(None):
+            assert uploads.task is None and not resumed, "nothing indexes until the owner resumes"
+            assert uploads.record["phase"] == "failed" and "Resume" in uploads.record["error"]
+            assert (await uploads.retry(None)).status == 202
+            await uploads.task
+            assert resumed == [folder] and uploads.record["phase"] == "complete"
+
+    asyncio.run(exercise())
+
+
 def test_visual_upload_requires_opt_in_and_configured_budget(tmp_path, monkeypatch):
     async def exercise():
         uploads = CorpusUpload(tmp_path / "uploads", tmp_path / "none.sqlite", tmp_path, tmp_path)

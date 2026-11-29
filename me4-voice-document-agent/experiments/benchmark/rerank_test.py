@@ -3,6 +3,7 @@
 usage: rerank_test.py PACK_DIR STATE BGE CACHE_DIR MODEL OUT_JSON [--limit N]
 """
 import json
+import os
 import statistics
 import sys
 import time
@@ -13,7 +14,6 @@ from crb.score import retrieval  # noqa: E402
 
 from me4_voice import bench_adapter  # noqa: E402
 
-import os
 DEPTH, CHARS = int(os.getenv("RERANK_DEPTH", 30)), int(os.getenv("RERANK_CHARS", 2_000))
 
 

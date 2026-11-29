@@ -120,8 +120,14 @@ class CorpusUpload:
             self.active = load(self.root / "active.json")
             if self.record and self.record["phase"] in {"receiving", "extracting", "indexing"}:
                 folder = self.root / self.record["id"]
-                if (folder / "archive.zip").is_file():
-                    self.begin(folder)
+                if (folder / "files.json").is_file():
+                    # A start never resumes indexing by itself: on the Pi (2026-11-27) an unfinished 1,553-file
+                    # import restarted its OCR and embedding on every service start. Resume continues from the
+                    # saved checkpoints when the owner asks.
+                    self.update("failed", "Import paused when Swift stopped. Resume to continue from the saved "
+                                          "checkpoints.")
+                elif (folder / "archive.zip").is_file():
+                    self.begin(folder)  # extraction only: bounded, and it restarts from the archive
                 else:
                     (folder / "archive.part").unlink(missing_ok=True)
                     self.update("failed", "Upload was interrupted. Choose the ZIP again.")

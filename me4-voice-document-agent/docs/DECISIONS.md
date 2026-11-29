@@ -1,5 +1,26 @@
 # Architecture decisions
 
+## User-controlled lifecycle (2026-11-29; laptop only, Pi not contacted)
+
+The Pi is a shared development device, so Swift runs only when the owner starts it. This supersedes every earlier instruction to start the services at boot (Baseline 2's "Boot recovery" gate).
+
+- **Stopped after boot by default.** The service units have no `[Install]` section. `me4.target` groups them (`Wants=` both services, `PartOf=` from each). `setup.py boot on` (enabling the target) is the only boot start. Install and rollback never enable or start anything; `install --start` and `rollback --start` start once, on request.
+- **An upgrade removes the old boot start.** Baseline 2's setup enabled both services under `default.target` with linger, which is why they came up 8 s after boot without a login. The next install disables those links and says so; an owner's `boot on` is kept.
+- **Readiness is systemd's own.** The dashboard is `Type=notify`. Before `READY=1` it starts the speech MCP children, runs one local retrieval (BGE and its ONNX session, the vector matrix, SQLite pages; no model call), waits up to 60 s for the GitHub MCP reads and optional MCP services, checks that the microphone and speaker exist without opening them, and counts the restored context. `STATUS=` names any part that failed; nothing is hidden and nothing blocks typed use. Laptop (x86, offline): the first retrieval after warm-up took 11–13 ms instead of 0.69–0.77 s. Pi figures are not measured.
+- **Starting never resumes an unfinished import.** An import still indexing when Swift stopped becomes "paused" and waits for **Resume** (from its checkpoints). An extraction still restarts, because it is bounded. Reason below.
+- **Stop releases everything.** `setup.py stop` stops the target, both services, the echo canceller (now `PartOf=me4-pi-lan`, so it also follows a plain `systemctl` stop) and any `me4-ingest-*` scope (which run outside the dashboard's cgroup), then checks that no process remains in a Swift cgroup. `TimeoutStopSec=30` bounds a graceful stop. Data, models and indexes stay.
+- **Linger keeps a started Swift alive after SSH logout.** It no longer implies a boot start, because nothing is enabled.
+- **Hands-free stays armed from the dashboard.** The wake and VAD models load at process start, but the microphone opens only when a signed-in dashboard arms it, and closing that tab releases it. Arming at start without a browser would be a feature and is not part of the freeze; it is left to the owner.
+- **Credentials are verified, not re-entered.** `setup.py credentials` makes free, read-only requests: OpenRouter `GET /api/v1/key`, Deepgram `GET /v1/projects`, Tavily `GET /usage`, GitHub `GET /user` and repository listing. It prints acceptance and limits, never a key. Spotify is not exercised, because a refresh may rotate its token. Fine-grained GitHub permissions cannot be listed; the 2026-11-29 live run showed Pages write is missing. Laptop keys checked live: OpenRouter, Deepgram, Tavily and GitHub accepted.
+
+**Baseline 2's resource use (owner's observation: 197% CPU, 22.3% RAM, 65.3 °C, fan 6,432 RPM; 46.6 °C after stopping).** The cause is not established, and the old deployment was not restarted. The recorded evidence points to one candidate:
+- the 1,553-file `site-360` import was "left running" on 2026-11-27, and Baseline 2's upload lifecycle resumed indexing at every service start (`corpus_upload.lifecycle` at `57e7ecf065f2`);
+- Baseline 2 ran that import inside the dashboard's cgroup, which sat at `memory.high` (1,538 MiB peak);
+- BGE embedding uses 2 ONNX threads, consistent with about 200% CPU;
+- by contrast, armed hands-free measured only 8.3% plus 3.7% for the echo canceller.
+
+ACCEPTANCE step 1a measures the stopped, initializing, ready-idle, active and stopped-again states on the Pi.
+
 ## Live GitHub qualification (2026-11-29; laptop, bounded at $0.05)
 
 A single bounded live run against the real account found three defects. Each was fixed at its own deterministic rule, not with new tools or prompts. A regression test covers each: [evidence](evidence/live-github-qualification.json).

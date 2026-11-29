@@ -3,11 +3,18 @@
 Description=Swift ME4 Pi LAN dashboard
 StartLimitIntervalSec=120
 StartLimitBurst=8
-# Ordering only: the echo canceller is optional (ME4_PI_ECHO_CANCEL=1).
+# Part of me4.target: setup.py start and stop act on the whole of Swift. No [Install] section, so it never starts at
+# boot by itself. The echo canceller is optional: setup.py adds Wants=me4-echo-cancel.service when ME4_PI_ECHO_CANCEL=1.
+PartOf=me4.target
 After=me4-echo-cancel.service
 
 [Service]
-Type=exec
+# Ready only after the warm start: speech children, retrieval model, MCP connections, audio devices and context.
+Type=notify
+NotifyAccess=main
+TimeoutStartSec=180
+# A graceful stop closes sockets, speech children, MCP servers and any import stage; then systemd stops the cgroup.
+TimeoutStopSec=30
 EnvironmentFile=%h/.config/me4-voice/pi-lan.env
 Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 # Nothing leaves the Pi for tracing or model downloads (LangChain/LangGraph, FastEmbed).
@@ -24,6 +31,3 @@ UMask=0077
 MemoryHigh=1536M
 MemoryMax=2G
 TasksMax=256
-
-[Install]
-WantedBy=default.target

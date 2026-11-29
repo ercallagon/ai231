@@ -18,4 +18,5 @@ sed "s|@MICROPHONE_NODE@|$1|; s|@SPEAKER_NODE@|$2|" "$here/me4-echo-cancel.conf.
 chmod 0600 ~/.config/me4-voice/echo-cancel.conf
 install -m 0644 "$here/me4-echo-cancel.service" ~/.config/systemd/user/
 systemctl --user daemon-reload
-echo "Rendered ~/.config/me4-voice/echo-cancel.conf. Enable with: systemctl --user enable --now me4-echo-cancel.service"
+echo "Rendered ~/.config/me4-voice/echo-cancel.conf. It starts and stops with Swift once ME4_PI_ECHO_CANCEL=1 is"
+echo "installed (setup.py install --set ME4_PI_ECHO_CANCEL=1 ...); it is never enabled at boot by itself."

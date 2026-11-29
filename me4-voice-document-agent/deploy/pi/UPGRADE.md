@@ -6,9 +6,9 @@ Swift runs on the Pi as two user services: `me4-pi-lan` (the dashboard and voice
 - rewrites the systemd references;
 - runs preflight and the ARM64 qualification tests before anything is switched;
 - stops the current ingestion scope at its durable checkpoint and backs up the configuration, databases and current upload pointers before switching;
-- rolls back automatically if the health check fails.
+- never enables or starts Swift: it stays stopped until `setup.py start` (or `install --start`, which rolls back automatically if the health check fails).
 
-Running it again at the same commit changes nothing.
+Running it again at the same commit changes nothing. Day-to-day `start`, `stop`, `status`, `restart` and the boot opt-in are in [SETUP.md](../../docs/SETUP.md#operation).
 
 **Needs:** deployment authorization, no voice session in progress, and no unfinished background task (install refuses while any task is queued, running, waiting for approval or interrupted). The script runs as the account that owns the services, never root; `sudo` is used only to install missing Raspberry Pi OS packages. Nothing in this procedure pushes to Git or publishes anything.
 
@@ -23,7 +23,8 @@ Running it again at the same commit changes nothing.
 | `~/.config/me4-voice/pi-lan.env` | non-secret settings only |
 | `~/.config/me4-voice/credentials/*.env` | one owner-only file per provider: `voice` (dashboard token), `deepgram`, `openrouter`, optional `tavily` and `github`, and `other` for any other secret setting found in `pi-lan.env` |
 | `~/.config/me4-voice/tls/` | the dashboard's existing TLS certificate and key, copied unchanged, so browsers keep trusting them |
-| `~/.config/systemd/user/me4-pi-lan*.service.d/swift-credentials.conf` | the only drop-ins: each service loads just the credential files it uses (the worker gets no Deepgram key or dashboard token) |
+| `~/.config/systemd/user/me4-pi-lan*.service.d/swift-credentials.conf` | the only drop-ins: each service loads just the credential files it uses (the worker gets no Deepgram key or dashboard token); with `ME4_PI_ECHO_CANCEL=1` the dashboard's also pulls in the echo canceller |
+| `~/.config/systemd/user/me4.target` | Swift as a whole. `start` and `stop` act on it; `boot on` enables it. The service units have no `[Install]` section, so nothing else can start them at boot |
 
 Databases, uploads, models and logs stay where `pi-lan.env` already points; `check` names any that are still in a scratch folder. Setup copies credentials from the places the services read them today, without printing them, and leaves the originals in place. That includes the dashboard token in the old code folder's `configs/voice.local.env`, which a plain move to `releases/REV` would have lost, so the dashboard would have refused to start.
 
@@ -111,29 +112,29 @@ The run, in order:
    - `ME4_CHROMIUM=/usr/bin/chromium`;
    - `ME4_GITHUB_MCP_COMMAND`, if the MCP server is installed.
 3. **Gates on preflight and the qualification tests.** Preflight must print `Ready.`, and the `qualification-tests.txt` modules must pass under the worker's own limits, `TasksMax=256` and `MemoryMax=1536M`. On failure it prints `Not switched`; the running services are untouched.
-4. Stops both services and takes the backup.
-5. Installs the new env file, units and drop-ins. It runs `daemon-reload`, enables both services, then starts them.
-6. Checks health within 60 s: both services active, the dashboard answering `401` at `https://localhost:8765/` (up and refusing unauthenticated use), and no traceback in the journal. On failure it rolls back automatically.
+4. Stops a running Swift (it says so) and takes the backup.
+5. Installs the new env file, units, `me4.target` and drop-ins, and runs `daemon-reload`. It enables nothing and starts nothing. A boot start that an earlier release enabled for the services is removed; the owner's own `boot on` (an enabled `me4.target`) is kept.
+6. Prints "installed and stopped", the boot setting and the rollback command.
 
-Then the run prints the rollback command.
+With `--start`, it then starts Swift and checks health within 60 s: both services active (the dashboard only after its warm start), the dashboard answering `401` at `https://localhost:8765/` (up and refusing unauthenticated use), and no traceback in the journal. On failure it rolls back automatically, restarting the previous release only if it was running before the install.
 
 ## 4. Rollback
 
 ```bash
-python3 ~/swift-me4/releases/REV/deploy/pi/setup.py rollback [~/swift-me4/backups/<time>-before-REV] [--discard-tasks]
+python3 ~/swift-me4/releases/REV/deploy/pi/setup.py rollback [~/swift-me4/backups/<time>-before-REV] [--discard-tasks] [--start]
 ```
 
 Without an argument, the latest backup is used. A manual rollback refuses while a background task is unfinished, because the restored task database would drop it; finish or cancel it, or pass `--discard-tasks`. Rollback:
-- stops the services;
+- stops Swift (both services, the echo canceller and any import scope);
 - restores the previous `pi-lan.env`, unit files and drop-ins exactly;
 - restores the databases, including LangGraph's task checkpoints (`<jobs>.checkpoints.sqlite`), removing their `-wal`/`-shm` files. Checkpoints written only by the newer release are moved into the backup folder (`checkpoints-set-aside.sqlite`), never resumed by the older code;
-- reloads systemd, then restarts only the services that were running before.
+- reloads systemd and leaves Swift stopped. With `--start`, it restarts the services that were running before the install. Rollback never enables a boot start.
 
 The collected credential files and the release stay in place, unused by the old configuration. Run rollback from the release you installed, or from any later one.
 
 ## 5. After a passing acceptance
 
-Once step 6 passes, the owner can remove, at their discretion:
+Once the demo acceptance (step 6 below) passes, the owner can remove, at their discretion:
 - the original scratch copies of the credentials;
 - the superseded staging folders under `scratch/upgrade-preflight/`.
 
@@ -164,9 +165,9 @@ The steps leave only these traces, all removed by rollback: new turns, one local
    - "Build a one-page <topic> site with a <button> that <does something>." Swift starts it without claiming success.
    - "Also make the heading bigger." The change waits behind the build.
    - "What's running?" names both tasks truthfully.
-   - Run `systemctl --user restart me4-pi-lan-jobs` during the build, then reload the dashboard. The tasks show interrupted or resumed. "Continue the last task" resumes with finished steps reused.
+   - Run `systemctl --user restart me4-pi-lan-jobs` (the worker alone) during the build, then reload the dashboard. The tasks show interrupted or resumed. "Continue the last task" resumes with finished steps reused.
    - "What did you finish?" names the site with its behaviour-check count, and says it is not published.
-8. **Restart durability.** Run `systemctl --user restart me4-pi-lan` and reload. The conversation, the tasks, and any reminder or light state are still shown.
+8. **Restart durability.** Run `setup.py restart` and reload. The conversation, the tasks, and any reminder or light state are still shown.
 9. **Voice** (only if a voice session is separately authorized). Say "Hey Swift" once, ask one document question, then interrupt the reply. Record the time to silence and check the task list is unchanged.
 
 **Pass:** steps 1–3 and 6–8 pass, plus 4–5 when the key is configured. Step 9 is separate hardware evidence. Mock and offline results never count toward this acceptance.

@@ -46,9 +46,10 @@ Support levels and Pi 4 notes: [docs/SETUP.md](docs/SETUP.md#supported-platforms
 # 1. Stage a release bundle built from a pushed tag (deploy/pi/UPGRADE.md, step 1)
 python3 ~/swift-me4/releases/REV/deploy/pi/setup.py init                                   # first time only
 python3 ~/swift-me4/releases/REV/deploy/pi/setup.py install --add-credential deepgram openrouter tavily github
+python3 ~/swift-me4/releases/REV/deploy/pi/setup.py start                                  # returns when ready
 ```
 
-Then import the printed CA certificate on your laptop or phone, open `https://<pi-name>.local:8765/`, and sign in with the generated token. Both services start at boot. `setup.py check`, `install` and `rollback` handle upgrades and undo them. [Full guide](docs/SETUP.md) · [Upgrades](deploy/pi/UPGRADE.md)
+Then import the printed CA certificate on your laptop or phone, open `https://<pi-name>.local:8765/`, and sign in with the generated token. Swift runs only while started: `setup.py stop` releases its processes and audio devices, nothing starts at boot unless you run `setup.py boot on`, and installs never start it. `setup.py check`, `install` and `rollback` handle upgrades and undo them. [Full guide](docs/SETUP.md) · [Upgrades](deploy/pi/UPGRADE.md)
 
 | Service | Required? | Used for |
 | --- | --- | --- |

@@ -32,10 +32,22 @@ if args[0] == "is-active":
     print("\n".join(state.get(n, "inactive") for n in names)); sys.exit(0 if all(state.get(n) == "active" for n in names) else 3)
 if args[0] == "list-units":
     print(os.environ.get("STUB_SCOPES", ""))
-if args[0] == "disable" and "--now" in args:
-    for n in names[1:]:
-        state[n] = "inactive"
+wants = f"{home}/.config/systemd/user/default.target.wants"
+if args[0] == "disable":
+    for a in args[1:]:
+        if os.path.islink(f"{wants}/{a}"):
+            os.unlink(f"{wants}/{a}")
+if args[0] == "enable":
+    os.makedirs(wants, exist_ok=True)
+    for a in args[1:]:
+        os.symlink(f"../{a}", f"{wants}/{a}")
+if args[0] == "is-enabled":
+    print("enabled" if os.path.islink(f"{wants}/{args[1]}") else "disabled")
+if args[0] == "show":
+    print(os.environ.get("STUB_STATUS_TEXT", "Ready in 3.1 s; everything configured is connected"))
 if args[0] in ("start", "stop"):
+    if "me4.target" in names:  # the target pulls in both services
+        names += ["me4-pi-lan", "me4-pi-lan-jobs"]
     for n in names:
         state[n] = "inactive" if args[0] == "stop" else os.environ.get("STUB_START_STATE", "active")
 json.dump(state, open(state_file, "w"))
@@ -120,8 +132,8 @@ class PiSetupTests(unittest.TestCase):
         self.release = h / "swift-me4/releases" / SHA
         shutil.copytree(PROJECT / "src", self.release / "src", ignore=shutil.ignore_patterns("__pycache__"))
         (self.release / "deploy/pi").mkdir(parents=True)
-        for name in ("setup.py", "me4-pi-lan.service", "me4-pi-lan-jobs.service", "pi-lan.env.example",
-                     "setup-lan-tls.sh"):
+        for name in ("setup.py", "me4-pi-lan.service", "me4-pi-lan-jobs.service", "me4.target",
+                     "me4-echo-cancel.service", "pi-lan.env.example", "setup-lan-tls.sh"):
             shutil.copy2(PROJECT / "deploy/pi" / name, self.release / "deploy/pi" / name)
         for path in PROJECT.glob("requirements*.txt"):
             shutil.copy2(path, self.release / path.name)
@@ -196,7 +208,7 @@ class PiSetupTests(unittest.TestCase):
     def test_install_moves_every_credential_to_owner_only_files_and_switches_after_the_gate(self):
         code, out = self.install()
         self.assertEqual(code, 0, out)
-        self.assertIn(f"Swift {SHA} is running and healthy", out)
+        self.assertIn(f"Swift {SHA} is installed and stopped", out)
         config = self.home / ".config/me4-voice"
         creds = config / "credentials"
         self.assertEqual(stat.S_IMODE(creds.stat().st_mode), 0o700)
@@ -228,9 +240,11 @@ class PiSetupTests(unittest.TestCase):
         log = self.log()
         self.assertIn("systemd-run --user --scope --quiet --property=TasksMax=256 --property=MemoryMax=1536M", log)
         order = [line.split()[0] for line in log if line.split()[0] in ("stop", "daemon-reload", "enable", "start")]
+        self.assertTrue((units / "me4.target").is_file())
         self.assertLess(log.index(next(l for l in log if l.startswith("is-active me4-pi-lan"))),
                         log.index(next(l for l in log if l.startswith("stop"))), "states are read before the stop")
-        self.assertEqual(order, ["stop", "daemon-reload", "enable", "start"], "gate first, then stop, back up, switch")
+        self.assertEqual(order, ["stop", "daemon-reload"], "gate first, then stop, back up, switch; never enable or start")
+        self.assertIn("is-active me4-pi-lan\nis-active me4-pi-lan-jobs".split("\n")[0], log)
         self.assertNotIn("SUDO", log)
         backup = (self.home / "swift-me4/backups/latest").resolve()
         self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o700)
@@ -243,10 +257,10 @@ class PiSetupTests(unittest.TestCase):
         mark = len(self.log())
         code, out = self.install()
         self.assertEqual(code, 0, out)
-        self.assertIn(f"Already at {SHA} and healthy. Nothing changed.", out)
+        self.assertIn(f"Already installed at {SHA}. Nothing changed.", out)
         self.assertFalse([line for line in self.log()[mark:] if line.split()[0] in ("stop", "start", "daemon-reload")])
 
-        # Rollback restores configuration, units, drop-ins and databases exactly, and restarts the old services.
+        # Rollback restores configuration, units, drop-ins and databases exactly, and leaves Swift stopped.
         with sqlite3.connect(self.home / "data/jobs.sqlite") as db:
             db.execute("UPDATE t SET v='written by the new release'")
         code, out = self.setup("rollback")
@@ -256,8 +270,9 @@ class PiSetupTests(unittest.TestCase):
             if not path.startswith("data/"):
                 self.assertEqual(restored.get(path), content, path)
         self.assertFalse((units / "me4-pi-lan.service.d/swift-credentials.conf").exists())
+        self.assertFalse((units / "me4.target").exists(), "a unit only the newer release had is removed")
         self.assertEqual(self.rows("jobs"), ["original"])
-        self.assertIn("services: active active", out)
+        self.assertIn("services: inactive inactive", out)
 
     def jobs_table(self, *statuses):
         with sqlite3.connect(self.home / "data/jobs.sqlite") as db:
@@ -349,12 +364,15 @@ class PiSetupTests(unittest.TestCase):
         env = self.env.read_text()
         self.assertIn("ME4_PI_ECHO_CANCEL=1\n", env)
         self.assertIn("ME4_MICROPHONE=pipewire:me4.aec.source\n", env)
+        dropin = (self.home / ".config/systemd/user/me4-pi-lan.service.d/swift-credentials.conf").read_text()
+        self.assertIn("[Unit]\nWants=me4-echo-cancel.service\n", dropin, "the canceller starts with the dashboard")
         self.assertNotIn("plughw:CARD=USBMic", env, "the setting replaces the old value")
         state = json.loads((self.home / "stub-state.json").read_text())
         (self.home / "stub-state.json").write_text(json.dumps(state | {"me4-echo-cancel": "active"}))  # enabled after
         code, out = self.setup("rollback")
         self.assertEqual(code, 0, out)
-        self.assertIn("disable --now me4-echo-cancel.service", self.log())
+        self.assertTrue([line for line in self.log() if line.startswith("stop") and "me4-echo-cancel.service" in line],
+                        "rollback stops the canceller, which returns the USB devices")
         self.assertIn("ME4_MICROPHONE=plughw:CARD=USBMic,DEV=0\n", self.env.read_text())
         code, out = self.install("--set", "ME4_OPENROUTER_API_KEY=x")
         self.assertEqual(code, 1, out)
@@ -375,7 +393,7 @@ class PiSetupTests(unittest.TestCase):
         self.assertEqual(self.env.read_bytes(), self.before["me4-voice/pi-lan.env"])
 
     def test_an_unhealthy_switch_rolls_back_automatically(self):
-        code, out = self.install(STUB_HTTP="000")
+        code, out = self.install("--start", STUB_HTTP="000")
         self.assertEqual(code, 1, out)
         self.assertIn("Health check failed: the dashboard answered HTTP 000, expected 401. Rolling back.", out)
         restored = tree(self.home / ".config")
@@ -384,6 +402,65 @@ class PiSetupTests(unittest.TestCase):
                 self.assertEqual(restored.get(path), content, path)
         self.assertEqual(self.rows("documents"), ["original"])
         self.assertIn("services: active active", out)
+
+    def test_install_never_enables_or_starts_and_removes_an_earlier_boot_start(self):
+        wants = self.home / ".config/systemd/user/default.target.wants"
+        wants.mkdir(parents=True)
+        for name in ("me4-pi-lan.service", "me4-pi-lan-jobs.service"):  # as earlier releases left the Pi
+            (wants / name).symlink_to(f"../{name}")
+        code, out = self.install()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(list(wants.iterdir()), [], "nothing starts at boot after an upgrade")
+        self.assertIn("Removed the boot start that earlier releases enabled", out)
+        self.assertIn("Stopping the running Swift for the switch", out)
+        self.assertFalse([line for line in self.log() if line.split()[0] in ("enable", "start")])
+        state = json.loads((self.home / "stub-state.json").read_text())
+        self.assertEqual((state["me4-pi-lan"], state["me4-pi-lan-jobs"]), ("inactive", "inactive"))
+        for name in ("me4-pi-lan.service", "me4-pi-lan-jobs.service", "me4-echo-cancel.service"):
+            self.assertNotIn("[Install]", (PROJECT / "deploy/pi" / name).read_text().splitlines(), f"{name}: no boot hook")
+        self.assertIn("PartOf=me4.target", (PROJECT / "deploy/pi/me4-pi-lan.service").read_text())
+        self.assertIn("Type=notify", (PROJECT / "deploy/pi/me4-pi-lan.service").read_text())
+
+    def test_start_status_stop_and_the_boot_opt_in(self):
+        self.assertEqual(self.install()[0], 0)
+        mark = len(self.log())
+        code, out = self.setup("start", "--wait", "3")
+        self.assertEqual(code, 0, out)
+        self.assertIn("start me4.target", self.log()[mark:])
+        self.assertIn("Swift is ready", out)
+        self.assertIn("Ready in 3.1 s", out)
+        self.assertIn("without linger Swift stops when you log out", out)
+        code, out = self.setup("status")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Boot start: off", out)
+        code, out = self.setup("stop")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Swift is stopped", out)
+        self.assertTrue([line for line in self.log() if line.startswith("stop me4-pi-lan.service me4-pi-lan-jobs.service "
+                                                                         "me4.target me4-echo-cancel.service")])
+        code, out = self.setup("boot", "on")
+        self.assertEqual(code, 0, out)
+        self.assertTrue((self.home / ".config/systemd/user/default.target.wants/me4.target").is_symlink())
+        self.assertEqual(self.install("--set", "ME4_WEATHER_LOCATION=Cebu")[0], 0)
+        self.assertTrue((self.home / ".config/systemd/user/default.target.wants/me4.target").is_symlink(),
+                        "an upgrade keeps the owner's opt-in")
+        code, out = self.setup("boot", "off")
+        self.assertEqual(code, 0, out)
+        self.assertFalse((self.home / ".config/systemd/user/default.target.wants/me4.target").exists())
+
+    def test_a_start_that_is_not_healthy_stops_swift_again(self):
+        self.assertEqual(self.install()[0], 0)
+        code, out = self.setup("start", "--wait", "3", STUB_HTTP="000")
+        self.assertEqual(code, 1, out)
+        self.assertIn("Start failed: the dashboard answered HTTP 000, expected 401. Swift was stopped again.", out)
+        state = json.loads((self.home / "stub-state.json").read_text())
+        self.assertEqual(state["me4-pi-lan"], "inactive")
+
+    def test_install_start_starts_once_and_reports_ready(self):
+        code, out = self.install("--start")
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"Swift {SHA} is running and healthy", out)
+        self.assertFalse([line for line in self.log() if line.split()[0] == "enable"])
 
     def test_missing_required_credentials_stop_before_any_change_and_can_be_entered_hidden(self):
         (self.home / "ai231/me4/scratch/run.x/configs/voice.local.env").unlink()
@@ -444,6 +521,7 @@ class PiSetupTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600, path)
         self.assertEqual(stat.S_IMODE((root / "data/document-uploads").stat().st_mode), 0o700)
         self.assertIn("sudo loginctl enable-linger", out)
+        self.assertIn("never starts at boot by itself", out)
         self.assertIn("install --add-credential deepgram openrouter", out)
         again = tree(config)
         self.assertEqual(self.setup("init")[0], 0)
@@ -469,6 +547,38 @@ class PiSetupTests(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertIn("no-python3.13 not found; install it or pass --python", out)
         self.assertNotIn("Traceback", out)
+
+
+class CredentialCheckTests(unittest.TestCase):
+    def test_keys_are_checked_read_only_and_never_printed(self):
+        import contextlib
+        import io
+
+        module = setup_module()
+        seen = []
+
+        def get_json(url, headers, data=None):
+            seen.append((url, data))
+            if "openrouter" in url:
+                return 200, {"data": {"usage": 1.5, "limit": 10}}, {}
+            if "deepgram" in url:
+                return 401, None, {}
+            return 200, [] if "repos" in url else {"login": "owner"}, {"github-authentication-token-expiration": "2027"}
+
+        module.get_json = get_json
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = module.verify_credentials({"ME4_OPENROUTER_API_KEY": "or-secret", "ME4_DEEPGRAM_API_KEY": "dg-secret",
+                                              "ME4_GITHUB_TOKEN": "gh-secret"})
+        text = out.getvalue()
+        self.assertEqual(code, 1, text)
+        self.assertIn("OK    openrouter      accepted; used $1.5000 of a $10 limit", text)
+        self.assertIn("FAIL  deepgram        refused (HTTP 401)", text)
+        self.assertIn("accepted for owner; expires 2027", text)
+        self.assertIn("OK    tavily          not configured", text)
+        for secret in ("or-secret", "dg-secret", "gh-secret"):
+            self.assertNotIn(secret, text)
+        self.assertTrue(all(data is None for _, data in seen), "only GET requests")
 
 
 if __name__ == "__main__":

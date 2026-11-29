@@ -3,6 +3,9 @@
 Description=Swift ME4 PipeWire echo canceller
 After=pipewire.service pipewire-session-manager.service
 BindsTo=pipewire.service
+# Started with Swift when ME4_PI_ECHO_CANCEL=1 and stopped with it, which returns the USB microphone and speaker.
+# No [Install] section: it never starts at boot by itself.
+PartOf=me4-pi-lan.service
 
 [Service]
 Type=simple
@@ -14,6 +17,3 @@ NoNewPrivileges=yes
 RestrictNamespaces=yes
 UMask=0077
 Slice=session.slice
-
-[Install]
-WantedBy=default.target

@@ -45,14 +45,14 @@ Keep original files at the paths recorded in the index.
    | `voice.local.env` | `ME4_VOICE_TOKEN`, an independently generated random token of at least 32 characters |
 
 3. Copy `pi-lan.env.example` to `~/.config/me4-voice/pi-lan.env`. Adapt the path prefix and use the actual input/output devices listed by `arecord -l` and `aplay -l`. The upload directory must be owner-only. Create the parent directories for the log and job database.
-4. Install the two service templates for the user account. An administrator may need to enable lingering to start the services at boot before an interactive login.
+4. Install the service templates and `me4.target` for the user account, then start Swift on request. Nothing is enabled: Swift stays stopped after boot unless you opt in with `systemctl --user enable me4.target`. Lingering keeps a started Swift running after you log out. (`deploy/pi/setup.py` does all of this for you; see [SETUP.md](../../docs/SETUP.md).)
 
    ```bash
    mkdir -p ~/.config/systemd/user
-   install -m 0644 deploy/pi/me4-pi-lan.service deploy/pi/me4-pi-lan-jobs.service ~/.config/systemd/user/
-   loginctl enable-linger "$USER"
+   install -m 0644 deploy/pi/me4-pi-lan.service deploy/pi/me4-pi-lan-jobs.service deploy/pi/me4.target ~/.config/systemd/user/
+   sudo loginctl enable-linger "$USER"
    systemctl --user daemon-reload
-   systemctl --user enable --now me4-pi-lan.service me4-pi-lan-jobs.service
+   systemctl --user start me4.target      # returns when the dashboard is ready; stop with: systemctl --user stop me4.target
    ```
 
 5. On the laptop, import only the public `ca.pem` into the trusted certificate store after checking its SHA-256 fingerprint against the setup output. Open `https://<pi-hostname>.local:8765/` or the certificate-matched IP and enter the dashboard token. Use a private LAN. Keep both the server key and CA signing key private.
@@ -75,15 +75,14 @@ With PipeWire echo control, Swift keeps listening while it speaks. Speaking stop
 
    ```bash
    deploy/pi/setup-echo-cancel.sh <alsa_input.…> <alsa_output.…>
-   systemctl --user enable --now me4-echo-cancel.service
    ```
 
-2. In the dashboard environment file, set `ME4_MICROPHONE=pipewire:me4.aec.source`, `ME4_SPEAKER=pipewire:me4.aec.sink`, and `ME4_PI_ECHO_CANCEL=1`. Change both devices together. The canceller then owns the USB microphone and speaker, so `plughw` devices are unavailable. Restart `me4-pi-lan.service`. **System** shows echo control on the Audio row.
+2. Switch both devices together and turn the canceller on, then restart Swift: `setup.py install --set ME4_MICROPHONE=pipewire:me4.aec.source --set ME4_SPEAKER=pipewire:me4.aec.sink --set ME4_PI_ECHO_CANCEL=1`, then `setup.py restart`. The canceller then starts and stops with Swift (it is never enabled at boot by itself) and, while it runs, owns the USB microphone and speaker, so `plughw` devices are unavailable. **System** shows echo control on the Audio row.
 
-To roll back, restore the two `plughw` devices, remove `ME4_PI_ECHO_CANCEL`, run `systemctl --user disable --now me4-echo-cancel.service`, and restart the dashboard. Push-to-talk works in both modes. The playback reference is Swift's own reply only. Other Pi audio is not cancelled.
+To roll back, install again with the two `plughw` devices and `--set ME4_PI_ECHO_CANCEL=0`, then `setup.py restart`; stopping Swift stops the canceller and returns the USB devices. Push-to-talk works in both modes. The playback reference is Swift's own reply only. Other Pi audio is not cancelled.
 
 ### Service health
 
-The dashboard starts and supervises its two local stdio speech MCP children on demand. The existing voice requirements install the pinned SDK. The speech children use the existing Deepgram configuration and open no listening ports. The System view reports each MCP service's local readiness, the latest voice request ID, and provider and server timings. A ready MCP service has local credentials configured. The actual provider turn confirms connectivity.
+The dashboard starts its two local stdio speech MCP children during its warm start and supervises them; a child that exits is reopened on the next request. The existing voice requirements install the pinned SDK. The speech children use the existing Deepgram configuration and open no listening ports. The System view reports each MCP service's local readiness, the latest voice request ID, and provider and server timings. A ready MCP service has local credentials configured. The actual provider turn confirms connectivity.
 
-Check boot and service health with `systemctl --user status me4-pi-lan.service me4-pi-lan-jobs.service` and `journalctl --user -b -u me4-pi-lan.service`.
+Check service health with `setup.py status` (or `systemctl --user status me4-pi-lan.service me4-pi-lan-jobs.service`) and `journalctl --user -b -u me4-pi-lan.service`.

@@ -1,0 +1,10 @@
+# Swift ME4 as a whole: started and stopped on request (deploy/pi/setup.py start|stop). Installing or upgrading never
+# enables or starts it. Boot start is an explicit opt-in: setup.py boot on (which enables this target).
+[Unit]
+Description=Swift ME4 (started on request)
+Wants=me4-pi-lan.service me4-pi-lan-jobs.service
+# Reached only when both services are up: the dashboard reports ready after its warm start (Type=notify).
+After=me4-pi-lan.service me4-pi-lan-jobs.service
+
+[Install]
+WantedBy=default.target

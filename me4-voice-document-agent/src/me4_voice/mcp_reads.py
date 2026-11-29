@@ -72,6 +72,7 @@ class Reads:
     def __init__(self, command, token, api=None):
         self.command, self.token, self.api = shlex.split(command), token, api
         self.tools, self.loop, self.error = {}, None, None
+        self.ready = asyncio.Event()  # set once the first connection attempt has listed its tools or failed
 
     @classmethod
     def from_environment(cls):
@@ -100,7 +101,7 @@ class Reads:
         """aiohttp cleanup context: connect in the background (never delay startup), close at shutdown."""
         from langchain.mcp import MCPAdapter
 
-        self.loop, ready = asyncio.get_running_loop(), asyncio.Event()
+        self.loop, ready = asyncio.get_running_loop(), self.ready
         stop = asyncio.Event()
 
         async def hold():

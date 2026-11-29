@@ -34,43 +34,99 @@ Treat a Pi 4 as needing its own qualification run (deploy/pi/ACCEPTANCE.md) befo
 
 ## One-time installation on a Pi
 
+**Swift runs only when you start it.** The Pi is treated as a shared device: after boot Swift is stopped, and installing or upgrading never enables or starts it. `setup.py start` loads and connects everything a first question needs and returns when Swift is ready. `setup.py stop` releases every Swift process, the microphone, the speaker and the GPIO pins, and keeps your data, models and indexes. Starting at boot is an explicit opt-in (`setup.py boot on`).
+
 You need:
-- a Pi with a USB microphone and a USB speaker;
-- Python 3.13 (Raspberry Pi OS ships it), `git` and `openssl`;
-- an OpenRouter key and a Deepgram key;
-- optionally Tavily, GitHub, Spotify and Home Assistant.
+- a Raspberry Pi 5 (reference) or Pi 4, 4 GB or more, running 64-bit Raspberry Pi OS or Debian 13 with Python 3.13;
+- a USB microphone and a USB speaker;
+- `git`, `openssl` and `python3-venv` (`sudo apt-get install -y git openssl python3-venv`);
+- an OpenRouter key and a Deepgram key; optionally Tavily, GitHub, Spotify and Home Assistant.
 
-All commands run as the account that will own the services, never root.
+Run every Pi command as the account that will own Swift, never as root. Set the release once per shell:
 
-1. **Get the release.** A first install needs a full bundle: code plus every pinned wheel (about 252 MiB). Build it on a Linux or WSL computer from a pushed tag, then copy it to the Pi, following [UPGRADE.md step 1](../deploy/pi/UPGRADE.md#1-stage-the-approved-release-services-keep-running), "From the laptop". Later code-only upgrades build on the Pi straight from GitHub.
-2. **Prepare the Pi once.** `init` refuses to run if a configuration already exists. It:
-   - writes `~/.config/me4-voice/pi-lan.env` for this account;
-   - finds the USB microphone and speaker;
-   - downloads the two pinned models and verifies their SHA-256 (`--assets-from DIR` copies them instead);
-   - issues the dashboard's TLS certificate;
-   - creates the sign-in token.
+```bash
+TAG=<release tag from docs/HANDOVER.md, e.g. me4-capability-rc-REV>; REV=${TAG##*-}
+```
 
-   ```bash
-   python3 ~/swift-me4/releases/REV/deploy/pi/setup.py init
-   sudo loginctl enable-linger "$USER"     # start Swift at boot without logging in
-   ```
+### Fresh installation
 
-3. **Install.** `install` builds the Python environment offline from the bundle's hashed wheels, and installs missing system packages with `sudo apt-get`. It also:
-   - asks for the keys with hidden input;
-   - stores each key in its own owner-only file under `~/.config/me4-voice/credentials/`;
-   - runs preflight and the ARM64 qualification tests;
-   - starts both services, and rolls back automatically if they are not healthy.
+1. **Build the full bundle** (code plus every pinned wheel, about 252 MiB) from the tag on a Linux or WSL computer with [uv](https://docs.astral.sh/uv/) and network access to PyPI, then copy it to the Pi. Building it on the Pi itself with uv should work the same way but has not been verified.
 
    ```bash
-   python3 ~/swift-me4/releases/REV/deploy/pi/setup.py install --add-credential deepgram openrouter tavily github
+   git clone --filter=blob:none --no-checkout https://github.com/ercallagon/ai231.git swift-src && cd swift-src
+   git sparse-checkout set --no-cone /me4-voice-document-agent/ && git -c advice.detachedHead=false checkout --detach "$TAG"
+   UV=$(command -v uv) python3 me4-voice-document-agent/deploy/pi/build_release.py bundle HEAD ~/swift-release
+   ssh USER@PI mkdir -p swift-me4 && scp ~/swift-release/swift-me4-$REV-aarch64.tar.gz* USER@PI:swift-me4/
    ```
 
-   Press Enter at a prompt to skip an optional key.
-4. **Trust the certificate and sign in.**
-   - Import `~/.config/me4-voice/tls/ca.pem` on each laptop or phone. Check it against the fingerprint `init` printed.
-   - Open `https://<pi-name>.local:8765/` and enter the token from `~/.config/me4-voice/credentials/voice.env`.
+2. **Unpack and verify it on the Pi.**
+
+   ```bash
+   cd ~/swift-me4 && sha256sum -c swift-me4-$REV-aarch64.tar.gz.sha256
+   mkdir -p releases && tar -x -C releases -f swift-me4-$REV-aarch64.tar.gz
+   (cd releases/$REV && sha256sum -c --quiet SHA256SUMS)
+   SETUP=~/swift-me4/releases/$REV/deploy/pi/setup.py
+   ```
+
+3. **Prepare the Pi once.** `init` finds the USB microphone and speaker (`--microphone`/`--speaker plughw:CARD=...,DEV=0` override it), downloads the two pinned models and checks their SHA-256 (`--assets-from DIR` copies them instead), issues the dashboard's TLS certificate, creates the sign-in token and writes `~/.config/me4-voice/pi-lan.env`. It refuses if a configuration already exists. Linger keeps a started Swift running after you log out of SSH; it does not start Swift at boot.
+
+   ```bash
+   python3 $SETUP init
+   sudo loginctl enable-linger "$USER"
+   ```
+
+4. **Install.** `install` builds the Python environment offline from the bundle's hashed wheels, installs missing system packages with `sudo apt-get`, asks for each key with hidden input (Enter skips an optional one) and stores it in its own owner-only file under `~/.config/me4-voice/credentials/`. It runs preflight and the ARM64 qualification tests (2.5–8 min), backs up, and installs the units. Swift stays stopped.
+
+   ```bash
+   python3 $SETUP install --add-credential deepgram openrouter tavily github
+   ```
+
+5. **Check the keys, then start.** `credentials` makes free, read-only requests to each configured provider and prints whether the key is accepted, with its limit or usage; it never prints a key. `start` returns once Swift is ready (see [Operation](#operation)).
+
+   ```bash
+   python3 $SETUP credentials
+   python3 $SETUP start
+   ```
+
+6. **Trust the certificate and sign in.** Import `~/.config/me4-voice/tls/ca.pem` on each laptop or phone, checking it against the fingerprint `init` printed. Open `https://<pi-name>.local:8765/` and enter the token from `~/.config/me4-voice/credentials/voice.env` (read it on the Pi with `cat`).
 
 Running `init` or `install` again at the same release changes nothing.
+
+### Upgrading an existing installation
+
+Code-only releases (requirements unchanged) are built on the Pi straight from the GitHub tag, and the SHA-256 recorded with the release proves the Pi runs exactly the published code. Follow [UPGRADE.md step 1, "From GitHub"](../deploy/pi/UPGRADE.md#1-stage-the-approved-release-services-keep-running), then:
+
+```bash
+SETUP=~/swift-me4/releases/$REV/deploy/pi/setup.py
+python3 $SETUP check          # read-only: environment, credentials found, what will change
+python3 $SETUP credentials    # read-only: the existing keys are reused; this confirms the providers accept them
+python3 $SETUP install        # gate, stop a running Swift, back up, switch; Swift stays stopped
+python3 $SETUP start
+```
+
+`install --start` starts Swift once after the switch and rolls back by itself if it is not healthy. An upgrade from a release that enabled the services at boot (Baseline 2 and earlier) removes that boot start and says so. Existing credentials are collected from where the running services find them; you are asked only for ones that are missing.
+
+### Operation
+
+```bash
+python3 $SETUP start      # warm start: speech children, retrieval model, MCP connections, audio devices, context
+python3 $SETUP status     # each service's state, memory and CPU time, readiness, boot setting, temperature
+python3 $SETUP stop       # stop everything Swift owns and confirm no Swift process remains
+python3 $SETUP restart    # stop, then start (after a configuration change)
+python3 $SETUP boot on    # opt in: start Swift at boot (off by default); boot off undoes it
+python3 $SETUP rollback   # restore the state before the last install; add --start to run the restored release
+journalctl --user -b -u me4-pi-lan -u me4-pi-lan-jobs   # logs (no document text or secrets)
+```
+
+**Start** returns when the dashboard reports ready (systemd `Type=notify`). It prints, for example, `Ready in 6.2 s; everything configured is connected`, or names what needs attention: `speech` (Deepgram), `documents`, `github_reads`, `mcp_services` or `audio`. A part that is not configured is reported, never hidden, and typed questions keep working without voice. If the dashboard is not healthy within 60 s, `start` stops Swift again and prints the log command. After a start, `/api/status` carries the same readiness under `lifecycle`.
+
+**What a start loads.** The two speech MCP children, BGE and its ONNX session for the active index, the index's vectors (one local retrieval, no model call), the GitHub MCP reads and any optional MCP services, a check that the configured microphone and speaker exist (the echo canceller's nodes when it is on), and the durable conversation context. The wake and VAD models load at process start. Hands-free listening begins when a signed-in dashboard selects **Arm Hey Swift**; closing that tab releases the microphone.
+
+**What a start does not do.** It never resumes an unfinished ZIP import by itself. An import that was still indexing when Swift stopped shows "Import paused when Swift stopped"; select **Resume** in Documents to continue from its saved checkpoints.
+
+**Stop** stops the target, both services, the echo canceller and any import scope, then checks that no process remains in a Swift cgroup. Persistent data (documents, indexes, tasks, conversations, spend, device state) stays on disk and is reused at the next start.
+
+**Restart on failure.** While Swift runs, systemd restarts a crashed service (at most 8 times in 120 s). A stopped Swift stays stopped.
 
 ### Credentials and one-time sign-ins
 
@@ -80,8 +136,8 @@ Running `init` or `install` again at the same release changes nothing.
 | Deepgram | Voice (required for speech; typing works without) | `install --add-credential deepgram` |
 | Tavily | Web research (optional) | `install --add-credential tavily` |
 | GitHub | Reading, publishing and managing repositories (optional) | A fine-grained token for the repositories Swift may manage: Administration, Contents, Pages, Issues, Pull requests and Actions, read and write. Use `install --add-credential github`. For the official MCP server add `--github-mcp-archive` (UPGRADE.md). |
-| Spotify | Music (optional; Premium) | Create an app at developer.spotify.com with the redirect URI `http://127.0.0.1:8876/callback`, then run `python3 ~/swift-me4/releases/REV/src/me4_voice/spotify_auth.py` and follow it. Restart the dashboard. |
-| Home Assistant | Smart home (optional) | Enable Home Assistant's **Model Context Protocol Server** integration and create a long-lived access token. Copy `deploy/pi/mcp-services.example.json` to `~/.config/me4-voice/mcp-services.json` and list the tools to allow. Add `ME4_HOME_ASSISTANT_TOKEN=...` to `~/.config/me4-voice/credentials/other.env` (mode 600), then restart. |
+| Spotify | Music (optional; Premium) | Create an app at developer.spotify.com with the redirect URI `http://127.0.0.1:8876/callback`, then run `python3 ~/swift-me4/releases/REV/src/me4_voice/spotify_auth.py` and follow it. Then `setup.py restart`. |
+| Home Assistant | Smart home (optional) | Enable Home Assistant's **Model Context Protocol Server** integration and create a long-lived access token. Copy `deploy/pi/mcp-services.example.json` to `~/.config/me4-voice/mcp-services.json` and list the tools to allow. Add `ME4_HOME_ASSISTANT_TOKEN=...` to `~/.config/me4-voice/credentials/other.env` (mode 600), then `setup.py restart`. |
 
 A missing optional service never stops Swift. Preflight and the dashboard's System view name what is not configured.
 
@@ -90,24 +146,10 @@ A missing optional service never stops Swift. Preflight and the dashboard's Syst
 | Feature | How | Reference |
 | --- | --- | --- |
 | Hands-free "Hey Swift" | Install `requirements-handsfree.txt`, supply ME3's keyword and VAD models, set the three `ME4_WAKE_*`/`ME4_SILERO_MODEL` paths | [README-lan.md](../deploy/pi/README-lan.md#optional-hands-free-setup) |
-| Full-duplex barge-in | PipeWire echo canceller: `deploy/pi/setup-echo-cancel.sh` | [README-lan.md](../deploy/pi/README-lan.md#optional-full-duplex-barge-in) |
+| Full-duplex barge-in | PipeWire echo canceller: `deploy/pi/setup-echo-cancel.sh`, then `install --set ME4_MICROPHONE=pipewire:me4.aec.source --set ME4_SPEAKER=pipewire:me4.aec.sink --set ME4_PI_ECHO_CANCEL=1`. It then starts and stops with Swift | [README-lan.md](../deploy/pi/README-lan.md#optional-full-duplex-barge-in) |
 | RGB LED and TM1637 display | `--set ME4_DEVICE_BACKEND=pi`; the account must be in the `gpio` group | `pi-lan.env.example` |
 | Visual answers from photo pixels | `--set ME4_VISUAL_ANSWERS=1` (sends those pixels to the vision model) | `pi-lan.env.example` |
 | Weather and time zone | `--set ME4_WEATHER_LOCATION=...`, `--set ME4_TIMEZONE=...` | `pi-lan.env.example` |
-
-### Day-to-day operation
-
-```bash
-systemctl --user status me4-pi-lan.service me4-pi-lan-jobs.service     # status
-systemctl --user restart me4-pi-lan.service                            # restart after a configuration change
-systemctl --user stop me4-pi-lan.service me4-pi-lan-jobs.service       # stop (they start again at boot)
-journalctl --user -b -u me4-pi-lan.service                             # logs (no document text or secrets)
-python3 ~/swift-me4/releases/REV/deploy/pi/setup.py check               # what an install would change (read-only)
-python3 ~/swift-me4/releases/NEW/deploy/pi/setup.py install             # upgrade (UPGRADE.md: from a GitHub tag)
-python3 ~/swift-me4/releases/NEW/deploy/pi/setup.py rollback            # undo the last install
-```
-
-Both services start at boot and restart on failure. Each upgrade backs up the configuration and databases before it switches.
 
 ## Development computer (Linux, WSL2; macOS untested)
 

@@ -3,9 +3,12 @@
 Description=Swift ME4 Pi dashboard job worker
 StartLimitIntervalSec=120
 StartLimitBurst=8
+# Part of me4.target (setup.py start and stop). No [Install] section: never started at boot by itself.
+PartOf=me4.target
 
 [Service]
 Type=exec
+TimeoutStopSec=30
 EnvironmentFile=%h/.config/me4-voice/pi-lan.env
 Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 # Nothing leaves the Pi for tracing or model downloads (LangChain/LangGraph, FastEmbed).
@@ -20,6 +23,3 @@ MemoryHigh=1G
 MemoryMax=1536M
 TasksMax=256
 Nice=5
-
-[Install]
-WantedBy=default.target

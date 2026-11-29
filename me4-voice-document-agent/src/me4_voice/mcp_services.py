@@ -75,6 +75,7 @@ class Service:
     def __init__(self, config, environ=None):
         self.config, self.environ = config, os.environ if environ is None else environ
         self.tools, self.session, self.error = {}, None, None
+        self.attempted = asyncio.Event()  # set once the first connection has listed its tools or failed
 
     @property
     def name(self):
@@ -137,11 +138,13 @@ class Services:
                     service.tools = {t.name: t for t in found if service.allowed(t.name)
                                      and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", t.name)}
                     service.session, service.error = client, None
+                    service.attempted.set()
                     await stop.wait()
             except Exception as error:  # a missing optional service never stops Swift; no detail leaves here
                 service.error = f"{type(error).__name__}"
             finally:
                 service.tools, service.session = {}, None
+                service.attempted.set()
 
         held = [asyncio.create_task(hold(s)) for s in self.services.values()]
         yield

@@ -3,10 +3,18 @@
 
 Run it from the staged release (UPGRADE.md step 1), as the service user, never as root:
 
-    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py init       # first time only: config, models, TLS, token
-    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py check      # read-only: what install would do
-    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py install    # gate, back up, switch, verify (auto-rollback)
-    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py rollback   # restore the state before the last install
+    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py init         # first time only: config, models, TLS, token
+    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py check        # read-only: what install would do
+    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py credentials  # read-only: are the stored keys accepted?
+    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py install      # gate, back up, switch; Swift stays stopped
+    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py start        # warm start; returns when Swift is ready
+    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py status       # state, readiness, memory, CPU, temperature
+    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py stop         # release every Swift process and device
+    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py boot on|off  # opt in to (or out of) starting at boot
+    python3 ~/swift-me4/releases/REV/deploy/pi/setup.py rollback     # restore the state before the last install
+
+The Pi is shared: Swift is stopped after boot unless the owner ran "boot on". Installing or upgrading never enables
+or starts it ("install --start" starts it once, with automatic rollback if it is not healthy).
 
 Credentials go to owner-only files under ~/.config/me4-voice/credentials/ (one per provider). Existing ones are
 collected, without being printed, from where the running services find them today. Only key names and file
@@ -39,7 +47,9 @@ TLS = CONFIG / "tls"
 UNITS = HOME / ".config" / "systemd" / "user"
 ENV = CONFIG / "pi-lan.env"
 DASHBOARD, WORKER = SERVICES = ("me4-pi-lan", "me4-pi-lan-jobs")
-ECHO = "me4-echo-cancel"  # optional PipeWire echo canceller (setup-echo-cancel.sh); rollback restores its state
+ECHO = "me4-echo-cancel"  # optional PipeWire echo canceller (setup-echo-cancel.sh); starts and stops with Swift
+TARGET = "me4.target"  # Swift as a whole: start, stop and the boot opt-in act on it
+UNIT_FILES = (*[f"{service}.service" for service in SERVICES], TARGET, f"{ECHO}.service")
 DROP_IN = "swift-credentials.conf"
 # file stem: (key, services that load it, required)
 SECRETS = {"voice": ("ME4_VOICE_TOKEN", (DASHBOARD,), True),
@@ -47,6 +57,7 @@ SECRETS = {"voice": ("ME4_VOICE_TOKEN", (DASHBOARD,), True),
            "openrouter": ("ME4_OPENROUTER_API_KEY", SERVICES, True),
            "tavily": ("ME4_TAVILY_API_KEY", SERVICES, False),
            "github": ("ME4_GITHUB_TOKEN", SERVICES, False)}
+GITHUB_TOKEN_NAMES = ("ME4_GITHUB_TOKEN",)  # the only name github.read_token accepts
 OTHER = "other"  # any other secret-named setting found in pi-lan.env (for example Spotify), dashboard only
 SECRET_WORDS = ("TOKEN", "KEY", "SECRET", "PASSWORD")
 NOT_SECRET = {"ME4_TLS_KEY", "ME4_TLS_CERT", "ME4_WAKE_KEYWORDS"}  # paths
@@ -281,8 +292,15 @@ def next_env(folder, venv, plan_):
     return "\n".join(lines) + "\n"
 
 
-def dropin_text(service):
-    lines = ["# Written by deploy/pi/setup.py: Swift's credentials, one owner-only file per provider.", "[Service]"]
+def echo_enabled(env_text):
+    return "ME4_PI_ECHO_CANCEL=1" in [line.strip() for line in env_text.splitlines()]
+
+
+def dropin_text(service, echo=False):
+    lines = ["# Written by deploy/pi/setup.py: Swift's credentials, one owner-only file per provider."]
+    if service == DASHBOARD and echo:  # ME4_PI_ECHO_CANCEL=1: the canceller starts and stops with the dashboard
+        lines += ["[Unit]", f"Wants={ECHO}.service"]
+    lines.append("[Service]")
     for stem, (_, services, _) in SECRETS.items():
         if service in services:
             lines.append(f"EnvironmentFile=-%h/.config/me4-voice/credentials/{stem}.env")
@@ -424,7 +442,7 @@ def backup_database(source, target):
 
 
 def service_states():
-    return {service: systemctl("is-active", service, check=False).stdout.strip() for service in SERVICES}
+    return {service: systemctl("is-active", service, check=False).stdout.strip() for service in (*SERVICES, ECHO)}
 
 
 def upload_identity(pointer):
@@ -435,14 +453,19 @@ def upload_identity(pointer):
     return identity
 
 
-def stop_ingest_scopes(path):
+def stop_ingest_scopes(path, every=False):
     # Scoped imports are outside the dashboard's cgroup. Closing them leaves SQLite checkpoints intact.
-    if not path or not (pointer := Path(path) / "upload.json").is_file():
+    if every:
+        prefix = "me4-ingest-"
+        pattern = rf"{prefix}[a-f0-9]{{12}}-[a-f0-9]{{6}}\.scope"
+    elif not path or not (pointer := Path(path) / "upload.json").is_file():
         return
-    prefix = f"me4-ingest-{upload_identity(pointer)[:12]}-"
+    else:
+        prefix = f"me4-ingest-{upload_identity(pointer)[:12]}-"
+        pattern = rf"{prefix}[a-f0-9]{{6}}\.scope"
     listing = systemctl("list-units", "--type=scope", "--state=active", "--no-legend", "--plain", f"{prefix}*.scope")
     scopes = [line.split()[0] for line in listing.stdout.splitlines() if line.strip()]
-    matching = [scope for scope in scopes if re.fullmatch(rf"{prefix}[a-f0-9]{{6}}\.scope", scope)]
+    matching = [scope for scope in scopes if re.fullmatch(pattern, scope)]
     if matching:
         systemctl("stop", *matching)
 
@@ -504,14 +527,15 @@ def take_backup(sha, current, states):
     folder.mkdir(parents=True, mode=0o700)
     manifest = {"release": sha, "created": datetime.now().isoformat(), "active": states, "env": ENV.is_file(),
                 "units": [], "dropins": {}, "databases": {},
-                "echo_cancel": systemctl("is-active", ECHO, check=False).stdout.strip()}
+                "echo_cancel": states.get(ECHO, "inactive")}
     if ENV.is_file():
         shutil.copy2(ENV, folder / "pi-lan.env")
+    manifest["boot"] = boot_state()
+    for name in UNIT_FILES:
+        if (UNITS / name).is_file():
+            shutil.copy2(UNITS / name, folder / name)
+            manifest["units"].append(name)
     for service in SERVICES:
-        unit = UNITS / f"{service}.service"
-        if unit.is_file():
-            shutil.copy2(unit, folder / unit.name)
-            manifest["units"].append(unit.name)
         manifest["dropins"][service] = [conf.name for conf in dropin_files(service)]
         for conf in dropin_files(service):
             (folder / "dropins" / service).mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -552,31 +576,50 @@ def healthy(started_at, wait_s=60):
     return problem
 
 
+def release_units(folder):
+    """The unit files this release installs: both services and the target, plus the echo canceller's unit when
+    setup-echo-cancel.sh installed one (its rendered configuration stays the owner's)."""
+    names = [f"{service}.service" for service in SERVICES] + [TARGET]
+    if (UNITS / f"{ECHO}.service").is_file():
+        names.append(f"{ECHO}.service")
+    return [name for name in names if (folder / "deploy" / "pi" / name).is_file()]
+
+
 def matches_current(env_text, folder):
     if not ENV.is_file() or ENV.read_text() != env_text:
         return False
+    for name in release_units(folder):
+        if not (UNITS / name).is_file() or (UNITS / name).read_bytes() != (folder / "deploy" / "pi" / name).read_bytes():
+            return False
     for service in SERVICES:
-        unit = UNITS / f"{service}.service"
-        if not unit.is_file() or unit.read_bytes() != (folder / "deploy" / "pi" / unit.name).read_bytes():
-            return False
         if [c.name for c in dropin_files(service)] != [DROP_IN] or \
-                (UNITS / f"{service}.service.d" / DROP_IN).read_text() != dropin_text(service):
+                (UNITS / f"{service}.service.d" / DROP_IN).read_text() != dropin_text(service, echo_enabled(env_text)):
             return False
-    return True
+    return not legacy_boot_links()
+
+
+def legacy_boot_links():
+    """Boot links that earlier releases created for the units themselves (not the owner's opt-in, me4.target)."""
+    wants = UNITS / "default.target.wants"
+    return [link for name in UNIT_FILES if name != TARGET for link in [wants / name] if link.is_symlink()]
 
 
 def switch(folder, env_text):
+    """Install the release's configuration and units. Never enables or starts anything."""
+    if legacy_boot_links():  # earlier releases enabled the services at boot; only "boot on" may do that now
+        systemctl("disable", *[name for name in UNIT_FILES if name != TARGET], check=False)
+        say("Removed the boot start that earlier releases enabled for the services. To start Swift at boot, opt in "
+            f"with: python3 {Path(__file__).resolve()} boot on")
     write_private(ENV, env_text)
+    for name in release_units(folder):
+        shutil.copyfile(folder / "deploy" / "pi" / name, UNITS / name)
+        os.chmod(UNITS / name, 0o644)
     for service in SERVICES:
-        shutil.copyfile(folder / "deploy" / "pi" / f"{service}.service", UNITS / f"{service}.service")
-        os.chmod(UNITS / f"{service}.service", 0o644)
         for conf in dropin_files(service):
             if conf.name != DROP_IN:
                 conf.unlink()  # its copy is in the backup
-        write_private(UNITS / f"{service}.service.d" / DROP_IN, dropin_text(service))
+        write_private(UNITS / f"{service}.service.d" / DROP_IN, dropin_text(service, echo_enabled(env_text)))
     systemctl("daemon-reload")
-    systemctl("enable", *[f"{service}.service" for service in SERVICES])
-    systemctl("start", *[f"{service}.service" for service in SERVICES])
 
 
 def install(args):
@@ -600,16 +643,19 @@ def install(args):
         install_mcp(args.github_mcp_archive)
     collect_credentials(plan_, args)
     env_text = next_env(folder, venv, plan_)
-    if matches_current(env_text, folder) and healthy(datetime.now().strftime("%Y-%m-%d %H:%M:%S"), 10) is None:
-        say(f"Already at {sha} and healthy. Nothing changed.")
-        return 0
+    if matches_current(env_text, folder):
+        say(f"Already installed at {sha}. Nothing changed.")
+        return start_swift(args.health_wait) if args.start else 0
     candidate = CONFIG / f"pi-lan.env.{sha}"
     write_private(candidate, env_text)
     if problem := gate(folder, venv, candidate, plan_["current"]):
         say(f"Not switched: {problem}. The running services were not touched.")
         return 1
-    states = service_states()  # before stopping: rollback restarts exactly what was running
-    systemctl("stop", *[f"{service}.service" for service in SERVICES], check=False)
+    states = service_states()  # recorded in the backup: a rollback after a failed --start restarts what ran
+    was_running = any(state == "active" for state in states.values())
+    if was_running:
+        say("Stopping the running Swift for the switch; it stays stopped unless you pass --start.")
+    stop_units()
     try:
         stop_ingest_scopes(plan_["current"].get("ME4_UPLOADS_DIR"))
         backup = take_backup(sha, plan_["current"], states)
@@ -620,38 +666,49 @@ def install(args):
         say(f"Not switched: backup failed ({type(error).__name__}).")
         return 1
     say(f"Backed up the previous configuration and databases to {backup}")
-    started_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    undo = f"python3 {Path(__file__).resolve()} rollback {backup}"
     try:
         switch(folder, env_text)
-        problem = healthy(started_at, args.health_wait)
     except (OSError, subprocess.CalledProcessError) as error:
-        problem = f"{type(error).__name__} while switching"
-    if problem:
-        say(f"Health check failed: {problem}. Rolling back.")
-        rollback(backup)
+        say(f"Switch failed: {type(error).__name__}. Rolling back.")
+        rollback(backup, start=was_running)
         return 1
-    say(f"Swift {sha} is running and healthy. To undo: python3 {Path(__file__).resolve()} rollback {backup}")
+    if not args.start:
+        say(f"Swift {sha} is installed and stopped. Start it with: python3 {Path(__file__).resolve()} start")
+        say(f"Boot start: {boot_state()}. To undo the install: {undo}")
+        return 0
+    if problem := start_swift(args.health_wait, stop_on_failure=False, report=False):
+        say(f"Health check failed: {problem}. Rolling back.")
+        rollback(backup, start=was_running)
+        return 1
+    say(f"Swift {sha} is running and healthy. To undo: {undo}")
     return 0
 
 
-def rollback(folder, discard_tasks=True):
+def rollback(folder, discard_tasks=True, start=False):
     folder = Path(folder).resolve()
     manifest = json.loads((folder / "manifest.json").read_text())
     if not discard_tasks and (busy := live_tasks(read_env(ENV) if ENV.is_file() else {})):
         raise SystemExit(f"{busy} background task(s) are not finished; rollback restores the task database from "
                          "before the install, which drops them. Finish or cancel them, or pass --discard-tasks. "
                          "Nothing was changed.")
-    systemctl("stop", *[f"{service}.service" for service in SERVICES], check=False)
+    stop_units()
     if manifest.get("uploads"):
         current = read_env(ENV) if ENV.is_file() else {}
         stop_ingest_scopes(current.get("ME4_UPLOADS_DIR"))
     if manifest["env"]:
         write_private(ENV, (folder / "pi-lan.env").read_text())
-    for service in SERVICES:
-        name = f"{service}.service"
+    for name in UNIT_FILES:
         if name in manifest["units"]:
             shutil.copyfile(folder / name, UNITS / name)
             os.chmod(UNITS / name, 0o644)
+        elif (UNITS / name).is_file() and name != f"{ECHO}.service":  # installed by the newer release
+            if name == TARGET:
+                systemctl("disable", TARGET, check=False)
+            (UNITS / name).unlink()
+    if legacy_boot_links():  # a restored older unit is never started at boot by itself
+        systemctl("disable", *[name for name in UNIT_FILES if name != TARGET], check=False)
+    for service in SERVICES:
         for conf in dropin_files(service):
             conf.unlink()
         for conf_name in manifest["dropins"].get(service, []):
@@ -668,16 +725,208 @@ def rollback(folder, discard_tasks=True):
         os.replace(stray, folder / "checkpoints-set-aside.sqlite")  # written after the backup: kept, not resumed
         for suffix in ("-wal", "-shm"):
             Path(stray + suffix).unlink(missing_ok=True)
-    if manifest.get("echo_cancel", "active") != "active":  # enabled with this release: give the USB devices back
-        systemctl("disable", "--now", f"{ECHO}.service", check=False)
     systemctl("daemon-reload")
     active = [f"{service}.service" for service, state in manifest["active"].items() if state == "active"]
-    if active:
-        systemctl("start", *active)
+    if start and active:
+        systemctl("start", *active, check=False)
     states = systemctl("is-active", *SERVICES, check=False).stdout.split()
-    say(f"Restored the state from before {manifest['release']} ({folder.name}); services: {' '.join(states)}.")
+    say(f"Restored the state from before {manifest['release']} ({folder.name}); services: {' '.join(states)}. "
+        f"Boot start: {boot_state()}.")
+    if not start:
+        say("Swift stays stopped; start the restored release with setup.py start (or rollback --start).")
+        return 0
     return 0 if all(state == "active" for state, service in zip(states, SERVICES)
                     if manifest["active"].get(service) == "active") else 1
+
+
+def boot_state():
+    state = systemctl("is-enabled", TARGET, check=False).stdout.strip() or "not installed"
+    return "on (opted in)" if state == "enabled" else "off"
+
+
+def lingering():
+    return run(["loginctl", "show-user", getpass.getuser(), "--property=Linger"], check=False,
+               capture_output=True).stdout.strip() == "Linger=yes"
+
+
+def stop_units():
+    systemctl("stop", *UNIT_FILES, check=False)
+
+
+def own_processes():
+    """PIDs of this user's processes in a Swift cgroup (services, echo canceller, import scopes)."""
+    found = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit() or int(entry.name) == os.getpid():
+            continue
+        try:
+            if entry.stat().st_uid != os.getuid():
+                continue
+            cgroup = (entry / "cgroup").read_text()
+        except OSError:
+            continue
+        if re.search(r"/(me4-pi-lan(-jobs)?\.service|me4-echo-cancel\.service|me4-ingest-[a-f0-9-]+\.scope)(/|$)",
+                     cgroup, re.M):
+            found.append(int(entry.name))
+    return found
+
+
+def start_swift(wait_s=60, stop_on_failure=True, report=True):
+    """Start Swift and return once it is ready, or stop it again if it is not healthy. Returns 0 (or None when
+    report is False) on success, else 1 (or the problem)."""
+    if not ENV.is_file() or not (UNITS / f"{DASHBOARD}.service").is_file():
+        raise SystemExit("Swift is not installed: run init and install first. Nothing was started.")
+    if not lingering():
+        say(f"Note: without linger Swift stops when you log out. Keep it running: sudo loginctl enable-linger "
+            f"{getpass.getuser()}")
+    started_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    clock = time.monotonic()
+    say("Starting Swift: loading models, connecting speech and MCP services, checking audio ...")
+    units = [TARGET] if (UNITS / TARGET).is_file() else \
+        [f"{service}.service" for service in SERVICES]  # a release from before me4.target (after a rollback)
+    systemctl("start", *units, check=False)  # returns after the dashboard's warm start reports ready
+    problem = healthy(started_at, wait_s)
+    if problem:
+        if stop_on_failure:
+            stop_units()
+            say(f"Start failed: {problem}. Swift was stopped again. Logs: journalctl --user -u {DASHBOARD} "
+                f"-u {WORKER} --since '{started_at}'")
+        return 1 if report else problem
+    if report:
+        say(f"Swift is ready ({time.monotonic() - clock:.1f} s). {readiness()}")
+        say(f"Dashboard: https://{platform.node().split('.')[0]}.local:8765/  Stop it with: "
+            f"python3 {Path(__file__).resolve()} stop")
+        return 0
+    return None
+
+
+def readiness():
+    return systemctl("show", f"{DASHBOARD}.service", "--property=StatusText", "--value", check=False).stdout.strip()
+
+
+def stop_swift():
+    clock = time.monotonic()
+    stop_units()
+    stop_ingest_scopes(None, every=True)
+    units = systemctl("list-units", "--all", "--no-legend", "--plain", "--state=active,activating,deactivating",
+                      "me4-*", check=False).stdout.split()
+    left = [name for name in units if name.startswith("me4-") and "." in name]
+    processes = own_processes()
+    if left or processes:
+        say(f"Still running after the stop: units {', '.join(left) or 'none'}; processes {processes or 'none'}.")
+        return 1
+    say(f"Swift is stopped ({time.monotonic() - clock:.1f} s): no Swift unit or process remains; the microphone, "
+        f"speaker and GPIO are released. Data, models and indexes are kept. Boot start: {boot_state()}.")
+    return 0
+
+
+def temperature():
+    try:
+        celsius = int(Path("/sys/class/thermal/thermal_zone0/temp").read_text()) / 1000
+    except (OSError, ValueError):
+        return "unknown"
+    throttled = run(["vcgencmd", "get_throttled"], check=False, capture_output=True).stdout.strip() \
+        if shutil.which("vcgencmd") else ""
+    return f"{celsius:.1f} °C" + (f", {throttled}" if throttled else "")
+
+
+def status_swift():
+    for name in (f"{DASHBOARD}.service", f"{WORKER}.service", f"{ECHO}.service"):
+        fields = dict(line.split("=", 1) for line in systemctl(
+            "show", name, "--property=ActiveState,SubState,MemoryCurrent,CPUUsageNSec,LoadState",
+            check=False).stdout.splitlines() if "=" in line)
+        if fields.get("LoadState") == "not-found":
+            continue
+        memory = fields.get("MemoryCurrent", "")
+        cpu = fields.get("CPUUsageNSec", "")
+        say(f"{name:<24} {fields.get('ActiveState', '?')} ({fields.get('SubState', '?')})"
+            + (f", memory {int(memory) / 2**20:.0f} MiB" if memory.isdigit() else "")
+            + (f", CPU time {int(cpu) / 1e9:.1f} s" if cpu.isdigit() else ""))
+    if line := readiness():
+        say(f"Readiness: {line}")
+    say(f"Boot start: {boot_state()}. Keeps running after logout (linger): {'yes' if lingering() else 'no'}.")
+    say(f"Temperature: {temperature()}")
+    return 0
+
+
+def boot(on):
+    if on:
+        if not (UNITS / TARGET).is_file():
+            raise SystemExit("Install this release first: me4.target is not installed. Nothing was changed.")
+        systemctl("enable", TARGET)
+        say("Boot start is on: Swift starts at boot" + (" without a login." if lingering() else
+            f" once you log in (for boot without a login: sudo loginctl enable-linger {getpass.getuser()})."))
+    else:
+        systemctl("disable", *UNIT_FILES, check=False)
+        say("Boot start is off: Swift stays stopped after boot until you run setup.py start.")
+    return 0
+
+
+def get_json(url, headers, data=None):
+    """One request, 10 s, no retry. Returns (HTTP status, JSON body or None, response headers)."""
+    from urllib.error import HTTPError, URLError
+    from urllib.request import Request, urlopen
+
+    request = Request(url, data=data, headers={"User-Agent": "swift-me4-setup", **headers})
+    try:
+        with urlopen(request, timeout=10) as response:  # noqa: S310 (fixed https URLs)
+            return response.status, json.loads(response.read() or b"null"), response.headers
+    except HTTPError as error:
+        return error.code, None, error.headers
+    except (URLError, OSError, ValueError) as error:
+        return None, type(error).__name__, {}
+
+
+def verify_credentials(values):
+    """Free, read-only provider checks of the stored keys. Prints outcomes and limits, never a key."""
+    checks = []
+    if key := values.get("ME4_OPENROUTER_API_KEY"):
+        code, body, _ = get_json("https://openrouter.ai/api/v1/key", {"Authorization": f"Bearer {key}"})
+        data = (body or {}).get("data", {}) if isinstance(body, dict) else {}
+        limit = data.get("limit")
+        checks.append(("openrouter", code == 200, f"accepted; used ${data.get('usage', 0):.4f}"
+                       + (f" of a ${limit} limit" if limit is not None else ", no key limit") if code == 200
+                       else f"refused (HTTP {code or body})"))
+    if key := values.get("ME4_DEEPGRAM_API_KEY"):
+        code, body, _ = get_json("https://api.deepgram.com/v1/projects", {"Authorization": f"Token {key}"})
+        checks.append(("deepgram", code == 200, f"accepted; {len((body or {}).get('projects', []))} project(s)"
+                       if code == 200 else f"refused (HTTP {code or body})"))
+    if key := values.get("ME4_TAVILY_API_KEY"):
+        code, body, _ = get_json("https://api.tavily.com/usage", {"Authorization": f"Bearer {key}"})
+        usage = (body or {}).get("key", {}) if isinstance(body, dict) else {}
+        checks.append(("tavily", code == 200, f"accepted; {usage.get('usage', '?')} of "
+                       f"{usage.get('limit') or 'unlimited'} credits used" if code == 200
+                       else f"refused (HTTP {code or body})"))
+    if key := next((values[name] for name in GITHUB_TOKEN_NAMES if values.get(name)), ""):
+        auth = {"Authorization": f"Bearer {key}", "Accept": "application/vnd.github+json"}
+        code, body, headers = get_json("https://api.github.com/user", auth)
+        if code == 200:
+            repos_code, repos, _ = get_json("https://api.github.com/user/repos?per_page=100&affiliation=owner,"
+                                            "collaborator", auth)
+            expiry = headers.get("github-authentication-token-expiration") or "no expiry"
+            checks.append(("github", True, f"accepted for {body.get('login')}; expires {expiry}; "
+                           f"{len(repos) if repos_code == 200 else '?'} repositories visible. Fine-grained "
+                           "permissions (for example Pages write) cannot be listed; the first write reports them"))
+        else:
+            checks.append(("github", False, f"refused (HTTP {code or body})"))
+    for name, key in (("spotify", "ME4_SPOTIFY_REFRESH_TOKEN"), ("home assistant", "ME4_HOME_ASSISTANT_TOKEN")):
+        if values.get(key):  # a Spotify refresh may rotate the token, so neither is exercised here
+            checks.append((name, True, "present; checked on first use (Spotify) or at start (MCP services)"))
+    for stem, (key, _, required) in SECRETS.items():
+        if stem != "voice" and not values.get(key) and not (stem == "github" and any(map(values.get, GITHUB_TOKEN_NAMES))):
+            checks.append((stem, not required, "not configured" + ("" if not required else " (required)")))
+    for name, passed, detail in checks:
+        say(f"{'OK  ' if passed else 'FAIL'}  {name:<15} {detail}")
+    return 0 if all(passed for _, passed, _ in checks) else 1
+
+
+def credentials():
+    values = {}
+    for path in sorted(CREDENTIALS.glob("*.env")) if CREDENTIALS.is_dir() else []:
+        values |= read_env(path)
+    if not values:
+        raise SystemExit(f"No credentials in {CREDENTIALS}; install collects them (install --add-credential ...).")
+    return verify_credentials(values)
 
 
 def audio_device(kind, given):
@@ -775,7 +1024,8 @@ def init(args):
     linger = run(["loginctl", "show-user", getpass.getuser(), "--property=Linger"], check=False,
                  capture_output=True).stdout.strip()
     if linger != "Linger=yes":
-        say(f"To start Swift at boot without a login, run once: sudo loginctl enable-linger {getpass.getuser()}")
+        say("So that a started Swift keeps running after you log out (it still never starts at boot by itself), "
+            f"run once: sudo loginctl enable-linger {getpass.getuser()}")
     say(f"Next: python3 {Path(__file__).resolve()} install --add-credential deepgram openrouter [tavily github]")
     return 0
 
@@ -794,6 +1044,8 @@ def main(argv=None):
         command.add_argument("--health-wait", type=int, default=60, help="seconds to wait for healthy services")
         command.add_argument("--set", action="append", metavar="KEY=VALUE",
                              help="a non-secret ME4_ setting for this release (repeatable), e.g. hands-free assets")
+        command.add_argument("--start", action="store_true",
+                             help="install only: start Swift afterwards (rolls back automatically if unhealthy)")
     first = sub.add_parser("init", help="first-time setup of a Pi that has never run Swift")
     first.add_argument("--microphone", help="ALSA capture device (default: the first USB card arecord -l lists)")
     first.add_argument("--speaker", help="ALSA playback device (default: the first USB card aplay -l lists)")
@@ -803,13 +1055,28 @@ def main(argv=None):
     undo = sub.add_parser("rollback")
     undo.add_argument("backup", nargs="?", default=str(ROOT / "backups" / "latest"))
     undo.add_argument("--discard-tasks", action="store_true", help="roll back even if background tasks are unfinished")
+    undo.add_argument("--start", action="store_true", help="start the restored release if it was running before")
+    for name, text in (("start", "start Swift; returns when it is ready"), ("restart", "stop, then start")):
+        sub.add_parser(name, help=text).add_argument("--wait", type=int, default=60, help="seconds to wait for health")
+    sub.add_parser("stop", help="stop Swift and release every process and device")
+    sub.add_parser("status", help="state, readiness, memory, CPU, boot setting and temperature")
+    sub.add_parser("credentials", help="free read-only checks that the stored provider keys are accepted")
+    boot_command = sub.add_parser("boot", help="opt in to or out of starting Swift at boot (default off)")
+    boot_command.add_argument("setting", choices=["on", "off"])
     args = parser.parse_args(argv)
+    lifecycle = {"start": lambda: start_swift(args.wait), "stop": stop_swift, "status": status_swift,
+                 "restart": lambda: stop_swift() or start_swift(args.wait), "credentials": credentials,
+                 "boot": lambda: boot(args.setting == "on")}
+    if args.command in lifecycle:
+        if os.geteuid() == 0:
+            raise SystemExit("Run as the service user, not root.")
+        return lifecycle[args.command]()
     if args.command not in {"rollback", "init"} and not args.venv and not Path(args.python).is_file():
         raise SystemExit(f"Python interpreter {args.python} not found; install it or pass --python.")
     if os.geteuid() == 0:
         raise SystemExit("Run as the service user, not root (sudo is used only for missing system packages).")
     if args.command == "rollback":
-        return rollback(args.backup, args.discard_tasks)
+        return rollback(args.backup, args.discard_tasks, args.start)
     if args.command == "init":
         return init(args)
     if args.command == "install":
