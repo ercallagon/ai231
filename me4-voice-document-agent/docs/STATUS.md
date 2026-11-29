@@ -1,5 +1,7 @@
 # Submission checkpoint
 
+This file is the dated measurement log, newest section first after this summary. The release history and its index are in [HISTORY.md](HISTORY.md); the next steps are in [HANDOVER.md](HANDOVER.md).
+
 Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. The submitted workflow covers browser ZIP intake, progressive document search, cited answers, browser-controlled Pi USB voice, web research, and durable task status. The last deployed implementation checkpoint is `16da5e5`. The submission checkpoint adds setup files and documentation for reproducing that deployment. (The Pi later ran Baseline 2, `57e7ecf065f2`; every candidate since is laptop-qualified and waits for the Pi.)
 
 | Verified workflow | Result |

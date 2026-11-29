@@ -1,6 +1,6 @@
 # Handover: from the laptop-qualified release to Pi qualification and grading
 
-Current as of 2026-11-29. The feature freeze is in effect: change code only to fix a defect a gate demonstrates. What was done before is in [HISTORY.md](HISTORY.md); this file is what to do next. The Baseline 3+ handover that this file replaces is in Git history (`git show e1bff4cbf355:me4-voice-document-agent/docs/HANDOVER.md`).
+Current as of 2026-11-29. The feature freeze is in effect: change code only to fix a defect a gate demonstrates. What was done before is in [HISTORY.md](HISTORY.md); this file is what to do next. The Baseline 3+ handover that this file replaces is in Git history (`git show 5d4d36a:me4-voice-document-agent/docs/HANDOVER.md`).
 
 ## Current state
 
