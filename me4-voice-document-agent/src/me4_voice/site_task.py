@@ -22,7 +22,7 @@ import signal
 import tempfile
 from time import sleep, time
 
-from . import jobs, openrouter
+from . import github_task, jobs, openrouter
 from .github import OWNER_RE, GitHub, GitHubError, REPO_RE, blob_sha
 
 KIND = "site_task"
@@ -577,7 +577,8 @@ def tools_status():
                        "writes": "mcp" if mcp else "rest" if github else None},
             "chromium": bool(os.environ.get("ME4_CHROMIUM") and Path(os.environ["ME4_CHROMIUM"]).exists()),
             "generator": openrouter_configured(),
-            "tools": [t | {"available": t["backend"] in {"local", "openrouter"} or github is not None} for t in TOOLS]}
+            "tools": [t | {"available": t["backend"] in {"local", "openrouter"} or github is not None}
+                      for t in TOOLS + github_task.TOOLS]}
 
 
 def openrouter_configured():

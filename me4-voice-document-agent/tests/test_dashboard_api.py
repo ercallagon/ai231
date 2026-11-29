@@ -76,7 +76,7 @@ class DashboardApiTests(unittest.IsolatedAsyncioTestCase):
         actions = status["actions"]
         self.assertTrue(actions["enabled"])
         self.assertEqual([t["name"] for t in actions["tools"] if t["consequential"]],
-                         ["github.create_repository", "github.push_files", "github.configure_pages"])
+                         ["github.create_repository", "github.push_files", "github.configure_pages", "github.manage"])
         for secret in ("dg-secret-value", "or-secret-value"):
             self.assertNotIn(secret, text)
 

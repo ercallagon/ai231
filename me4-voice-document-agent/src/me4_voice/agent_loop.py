@@ -18,6 +18,7 @@ for this hybrid; single-intent acceptance 9/9 router, 6/9 loop alone, so single 
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation, getcontext
 import ast
+import json
 import re
 from time import perf_counter
 
@@ -150,10 +151,11 @@ class Loop:
     """One agent turn's tool state; harness.run drives it."""
 
     def __init__(self, db_path, bge_model=None, *, history=(), web=True, submit=None, devices=None, desk=None,
-                 operation_id=None, request_tools=None, cancelled=None, reads=None, documents=()):
+                 operation_id=None, request_tools=None, cancelled=None, reads=None, documents=(), services=None):
         self.db_path, self.bge_model, self.web, self.submit = db_path, bge_model, web, submit
         self.documents = list(dict.fromkeys(documents))  # indexed files containing the request's words
         self.reads = reads  # mcp_reads.Reads: read-only GitHub tools
+        self.services = services  # mcp_services.Services: optional MCP services (for example a smart home)
         self.cancelled = cancelled  # a threading.Event the server sets when the turn is interrupted
         self.devices, self.desk, self.operation_id = devices, desk, operation_id
         self.history = agent.recent_context(history)
@@ -263,6 +265,19 @@ class Loop:
                 result = self.desk.ask_to_cancel(str(args.get("ref") or ""))  # never on ambiguous words
             else:
                 result = self.desk.run(str(args["op"]), str(args.get("ref") or ""))
+        elif self.services and name in self.services.names():
+            if leaked := self.leak(json.dumps(args, ensure_ascii=False), question):
+                return {"error": f"Refused: the request contains a private document detail ({leaked!r}). Use the "
+                                 "user's own words only."}
+            ok, text = self.services.call(name, args)
+            label = self.services.label(name)
+            if not ok:
+                return {"error": f"{label} reported a failure: {text[:300]}"}
+            self.private.append(text)
+            self.ground(text)
+            if self.services.is_action(name):  # the service's own confirmation, never the model's paraphrase
+                self.receipts.append(f"{label} confirmed it.")
+            result = {"status": "answered", "answer": text, "sources": []}
         elif self.reads is not None and name in self.reads.tools:
             if leaked := self.leak(" ".join(str(value) for value in args.values()), question):
                 return {"error": f"Refused: the request contains a private document detail ({leaked!r}). Use the "
@@ -308,7 +323,8 @@ class Loop:
         return out + [{"role": "user", "content": question}]
 
     def finish(self, status, answer, reason, started, usage, model_ms, rounds):
-        info = [c for c in self.calls if c["name"] not in STATE_TOOLS]
+        info = [c for c in self.calls if c["name"] not in STATE_TOOLS
+                and not (self.services and self.services.is_action(c["name"]))]
         if reason == "interrupted":
             pass  # interrupted() already said what happened, in the receipts
         elif not info and self.receipts:  # devices and tasks only: Swift's own receipts, never a paraphrase

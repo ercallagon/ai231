@@ -590,14 +590,26 @@ function renderStatus() {
       !s.actions?.enabled ? "Disabled" : s.actions.github.configured ? "GitHub ready" : "Local only",
       s.actions ? [["GitHub", s.actions.github.configured ? `Configured · writes via ${s.actions.github.writes === "mcp" ? "GitHub MCP" : "REST"}`
           : s.actions.github.error ? s.actions.github.error.replaceAll("_", " ") : "No credential: sites stay local"],
-        ["Approval", "Required before every repository, commit or Pages write"],
+        ["Approval", s.access.token_required ? "A signed-in typed request authorizes its own steps; spoken requests and deletions wait for one approval in Tasks"
+          : "Every repository, commit or Pages write waits for approval in Tasks"],
         ["Browser check", s.actions.chromium ? "Headless Chromium, no network" : "Static checks only"],
         ["Tools", s.actions.tools.filter((t) => t.available).length + " of " + s.actions.tools.length + " available"]]
         : [["Actions", "Unavailable"]]),
     devicesCard(lastDevices),
+    servicesCard(s.services),
     serviceCard("Access", s.access.token_required ? "ok" : "", s.access.token_required ? "Token required" : "Local only",
       [["Clients", s.access.token_required ? "Every request needs the shared token" : "Bound to this computer"]]),
   );
+}
+
+function servicesCard(v) {
+  if (!v || (!v.configured && !v.error)) {
+    return serviceCard("Connected services", "", "None", [["Add", "List MCP services (for example Home Assistant) in ~/.config/me4-voice/mcp-services.json"]]);
+  }
+  if (v.error) return serviceCard("Connected services", "warn", "Config error", [["File", v.error]]);
+  const up = v.services.filter((x) => x.connected).length;
+  return serviceCard("Connected services", up === v.services.length ? "ok" : "warn", `${up} of ${v.services.length} connected`,
+    v.services.map((x) => [x.label, x.connected ? `${x.tools.length} tool(s) via MCP ${x.transport}` : `Unavailable${x.error ? ` (${x.error})` : ""}`]));
 }
 
 function devicesCard(d) {

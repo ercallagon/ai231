@@ -1,0 +1,15 @@
+{
+  "services": [
+    {
+      "name": "home",
+      "label": "Home Assistant",
+      "url": "http://homeassistant.local:8123/api/mcp",
+      "credential": "ME4_HOME_ASSISTANT_TOKEN",
+      "allow": ["HassTurnOn", "HassTurnOff", "HassLightSet", "HassClimateSetTemperature", "GetLiveContext"],
+      "actions": ["HassTurnOn", "HassTurnOff", "HassLightSet", "HassClimateSetTemperature"],
+      "words": ["light", "lamp", "switch", "plug", "fan", "heating", "thermostat", "temperature", "blinds", "cover",
+                "lock", "room", "kitchen", "bedroom", "living", "home", "house"],
+      "about": "lights, switches, climate and other devices exposed by Home Assistant"
+    }
+  ]
+}

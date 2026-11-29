@@ -109,6 +109,9 @@ ROUTE_PROMPT = (
     "commit files, create a branch, open or merge a pull request, open, close or comment on an issue, publish a "
     "release, fork a repository, turn on Pages or run a workflow. "
     "When it is empty, use clarify for those and say GitHub reading is not set up. "
+    "connected_services lists optional services Swift is connected to, each with what it covers (for example a "
+    "smart home). Use agent for requests that need one of them, such as a named room's or device's lights, "
+    "switches or climate; keep action for Swift's own light, timers, alarms, reminders, weather and music. "
     "Set answer only for direct or clarify, and leave unused text fields empty; for other routes set "
     "task_goal empty and task_publish and task_edit false."
 )
@@ -569,12 +572,12 @@ def start_github_task(task, submit):
 
 
 def compose(db_path, bge_model, question, history, web, tasks, devices, desk, operation_id, cancelled=None,
-            reads=None, probe=()):
+            reads=None, probe=(), services=None):
     """The agent route: LangChain's create_agent loop (harness.py) over Swift's tools and guards."""
     from . import agent_loop, harness
 
     state = agent_loop.Loop(db_path, bge_model, history=history, web=web, submit=tasks, devices=devices, desk=desk,
-                            operation_id=operation_id, cancelled=cancelled, reads=reads,
+                            operation_id=operation_id, cancelled=cancelled, reads=reads, services=services,
                             documents=[match["file"] for match in probe])
     return harness.run(state, question)
 
@@ -605,7 +608,7 @@ def turn(*args, **kwargs):
 
 
 def routed_turn(db_path, question, bge_model=None, *, previous_question="", history=None, web=None, tasks=None,
-                devices=None, operation_id=None, desk=None, cancelled=None, reads=None, on_text=None):
+                devices=None, operation_id=None, desk=None, cancelled=None, reads=None, on_text=None, services=None):
     """One typed or spoken turn. on_text(new text, closed), when given, receives a direct answer while it streams
     (a voice host speaks it as it arrives; closed once the answer is complete, before the rest of the router's reply
     arrives); every other route, and the checked result, are unchanged."""
@@ -669,6 +672,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             # Pi 2026-11-27: "latest commits in my <repo>" went to web (4 search credits, abstained): the router
             # did not know the official MCP read tools were connected.
             "github_reads": sorted(getattr(reads, "tools", None) or []),
+            "connected_services": services.context() if services else [],
         } | ({"indexed_visuals_available": True} if visuals else {}), ensure_ascii=False), "swift_route", ROUTE_SCHEMA)
         if on_text is None or local_followup or scoped_web or COMPUTED.search(question):
             completion, routing_ms = openrouter.request_completion(*request, effort=ROUTE_EFFORT)
@@ -742,7 +746,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             result = run_action(devices, operation_id, task["action"], task["value"])
         elif route == "agent":  # several capabilities in one request: the bounded tool loop composes them
             result = compose(db_path, bge_model, question, history, web, tasks, devices, desk, operation_id,
-                             cancelled, reads, probe)
+                             cancelled, reads, probe, services)
         elif route == "task_status" and desk is not None and task["op"] == "cancel" and not desk.explicit_cancel(
                 question):
             # Live A/B (2026-11-24): with a build just requested, the router cancelled it for "Okay, stop.",
@@ -756,7 +760,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             result = outcome("abstained", answer, "route_uncertain")
         if route in ESCALATE and result["status"] != "answered" and result.get("reason") in ESCALATE[route]:
             escalated = compose(db_path, bge_model, question, history, web, tasks, devices, desk, operation_id,
-                                cancelled, reads, probe)
+                                cancelled, reads, probe, services)
             if escalated["status"] == "answered":  # else keep the single route's more specific abstention
                 route, result = "agent", escalated | {"escalated_from": route, "usage": {
                     "agent": escalated.get("usage"), route: result.get("usage")}}  # both attempts were paid for

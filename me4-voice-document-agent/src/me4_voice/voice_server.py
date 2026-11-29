@@ -332,6 +332,7 @@ class VoiceApp:
                                              devices=getattr(self, "devices", None), operation_id=request_id,
                                              desk=task_status.Desk(jobs_db, conversation) if jobs_db else None,
                                              cancelled=cancelled, reads=getattr(self, "reads", None),
+                                             services=getattr(self, "services", None),
                                              on_text=on_text)
         except asyncio.CancelledError:
             cancelled.set()
@@ -894,6 +895,7 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
                 "context": conversations.stats() | {"durable": bool(jobs_db)},
                 "spend": conversations.spend(),
                 "actions": site_task.tools_status() | {"enabled": bool(jobs_db)},
+                "services": voice.services.status() if getattr(voice, "services", None) is not None else None,
                 "devices": {"backend": devices.backend, "media": devices.media.configured,
                             "active_schedules": len(devices.schedules())},
                 "access": {"token_required": token is not None},
@@ -927,6 +929,11 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
     voice.reads = mcp_reads.Reads.from_environment()
     if voice.reads is not None:
         app.cleanup_ctx.append(voice.reads.lifecycle)
+    from . import mcp_services  # optional MCP services (Home Assistant and others) from a private config file
+
+    voice.services = mcp_services.Services.from_environment()
+    if voice.services:
+        app.cleanup_ctx.append(voice.services.lifecycle)
     app.cleanup_ctx.append(device_clock)
     app.on_shutdown.append(voice.close_sockets)
     app.on_response_prepare.append(security_headers)
