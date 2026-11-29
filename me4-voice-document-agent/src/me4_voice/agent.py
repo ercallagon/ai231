@@ -591,22 +591,13 @@ def start_task(task, submit):
         job = submit(task)
     except ValueError as error:
         return outcome("abstained", str(error), "task_refused")
-    authorized = bool(job.get("request", {}).get("authorized"))
-    then = (" I'll publish it to GitHub as you asked once it passes its tests." if task["publish"] and authorized
-            else " Publishing to GitHub waits for your approval in Tasks." if task["publish"]
-            else " I'll keep it local; ask me to publish it when you're ready.")
-    if task.get("repository"):
-        start = (f"I'll read {task['repository']} on GitHub, make that change in the background and test it. "
-                 + ("I'll push only the changed files once the tests pass." if authorized else
-                    "Nothing is pushed until you approve the exact changed files in Tasks."))
-        then = ""
-    elif job.get("waits_for_base"):
-        start = ("I'll make that change as soon as the current build finishes, building on its result, and "
-                 "test it before anything else.")
-    else:
-        start = "I've started building that in the background. I'll test it before anything else; ask me how " \
-                "it's going any time."
-    return outcome("answered", f"{start}{then}") | {"task": {"id": job["id"], "kind": job["kind"], "status": job["status"]}}
+    title = task_status.label(job | {"request": {"goal": task["goal"]} | job.get("request", {})})
+    state = "I started" if job["status"] == "running" else "I queued"
+    suffix = ", with publishing subject to your approval in Tasks" if (
+        task["publish"] and not job.get("request", {}).get("authorized")) else ""
+    when = " to follow the current build" if job.get("waits_for_base") else ""
+    return outcome("answered", f"{state} “{title}”{when}{suffix}.") | {
+        "task": {"id": job["id"], "kind": job["kind"], "status": job["status"]}}
 
 
 def start_github_task(task, submit):
@@ -826,6 +817,9 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             if escalated["status"] == "answered":  # else keep the single route's more specific abstention
                 route, result = "agent", escalated | {"escalated_from": route, "usage": {
                     "agent": escalated.get("usage"), route: result.get("usage")}}  # both attempts were paid for
+    if route == "documents" and result["status"] == "abstained" and web and result.get("reason") in {
+            "no_retrieval_matches", "insufficient_evidence"}:
+        result = result | {"answer": "I couldn't verify that from the indexed documents. I can check public sources if you ask."}
     timings = result.get("timings", {}) | {"routing_ms": routing_ms,
                                           "answer_ms": round((perf_counter() - started) * 1_000, 3)}
     if result.get("fallback"):

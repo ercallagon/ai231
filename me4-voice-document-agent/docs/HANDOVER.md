@@ -192,10 +192,7 @@ Venue: **offline** (laptop, no providers: recorded replies, doubles, unit tests)
    - Speak one attribution such as "according to Wikipedia", de-duplicated, and strip IPA, "ⓘ", bracketed pronunciations and markup from the spoken text only (the cited quote stays verbatim in `sources`). Keep stable general knowledge on `direct` in the router prompt.
    - The laptop tests and live router replay passed. Confirm on the Pi that C02 answers the capital directly and speaks the contextual population answer with one attribution.
 4. **G6 + G7 + G8 and speaker controls.** The implementation passed focused laptop checks. Complete the Batch 2 physical checks listed in “G6–G8 and Pi speaker controls” above.
-5. **G9 + G10 + G12: task wording and naming.**
-   - One sentence when a task starts. A short title instead of the truncated goal. Correct plurals. Repository names derived from the subject (for example `kestrel-64-relay-site`), private by default, confirmed before publishing.
-   - Accept: unit tests; then one live publish to a repository the owner names (owner approval required: a GitHub write).
-   - Venue: offline, then live with approval.
+5. **G9 + G10 + G12.** Offline implementation now uses the task receipt as the confirmation, derives a short site title and repository name from the subject, defaults new repositories to private, and reports verified artifact counts with the correct singular or plural. An unsupported document answer can offer a public lookup without starting one. The remaining live gate is an owner-approved publish to a named repository and verification of the resulting artifact. Private GitHub Pages requires a plan that supports it.
 6. **G11, G13, G14.** Treat a cancelled playback write as a normal stop. Define or fix `document_matches`. Normalise numerals in Deepgram keyterms. Venue: offline tests; one Pi replay.
 7. **G17.** Optionally reissue the TLS certificate with the current address from `swift configure`. Venue: offline and Pi.
 

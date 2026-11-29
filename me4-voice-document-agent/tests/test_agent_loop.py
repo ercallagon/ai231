@@ -222,7 +222,7 @@ class LoopTests(unittest.TestCase):
         [job] = [j for j in jobs.overview(self.jobs_db) if j["id"] not in before]
         self.assertIn("6 bar for 15 minutes", job["request"]["goal"])
         self.assertTrue(job["request"]["publish"])
-        self.assertIn("Publishing to GitHub waits for your approval in Tasks.", result["answer"])
+        self.assertIn("publishing subject to your approval in Tasks", result["answer"])
         self.assertEqual(result["task"]["id"], job["id"])
 
     def test_cancel_through_the_loop_still_needs_explicit_words(self):

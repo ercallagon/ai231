@@ -60,9 +60,26 @@ GENERATE_PROMPT = (
 )
 
 
+def site_title(goal):
+    text = " ".join(goal.split()).strip(" .")
+    request = re.match(r"^(?:please )?(?:build|create|make|design|write)\s+", text, re.I)
+    if request:
+        text = re.sub(r"^(?:me |us )?(?:an? |the )?", "", text[request.end():], flags=re.I)
+        if topic := re.search(r"\b(?:website|site|page|app|game)\s+(?:about|for|on)\s+(.+)", text, re.I):
+            text = re.sub(r"^(?:an? |the )", "", topic[1], flags=re.I)
+        text = re.split(r"[.;]|\s+(?:with|using|based on|that)\s+", text, maxsplit=1, flags=re.I)[0]
+    text = re.sub(r"^(?:(?:an?|the|simple|one-page|single-page)\s+)+", "", text, flags=re.I)
+    if len(text) > 80:
+        return "Site build"
+    return text[:1].upper() + text[1:] if text else "Site build"
+
+
 def default_repository(goal):
-    words = re.findall(r"[a-z0-9]+", goal.lower())[:4]
-    return "-".join(["swift", *words])[:60].strip("-") or "swift-site"
+    words = re.findall(r"[a-z0-9]+", site_title(goal).lower())
+    slug = "-".join(words)[:54].rstrip("-")
+    if not slug or not re.search(r"[a-z]", slug):
+        return "swift-site"
+    return slug if words[-1] in {"site", "website", "page", "app", "game"} else f"{slug}-site"
 
 
 def validate_request(request):
@@ -72,7 +89,7 @@ def validate_request(request):
     repository = str(request.get("repository") or default_repository(goal)).strip()
     if not REPO_RE.fullmatch(repository):
         raise ValueError("Use a repository name of letters, digits, '.', '-' or '_'.")
-    visibility = request.get("visibility", "public")
+    visibility = request.get("visibility", "private")
     if visibility not in {"public", "private"}:
         raise ValueError("Visibility must be public or private.")
     base = request.get("base_task")

@@ -56,9 +56,15 @@ class SiteTaskTests(unittest.TestCase):
     def run_worker(self, handler):
         jobs.Worker(self.db, handlers={site_task.KIND: handler}).serve(once=True)
 
+    def test_default_site_identity_uses_the_topic_and_private_visibility(self):
+        request = site_task.validate_request({
+            "goal": "Build a simple one-page website about the Kestrel-64 relay with a blue heading."})
+        self.assertEqual(request["repository"], "kestrel-64-relay-site")
+        self.assertEqual(request["visibility"], "private")
+
     def submit(self, **request):
         return jobs.submit_task(self.db, site_task.KIND, {"goal": "Make a tide clock page", "repository": "tide-clock",
-                                                          "publish": True} | request)
+                                                          "publish": True, "visibility": "public"} | request)
 
     def approve(self, job_id):
         job = jobs.get(self.db, job_id)
@@ -420,7 +426,7 @@ class SiteTaskAgentTests(unittest.IsolatedAsyncioTestCase):
         first = await self.turn("Make me a tide clock web page")
         self.assertEqual((first["route"], first["status"], first["task"]["kind"]), ("task", "answered", "site_task"))
         self.assertNotIn(first["task"]["id"], first["answer"], "task IDs stay in the result, not in speech")
-        self.assertIn("ask me how it's going", first["answer"])
+        self.assertEqual(first["answer"], "I queued “Tide clock”.")
         handler = site_task.Handler(generator=Generator(), poll_s=0, polls=2)
         jobs.Worker(self.jobs_db, handlers={site_task.KIND: handler}).serve(once=True)
         job = await (await self.client.get(f"/api/jobs/{first['task']['id']}")).json()
@@ -451,7 +457,7 @@ class SiteTaskAgentTests(unittest.IsolatedAsyncioTestCase):
         jobs.Worker(self.jobs_db, handlers={site_task.KIND: handler}).serve(once=True)
         job = await (await self.client.get(f"/api/jobs/{job['id']}")).json()
         self.assertEqual(job["status"], "completed", job["error"])
-        self.assertIn(b"07:15", self.fake.blobs[self.fake.files_at("swift-test/swift-a-one-page-tide")["index.html"]])
+        self.assertIn(b"07:15", self.fake.blobs[self.fake.files_at("swift-test/tide-clock-site")["index.html"]])
 
         tools = await (await self.client.get("/api/tools")).text()
         status = await (await self.client.get("/api/status")).text()
@@ -465,7 +471,7 @@ class SiteTaskAgentTests(unittest.IsolatedAsyncioTestCase):
         first = (await self.turn("Make me a tide clock web page"))["task"]["id"]
         self.replies = [{"task_goal": "Make the tide time text larger", "task_publish": False, "task_edit": True}]
         steer = await self.turn("Oh, and make the time bigger")
-        self.assertIn("as soon as the current build finishes", steer["answer"])
+        self.assertIn("to follow the current build", steer["answer"])
         second = steer["task"]["id"]
         self.assertEqual(jobs.get(self.jobs_db, second)["request"]["base_task"], first)
         with jobs.connect(self.jobs_db) as db:
@@ -483,8 +489,8 @@ class SiteTaskAgentTests(unittest.IsolatedAsyncioTestCase):
         self.replies = [{"task_goal": "Add a footer with the year", "task_publish": True, "task_edit": False,
                          "task_repository": "swift-test/notes-site"}]
         named = await self.turn("Add a footer to my notes-site repo and push it")
-        self.assertIn("read swift-test/notes-site on GitHub", named["answer"])
-        self.assertIn("Nothing is pushed until you approve", named["answer"])
+        self.assertIn("I queued", named["answer"])
+        self.assertIn("publishing subject to your approval in Tasks", named["answer"])
         request = jobs.get(self.jobs_db, named["task"]["id"])["request"]
         self.assertEqual((request["source_repository"], request["repository"]), ("swift-test/notes-site", "notes-site"))
         for bad in ("../../etc", "notes site", "https://evil.example/x"):

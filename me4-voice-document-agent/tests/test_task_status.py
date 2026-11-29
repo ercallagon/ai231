@@ -87,6 +87,11 @@ class TaskStatusTests(Corpus):
         self.assertIn("“Rainfall in Cebu last week” was cancelled and is not finished.", answer)
         self.assertNotIn("Tour de France", answer.split("Not finished:")[0])
 
+    def test_one_verified_file_uses_singular_status(self):
+        job = jobs.get(self.db, self.moon)
+        job["result"]["manifest"] = [{"path": "index.html"}]
+        self.assertIn("1 file built and tested", task_status.describe(job))
+
     def test_explicit_stop_is_scoped_and_never_guesses(self):
         ambiguous = self.ask("Stop that task")
         self.assertEqual(ambiguous["reason"], "ambiguous_task")
@@ -246,5 +251,5 @@ class InterruptedTurnTests(unittest.IsolatedAsyncioTestCase):
                          ("site_task", "queued", "conv-voice"))
         with patch.object(agent.openrouter, "request_completion", side_effect=AssertionError("model called")):
             status = await voice.agent_turn("What's running?", conversation="conv-later")
-        self.assertIn("“A tide clock page” is queued", status["answer"])
+        self.assertIn("“Tide clock page” is queued", status["answer"])
         self.assertEqual(site_task.KIND, job["kind"])

@@ -839,6 +839,10 @@ def submit_site_task(jobs_db, conversation, task, origin="voice"):
             request["source_repository"] = made[0]  # no stored site to build on: read the repository it produced
         else:
             raise ValueError("I couldn't find a site from this conversation to change.")
+    if not request.get("base_task") and re.search(
+            r"\bpublic\s+(?:GitHub\s+)?(?:repo(?:sitory)?|website|site)\b",
+            task.get("instruction") or "", re.I):
+        request["visibility"] = "public"
     # A typed dashboard instruction that itself asks to publish (or names the repository to change) authorizes the
     # publish steps; Swift's model-set flag alone never does, and spoken requests still wait for approval.
     if origin == "typed" and (task.get("repository") or task["publish"]) and site_task.ASKS_TO_PUBLISH.search(

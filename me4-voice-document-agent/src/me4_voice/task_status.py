@@ -51,6 +51,11 @@ def command(text):
 
 def label(job):
     request = job["request"]
+    if job["kind"] == "site_task":
+        from .site_task import site_title
+
+        title = site_title(request.get("goal") or "")
+        return request.get("repository", title) if title == "Site build" else title
     text = request.get("goal") or request.get("question") or job["kind"].replace("_", " ")
     text = " ".join(str(text).split())
     return text if len(text) <= 80 else text[:77].rsplit(" ", 1)[0] + "…"
@@ -73,7 +78,9 @@ def describe(job):
             return f"{what} is finished and published at {result['url']}" + (
                 f" (commit {commit[:7]})" if commit else "") + f"{checks}."
         if job["kind"] == "site_task":
-            return f"{what} is finished: {len(result.get('manifest') or [])} files built and tested{checks}. " \
+            count = len(result.get("manifest") or [])
+            files = f"{count} file" + ("s" if count != 1 else "")
+            return f"{what} is finished: {files} built and tested{checks}. " \
                    "It is not published."
         return f"{what} is finished; the answer is in Tasks."
     if status == "running":
@@ -122,7 +129,8 @@ class Desk:
         if kinds:
             candidates = [job for job in candidates if job["kind"] in kinds]
         if topic:
-            scored = [(len(topic & tokens(label(job))), job) for job in candidates]
+            scored = [(len(topic & (tokens(label(job)) | tokens(job["request"].get("goal") or ""))), job)
+                      for job in candidates]
             best = max((score for score, _ in scored), default=0)
             candidates = [job for score, job in scored if score == best and score > 0]
         mine = [job for job in candidates if self.conversation
@@ -218,7 +226,7 @@ class Desk:
         found = [job for job in self.live() if about and label(job) == about[1]]
         if not found:
             return self.answer("That task isn't running any more, so there's nothing to stop.", None)
-        return self.cancel(found[:1])
+        return self.cancel(found)
 
     def resume(self, found):
         # Work that stopped by accident comes before work the user deliberately cancelled.
