@@ -32,3 +32,4 @@ test_seed_reuse
 test_diagnostics
 test_github_task
 test_mcp_services
+test_spotify_auth

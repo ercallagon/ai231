@@ -290,6 +290,7 @@ class Spotify:
         if status != 200 or not (value or {}).get("access_token"):
             raise ActionError("Spotify sign-in failed; renew the Spotify credentials.")
         self._token, self._expires = value["access_token"], time() + int(value.get("expires_in", 3600))
+        self._refresh = value.get("refresh_token") or self._refresh  # Spotify may rotate it (ME3 kept the new one)
         return self._token
 
     def play(self, query):
