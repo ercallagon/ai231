@@ -396,6 +396,53 @@ class PiSetupTests(unittest.TestCase):
         self.assertIn("This release has no wheels/ folder", out)
         self.assertFalse([line for line in self.log() if line.split()[0] in ("stop", "start", "daemon-reload")])
 
+    def test_install_copies_scratch_data_into_var_and_keeps_evidence_ids(self):
+        app = self.home / "ai231/me4-voice-document-agent"
+        corpus = app / "scratch/q/zip-workflow.abc"
+        (corpus / "originals").mkdir(parents=True)
+        (corpus / "originals/rule.md").write_text("The cutoff is 41 seconds.")
+        with sqlite3.connect(corpus / "documents.sqlite") as db:
+            db.execute("CREATE VIRTUAL TABLE evidence USING fts5(id UNINDEXED, path UNINDEXED, text)")
+            db.execute("INSERT INTO evidence VALUES ('E-1', ?, 'The cutoff is 41 seconds.')",
+                       (str(corpus / "originals/rule.md"),))
+            db.execute("CREATE TABLE progressive_config (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            db.execute("INSERT INTO progressive_config VALUES ('root', ?)", (str(corpus / "originals"),))
+        dash = app / "scratch/q/dash"
+        (dash / "document-uploads").mkdir(parents=True)
+        (dash / "document-uploads").chmod(0o700)
+        upload = dash / "document-uploads" / ("a" * 32)
+        upload.mkdir()
+        with sqlite3.connect(upload / "documents.sqlite") as db:
+            db.execute("CREATE TABLE progressive_sources (path TEXT PRIMARY KEY)")
+            db.execute("INSERT INTO progressive_sources VALUES (?)", (str(upload / "originals/a.md"),))
+        with sqlite3.connect(dash / "jobs.sqlite") as db:
+            db.execute("CREATE TABLE jobs (id TEXT, status TEXT)")
+        (dash / "voice.jsonl").write_text('{"turn": 1}\n')
+        text = self.env.read_text()
+        for key, value in (("ME4_DB", corpus / "documents.sqlite"), ("ME4_JOBS_DB", dash / "jobs.sqlite"),
+                           ("ME4_UPLOADS_DIR", dash / "document-uploads"), ("ME4_VOICE_LOG", dash / "voice.jsonl")):
+            text = "\n".join(f"{key}={value}" if line.startswith(key + "=") else line for line in text.splitlines()) + "\n"
+        self.private(self.env, text)
+        code, out = self.install()
+        self.assertEqual(code, 0, out)
+        env = self.env.read_text()
+        data = app / "var/data"
+        for key, value in (("ME4_DB", data / "documents/documents.sqlite"), ("ME4_JOBS_DB", data / "jobs.sqlite"),
+                           ("ME4_UPLOADS_DIR", data / "document-uploads"), ("ME4_VOICE_LOG", app / "var/log/voice-turns.jsonl")):
+            self.assertIn(f"{key}={value}\n", env)
+        self.assertNotIn("/scratch/", "".join(l for l in env.splitlines() if l.startswith(("ME4_DB", "ME4_JOBS", "ME4_UP", "ME4_VOICE_LOG"))))
+        with sqlite3.connect(data / "documents/documents.sqlite") as db:
+            self.assertEqual(db.execute("SELECT id, path FROM evidence WHERE evidence MATCH 'cutoff'").fetchall(),
+                             [("E-1", str(data / "documents/originals/rule.md"))])
+            self.assertEqual(db.execute("SELECT value FROM progressive_config").fetchone()[0], str(data / "documents/originals"))
+        self.assertTrue((data / "documents/originals/rule.md").is_file())
+        with sqlite3.connect(data / "document-uploads" / ("a" * 32) / "documents.sqlite") as db:
+            self.assertEqual(db.execute("SELECT path FROM progressive_sources").fetchone()[0],
+                             str(data / "document-uploads" / ("a" * 32) / "originals/a.md"))
+        self.assertEqual((app / "var/log/voice-turns.jsonl").read_text(), '{"turn": 1}\n')
+        with sqlite3.connect(corpus / "documents.sqlite") as db:  # the scratch original is untouched (rollback)
+            self.assertEqual(db.execute("SELECT path FROM evidence").fetchone()[0], str(corpus / "originals/rule.md"))
+
     def test_regression_tests_run_only_when_asked_for(self):
         self.gate(passing=False)
         code, out = self.install()
@@ -542,7 +589,11 @@ class PiSetupTests(unittest.TestCase):
         config = self.home / CONFIG
         env = self.env.read_text()
         root = self.home / RUNTIME
-        self.assertIn(f"ME4_DB={root / 'data/demo.sqlite'}\n", env)
+        app = self.home / 'ai231/me4-voice-document-agent'
+        self.assertIn(f"ME4_DB={app / 'var/data/documents.sqlite'}\n", env)
+        self.assertIn(f"ME4_VOICE_LOG={app / 'var/log/voice-turns.jsonl'}\n", env)
+        self.assertTrue((app / 'var/data/document-uploads').is_dir() and (app / 'var/log').is_dir())
+        self.assertNotIn('/scratch/', env, 'a fresh Pi never depends on scratch folders')
         self.assertIn("ME4_MICROPHONE=plughw:CARD=Device,DEV=0\n", env)
         self.assertIn("ME4_SPEAKER=plughw:CARD=UACDemoV10,DEV=0\n", env, "HDMI is skipped for the USB speaker")
         self.assertIn(f"ME4_TLS_KEY={config / 'tls/server.key'}\n", env)
@@ -560,7 +611,7 @@ class PiSetupTests(unittest.TestCase):
         self.assertNotIn(token.split("=", 1)[1].strip(), out, "the token is never printed")
         for path in (self.env, config / "credentials/voice.env", config / "tls/server.key"):
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600, path)
-        self.assertEqual(stat.S_IMODE((root / "data/document-uploads").stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((app / "var/data/document-uploads").stat().st_mode), 0o700)
         self.assertIn("sudo loginctl enable-linger", out)
         self.assertIn("never starts at boot by itself", out)
         self.assertIn("install --add-credential deepgram openrouter", out)

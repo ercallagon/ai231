@@ -64,7 +64,7 @@ class SwiftCommandTests(unittest.TestCase):
         code, out = self.cli("start")
         self.assertNotEqual(code, 0)
         self.assertIn("not set up", out)
-        self.assertIn("swift 1.1.1 (not set up)", self.cli("--version")[1])
+        self.assertIn("swift 1.2.0 (not set up)", self.cli("--version")[1])
         self.fake_release()
         code, out = self.cli("start", "--mode", "text")
         self.assertEqual(code, 0, out)
@@ -79,8 +79,8 @@ class SwiftCommandTests(unittest.TestCase):
         (folder / "deploy/pi/setup.py").write_text("raise SystemExit(5)\n")
         code, out = self.cli("start")
         self.assertNotEqual(code, 0)
-        self.assertIn("predates swift.py", out)
-        self.assertIn("swift pre-1.1.1 build 0123456789ab", self.cli("--version")[1])
+        self.assertIn("predates the swift command", out)
+        self.assertIn("swift pre-1.2.0 build 0123456789ab", self.cli("--version")[1])
 
     def test_an_older_installation_is_moved_into_the_one_folder_once(self):
         old_root, old_config = self.home / "swift-me4", self.home / ".config/me4-voice"
@@ -115,6 +115,45 @@ class SwiftCommandTests(unittest.TestCase):
                          "EnvironmentFile=%h/ai231/me4-voice-document-agent/var/config/pi-lan.env\n")
         self.assertIn(f"{config}/credentials/openrouter.env", (units / "me4-pi-lan.service.d/swift-credentials.conf").read_text())
         self.assertEqual(self.swift.installed(), root / "releases/aaaaaaaaaaaa")
+
+    def test_the_command_is_swift_unless_another_program_has_the_name(self):
+        folder = self.fake_release()
+        (folder / "deploy/pi/swift.py").write_text("#!/usr/bin/python3\nVERSION = \"1.2.0\"\n")
+        (self.home / "ai231/me4-voice-document-agent/swift.py").write_text("1.1 front end\n")
+        local = self.home / ".local/bin"
+        with patch.dict(os.environ, {"PATH": f"{local}:/usr/bin:/bin"}):
+            self.assertEqual(self.swift.install_cli(folder), "swift")
+            self.assertEqual(self.swift.install_cli(folder), "swift", "rerunning is harmless")
+        cli = self.home / "ai231/me4-voice-document-agent/swift"
+        self.assertEqual((local / "swift").resolve(), cli)
+        self.assertEqual(stat.S_IMODE(cli.stat().st_mode), 0o755)
+        self.assertFalse((self.home / "ai231/me4-voice-document-agent/swift.py").exists())
+        (local / "swift").unlink()
+        toolchain = self.home / "usr-bin"
+        toolchain.mkdir()
+        (toolchain / "swift").write_text("#!/bin/sh\necho swift-lang\n")
+        (toolchain / "swift").chmod(0o755)
+        with patch.dict(os.environ, {"PATH": f"{toolchain}:{local}:/usr/bin:/bin"}):
+            self.assertEqual(self.swift.install_cli(folder), "swift-me4")
+        self.assertFalse((local / "swift").exists(), "the Swift language keeps its name")
+        self.assertEqual(self.cli("--version", path=f"{local}:/usr/bin:/bin")[1].strip(), "swift 1.2.0")
+
+    def test_home_assistant_is_set_up_without_editing_a_file(self):
+        folder = self.fake_release()
+        shutil.copy(PROJECT / "deploy/pi/setup.py", folder / "deploy/pi/setup.py")
+        shutil.copy(PROJECT / "deploy/pi/mcp-services.example.json", folder / "deploy/pi/mcp-services.example.json")
+        answers = iter(["n", "y", "http://ha.lan:8123/"])  # Spotify no, Home Assistant yes, its address
+        with patch("builtins.input", side_effect=lambda prompt="": next(answers)), \
+                patch.object(self.swift.getpass, "getpass", return_value="ha-token-value"):
+            self.assertEqual(self.swift.integrations(folder, offer=True), ["home_assistant"])
+        config = self.home / CONFIG
+        services = json.loads((config / "mcp-services.json").read_text())["services"]
+        self.assertEqual([(s["name"], s["url"]) for s in services], [("home", "http://ha.lan:8123/api/mcp")])
+        self.assertEqual((config / "credentials/other.env").read_text(), "ME4_HOME_ASSISTANT_TOKEN=ha-token-value\n")
+        for name in ("mcp-services.json", "credentials/other.env"):
+            self.assertEqual(stat.S_IMODE((config / name).stat().st_mode), 0o600)
+        from me4_voice import mcp_services
+        self.assertEqual([s["name"] for s in mcp_services.load(config / "mcp-services.json", {})], ["home"])
 
     def test_a_running_swift_is_not_moved(self):
         (self.home / "swift-me4").mkdir()
@@ -151,7 +190,8 @@ class SwiftCommandTests(unittest.TestCase):
         (credentials / "openrouter.env").write_text("ME4_OPENROUTER_API_KEY=keep-me\n")
         answers = iter(["", "dg-new-value", "-", "gh-new-value"])  # openrouter, deepgram, tavily, github
         args = self.swift.main.__globals__["argparse"].Namespace(keys=True, microphone=None, speaker=None,
-                                                                 start_mode="text", boot=None)
+                                                                 start_mode="text", boot=None,
+                                                                 spotify=False, home_assistant=False)
         with patch.object(self.swift.getpass, "getpass", side_effect=lambda prompt: next(answers)) as asked, \
                 patch.object(self.swift, "setup_py", return_value=0) as checked, \
                 patch.object(self.swift, "running", return_value=False):

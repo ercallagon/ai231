@@ -44,6 +44,8 @@ HOME = Path.home()
 APP = HOME / "ai231" / "me4-voice-document-agent"  # the one folder Swift uses on the Pi
 ROOT = APP / "var" / "runtime"  # releases, environments, models, backups
 CONFIG = APP / "var" / "config"  # settings, credentials, TLS
+DATA = APP / "var" / "data"  # documents and their indexes, uploads, tasks, devices
+LOG = APP / "var" / "log"  # the voice-turn log
 # Where releases before 1.1 kept them; swift.py moves both into APP once, and paths are rewritten on install.
 LEGACY = ((str(HOME / "swift-me4"), str(ROOT)), (str(HOME / ".config" / "me4-voice"), str(CONFIG)),
           ("%h/.config/me4-voice", "%h/" + str(CONFIG.relative_to(HOME))))
@@ -116,8 +118,8 @@ def relocate(text):
 
 
 def hint(command):
-    """How to run a setup command: "python3 swift.py ..." (from APP) through swift.py, else this script."""
-    return f"python3 swift.py {command}" if os.environ.get("ME4_CLI") else f"python3 {Path(__file__).resolve()} {command}"
+    """How to run a setup command: "swift ..." through the swift command, else this script."""
+    return f"swift {command}" if os.environ.get("ME4_CLI") else f"python3 {Path(__file__).resolve()} {command}"
 
 
 def asset_url(name):
@@ -289,7 +291,7 @@ def plan(folder, sha, args):
                                              "ME4_TESSDATA") if "/scratch/" in current.get(key, "")}
     return {"release": sha, "current": current, "secrets": secrets, "other_secrets": others, "tls": tls,
             "settings": settings(getattr(args, "set", None)),
-            "scratch_data": scratch, "apt_missing": [] if args.no_apt else missing_apt(),
+            "scratch_data": scratch, "data_moves": data_moves(current), "apt_missing": [] if args.no_apt else missing_apt(),
             "replaced_dropins": [str(p) for s in SERVICES for p in dropin_files(s) if p.name != DROP_IN]}
 
 
@@ -361,8 +363,8 @@ def show(plan_, folder, venv):
         say(f"{key}: copied from {path} into {TLS}")
     for path in plan_["replaced_dropins"]:
         say(f"Drop-in replaced (kept in the backup): {path}")
-    for key, path in plan_["scratch_data"].items():
-        say(f"Note: {key} is under a scratch folder ({path}); it is kept in place and backed up.")
+    for key, (source, target, _) in plan_["data_moves"].items():
+        say(f"{key}: copied from {source} to {target} (the scratch copy is left untouched)")
     if MCP_BINARY.is_file():
         say(f"GitHub MCP server: {MCP_BINARY}")
     for key, value in plan_["settings"].items():
@@ -482,6 +484,84 @@ def backup_database(source, target):
     with sqlite3.connect(Path(source).resolve().as_uri() + "?mode=ro", uri=True) as src, sqlite3.connect(target) as dst:
         src.backup(dst)
     os.chmod(target, 0o600)
+
+
+def data_moves(current):
+    """Data that a qualification run left under a scratch/ folder, and where install copies it: documents (the
+    index with its originals) and uploads into var/data, the voice log into var/log, models into var/runtime.
+    Returns {key: (source, target, new value)}."""
+    moves = {}
+    for key, target in (("ME4_DB", DATA / "documents"), ("ME4_UPLOADS_DIR", DATA / "document-uploads"),
+                        ("ME4_JOBS_DB", DATA / "jobs.sqlite"), ("ME4_DEVICE_DB", DATA / "devices.sqlite"),
+                        ("ME4_VOICE_LOG", LOG / "voice-turns.jsonl"), ("ME4_BGE_MODEL", ROOT / "data/models/bge"),
+                        ("ME4_TESSDATA", ROOT / "data/models/tessdata")):
+        value = current.get(key, "")
+        if "/scratch/" not in value:
+            continue
+        source = Path(value)
+        if key == "ME4_DB" and "scratch" not in source.parent.name:  # the index travels with its originals
+            moves[key] = (source.parent, target, str(target / source.name))
+        elif key == "ME4_DB":
+            moves[key] = (source, DATA / source.name, str(DATA / source.name))
+        else:
+            moves[key] = (source, target, str(target))
+    return moves
+
+
+def rewrite_paths(db_path, pairs):
+    """Absolute paths stored in an index, uploads or tasks database follow the data's new folder. Evidence IDs use
+    paths relative to the indexed folder, so they do not change."""
+    with sqlite3.connect(db_path) as db:
+        tables = db.execute("SELECT name, sql FROM sqlite_master WHERE type='table'").fetchall()
+        virtual = [name for name, sql in tables if (sql or "").upper().startswith("CREATE VIRTUAL")]
+        for name, _ in tables:
+            if name.startswith("sqlite_") or any(name.startswith(v + "_") for v in virtual):
+                continue  # FTS5 shadow tables change through their table
+            columns = [row[1] for row in db.execute(f'PRAGMA table_info("{name}")') if row[2].upper() in ("", "TEXT")]
+            for column in columns:
+                for old, new in pairs:
+                    db.execute(f'UPDATE "{name}" SET "{column}" = replace("{column}", ?, ?) '
+                               f'WHERE instr("{column}", ?) > 0', (old, new, old))
+
+
+def copy_data(moves):
+    """Copy (never move) each item to its permanent place with Swift stopped; databases through SQLite's backup.
+    The scratch originals stay untouched, so rollback still finds them. An earlier copy is set aside, not lost."""
+    pairs = [(str(source), str(target)) for source, target, _ in moves.values()]
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    for source, target, _ in moves.values():
+        if not source.exists():
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if target.exists():
+            target.rename(target.with_name(f"{target.name}.before-{stamp}"))
+        partial = target.with_name(f".{target.name}.partial")
+        if partial.exists():
+            shutil.rmtree(partial) if partial.is_dir() else partial.unlink()
+        if source.is_dir():
+            shutil.copytree(source, partial, symlinks=True,
+                            ignore=shutil.ignore_patterns("*.sqlite", "*.sqlite-wal", "*.sqlite-shm"))
+            for db in source.rglob("*.sqlite"):
+                backup_database(db, partial / db.relative_to(source))
+            for path in [*partial.rglob("*.sqlite"), *partial.rglob("*.json")]:
+                if path.suffix == ".sqlite":
+                    rewrite_paths(path, pairs)
+                else:
+                    text = path.read_text(errors="replace")
+                    new = text
+                    for old, replacement in pairs:
+                        new = new.replace(old, replacement)
+                    if new != text:
+                        path.write_text(new)
+        elif source.suffix == ".sqlite":
+            backup_database(source, partial)
+            rewrite_paths(partial, pairs)
+            if checkpoint_db(source).is_file():
+                backup_database(checkpoint_db(source), checkpoint_db(target))
+        else:
+            shutil.copy2(source, partial)
+        os.replace(partial, target)
+        say(f"Copied {source} to {target}")
 
 
 def service_states():
@@ -673,8 +753,9 @@ def install(args):
     show(plan_, folder, venv)
     missing = [stem for stem, state in plan_["secrets"].items() if state.startswith("MISSING")]
     if missing:
-        raise SystemExit(f"Required credential(s) not found: {', '.join(missing)}. Rerun with --add-credential "
-                         f"{' '.join(missing)} to enter them (hidden). Nothing was changed.")
+        raise SystemExit(f"Required credential(s) not found: {', '.join(missing)}. " + (
+            f"Add them with: {hint('configure')}" if os.environ.get("ME4_CLI") else
+            f"Rerun with --add-credential {' '.join(missing)} to enter them (hidden).") + " Nothing was changed.")
     if busy := live_tasks(plan_["current"]):
         raise SystemExit(f"{busy} background task(s) are not finished (queued, running, waiting for approval or "
                          "interrupted). Finish or cancel them in Tasks, then run install again. Nothing was changed.")
@@ -687,12 +768,14 @@ def install(args):
     collect_credentials(plan_, args)
     if not args.no_wake and not any(plan_["current"].get(key) for key in WAKE_KEYS):
         plan_["settings"] = fetch_wake(ROOT / "data" / "wake") | plan_["settings"]  # --set still wins
+    gate_env = next_env(folder, venv, plan_)  # the data is copied only once Swift is stopped
+    plan_["settings"] = {key: value for key, (_, _, value) in plan_["data_moves"].items()} | plan_["settings"]
     env_text = next_env(folder, venv, plan_)
     if matches_current(env_text, folder):
         say(f"Already installed at {sha}. Nothing changed.")
         return start_swift(args.health_wait) if args.start else 0
     candidate = CONFIG / f"pi-lan.env.{sha}"
-    write_private(candidate, env_text)
+    write_private(candidate, gate_env)
     if problem := gate(folder, venv, candidate, plan_["current"], args.run_tests):
         say(f"Not switched: {problem}. The running services were not touched.")
         return 1
@@ -713,8 +796,10 @@ def install(args):
     say(f"Backed up the previous configuration and databases to {backup}")
     undo = hint("rollback") if os.environ.get("ME4_CLI") else f"python3 {Path(__file__).resolve()} rollback {backup}"
     try:
+        copy_data(plan_["data_moves"])
+        write_private(candidate, env_text)
         switch(folder, env_text)
-    except (OSError, subprocess.CalledProcessError) as error:
+    except (OSError, sqlite3.Error, subprocess.CalledProcessError) as error:
         say(f"Switch failed: {type(error).__name__}. Rolling back.")
         rollback(backup, start=was_running)
         return 1
@@ -1104,8 +1189,9 @@ def init(args):
     data = ROOT / "data"
     fetch_assets(data, args.assets_from)
     wake = fetch_wake(data / "wake", args.assets_from)
-    (data / "document-uploads").mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(data / "document-uploads", 0o700)
+    for folder_ in (DATA / "document-uploads", LOG):
+        folder_.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(folder_, 0o700)
     tls = CONFIG / "tls"
     if not tls.exists():
         CONFIG.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -1120,7 +1206,7 @@ def init(args):
         say(f"Dashboard sign-in token created in {token} (owner-only); read it there with cat when signing in.")
     lines = []
     for line in (folder / "deploy/pi/pi-lan.env.example").read_text().splitlines():
-        line = line.replace("/home/pi/swift-me4", str(ROOT)).replace("/home/pi/.config/me4-voice", str(CONFIG)).replace("/home/pi/", f"{HOME}/")
+        line = line.replace("/home/pi/me4-data", str(DATA)).replace("/home/pi/me4-log", str(LOG)).replace("/home/pi/swift-me4", str(ROOT)).replace("/home/pi/.config/me4-voice", str(CONFIG)).replace("/home/pi/", f"{HOME}/")
         if line.startswith("ME4_MICROPHONE="):
             line = f"ME4_MICROPHONE={microphone}"
         elif line.startswith("ME4_SPEAKER="):

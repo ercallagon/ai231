@@ -29,11 +29,11 @@ The dashboard's spend card is the running meter. Stop if a ceiling is reached.
 
 ## 1. Install and explicit start (pass/fail)
 
-- `python3 swift.py setup` (or `python3 swift.py update`) finishes with "installed and stopped" and nothing in the `systemctl --user` log was enabled or started. The `swift` command (or `swift-me4` when another program has the name) is installed, and `python3 swift.py doctor` passes. Record:
+- `./swift setup` (or `swift update`) finishes with "installed and stopped" and nothing in the `systemctl --user` log was enabled or started. The `swift` command (or `swift-me4` when another program has the name) is installed, and `swift doctor` passes. Record:
   - the environment build time, offline from `wheels/`;
   - the qualification-test time and peak memory under `MemoryMax=1536M`;
   - whether an earlier boot start was removed.
-- `python3 swift.py start` prints "Swift is ready" with the readiness line, which includes `voice: listening for Hey Swift` when the hands-free assets are configured. Record the time to ready and any part it names.
+- `swift start` prints "Swift is ready" with the readiness line, which includes `voice: listening for Hey Swift` when the hands-free assets are configured. Record the time to ready and any part it names.
 - `/api/status` then shows `lifecycle.state` = `ready`, documents ready, speech `asr` and `tts` ready, the answers model configured, the worker running, and spend and context durable.
 - `journalctl --user -u me4-pi-lan -u me4-pi-lan-jobs --since <start>` has no traceback.
 - **Pass:** all of the above.

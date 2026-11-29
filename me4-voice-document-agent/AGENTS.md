@@ -100,3 +100,13 @@ Optional assets enable more tests: `ME4_TEST_GITHUB_MCP`, `ME4_TEST_CHROMIUM`, `
 - **Not run:** the official class benchmark, and anything on a Raspberry Pi 4.
 - **Open document weaknesses** (Round 5): cross-document contradictions and some chart questions come back partial or missing.
 - **Design limits:** calls and SMS are declined. GitHub writes beyond issues, comments, pull requests and forks stay on the connected account.
+
+## Pi installation contract
+
+Every Swift file on the Pi lives in `~/ai231/me4-voice-document-agent` (`var/runtime`, `var/config`, `var/data`, `var/log`); never install elsewhere and never use `scratch/` for production data. There is one first-time procedure and one update procedure, documented in README.md and docs/SETUP.md; keep them identical and do not add others:
+
+- First installation: `mkdir -p ~/ai231/me4-voice-document-agent && cd ~/ai231/me4-voice-document-agent`, download `deploy/pi/swift.py` from `main` as `swift`, `chmod +x swift && ./swift setup`.
+- Update: `swift update`. Keys and integrations: `swift configure`. Lifecycle: `swift start|stop|status|restart|rollback|doctor`.
+- Setup and update run preflight only, never the regression suite; they never start Swift (except restarting one that was running) or enable it at boot.
+- A release is published by tagging `me4-capability-rc-<rev>` and committing `deploy/pi/release.json` (version, tag, commit, code-only and full bundle SHA-256) to `main`. Agents stage with `swift update --download-only` and leave installing and starting to the owner.
+

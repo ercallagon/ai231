@@ -212,3 +212,7 @@ A single bounded live run against the real account found three defects. Each was
 **Decision.** Everything Swift installs lives in `~/ai231/me4-voice-document-agent`: `var/runtime` (releases, Python environments, models, the GitHub MCP binary, backups) and `var/config` (settings, credentials, TLS). Commands run as `python3 swift.py ...` from that folder; no command links are placed elsewhere. Only the systemd unit files stay in `~/.config/systemd/user`, which systemd requires. `swift.py setup` moves an installation from before 1.1 (`~/swift-me4`, `~/.config/me4-voice`) into the folder once, with Swift stopped, and rewrites the paths in the settings, backups and unit files.
 
 **Why.** The Pi is shared with other projects; the owner requires one folder for ME4. Setup and updates run preflight only; regression tests are a developer check (`--run-tests`).
+
+## The swift command, data in var/, integrations in setup (2026-11-29)
+
+**Decision.** `./swift` (the release's `deploy/pi/swift.py`, executable) is the command, linked as `~/.local/bin/swift`, or `swift-me4` when another program has the name. `./swift setup` is first-time only; `swift update` installs a release without asking anything; `swift configure` manages keys, Spotify and Home Assistant. Production data lives in `var/data` and `var/log`; install copies data left under `scratch/` there (SQLite backup, stored absolute paths rewritten; evidence IDs are relative and unchanged) and leaves the scratch copy for rollback.
