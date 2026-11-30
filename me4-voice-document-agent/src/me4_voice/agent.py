@@ -860,10 +860,11 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             # ask once more only when the reply was malformed.
             result = (ask_sync(db_path, question, bge_model)
                       if fast.get("reason") in {"incomplete_chart_series", "invalid_model_response"} else fast)
-        elif route == "documents" and tried == "documents" and same_question(doc, question):
+        elif route == "documents" and tried == "documents" and (not history or same_question(doc, question)):
             result = fast  # the fast path already asked exactly this and abstained; asking again would repeat it
         elif route == "documents":
-            result = ask_sync(db_path, doc, bge_model)
+            # A standalone request needs no rewrite. Keep explicit document names and qualifiers intact.
+            result = ask_sync(db_path, doc if history else question, bge_model)
         elif route == "data":
             result = fast if tried == "data" and same_question(doc, question) else data_answer(db_path, doc)
             if result["status"] != "answered" and result["reason"] in {"no_matching_table",

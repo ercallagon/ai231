@@ -10,7 +10,7 @@ import re
 import sqlite3
 from time import perf_counter
 
-from .index import excerpt, ingest, retrieve, source_current
+from .index import excerpt, ingest, lexical_scored, question_tokens, retrieve, source_current
 from .openrouter import complete, complete_visual
 from . import progressive, visual
 
@@ -160,7 +160,8 @@ def verify_visual(data, images, *, years=(), question="", chart=False):
             "sources": [{key: row[key] for key in ("id", "path", "locator")} | {"evidence_kind": "pixels"}]}
 
 
-def retrieve_evidence(db, question, bge_model=None, *, visual_hints=True, visual_answers=False, limit=6):
+def retrieve_evidence(db, question, bge_model=None, *, visual_hints=True, visual_answers=False, limit=6,
+                      named_deck=False):
     index = None
     visual_rows = []
     if progressive.enabled(db):
@@ -171,6 +172,16 @@ def retrieve_evidence(db, question, bge_model=None, *, visual_hints=True, visual
             dense = bge_model is not None and progressive.dense_ready(index)
             evidence = (progressive.retrieve_dense(db, question, bge_model, visual_hints=visual_hints, limit=limit)
                         if dense else retrieve(db, question, limit))
+            if named_deck:
+                decks = visual.named_sources(db, question)
+                if len(decks) == 1 and decks[0][1].suffix.casefold() == ".pptx":
+                    path = str(decks[0][1])
+                    # A deck title identifies the source even when only its cover repeats the title.
+                    # Keep that deck's original rows and backfill from its slides if global ranking hid them.
+                    scoped = {row["id"]: row for row in evidence if row["path"] == path}
+                    for row, _ in lexical_scored(db, question_tokens(question), limit, path=path):
+                        scoped.setdefault(row["id"], row)
+                    evidence = list(scoped.values())[:limit]
             if visual_hints and visual_answers:
                 visual_rows = visual.candidates(db, evidence) if dense else []
                 if exact := visual.caption_candidate(db, question):
@@ -189,6 +200,7 @@ VISUAL_QUESTION = re.compile(
     r"illustrations?|engravings?|engraved|frontispieces?|"
     r"colou?rs?|look(?:s)? like|shown|depict\w*|visible|arrows?|bars?|trend|lines? on|pie|axis|legend|"
     r"shapes?|circles?|squares?|diamonds?|triangles?|hexagons?|slide\s+[1-9][0-9]*)\b", re.I)
+DECK_REFERENCE = re.compile(r"\b(?:decks?|presentations?|pptx)\b", re.I)
 PHOTO_ONLY_TEXT = ("I can only read the text in {name} (OCR). Answering about what the image shows needs visual "
                    "answers, which are off on this Swift.")
 
@@ -298,7 +310,8 @@ def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False
     if targeted is None:
         evidence, index, visual_rows = retrieve_evidence(
             db, question, bge_model, visual_hints=visual_hints,
-            visual_answers=visual_answers and visual_question and not agreement, limit=IN_DEPTH_PASSAGES if deep else 6)
+            visual_answers=visual_answers and visual_question and not agreement, limit=IN_DEPTH_PASSAGES if deep else 6,
+            named_deck=not deep and not visual_question and bool(DECK_REFERENCE.search(question)))
     else:
         evidence, index, visual_rows = [], None, targeted
     if agreement and evidence:

@@ -260,11 +260,12 @@ def question_tokens(question):
     ))[:32]
 
 
-def lexical_scored(db, tokens, limit):
+def lexical_scored(db, tokens, limit, *, path=None):
     """[(passage excerpt, bm25 relevance)] best first for the OR query over the selective asked words."""
     query = " OR ".join(f'"{token}"' for token in selective_tokens(db, tokens))
-    rows = db.execute("SELECT *, bm25(evidence) AS relevance FROM evidence WHERE evidence MATCH ? "
-                      "ORDER BY relevance, rowid LIMIT ?", (query, limit)).fetchall()
+    scope, params = (" AND path=?", (path,)) if path is not None else ("", ())
+    rows = db.execute("SELECT *, bm25(evidence) AS relevance FROM evidence WHERE evidence MATCH ?" + scope +
+                      " ORDER BY relevance, rowid LIMIT ?", (query, *params, limit)).fetchall()
     return [(excerpt({key: row[key] for key in row.keys() if key != "relevance"}), -row["relevance"]) for row in rows]
 
 

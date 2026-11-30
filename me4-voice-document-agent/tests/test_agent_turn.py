@@ -63,6 +63,48 @@ class AgentTurnTests(unittest.TestCase):
         )))
         self.web = self.enterContext(patch.object(agent, "web_available", return_value=True))
 
+    def test_document_quote_request_keeps_named_source_and_original_question(self):
+        question = "Which delay is listed in the Lumen handbook?"
+
+        def provider(_, content, schema, __, **___):
+            payload = json.loads(content)
+            if schema == "swift_route":
+                return route("documents", doc="Which delay is listed?"), 1
+            self.assertEqual(payload["question"], question)
+            row = next(row for row in payload["evidence"] if row["file"] == self.original.name)
+            self.assertEqual(row["text"], WAIT)
+            self.assertIn("Restart", row["locator"])
+            return completion({"abstain": False, "quotes": [{"id": row["id"], "quote": WAIT}]}), 1
+
+        with patch.object(agent, "fast_documents", return_value=None), \
+                patch.object(agent.openrouter, "request_completion", side_effect=provider) as calls:
+            result = agent.turn(self.db, question)
+        self.assertEqual((result["route"], result["answer"], calls.call_count), ("documents", WAIT, 2))
+        self.assertEqual(result["sources"][0]["path"], str(self.original))
+
+    def test_named_deck_scopes_quotes_without_losing_an_unnamed_comparison(self):
+        from pptx import Presentation
+        from me4_voice import progressive
+        from me4_voice.__main__ import retrieve_evidence
+
+        root = self.original.parent
+        for region, seats in (("East", 19), ("West", 34)):
+            deck = Presentation()
+            deck.slides.add_slide(deck.slide_layouts[0]).shapes.title.text = f"Aster {region} Operations"
+            deck.slides.add_slide(deck.slide_layouts[5]).shapes.title.text = f"Maintenance seats | {seats}"
+            deck.save(root / f"Aster_{region}_Operations.pptx")
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.row_factory = sqlite3.Row
+            progressive.publish_native(db, root, {"root": str(root)}, None)
+            named = retrieve_evidence(db, "How many maintenance seats are in Aster's West Operations deck?",
+                                      named_deck=True)[0]
+            self.assertEqual({Path(row["path"]).name for row in named}, {"Aster_West_Operations.pptx"})
+            self.assertTrue(any(row["locator"] == "slide 2" and "34" in row["text"] for row in named))
+            unnamed = retrieve_evidence(db, "How many maintenance seats are in Aster's operations decks?",
+                                        named_deck=True)[0]
+            self.assertEqual({Path(row["path"]).stem for row in unnamed if row["locator"] == "slide 2"},
+                             {"Aster_East_Operations", "Aster_West_Operations"})
+
     def test_a_long_creative_direct_answer_is_kept_and_a_long_clarify_is_not(self):
         # Pi 2026-11-29 (batch 1, C03): a story over 600 characters was rejected and the clarify text spoken.
         fields = {key: "" for key in agent.ROUTE_FIELDS} | {"web_clause": 0, "task_publish": False, "task_edit": False}
