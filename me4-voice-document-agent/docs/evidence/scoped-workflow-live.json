@@ -1,0 +1,51 @@
+{
+  "label": "live laptop provider, cached source replay",
+  "run_from": "88cbfa1",
+  "control_release": "1.3.2",
+  "model": "google/gemini-3.1-flash-lite",
+  "provider": "Google AI Studio",
+  "as_of": "2026-11-30",
+  "fixture": "experiments/scoped_raw_cases.json",
+  "scope": "One run per arm and case. Matched saved excerpts and explicitly synthetic positive controls. No search-provider or audio latency.",
+  "pairs": [
+    {
+      "case": "news",
+      "required_claims": 2,
+      "incumbent": {"wall_ms": 4784.89, "calls_ms": {"router": 3714.410, "quote_selection": 1062.658}, "cached_web_reads": 1, "billed_usd": 0.00075325, "supported_claims": 2, "complete": true, "assessment": "Both reported events cited to their respective synthetic body excerpts. Excluded podcast title."},
+      "challenger": {"wall_ms": 2221.465, "calls_ms": {"intent": 1170.401, "grounding_and_normalization": 996.487}, "cached_web_reads": 1, "billed_usd": 0.00052725, "supported_claims": 0, "complete": false, "assessment": "Abstained after receiving answerable material. Raw structured output and per-slot rejection reasons were not retained."}
+    },
+    {
+      "case": "entity",
+      "required_claims": 1,
+      "incumbent": {"wall_ms": 3085.634, "calls_ms": {"router": 1617.820, "quote_selection": 1446.098}, "cached_web_reads": 1, "billed_usd": 0.00069025, "supported_claims": 1, "complete": true, "assessment": "Answered 400,000 from the synthetic city-specific record. Extractive reply relied on context to name Canberra."},
+      "challenger": {"wall_ms": 2511.765, "calls_ms": {"intent": 1208.856, "grounding_and_normalization": 1291.858}, "cached_web_reads": 1, "billed_usd": 0.0003935, "supported_claims": 1, "complete": true, "assessment": "Explicitly named Canberra and cited the city-specific record. Ignored the ACT-only and same-span ACT distractors."}
+    },
+    {
+      "case": "mixed",
+      "required_claims": 2,
+      "incumbent": {"wall_ms": 7257.819, "calls_ms": {"router": 1435.838, "agent_rounds": [1152.437, 1438.612], "quote_selection": [1115.903, 1036.426]}, "cached_web_reads": 1, "tools": ["search_documents", "web_research"], "billed_usd": 0.0019675, "supported_claims": 1, "complete": false, "assessment": "Local date supported. The exact IEA date came from Wikipedia and failed the explicit first-party source requirement. The logged search had no domain restriction."},
+      "challenger": {"wall_ms": 1309.442, "calls_ms": {"intent": 1305.106}, "cached_web_reads": 0, "billed_usd": 0.00025, "supported_claims": 0, "complete": false, "assessment": "Abstained before either reader or grounding. Correct supplied evidence did not reach the model. The exact plan or pre-read rejection reason was not retained."}
+    }
+  ],
+  "matched_totals": {
+    "incumbent": {"model_calls": 9, "supported_required_claims": 4, "complete_cases": 2, "median_wall_ms": 4784.89, "billed_usd": 0.003411},
+    "challenger": {"model_calls": 5, "supported_required_claims": 1, "complete_cases": 1, "median_wall_ms": 2221.465, "billed_usd": 0.00117075},
+    "verification_repairs_observed": 0,
+    "identical_request_retries_observed": 0,
+    "billed_usd": 0.00458175
+  },
+  "excluded_incumbent_mixed_attempt": {
+    "wall_ms": 11836.566,
+    "model_calls": 5,
+    "call_stages_ms": [["swift_route", 1093.048], ["agent_tools", 1195.207], ["grounded_quotes", 1908.093], ["agent_tools", 2843.600], ["agent_tools", 3031.184]],
+    "billed_usd": 0.003203,
+    "reason": "The fixture advertised cached web access to the router but did not enable availability checks when assembling agent tools. Corrected that harness mismatch and repeated the same incumbent arm once."
+  },
+  "total_openrouter_calls_billed": 19,
+  "total_openrouter_billed_usd": 0.00778475,
+  "tavily_credits": 0,
+  "deepgram_calls": 0,
+  "decision": "revise",
+  "limits": "One sample per arm. Timing and cost savings include missing work on failed cases. The traces do not identify the specific rejected plan/slot or isolate model reasoning from verification in the news case. No raw normalized plans or facts were retained.",
+  "raw_local_logs": ["scratch/scoped-live-88cbfa1.jsonl", "scratch/scoped-live-88cbfa1-mixed-control.jsonl"]
+}

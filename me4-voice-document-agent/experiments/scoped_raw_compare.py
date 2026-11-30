@@ -29,7 +29,7 @@ class BudgetStop(RuntimeError):
     """The request was refused before it reached the transport."""
 
 
-def compare(cases, as_of, post):
+def compare(cases, as_of, post, *, arms=("incumbent", "challenger")):
     """Every case runs both arms with identical cached web pages and one local index."""
     class FrozenDateTime(datetime):
         @classmethod
@@ -51,7 +51,7 @@ def compare(cases, as_of, post):
                 else:
                     conn.execute(EVIDENCE_SCHEMA)
 
-            for arm in ("incumbent", "challenger"):
+            for arm in arms:
                 reads, calls = [], []
                 signatures = set()
 
@@ -97,6 +97,7 @@ def compare(cases, as_of, post):
 
                 with (patch.object(research, "gather", side_effect=frozen_gather),
                       patch.object(research, "search", side_effect=AssertionError("external search is disabled")),
+                      patch.object(agent, "web_available", return_value=True),
                       patch.object(research, "datetime", FrozenDateTime),
                       patch.object(agent, "datetime", FrozenDateTime),
                       patch.object(openrouter, "post", side_effect=observed_post),
@@ -129,13 +130,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--execute-paid", action="store_true")
     parser.add_argument("--run-budget-usd", type=float)
+    parser.add_argument("--case", choices=("news", "entity", "mixed"))
+    parser.add_argument("--arm", choices=("incumbent", "challenger"))
     args = parser.parse_args()
     fixture = json.loads(FIXTURE.read_text())
+    cases = [c for c in fixture["cases"] if not args.case or args.case == c["id"]]
+    arms = (args.arm,) if args.arm else ("incumbent", "challenger")
     if not args.execute_paid:
-        print(json.dumps({"mode": "plan_only", "arms": ["incumbent", "challenger"],
+        print(json.dumps({"mode": "plan_only", "arms": arms,
                           "as_of": fixture["as_of"], "paid_searches": 0,
                           "cases": [{"id": c["id"], "question": c["question"], "judge": c["judge"]}
-                                    for c in fixture["cases"]]}, indent=2))
+                                    for c in cases]}, indent=2))
         return
     if args.run_budget_usd is None or not math.isfinite(args.run_budget_usd) or args.run_budget_usd < RESERVE:
         parser.error("--execute-paid requires an explicitly approved --run-budget-usd")
@@ -169,7 +174,7 @@ def main():
             raise RuntimeError("Unmetered provider response. Comparison stopped.")
         return result, elapsed
 
-    for result in compare(fixture["cases"], date.fromisoformat(fixture["as_of"]), paid):
+    for result in compare(cases, date.fromisoformat(fixture["as_of"]), paid, arms=arms):
         print(json.dumps(result, ensure_ascii=False), flush=True)
         if stopped:
             raise SystemExit("Comparison halted before another arm. Inspect the partial log and ledger.")

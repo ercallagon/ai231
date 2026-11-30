@@ -116,6 +116,22 @@ Baseline calls are historical live telemetry. For the first three cases, the exi
 
 **Prepared, awaiting approval:** `PYTHONPATH=src .venv/bin/python experiments/scoped_raw_compare.py` prints the three matched cases and makes no calls. Compare both unchanged 1.3.2 runtime paths and the challenger on the same fixed as-of date, saved excerpts and explicitly synthetic answerable controls. Cases cover two-event news synthesis, Canberra with a same-span ACT distractor, and mixed local/IEA evidence with a source restriction. The gated `--execute-paid --run-budget-usd 0.06` run uses the existing shared ledger and cumulative ceiling, stops on unmetered charges, and records every provider call, normalization, repair, cached search read, per-stage timings, overall laptop latency, and billed cost. No Tavily or Deepgram calls. The proposed OpenRouter ceiling is **$0.06 additional**. Manual scoring checks the full answer and each attribution. One wrong-critical claim or source violation rejects promotion. Three pairs can select a next candidate, while the later p50 gate still requires its own sample.
 
+#### Three matched laptop comparisons (live OpenRouter, cached sources)
+
+Executed from `88cbfa1` using Gemini 3.1 Flash Lite served by Google AI Studio in both arms. Each arm saw the same saved web excerpts, synthetic answerable controls, fixed date and local index. Figures below are full laptop turn wall time, model calls including normalization, and supported required claims. [Per-call evidence](evidence/scoped-workflow-live.json)
+
+| Case | Incumbent | Challenger |
+| --- | --- | --- |
+| NBA news | **2/2**, complete summary. 4.785 s, 2 calls, $0.00075325. | **0/2**, abstained after grounding despite two usable articles. 2.221 s, 2 calls, $0.00052725. |
+| Canberra population | **1/1**, 400,000 from the city page. 3.086 s, 2 calls, $0.00069025. | **1/1**, named Canberra and cited the city page, passed the ACT attribution trap. 2.512 s, 2 calls, $0.00039350. |
+| Asterhaven + IEA | **1/2**, supported local date but the IEA claim used Wikipedia against the explicit source restriction. 7.258 s, 5 calls, $0.00196750. | **0/2**, stopped after intent and before either read. 1.309 s, 1 call, $0.00025000. |
+
+**Decision: revise.** The challenger completed 1/3 cases and supported 1/5 required claims versus 2/3 and 4/5 for the incumbent. It used 5 calls versus 9, with no quote-repair or identical-request retries in the matched pairs. The lower median time and cost are confounded by premature abstention. In news, the same model completed the incumbent answer, so model inability is unproven. The challenger reached grounding, but the trace retained neither slot output nor rejection reasons. In mixed, evidence never reached the challenger. That failure is at the intent/scope boundary, and the exact rejection was unavailable. The corrected incumbent exposed a separate source-scope defect: it issued an unrestricted cached web lookup and cited the secondary page.
+
+The initial incumbent mixed arm advertised cached web to the router but hid the research tool from the agent. Its 5 calls and $0.003203 remain in the ledger, and the affected arm was repeated once with cached web availability correctly enabled. Including that discarded arm, actual total was **19 OpenRouter calls, $0.00778475, zero Tavily and Deepgram**. These single text-provider runs do not qualify first audio or live search.
+
+**Smallest next experiment:** Record the structured plan, evidence IDs actually sent to grounding and explicit acceptance or rejection reasons per slot. Replay just the two failed cases with recorded decisions and one gold scope control. This separates plan serialization or verification from missing model claims. Use a same-input Gemini 3.5 Flash comparison only if a valid plan and valid supplied evidence still produce incomplete or unsupported facts. The existing benchmark and Pi gates remain in force.
+
 ## Pi live acceptance, batch 2 (2026-11-29, Swift 1.3.1)
 
 Owner present; no code or deployment; evidence in [evidence/pi-live-batch2.json](evidence/pi-live-batch2.json) (raw captures in ignored `scratch/acceptance/live-batch2/`). Answer keys frozen before the first question. Single runs: not a latency distribution. **3 PASS, 5 PARTIAL, 1 FAIL.**
