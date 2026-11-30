@@ -508,6 +508,8 @@ FAST_PUBLIC_EXCLUDE = re.compile(r"\b(?:github|repositories?|repos?|commits?|pul
                                  r"compare|comparison|versus|vs|against|difference|total|sum|percent(?:age)?|and|also|"
                                  r"then|while|build|make|create|publish|deploy|write|explain|describe|list|"
                                  r"summari[sz]e|timers?|alarms?|reminders?|volume|music|lights?)\b|"
+                                 r"\b(?:connected services?|services? (?:are|is) (?:available|connected|configured)|"
+                                 r"what can (?:you|swift) control|at home)\b|"
                                  r"\b(?:my|our|these|those)\s+(?:indexed\s+)?(?:documents?|files?|manuals?|reports?|"
                                  r"tables?|spreadsheets?|charts?|slides?)\b|"
                                  r"\b(?:from|in|within|according to)\s+(?:(?:my|our|the|these|those)\s+)?"
@@ -725,7 +727,10 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             on_route("documents" if route == "data" else route)
         return True
 
+    is_visual_question = bool(VISUAL_QUESTION.search(question))
     visuals = ready_visuals(db_path, question, bge_model) if 1 <= len(question) <= MAX_QUESTION else False
+    visual_probe = document_probe(db_path, question) if is_visual_question else []
+    visual_text = any(Path(match["file"]).suffix.casefold() not in TABULAR for match in visual_probe)
     if not 1 <= len(question) <= MAX_QUESTION:
         route = "clarify"
         result = outcome("abstained", f"Ask a question of up to {MAX_QUESTION} characters.", "question_length")
@@ -740,8 +745,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
     elif desk is not None and (command := task_status.command(question)) and (
             answer := desk.run(*command, fast=True)) is not None:  # no model call; unknown references fall through
         route, result = "task_status", answer
-    elif (VISUAL_QUESTION.search(question)
-          and (LOCAL_VISUAL.search(question) or visuals or document_probe(db_path, question))):
+    elif (is_visual_question and (LOCAL_VISUAL.search(question) or visuals or visual_text)):
         # G18: a failed table plan escalated chart OCR to the general agent, bypassing G15's original-pixel
         # verifier. Route local visual questions, including calculated ones, through G15 before any agent route.
         announce("documents")

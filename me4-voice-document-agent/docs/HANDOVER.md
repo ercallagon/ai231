@@ -1,14 +1,14 @@
 # Handover: Swift ME4 after the first Pi live acceptance
 
-Current as of 2026-11-29 (Swift 1.3.1 runs on the Pi; batch 2 done: 3 PASS, 5 PARTIAL, 1 FAIL. Start with "Pi live acceptance, batch 2", then "Release 1.3.1" and "Release 1.3.0 and Batch 2"; sections below it that say "unreleased" predate it.). This file is the entry point for the next agent (Codex): current deployment, what the live test showed, the gap register, the backlog with acceptance criteria, outstanding qualification, and repository continuity. Read it with [../AGENTS.md](../AGENTS.md), [STATUS.md](STATUS.md) (dated measurements), [DECISIONS.md](DECISIONS.md) (choices and why) and [HISTORY.md](HISTORY.md) (ME3 to now, rejected alternatives). Do not repeat what these files record as settled.
+Current as of 2026-11-30 (Swift 1.3.1 remains installed on the Pi; the next code-only release is recorded below). Batch 2 had 3 PASS, 5 PARTIAL and 1 FAIL across nine top-level steps. Start with "Release 1.3.2 qualification" and "Pi live acceptance, batch 2"; sections below that say "unreleased" predate 1.3.2. This file is the entry point for the next agent (Codex): current deployment, what the live test showed, the gap register, the backlog with acceptance criteria, outstanding qualification, and repository continuity. Read it with [../AGENTS.md](../AGENTS.md), [STATUS.md](STATUS.md) (dated measurements), [DECISIONS.md](DECISIONS.md) (choices and why) and [HISTORY.md](HISTORY.md) (ME3 to now, rejected alternatives). Do not repeat what these files record as settled.
 
 ## Current state
 
 | Item | Value |
 | --- | --- |
 | Source of truth | `main` of `https://github.com/ercallagon/ai231`, folder `me4-voice-document-agent/` |
-| Installed release | **Swift 1.3.1**, tag `me4-capability-rc-3ca82a135356` (hashes in "Release 1.3.1"), installed by the owner and reported by `swift --version` on the Pi. `deploy/pi/release.json` on `main` names it. Visual answers: **on** (`ME4_VISUAL_ANSWERS=1`, enabled for batch 2; backup `var/config/pi-lan.env.before-batch2`). Captions: off. Active corpus: the Lumenford upload (6 files), no longer Harbor. Speaker 92%. |
-| Pi | Raspberry Pi 5 `rpi5`, Debian 13 / Python 3.13, USB microphone and speaker through the PipeWire echo canceller (`me4.aec.source` / `me4.aec.sink`). The address depends on the Wi-Fi it joins; ask the owner. The owner installed 1.2.0 personally; it was running for batch 1. |
+| Installed release | **Swift 1.3.1**, tag `me4-capability-rc-3ca82a135356` (hashes in "Release 1.3.1"), installed by the owner before batch 2. `deploy/pi/release.json` currently names it; 1.3.2 is not installed. Visual answers: **on** (`ME4_VISUAL_ANSWERS=1`, enabled for batch 2; backup `var/config/pi-lan.env.before-batch2`). Captions: off. Active corpus: the Lumenford upload (6 files), no longer Harbor. Speaker 92%. |
+| Pi | Raspberry Pi 5 `rpi5`, Debian 13 / Python 3.13, USB microphone and speaker through the PipeWire echo canceller (`me4.aec.source` / `me4.aec.sink`). The address depends on the Wi-Fi it joins; ask the owner. The owner installed 1.3.1 before batch 2; the Pi has not been contacted since. |
 | One folder | `~/ai231/me4-voice-document-agent` on the Pi: `swift` (the command; linked as `~/.local/bin/swift`), `var/runtime` (releases, Python environment `venvs/0cd02c79fa39`, models in `data/models` and `data/wake`, GitHub MCP binary in `bin/`, backups), `var/config` (`pi-lan.env`, `credentials/*.env` mode 600, `tls/`, `echo-cancel.conf`), `var/data` (documents index with originals, uploads, `jobs.sqlite`), `var/log/voice-turns.jsonl`. Outside it: only the systemd units in `~/.config/systemd/user` and the command link. `scratch/pi-document-qualification/` on the Pi holds the pre-1.2 data copies (rollback source; deletable once 1.2 is accepted). |
 | Services | `me4-pi-lan` (HTTPS dashboard on 8765, Pipecat voice host, router, LangChain agent, speech MCP children), `me4-pi-lan-jobs` (LangGraph tasks over SQLite), `me4-echo-cancel`, grouped by `me4.target`. No `[Install]` on the services; boot start only through `swift configure --boot on` (off). Linger is on, so a started Swift survives logout. |
 | Models and providers | Router and answers: OpenRouter, Gemini 3.1 Flash Lite (served by Google AI Studio). Speech: Deepgram nova-3 (STT) and aura-2-thalia (TTS) through Swift's own speech MCP servers. Web: Tavily. Wake: Sherpa-ONNX KWS gigaspeech 3.3M plus Silero VAD (0.7 / 0.85). Retrieval: FTS5 plus BGE-small (local ONNX), Tesseract OCR. GitHub: official GitHub MCP server v2.1.0. Spotify and Home Assistant: supported, not configured on this Pi. Device backend: simulated (`ME4_DEVICE_BACKEND` unset). |
@@ -22,6 +22,8 @@ Current as of 2026-11-29 (Swift 1.3.1 runs on the Pi; batch 2 done: 3 PASS, 5 PA
 
 Owner present; no code or deployment; evidence in [evidence/pi-live-batch2.json](evidence/pi-live-batch2.json) (raw captures in ignored `scratch/acceptance/live-batch2/`). Answer keys frozen before the first question. Single runs: not a latency distribution. **3 PASS, 5 PARTIAL, 1 FAIL.**
 
+The totals count the nine top-level steps: step 2 is one partial ZIP workflow containing a passing fact subcheck (2a) and a partial CSV subcheck (2b). The displayed 2a/2b rows are subcases, not extra top-level results.
+
 | # | Result | Acknowledgement ms | `answer_held_ms` | Answer first audio ms (target) | What happened |
 | --- | --- | --- | --- | --- | --- |
 | 1 | PASS | n/a | n/a | n/a | 6 files, 51,597 bytes: inventory 0.23 s, searchable about 1.4 s, all vectors within 5.9 s, 0 failures. Far too small to qualify scale |
@@ -32,7 +34,7 @@ Owner present; no code or deployment; evidence in [evidence/pi-live-batch2.json]
 | 5 | PASS | none | none | 4,238 (4,500) | No budget amount given; nothing invented; both citations exact |
 | 6 | PARTIAL | none, then 1,571 | 0 | 2,680 (2,500), 7,262 (4,500) | Direct, then web with Canberra carried over and one attribution (G3, G4 hold) |
 | 7 | PASS | none | none | story unrecorded; 1,948 (2,500) | Story started, stopped on speech, interrupted record present, no leftover audio (owner), no ERROR |
-| 8 | PARTIAL | none | none | 2,734 (2,500); timer 1,190 | Wake chime heard, no self-interruption; timer alert probably about 42 s late (G19). Volume and mute PASS |
+| 8 | PARTIAL | none | none | 2,734 (2,500); timer 1,190 | Wake chime heard, no self-interruption. Timer was marked due 0.46 s late; cue playback/audibility and its timing were not logged or confirmed. Volume and mute PASS |
 | 9 | PARTIAL | 2,025 | 0 | 13,876 (4,500) | "Let me check that." heard, no overlap; cited and dated 22 November 2026, accuracy not checked elsewhere |
 
 - **Acknowledgements:** 5 recorded, 1.57-2.51 s, `answer_held_ms` 0 each time. The owner heard the phrase in steps 4, 6 and 9 with no overlap; 2b and 3 were not asked successfully. Zero hold means the answers were not delayed by it; it also means the mid-phrase handoff was never exercised on the Pi.
@@ -44,17 +46,33 @@ Owner present; no code or deployment; evidence in [evidence/pi-live-batch2.json]
 
 | ID | Severity | Gap | Confirmed | Hypothesis, to reproduce offline first |
 | --- | --- | --- | --- | --- |
-| G18 | **Release-blocking** | A confident wrong chart figure with a citation that does not support it | Router chose `data`, escalated to `agent`; OCR text with ticks, values and years in separate runs was cited; no pixel source although visual answers were on | The agent loop accepts any figure present in the quote and does not refuse unpaired series; chart questions outside `documents` never reach the pixel path |
-| G15 | High | Not qualified on the Pi | Steps 3 and 4 both took the agent route | Routing, as in G18. "breaking" for "braking" may have contributed |
-| G19 | High | Timer sound held while a session is open | `idle_alert` required detector state `wake` (`voice_pipeline.py`); timer fired 0.46 s late; session closed 62.8 s after it was set | Offline correction below permits a cue during an open but idle session and defers during speech/playback. Pi timing and audibility remain unverified. |
-| G5 | High | Latency | Cited answers on target only for 2a and 5; 6.5-13.9 s otherwise. Direct: 1 of 6 answers within 2.5 s | Web `qa_ms` 12.7 s dominates step 9; about 11.9 s between phrase and answer |
-| G20 | Medium | "Hey Swift" in an open session | Offline reproduction confirmed an exact ASR transcript of only "Hey Swift" is stripped to empty and surfaced as `no_speech`. The Pi evidence has no raw transcript, so this explains the observed empty turn but does not prove its audio content. | The exact wake-only transcript is now discarded before agent/answer processing; prefixed questions still follow the normal path. Pi confirmation remains pending. |
+| G18 | Offline fix verified; Pi retest pending | Batch 2's confident wrong chart figure with an unsupported citation | Router chose `data`, escalated to `agent`; OCR text with ticks, values and years was cited without pixels | Chart-like questions with non-tabular visual evidence now preempt agent/data routes and require original-pixel support; ambiguous table entities no longer force this route. Pi readable-chart and independent-chart checks remain pending. |
+| G15 | Offline comparison path retained; Pi retest pending | Steps 3 and 4 both took the agent route | G18's visual gate and G15's comparison are covered by focused offline tests; the historical Pi run did not qualify them | Verify two-source attribution on Pi and separately verify chart correctness (see short retest). |
+| G19 | Offline fix verified; audible Pi check pending | Timer was marked due 0.46 s after its deadline; session returned to wake 62.8 s after setting. Playback success and exact cue timing were not recorded. | Idle open sessions now permit a cue; speech and playback still defer it. The inferred ~42 s delay was not an audible measurement. |
+| G5 | Dispatch correction verified offline; live latency open | Batch 2 cited answers generally exceeded 4.5 s | Current public queries can skip the redundant route call; document agreement uses G15 when two local non-tabular sources are retrieved. External answer latency remains provider/voice dependent. |
+| G20 | Offline fix verified; Pi replay pending | The Pi records did not retain a raw transcript or wake event for the empty turn | Exact wakeword-only ASR results are discarded; a wakeword followed by a question stays on the normal path. Verify on Pi without claiming the old audio cause was proven. |
 | G21 | Medium | Spoken output too long and repetitive | Every document answer ends "That is from <file name>", reading raw names; 17.6-31.7 s for figures (2b, 3, 4) | None needed |
 | G22 | Medium | STT on corpus terms | "Lumen Ford", "Moss Gate come", "Fern market", "breaking" | Keyterms did not help (G14) |
 | G23 | Low | Dashboard Mute is speaker-only | Microphone stayed at 1.00; the owner expected otherwise | Label it, or add a microphone control |
 | G24 | Low | Records | Interrupted turns lack first-audio timing and store the full answer as spoken text; whole-table locator "rows 2-13" | None |
 
-**Suggested order for Codex:** G18 offline first (a fixture with separated chart runs through `data` to `agent`; pass = the pixel path or an abstention, never an unsupported figure), then G15 by forcing steps 3 and 4 through their intended paths, and G5. G19 and G20's offline corrections are recorded below; their Pi checks can be combined with Batch 2. Fix and release only when the owner asks. **Still unqualified:** large-archive ingest, wake and false-wake rates, WER, acoustic latency, physical LED and display, Spotify, Home Assistant, publishing, and everything else under "Outstanding qualification".
+**Next:** run the bounded Pi retest below after the owner installs 1.3.2. Do not infer Pi qualification from offline tests. **Still unqualified:** large-archive ingest, wake and false-wake rates, WER, acoustic latency, physical LED and display, Spotify, Home Assistant, publishing, and the official class benchmark.
+
+### Batch 2 documentation corrections (2026-11-30)
+
+Three clarifications from the original Batch 2 record: (1) the Pi's installed version at Batch 2 was 1.3.1, not the 1.2.0 still named in the old device row; (2) the 3/5/1 totals are for nine top-level steps, with step 2 aggregating 2a PASS and 2b PARTIAL; and (3) Batch 2 did not measure a 42-second audible timer delay. It logged the timer becoming due 0.46 s late and the session returning to wake later; cue playback was not logged and the owner could not identify when the heard chime occurred. The delay estimate is an inference only.
+
+### Short Pi retest for the next release
+
+Run these checks once the owner installs the release; no Pi result is claimed here:
+
+1. **Readable Lumenford chart:** ask for the 2020-to-2025 change and peak year. Require 14→32 MWh (+18), peak 41 MWh in 2022, verified against the original chart pixels and exact page citation.
+2. **Independent readable chart:** choose a different chart not used to tune G18/G15. Require an answer (not a blanket abstention), correct values verified from its original pixels, and the original page citation.
+3. **Cross-document agreement:** ask for the two conflicting counts. Require both source-specific values, dates and citations; do not synthesize a reconciled value absent evidence.
+4. **CSV regression:** repeat the Q4 corridor calculation (2,730 trips), check the contributing rows and the policy citation.
+5. **Web latency smoke:** ask one current-information question and record acknowledgement latency separately from speech-end-to-first-substantive-audio, plus source/date. The 4.5 s p50 gate still needs its existing multi-turn sample; this single smoke does not qualify it.
+6. **Timer audibility:** set a 20 s timer during an open, idle session. Confirm the Pi speaker cue within 1 s of due time; repeat while answer playback is active and confirm no overlap, then prompt delivery.
+7. **Repeated wakeword:** in an open session say “Hey Swift”, then a real follow-up. Require no empty answer/no_speech turn or duplicate wake cue, while ordinary follow-up and barge-in remain functional.
 
 ### G19 offline correction (2026-11-29)
 

@@ -1,6 +1,7 @@
 """Device and everyday actions: simulated output, durable receipts, agent tool selection, and offline service doubles."""
 
 from contextlib import closing
+import asyncio
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -378,3 +379,28 @@ class DeviceApiTests(unittest.IsolatedAsyncioTestCase):
         failed = await self.client.post("/api/devices/action",
                                         json={"action": "set_timer", "value": "forever", "operation_id": "dash-0005"})
         self.assertEqual(failed.status, 422)
+
+
+class DeviceClockLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cancel_waits_for_inflight_tick_thread(self):
+        owner = devices.Devices(output=devices.SimulatedOutput())
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def blocked_tick(_func):
+            started.set()
+            await release.wait()
+            return []
+
+        try:
+            with patch.object(asyncio, "to_thread", side_effect=blocked_tick):
+                task = asyncio.create_task(owner.run_clock())
+                await asyncio.wait_for(started.wait(), 1)
+                task.cancel()
+                await asyncio.sleep(0.02)
+                self.assertFalse(task.done(), "shutdown must wait for the worker using the device owner")
+                release.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await asyncio.wait_for(task, 1)
+        finally:
+            release.set()
+            owner.close()

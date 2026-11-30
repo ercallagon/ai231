@@ -440,7 +440,14 @@ class Devices:
 
     async def run_clock(self, on_tick=None):
         while True:
-            due = await asyncio.to_thread(self.tick)
+            # Cancelling asyncio.to_thread() does not stop its worker thread.  Keep
+            # the owner/database alive until an in-flight tick has actually ended.
+            tick = asyncio.create_task(asyncio.to_thread(self.tick))
+            try:
+                due = await asyncio.shield(tick)
+            except asyncio.CancelledError:
+                await asyncio.gather(tick, return_exceptions=True)
+                raise
             if on_tick is not None:
                 await on_tick(due)
             await asyncio.sleep(0.5)

@@ -17,6 +17,8 @@ CORPUS = {
                       "## Safety\n\nIsolate the supply before opening the casing.\n",
     "travel-policy.md": "# Travel policy\n\n## Mileage reimbursement\n\nThe mileage reimbursement rate for private "
                         "car use is 0.65 dollars per mile.\n",
+    "travel-policy-confirmation.md": "# Mileage rate confirmation\n\nFinance confirmed the mileage reimbursement rate "
+                                    "is 0.65 dollars per mile on 30 June 2026.\n",
     "trials.csv": "Plot,Variety,Yield\nA1,Rex,64.5\nA2,Rex,70.25\nB1,Nova,61\nB2,Nova,67.25\n",
     "supplier.md": "# Supplier review\n\n## Pumps\n\nOur pump supplier is Kestrel Hydraulics of Leeds.\n",
 }
@@ -288,7 +290,7 @@ class LoopTests(unittest.TestCase):
                         [call("table_calculation", question="Yield of plot A2")],
                         [call("calculate", expression="70.25 - 65.75")],
                         "Plot A2 yielded 70.25, which is 4.5 above the average of 65.75 (trials.csv).")
-        structured = lambda prompt, content, name, schema, **k: router if name == "swift_route" else quote_selector(  # noqa: E731
+        structured = lambda prompt, content, name, schema, *args, **k: router if name == "swift_route" else quote_selector(  # noqa: E731
             prompt, content, name, schema, **k)
         with patch.object(agent.openrouter, "request_completion", side_effect=structured), \
                 patch.object(agent.openrouter, "request_tools", side_effect=script):
@@ -351,7 +353,7 @@ class LoopTests(unittest.TestCase):
 
         refused = {"abstain": True, "table": "", "operation": "list", "column": "", "filters": [], "group_by": "", "compare_column": "", "across": []}
 
-        def structured(prompt, content, name, schema, **k):
+        def structured(prompt, content, name, schema, *args, **k):
             if name == "swift_route":
                 return routed()
             if name == "table_query" and "compare" in json.loads(content)["question"]:
