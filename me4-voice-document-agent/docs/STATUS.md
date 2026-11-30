@@ -1,5 +1,9 @@
 # Submission checkpoint
 
+## Web grounding candidate (laptop)
+
+Live IEA-only and mixed source requests answered with the requested publisher and original citations. The mixed route used three model calls and one Tavily search. Standings passed a saved-source offline replay after quote and date fixes. Live standings remains open. See [HANDOVER](HANDOVER.md#web-scope-and-evidence-synthesis-candidate).
+
 ## Semantic throughput candidate (isolated Pi and laptop)
 
 BGE remains the release candidate. Three threads in the dedicated Pi ingest scope produced 2.005 vectors/s versus 1.702 with two on the same 32 book passages. The vector hashes matched, cgroup peak was about 675 MiB, and memory pressure events were zero. Query defaults and existing artifacts are compatible. Four focused tests passed. An isolated Snowflake Arctic-XS INT8 probe ran at 5.415 vectors/s, enough to warrant further qualification. Full answer coverage, the two live abstention replays and the ten-minute readiness gate remain open. See [HANDOVER](HANDOVER.md#semantic-throughput-qualification).

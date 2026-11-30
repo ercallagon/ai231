@@ -1,5 +1,15 @@
 # Handover: Swift ME4 after the first Pi live acceptance
 
+## Web scope and evidence synthesis candidate
+
+Carry named publishers and explicit hosts from the original turn into acquisition and enforce HTTPS domain filtering on returned text. Use the incumbent router for independently answerable mixed clauses, then read original local and public evidence and synthesize in one structured call. The bounded reader's prior cached success supported this sequence. There is no additional tool planner for these reads. Public summaries and standings use the existing grounded verifier with exact web quotes, separately from spoken prose. The scalar research fast path stays in place.
+
+Laptop live runs returned 1974 from the IEA's own history page in 6.71 s with two model calls and one search. The mixed turn ignored unrelated slide history, returned the synthetic local 2021 date and IEA's 1974 date with both source types, and took 7.19 s with three model calls and one search. The recorded mixed baseline took five calls and 7.26 s over cached evidence and cited Wikipedia despite the request for the IEA site. Candidate mixed time included 2.76 s for live search. This is a comparison with a historical trace, not a matched timing trial.
+
+The live standings route and one bounded cached live retest abstained. The synthesis verifier now preserves table delimiters as original quote text, uses minimal reasoning effort, and accepts edition context when the date appears in both the page route and its opening text. An offline replay using the official Formula 1 page passed all three names, point totals, and exact citations. Final focused checks passed 10 tests and 15 subtests. Total provider usage was $0.0099205 OpenRouter and three Tavily credits. Saved pages, raw results and timing are in ignored `scratch/web-grounding/`.
+
+Keep the deployed champion unchanged. Remaining checks are live standings after the final edition correction, wrong-entity attribution with competing valid geographic scopes, and the full research path for dependent or multi-tool requests. Verbatim quotes and supported figures constrain synthesis, but they do not establish semantic entailment for every paraphrase.
+
 ## Semantic throughput qualification
 
 Production BGE already uses a quantized ONNX artifact. On 32 original Astronomy pages, a short isolated Pi thread screen measured 1.669, 2.005 and 2.153 vectors/s at two, three and four threads, with identical vectors. Repeating the revised loader and control in the actual scope limits gave 15.96 s and 18.80 s, respectively. Both vector SHA-256 hashes matched, cgroup peak stayed near 675 MiB, and no memory pressure events occurred. The compatible three-thread ingestion default leaves query inference at two threads. Four focused tests passed, including real BGE/OCR checkpoint recovery.

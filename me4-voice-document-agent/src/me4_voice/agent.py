@@ -13,7 +13,7 @@ from time import perf_counter
 from uuid import uuid4
 
 from . import devices, openrouter, progressive, research, tables, task_status, visual
-from .__main__ import AGREEMENT, VISUAL_QUESTION, ask, chart_years, in_depth, retrieve_evidence, verify
+from .__main__ import AGREEMENT, VISUAL_QUESTION, ask, chart_years, in_depth, retrieve_evidence
 from .devices import fast_command
 from .index import STOP_WORDS, retrieve, source_current, table_exists
 
@@ -72,9 +72,9 @@ ROUTE_PROMPT = (
     "Apply this rule to each follow-up. Use web for other public facts needing verification, even if "
     "web_research_available is false. When the user "
     "corrects or refines an earlier request, route the corrected request. "
-    "Use combined only when the user needs both their indexed material and public evidence for one comparison "
-    "without arithmetic; any how much, total, difference or percentage that needs figures from more than one "
-    "source is agent. "
+    "Use combined when a local document question and a public question can be answered with independent reads, "
+    "including a two-part question or comparison. Use agent if one lookup depends on the result of another, an "
+    "action is needed, or the user asks for arithmetic across multiple sources. "
     "Use clarify if intent, referent, or permission to search publicly is unclear. "
     "For documents or combined, write a standalone document_query, using recent_turns only when needed "
     "to resolve a reference or a correction. For web or combined, set web_clause to the number of a "
@@ -426,31 +426,14 @@ def combined(db_path, bge_model, question, doc_query, web_query):
         failure = research.period_failure(found, need, None if found else "no_source_text")
         return outcome("abstained", "I could not find web evidence for the public part." if not found
                        else failure["answer"], failure["reason"]) | {"usage": usage}
-    urls = json.dumps({row["id"]: row["url"] for row in web}, ensure_ascii=False)
     try:
-        data, model_ms = openrouter.complete(
-            f"{question}\nUse exactly one directly supporting quote from the documents (E- IDs) and one "
-            f"from the web (W IDs). UTC date: {datetime.now(UTC).date()}. For a current claim, require "
-            "evidence that establishes the requested time or current status. Abstain if either source type "
-            f"is missing, unresponsive, or conflicts on the same fact. Original web URLs: {urls}",
-            documents + web,
-        )
+        result, model_ms, model_usage = research.synthesize(question, web, need, today, documents=documents)
     except (OSError, RuntimeError, ValueError):  # the search was still paid for, so its usage is kept
         return outcome("abstained", COMBINED_MODEL_FAILED, "model_unavailable") | {"usage": usage}
-    result = verify(data, documents, web_evidence=web)
-    if result["status"] == "answered":
-        rows = {row["id"]: row for row in web}
-        for source in result["sources"]:
-            if (row := rows.get(source.get("id"))) is None:
-                continue
-            if not research.names_year(row, need, source["quote"]):
-                result = outcome("abstained", "", "wrong_period_evidence")
-                break
-            source["date"], source["date_basis"] = research.evidence_date(row, source["quote"], today)
     if result["status"] == "abstained":
         result["answer"] = "I could not verify a combined answer from both sources."
-    return result | {"model": data.get("model"), "timings": {"search_ms": gathered["search_ms"], "model_ms": model_ms},
-                     "usage": usage | {"openrouter": data.get("usage")}}
+    return result | {"timings": {"search_ms": gathered["search_ms"], "model_ms": model_ms},
+                     "usage": usage | {"openrouter": model_usage}}
 
 
 def web_available():
@@ -605,10 +588,10 @@ def documents_fallback(db_path, bge_model, question, reason):
     return None
 
 
-def public_research(question, scoped_web):
+def public_research(question, authority_question=None):
     """Run the established research pipeline with the same date, source and quote verification."""
     try:
-        result = (research.research(question, authority_question=question) if scoped_web else
+        result = (research.research(question, authority_question=authority_question) if authority_question else
                   research.research(question))
         result["timings"] = result.pop("timing_ms")
     except (OSError, RuntimeError, ValueError):
@@ -779,7 +762,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
         # The router would only choose `web` before the same search and selector, adding a serial model round-trip.
         route = "web"
         announce("web")
-        result = (public_research(question, scoped_web) if web else
+        result = (public_research(question, question if scoped_web else None) if web else
                   outcome("abstained", WEB_UNAVAILABLE, "web_unavailable"))
     else:
         # A question the fast path already asked the documents, and they abstained, is not asked again.
@@ -875,13 +858,14 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             result = (not scoped_web and probe and fallback("web_unavailable")) or outcome(
                 "abstained", WEB_UNAVAILABLE, "web_unavailable")
         elif route == "web":
-            result = public_research(web_query, scoped_web)
+            result = public_research(web_query, question if scoped_web else None)
             if result["status"] != "answered" and probe and not scoped_web:
                 result = fallback("web_" + str(result["reason"])) or result
         elif route == "combined" and not web:
             # Live round 5 f04: "When did the FDA approve Syndros? Do the documents agree?" was routed to combined
             # on a Swift without web research and refused outright; the documents answer it, as on the web route.
-            result = (probe and fallback("web_unavailable")) or outcome("abstained", WEB_UNAVAILABLE, "web_unavailable")
+            result = (not scoped_web and probe and fallback("web_unavailable")) or outcome(
+                "abstained", WEB_UNAVAILABLE, "web_unavailable")
         elif route == "combined":
             try:  # a provider failure is said plainly, as on the web route, never raised as a generic error
                 result = combined(db_path, bge_model, question, doc, web_query)

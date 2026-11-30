@@ -30,6 +30,11 @@ def completion(value):
             "usage": {"cost": 0}}
 
 
+def synthesis(quotes, answer, *, abstain=False):
+    return completion({"abstain": abstain, "invalid_premise": False, "quotes": quotes, "images": [],
+                       "calculation": "", "answer": answer})
+
+
 def route(name, doc="", web=0, answer=""):
     return completion({"route": name, "document_query": doc, "web_clause": web, "answer": answer})
 
@@ -174,8 +179,8 @@ class AgentTurnTests(unittest.TestCase):
         for question, prior, choice, expected_route, status, answer, citation_types, calls in cases:
             with self.subTest(question=question, prior=prior):
                 self.search.reset_mock()
-                def provider(_, content, schema, __, **___):
-                    payload = json.loads(content)
+                def provider(_, content, schema, __, *args, **kwargs):
+                    payload = json.loads(content) if isinstance(content, str) else content
                     if schema == "swift_route":
                         self.assertIsNotNone(choice, "this question needs no routing call")
                         self.assertEqual(payload["question"], question)
@@ -184,13 +189,18 @@ class AgentTurnTests(unittest.TestCase):
                         self.assertIs(payload["web_research_available"], True)
                         self.assertEqual(payload["web_clauses"]["1"], question)
                         return choice, 5.0
-                    self.assertEqual(schema, "grounded_quotes")
-                    evidence = payload["evidence"]
+                    if expected_route == "combined":
+                        self.assertEqual(schema, "grounded_answer")
+                        evidence = json.loads(payload[0]["text"])["evidence"]
+                    else:
+                        self.assertEqual(schema, "grounded_quotes")
+                        evidence = payload["evidence"]
                     if status == "abstained":
                         return completion({"abstain": True, "quotes": []}), 6.0
                     quotes = [{"id": row["id"], "quote": PUBLIC if row["id"].startswith("W") else WAIT}
                               for row in evidence]
-                    return completion({"abstain": False, "quotes": quotes}), 6.0
+                    return (synthesis(quotes, f"{WAIT}\n{PUBLIC}") if expected_route == "combined" else
+                            completion({"abstain": False, "quotes": quotes})), 6.0
 
                 with patch.object(agent.openrouter, "request_completion", side_effect=provider) as model:
                     result = agent.turn(self.db, question, previous_question=prior)
@@ -199,7 +209,8 @@ class AgentTurnTests(unittest.TestCase):
                     self.search.assert_called_once_with(PUBLIC_QUESTION, ())
                 self.assertEqual((result["route"], result["status"]), (expected_route, status))
                 if answer is not None:
-                    self.assertEqual(result["answer"], answer)
+                    expected = answer.replace("\n", " ") if expected_route == "combined" else answer
+                    self.assertEqual(result["answer"], expected)
                 kinds = []
                 for source in result["sources"]:
                     if "url" in source:
@@ -280,6 +291,43 @@ class AgentTurnTests(unittest.TestCase):
                          ("abstained", "first_party_unverified", []))
         self.assertEqual(model.call_count, 2)
 
+    def test_explicit_domain_survives_a_web_clause_without_the_domain(self):
+        question = "What does AcmeTools recommend? Use acmetools.example."
+        official = "https://acmetools.example/guidance"
+        self.search.return_value = ({"results": [
+            {"url": "https://acmetools.example.reseller.test/ad", "raw_content": "Reseller says 90 seconds."},
+            {"url": official, "raw_content": PUBLIC},
+        ], "usage": {"credits": 1}}, 4)
+
+        def provider(_, content, name, __, *args, **kwargs):
+            if name == "swift_route":
+                return route("web", web=2), 1
+            [page] = json.loads(content)["evidence"]
+            self.assertEqual(page["text"], PUBLIC)
+            return completion({"abstain": False, "quotes": [{"id": page["id"], "quote": PUBLIC}]}), 1
+
+        with patch.object(agent.openrouter, "request_completion", side_effect=provider) as model:
+            result = agent.turn(self.db, question)
+        self.search.assert_called_once_with("What does AcmeTools recommend?", ("acmetools.example",))
+        self.assertEqual((result["status"], result["sources"][0]["url"], model.call_count), ("answered", official, 2))
+
+    def test_web_summary_speaks_prose_and_keeps_original_table_rows(self):
+        question = "Summarize the top three finishers and their scores in 2024."
+        rows = ["1 | Avery | 37 |", "2 | Morgan | 28 |", "3 | Jordan | 19 |"]
+        spoken = "Avery led with 37 points, followed by Morgan with 28 and Jordan with 19."
+        standings = "2024 standings " + "section header " * 20 + " ".join(rows)
+        self.search.return_value = ({"results": [{"url": "https://example.test/results/2024/standings",
+                                                  "raw_content": standings}],
+                                     "usage": {"credits": 1}}, 4)
+        with patch.object(agent.openrouter, "request_completion", side_effect=[
+            (route("web", web=1), 1),
+            (synthesis([{"id": "W1", "quote": row} for row in rows], spoken), 1),
+        ]) as model:
+            result = agent.turn(self.db, question)
+        self.assertEqual((result["answer"], model.call_count), (spoken, 2))
+        self.assertEqual([source["quote"] for source in result["sources"]], rows)
+        self.search.assert_called_once()
+
     def test_combined_needs_both_valid_sources(self):
         with closing(sqlite3.connect(self.db)) as db:
             doc_id = db.execute("SELECT id FROM evidence").fetchone()[0]
@@ -291,7 +339,7 @@ class AgentTurnTests(unittest.TestCase):
         ):
             with self.subTest(reason=reason), patch.object(agent.openrouter, "request_completion", side_effect=[
                 (route("combined", doc=DOCUMENT_QUESTION, web=3), 1.0),
-                (completion({"abstain": False, "quotes": quotes}), 1.0),
+                (synthesis(quotes, WAIT), 1.0),
             ]):
                 result = agent.turn(self.db, COMBINED_QUESTION)
                 self.assertEqual((result["status"], result["reason"], result["sources"]),

@@ -197,7 +197,7 @@ def accounting_negatives(text):
     return {"-" + format(Decimal(match.replace(",", "")).normalize(), "f") for match in ACCOUNTING_NEGATIVE.findall(text)}
 
 
-def check(result, evidence, question, limit=4):
+def check(result, evidence, question, limit=4, *, quote_match=None):
     """(verified answer dict, None, None) or (None, reason, detail) for a parsed reply."""
     if not isinstance(result, dict) or any(key not in result for key in FIELDS[:-1]):
         return None, "invalid_model_response", None
@@ -216,7 +216,8 @@ def check(result, evidence, question, limit=4):
         row = evidence.passages.get(selection.get("id"))
         if row is None:
             return None, "unknown_evidence_id", None
-        quote = quoted(selection["quote"], row["text"])
+        quote = (quote_match(selection["quote"], row) if quote_match else
+                 quoted(selection["quote"], row["text"]))
         if quote is None:
             return None, "unsupported_quote", {"id": row["id"], "quote": comparable(selection["quote"])[:160]}
         sources.append({"id": row["id"], "quote": quote, "evidence_kind": "text"})
@@ -343,17 +344,20 @@ def without_document_names(text, paths):
     return text
 
 
-def answer(question, evidence, *, context="", premise=False, max_tokens=1200, style="short", compare_sources=False):
+def answer(question, evidence, *, context="", premise=False, max_tokens=1200, style="short", compare_sources=False,
+           guidance="", max_attempts=2, quote_match=None, effort=None):
     """Verified short answer: {"status", "answer", "sources", "reason", "usage", "model_requests", "replies"}, where
     replies are the parsed model replies (None when unparseable), for offline re-verification.
     max_tokens counts reasoning: 7 of 50 held-out e2e calls reasoned for 488-672 tokens, and 3 were cut off at the
     old 700 (2026-11-28); the usual reasoning (median about 110 tokens) did not change with the cap."""
     usages, feedback, reason, rejections, replies = [], "", None, [], []
     shape = STYLES[style]
-    for attempt in range(2):
+    for attempt in range(max_attempts):
         prompt = PROMPT.format(premise=PREMISE[premise], quotes=shape["quotes"], answer=shape["answer"],
                                lines=shape["lines"]) + (
             f"\n{feedback}" if feedback else "")
+        if guidance:
+            prompt += f"\n{guidance}"
         if compare_sources:
             prompt += (" Compare what the documents themselves say. State agreement, disagreement, or a difference "
                        "in dates or scope explicitly. Attribute each finding to its document, then explain the "
@@ -361,7 +365,7 @@ def answer(question, evidence, *, context="", premise=False, max_tokens=1200, st
                        "or abstain if a second file does not support the comparison. One short contiguous quote "
                        "per file, on the disputed point, is enough. Name each file by its source label.")
         data, _ = openrouter.request_completion(prompt, evidence.content(question, context), "grounded_answer",
-                                                SCHEMA, max_tokens)
+                                                SCHEMA, max_tokens, **({"effort": effort} if effort else {}))
         usages.append(data.get("usage"))
         try:
             choice = data["choices"][0]
@@ -369,7 +373,8 @@ def answer(question, evidence, *, context="", premise=False, max_tokens=1200, st
         except (KeyError, IndexError, TypeError, ValueError):
             result = None
         replies.append(result)
-        verdict, reason, detail = (check(result, evidence, question, shape["limit"]) if result is not None else
+        verdict, reason, detail = (check(result, evidence, question, shape["limit"], quote_match=quote_match)
+                                   if result is not None else
                                    (None, "invalid_model_response", {"finish_reason": (data.get("choices") or [{}])[0]
                                                                      .get("finish_reason")}))
         text = normalized(result.get("answer", "")) if isinstance(result, dict) and isinstance(

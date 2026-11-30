@@ -23,9 +23,10 @@ KEY_NAMES = ("ME4_TAVILY_API_KEY", "TAVILY_API_KEY")
 
 AUTHORITY_REQUEST = re.compile(r"\b(?:official(?:ly)?|first[- ]party|primary sources?|from the (?:manufacturer|publisher)|"
                                r"(?:manufacturer|publisher)(?:['’]s)? (?:guidance|instructions|recommendations?|docs?|"
-                               r"advice|manuals?|website))\b", re.I)
+                               r"advice|manuals?|website)|[\w.-]+['’]s\s+(?:own\s+)?(?:website|site))\b", re.I)
 HOST = r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}"
-EXPLICIT_HOST = re.compile(rf"\b(?:https?://|site:|(?:from|on|domain)\s+)({HOST})(?![a-z0-9-]|\.[a-z0-9-])", re.I)
+EXPLICIT_HOST = re.compile(rf"\b(?:https?://|site:|(?:from|on|domain|use|check|at|only)\s+)({HOST})(?![a-z0-9-]|\.[a-z0-9-])", re.I)
+SYNTHESIS = re.compile(r"\b(?:summari[sz]\w*|roundup|standings|headlines|top\s+(?:\d+|two|three|four|five))\b", re.I)
 SECOND_LEVEL = {"ac", "co", "com", "edu", "gov", "net", "org"}
 AUTHORITY_SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["issuer", "domain"],
@@ -34,7 +35,7 @@ AUTHORITY_SCHEMA = {
 
 
 def requires_authority(question):
-    return bool(AUTHORITY_REQUEST.search(question))
+    return bool(EXPLICIT_HOST.search(question) or AUTHORITY_REQUEST.search(question))
 
 
 def domain_match(url, domains, *, secure=False):
@@ -281,7 +282,13 @@ def names_year(row, need, quote=None):
         return True
     at = row["text"].find(quote)
     context = row["text"][max(0, at - 200):at + len(quote) + 200] if at >= 0 else ""
-    return any(str(year) in context for year in wanted)
+    if any(re.search(rf"\b{year}\b", context) for year in wanted):
+        return True
+    # Dated report and standings pages often give the edition once, above many rows.
+    # Require agreement between the year in the page route and the opening text.
+    path = urlsplit(row["url"]).path
+    return at >= 0 and any(str(year) in path.split("/") and re.search(rf"\b{year}\b", row["text"][:300])
+                           for year in wanted)
 
 
 def retain_sources(results):
@@ -380,6 +387,8 @@ def select(question, evidence, today=None):
         return period_failure(evidence, need, "no_source_text" if not evidence else None), None, None
     if need["recent"]:  # the selector sees the newest sources first (undated last, search order otherwise kept)
         usable.sort(key=lambda row: row["date"] or "", reverse=True)
+    if SYNTHESIS.search(question):
+        return synthesize(question, usable, need, today)
     result, model_ms, usage = select_once(question, usable, need, today)
     requests = 1
     if result.get("reason") in MODEL_FAILURES:  # the model's error, not missing evidence: one retry, no new search
@@ -423,6 +432,8 @@ def select_once(question, usable, need, today, feedback=""):
         "claim alone does not establish current status. For 'latest' questions, quote the newest event the "
         "sources establish for this subject. When sources disagree about current status, quote "
         "the most recent dated source only if it clearly supersedes the others; otherwise abstain. "
+        "The quote itself must name or unambiguously refer to the exact entity and measurement asked about. "
+        "A parent region, similarly named entity, or headline that omits the requested facts is insufficient. "
         "Respect any requested publisher or page. "
         "Choose a short contiguous quote and preserve any punctuation inside it. "
         f"Abstain if the evidence is insufficient. Source URLs by evidence ID: {urls}. "
@@ -439,6 +450,60 @@ def select_once(question, usable, need, today, feedback=""):
                 return period_failure([row], need), model_ms, completion.get("usage")
         result["as_of"] = max((s["date"] for s in result["sources"] if s["date"]), default=None)
     return result, model_ms, completion.get("usage")
+
+
+def synthesize(question, web, need, today, *, documents=()):
+    """Synthesize original evidence once and restore only verified original citations."""
+    from . import grounded
+    from .index import source_current
+
+    rows = {row["id"]: row for row in (*documents, *web)}
+    passages = [
+        row | {"label": (f"Public source {row['url']} ({row.get('date') or 'undated'})" if "url" in row else
+                         f"Local document {Path(row['path']).name}, {row['locator']}")}
+        for row in rows.values()
+    ]
+    instructions = (
+        "Cover each requested part with a supporting quote. Copy contiguous quotes exactly. "
+        "Write concise natural sentences for speech and keep raw table rows in the quotes. "
+        "Use the exact subject, geography, metric, and period asked for. A broader area's figure or merely "
+        "a headline, episode title or row label does not establish the requested facts. "
+        "For current claims prefer the newest evidence that actually establishes the requested fact. "
+        "If a needed part has no support, abstain."
+    )
+    if documents:
+        instructions += " Use both the local and public evidence, with a distinct attributed claim from each."
+
+    def original_quote(quote, row):
+        quote = " ".join(quote.split())
+        return page_span(quote, row["text"]) if 1 <= len(quote) <= 350 else None
+
+    started = perf_counter()
+    result = grounded.answer(question, grounded.Evidence(passages), style="complete", guidance=instructions,
+                             max_attempts=1, quote_match=original_quote, effort="minimal")
+    elapsed = (perf_counter() - started) * 1000
+    usage = merged(*result["usage"])
+    if result["status"] != "answered":
+        return abstain(result["reason"] or "insufficient_evidence"), elapsed, usage
+    sources = []
+    for selected in result["sources"]:
+        row = rows[selected["id"]]
+        quote = selected["quote"]
+        if "url" in row:
+            if not names_year(row, need, quote):
+                return abstain("wrong_period_evidence"), elapsed, usage
+            stamp, basis = evidence_date(row, quote, today)
+            if need["window_days"] and (stamp is None or age(stamp, today) > need["window_days"]):
+                return period_failure([row], need), elapsed, usage
+            sources.append({"id": row["id"], "url": row["url"], "quote": quote, "date": stamp, "date_basis": basis})
+        else:
+            if not source_current(row):
+                return abstain("source_changed_reingest"), elapsed, usage
+            sources.append({"id": row["id"], "path": row["path"], "locator": row["locator"], "quote": quote})
+    if documents and {"url" in row for row in sources} != {True, False}:
+        return abstain("missing_requested_source_type"), elapsed, usage
+    return {"status": "answered", "answer": result["answer"], "sources": sources,
+            "as_of": max((row["date"] for row in sources if row.get("date")), default=None)}, elapsed, usage
 
 
 def period_failure(evidence, need, reason=None):
@@ -505,7 +570,7 @@ def research(question, domains=(), today=None, *, authority_question=None, requi
     started, today = perf_counter(), today or datetime.now(UTC).date()
     need = period(question, today)
     attempts, usage = [], {"tavily": [], "openrouter": []}
-    scoped = require_first_party or authority_question is not None or requires_authority(question)
+    scoped = bool(domains or require_first_party or authority_question is not None or requires_authority(question))
     if scoped:
         domains, resolution_usage = authority_domains(authority_question or question, domains)
         if resolution_usage is not None:

@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Use the incumbent combined route for independent evidence reads
+
+Reuse the bounded reader's proven evidence-first sequence with the existing router and HTTPS acquisition. Pin source scope from the user's original turn, read original text, and synthesize public summaries and mixed answers in a single structured call. Retain the general tool harness for dependent reads, calculations and actions. The live plain named-host request and the mixed request succeeded. The final standings change passed offline only.
+
 ## Use three ONNX threads in the dedicated BGE ingest scope
 
 Keep the existing BGE representation and checksums. Only ingestion launched with `ME4_INGEST_SCOPE=1` defaults to three threads. Query inference and unscoped ingestion retain two threads, and `ME4_BGE_THREADS` still overrides either default. The scoped Pi test measured an 18% gain with identical vectors and no memory events. Four threads gave a smaller incremental gain and would occupy all four Pi cores.
