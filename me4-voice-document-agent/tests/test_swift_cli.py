@@ -64,7 +64,7 @@ class SwiftCommandTests(unittest.TestCase):
         code, out = self.cli("start")
         self.assertNotEqual(code, 0)
         self.assertIn("not set up", out)
-        self.assertIn("swift 1.3.1 (not set up)", self.cli("--version")[1])
+        self.assertIn(f"swift {self.swift.VERSION} (not set up)", self.cli("--version")[1])
         self.fake_release()
         code, out = self.cli("start", "--mode", "text")
         self.assertEqual(code, 0, out)
@@ -80,7 +80,7 @@ class SwiftCommandTests(unittest.TestCase):
         code, out = self.cli("start")
         self.assertNotEqual(code, 0)
         self.assertIn("predates the swift command", out)
-        self.assertIn("swift pre-1.3.1 build 0123456789ab", self.cli("--version")[1])
+        self.assertIn(f"swift pre-{self.swift.VERSION} build 0123456789ab", self.cli("--version")[1])
 
     def test_an_older_installation_is_moved_into_the_one_folder_once(self):
         old_root, old_config = self.home / "swift-me4", self.home / ".config/me4-voice"

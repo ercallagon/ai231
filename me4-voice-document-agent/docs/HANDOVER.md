@@ -24,7 +24,11 @@ Release code commit `ed45ac0c60f55ad03c83700c1f6fdaf61fa10119`, tag `me4-capabil
 
 One full offline suite was run with loopback test servers enabled and non-loopback egress guarded: **445 passed, 5 failed, 46 skipped, 219 subtests passed (208.01 s)**. It exposed a visual-question false positive on CSV table entities, a fast-current route bypassing configured MCP capability questions, and a cross-document test fixture that contained only one relevant source; two test callbacks also did not accept the API's positional token argument. The scheduler shutdown race reproduced as a SQLite worker continuing after its owner could close. Corrections were narrow: only non-tabular local evidence or ready visual evidence triggers the visual guard; capability wording stays with the service-aware router; the fixture now contains two matching policy sources and callback doubles accept the current signature; clock shutdown waits for an in-flight tick. Focused verification of the reported paths: **8 passed in 3.62 s**, 0 non-loopback attempts. The full suite was not rerun after these targeted fixes.
 
-No Pi contact, provider calls, corpus/config/data migration, or service restart occurred. The owner should use `swift update`; rollback remains `swift rollback`. Run the short Pi retest below after installation.
+**Independent offline verification at release `ed45ac0`, with main at `5ee0056`.** Loading the existing fixtures restored 45 checks: 29 official GitHub MCP, 7 echo cancellation replays, 3 wake replays, 3 Chromium, 2 Pi setup asset, and 1 OCR. The one remaining skip intentionally defers to another official-server publishing test.
+
+The full run reported 456 passed, 39 failed, and 1 skipped in 242.57 s. Targeted reruns cleared 37 failures after correcting the test user ID, temporary disk space, and path. The last two cases had stale CLI version assertions. Both passed in 1.01 s after deriving the expectation from the version declared by the CLI under test. Across the full run and targeted reruns, **495 passed, 0 unresolved failures, 1 intentional skip**. This is a consolidated result across runs. Document routing, chart pixel citations and OCR-only abstention, exact CSV and row citations, timer playback deferral, and scheduler shutdown passed offline.
+
+No Pi contact or provider calls occurred. The owner should use `swift update`. Rollback remains `swift rollback`. Run the short Pi retest below after installation.
 
 ## Pi live acceptance, batch 2 (2026-11-29, Swift 1.3.1)
 
