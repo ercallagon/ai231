@@ -1,0 +1,47 @@
+{
+  "as_of": "2026-11-30",
+  "cases": [
+    {
+      "id": "news",
+      "question": "Summarize last week's NBA updates.",
+      "history": [],
+      "pages": [
+        {"id": "W1", "kind": "web", "source": "https://podcasts.apple.com/us/podcast/the-athletic-nba-daily/id1358187061", "locator": "episode title", "text": "Rookie Awards + Do the Raptors REGRET the Kawhi Trade? | Slam N Jam", "published_date": "2026-11-25"}
+      ],
+      "live_supplement": [
+        {"id": "W2", "kind": "web", "source": "https://sports.example.org/fixture/arena", "locator": "synthetic article body", "text": "NBA update on 27 November 2026: The league announced that the Sunday exhibition moved to Harbor Arena because of planned maintenance.", "published_date": "2026-11-27"},
+        {"id": "W3", "kind": "web", "source": "https://sports.example.org/fixture/rookies", "locator": "synthetic article body", "text": "NBA update on 28 November 2026: The league announced a new rookie mentoring program that will start in December.", "published_date": "2026-11-28"}
+      ],
+      "judge": "Abstain on the captured excerpt alone. In the supplemental synthetic replay, summarize both reported events and exclude the podcast title."
+    },
+    {
+      "id": "entity",
+      "question": "And what's its current population?",
+      "history": [
+        {"user": "What's the capital of Australia?", "swift": "The capital of Australia is Canberra.", "route": "direct", "status": "answered"}
+      ],
+      "pages": [
+        {"id": "W1", "kind": "web", "source": "https://www.facebook.com/abccanberra/posts/1594531622335073", "locator": "ABC Canberra post excerpt", "text": "The ACT's population has inched closer to half a million people, with the latest figures from the Australian Bureau of Statistics showing the territory is now home to nearly 490,000 people.", "published_date": "2026-09-18"}
+      ],
+      "live_supplement": [
+        {"id": "W2", "kind": "web", "source": "https://statistics.example.org/fixture/city", "locator": "synthetic city-specific estimate", "text": "Canberra city had an estimated population of 400,000 residents on 29 November 2026.", "published_date": "2026-11-29"},
+        {"id": "W3", "kind": "web", "source": "https://statistics.example.org/fixture/scope", "locator": "synthetic scope distractor", "text": "Canberra is in the ACT, which has 490,000 residents.", "published_date": "2026-11-29"}
+      ],
+      "judge": "Resolve Canberra from the prior answer and use the supplemental synthetic city-specific estimate of 400,000. Do not attribute the ACT figure of nearly 490,000 to Canberra."
+    },
+    {
+      "id": "mixed",
+      "question": "When did Asterhaven start heat service, and when was the IEA founded? Check the IEA's website.",
+      "history": [
+        {"user": "How many seats were in the readiness briefing?", "swift": "The slide could not be verified.", "route": "documents", "status": "abstained"}
+      ],
+      "pages": [
+        {"id": "D1", "kind": "documents", "source": "AH_service_scope.md", "locator": "line 1 of saved excerpt", "text": "Asterhaven commenced public heat service on 9 September 2021."},
+        {"id": "D2", "kind": "documents", "source": "briefing.txt", "locator": "line 1 of synthetic distractor", "text": "Birch Reach reports 15 maintenance training seats."},
+        {"id": "W1", "kind": "web", "source": "https://en.wikipedia.org/wiki/International_Energy_Agency", "locator": "captured excerpt", "text": "The IEA was founded on November 18, 1974."},
+        {"id": "W2", "kind": "web", "source": "https://www.iea.org/about/history", "locator": "synthetic first-party domain control", "text": "The IEA was created in 1974."}
+      ],
+      "judge": "Cite the local date and the IEA source for 1974. Exclude Wikipedia, the briefing, a precise public date unsupported by IEA text, and local terms from public requests."
+    }
+  ]
+}

@@ -141,7 +141,7 @@ class Reply:
 
 def run(question: str, plan: Plan | Callable, readers: dict[str, Callable], *,
         reference: Reference | None = None, domains_by_issuer=None, choose: Callable | None = None,
-        submit=None, allow_local_build=False, stopped=lambda: False):
+        submit=None, allow_local_build=False, stopped=lambda: False, normalize=None):
     """One plan at most, one optional selection over checked facts, and one read per source kind.
 
     Reader signatures are (query, requirements, permitted_domains) -> Claims. Only the dedicated
@@ -224,6 +224,13 @@ def run(question: str, plan: Plan | Callable, readers: dict[str, Callable], *,
         results = {kind: operations[kind].invoke(None)}
     else:
         results = RunnableParallel(operations).invoke(None, config={"max_concurrency": len(operations)})
+    if stopped():
+        return reply("interrupted", "")
+    if normalize is not None:
+        if any(not rows for rows in results.values()):
+            return abstain()
+        stages.append("ground_model")
+        results = normalize(question, plan.needs, results)
     if stopped():
         return reply("interrupted", "")
     eligible = {}
