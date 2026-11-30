@@ -1,5 +1,11 @@
 # Architecture decisions
 
+## Expand verified native covers before buying visual representations
+
+For a visual turn with a phrase match on a retrieved native cover, open at most a four-page, 8 MiB PDF and use the existing complete two-image shortlist. Keep the cover text as verified navigation, and cite only the selected original image. Recognize illustration and engraving phrasing so the coordinator reaches that path. Allow the matched cover to recover its plates even when a caption ranks the cover itself.
+
+Keep optional saved captions as a complementary lane for genuinely textless pages. Measured generation took 17.52 s for 18 pages before encoding. Bulk captioning at that rate cannot meet the readiness budget. Hosted embeddings also missed a plate within the two-image cap, and fast retrieval did not cure the chart subject failure. Keep the full chart verification gate, native priority OCR and exact CSV. A further bounded comparison should evaluate an original-image multimodal reranker on a document-level shortlist and require valid synonym charts and wrong-series rejection on the same controls.
+
 ## Prioritize first evidence before bulk vectors or full OCR
 
 Publish native text as before and commit one native BGE batch. Give small PDFs and standalone images a head start of up to 16 page units and a 12-second soft budget. Continue with the regular vectors and OCR passes, using the same durable page and vector checkpoints. Deliver chart and diagram pixels on demand when the source resolves. CSV exact evaluation and original citations are unchanged.

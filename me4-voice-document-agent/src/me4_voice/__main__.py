@@ -186,6 +186,7 @@ def retrieve_evidence(db, question, bge_model=None, *, visual_hints=True, visual
 
 VISUAL_QUESTION = re.compile(
     r"\b(charts?|graphs?|plots?|diagrams?|figures?|photos?|pictures?|images?|drawings?|maps?|screenshots?|"
+    r"illustrations?|engravings?|engraved|frontispieces?|"
     r"colou?rs?|look(?:s)? like|shown|depict\w*|visible|arrows?|bars?|trend|lines? on|pie|axis|legend|"
     r"shapes?|circles?|squares?|diamonds?|triangles?|hexagons?|slide\s+[1-9][0-9]*)\b", re.I)
 PHOTO_ONLY_TEXT = ("I can only read the text in {name} (OCR). Answering about what the image shows needs visual "
@@ -303,10 +304,12 @@ def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False
     if agreement and evidence:
         evidence = compare_passages(db, evidence)
     photos = [row for row in evidence[:3] if visual.is_photo(row)] if visual_question else []
-    if visual_answers and not agreement and photos and not visual_rows:
-        visual_rows = photos[:2]  # interpret the original photo, not its OCR text
-    if visual_answers and not agreement and visual_question and not visual_rows:
-        visual_rows = visual.figure_rows(evidence[:4])  # the found page's chart or picture, without a caption
+    if visual_answers and not agreement and visual_question and targeted is None:
+        # A verified cover can account for both image slots. Its text guides plate selection, not the answer.
+        if cover := visual.cover_pages(db, question, evidence):
+            visual_rows = cover
+        elif not visual_rows:
+            visual_rows = photos[:2] or visual.figure_rows(evidence[:4])
     retrieval_ms = (perf_counter() - started) * 1_000
     model_ms = pixel_prepare_ms = None
     metadata = {}

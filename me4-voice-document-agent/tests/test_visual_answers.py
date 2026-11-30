@@ -313,7 +313,7 @@ def test_lexical_caption_candidate_is_only_a_route_to_original_pixels(tmp_path):
             progressive.store_visual_hints(db, [(identity, str(path), "page 2", digest)],
                                            [(identity, "northern survey plate with a red shape", b"unused")],
                                            overwrite=True)
-        question = "Which shape is on the northern survey plate?"
+        question = "In the engraving on the northern survey plate, is the central mark red?"
         with patch.object(app, "complete_visual", return_value=(reply(answer="red rectangle", count=-1), 1)) as model:
             answer = app.ask(db, question, visual_answers=True)
             (row, image), = model.call_args.args[1].values()
@@ -326,3 +326,45 @@ def test_lexical_caption_candidate_is_only_a_route_to_original_pixels(tmp_path):
             assert db.execute("SELECT count(*) FROM progressive_visual_fts").fetchone()[0] == 0
             assert app.ask(db, question, visual_answers=True)["status"] == "abstained"
             model.assert_not_called()
+
+
+def test_blind_cover_match_expands_two_original_plates(tmp_path, monkeypatch):
+    import pymupdf
+    from me4_voice import agent
+
+    root = tmp_path / "originals"
+    root.mkdir()
+    path = root / "unfamiliar.pdf"
+    with pymupdf.open() as pdf, pymupdf.open() as pixels:
+        pdf.new_page().insert_text((36, 35), "Northern survey plate follows this page. Southern survey plate next.")
+        for fill in ((1, 0, 0), (0, 1, 0)):
+            raster = pixels.new_page(width=100, height=100)
+            raster.draw_rect(raster.rect, color=None, fill=fill)
+            page = pdf.new_page(width=100, height=100)
+            page.insert_image(page.rect, pixmap=raster.get_pixmap())
+        pdf.save(path)
+    db_path = tmp_path / "index.sqlite"
+    with closing(sqlite3.connect(db_path)) as db:
+        db.row_factory = sqlite3.Row
+        progressive.publish_native(db, root, {"root": str(root)})
+        assert db.execute("SELECT count(*) FROM evidence").fetchone()[0] == 1
+        hits = app.retrieve_evidence(db, "Which color is on the northern survey plate?")[0]
+        assert visual.cover_pages(db, "Which chart shows a recovered heat peak?", hits) == []
+
+    monkeypatch.setenv("ME4_VISUAL_ANSWERS", "1")
+    with patch.object(app, "complete_visual", return_value=(reply(answer="red", count=-1), 1)) as model:
+        result = agent.turn(db_path, "Which color is on the northern survey plate?", web=False)
+        images = model.call_args.args[1]
+        assert [row["locator"] for row, _ in images.values()] == ["page 2", "page 3"]
+        assert "Northern survey plate" in images["I1"][0]["navigation"]
+        assert pymupdf.Pixmap(images["I1"][1]).pixel(10, 10) == (255, 0, 0)
+        assert (result["status"], result["sources"][0]["locator"]) == ("answered", "page 2")
+
+        digest = sha256(path.read_bytes()).hexdigest()
+        identity = evidence_id(root, path, digest, "page 1")
+        with closing(sqlite3.connect(db_path)) as db, db:
+            progressive.store_visual_hints(db, [(identity, str(path), "page 1", digest)],
+                                           [(identity, "northern survey plate", b"unused")], overwrite=True)
+        result = agent.turn(db_path, "Which color is on the northern survey plate?", web=False)
+        assert result["sources"][0]["locator"] == "page 2"
+        assert [row["locator"] for row, _ in model.call_args.args[1].values()] == ["page 2", "page 3"]

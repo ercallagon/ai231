@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 from zipfile import BadZipFile
 
-from .index import IMAGE_SUFFIXES, evidence_id, image_size, question_tokens, table_exists
+from .index import IMAGE_SUFFIXES, STOP_WORDS, evidence_id, image_size, question_tokens, table_exists
 from .progressive import IMAGE_COVERAGE, slide_picture
 
 
@@ -19,6 +19,7 @@ EXPLICIT_POSITION = re.compile(r"\b(page|slide)\s+([0-9]{1,9})\b", re.I)
 FILENAME_REFERENCE = re.compile(r"[^\s/]+\.(?:pdf|pptx)\b", re.I)
 POSITION_RANGE = re.compile(r"\s*(?:[-–,]\s*|(?:to|through|and|or)\s+)[0-9]", re.I)
 MAX_NAMED_PDF_PAGES = 4
+MAX_COVER_PDF_BYTES = 8 * 1024 * 1024
 MAX_ANSWER_IMAGES = 2
 
 
@@ -166,17 +167,53 @@ def named_pages(db, question):
         return [row(f"{unit} {int(match[2])}")]
     if suffix != ".pdf":
         return None
+    return short_pdf_pages(root, path, digest)
+
+
+def short_pdf_pages(root, path, digest, *, cover_phrases=()):
     with verified_pdf({"path": str(path), "digest": digest}) as pdf:
-        if len(pdf) > MAX_NAMED_PDF_PAGES:
+        if not len(pdf) or len(pdf) > MAX_NAMED_PDF_PAGES:
             return None
-        pages = [row(f"page {number}") for number, page in enumerate(pdf, 1) if len(pdf) == 1 or has_figure(page)]
-        if len(pages) == MAX_ANSWER_IMAGES and pages[0]["locator"] != "page 1":
-            # A text-only cover can explain which otherwise unlabelled plate is on which page.
-            guide = " ".join(pdf[0].get_text().split())[:600]
-            if guide:
-                pages[0]["navigation"] = guide
-    # Keep the entire small shortlist or fall back to normal retrieval. Do not guess among excess candidates.
-    return pages if 0 < len(pages) <= MAX_ANSWER_IMAGES else None
+        guide = " ".join(pdf[0].get_text().split())[:600]
+        if cover_phrases and (len(pdf) < 2 or has_figure(pdf[0]) or not (phrases(guide) & cover_phrases)):
+            return None
+        rows = []
+        for number, page in enumerate(pdf, 1):
+            if len(pdf) == 1 or has_figure(page):
+                locator = f"page {number}"
+                rows.append({"id": evidence_id(root, path, digest, locator), "path": str(path), "digest": digest,
+                             "locator": locator, "text": ""})
+        if len(rows) == MAX_ANSWER_IMAGES and rows[0]["locator"] != "page 1" and guide:
+            # Original native text maps otherwise unlabelled plates to the physical pages.
+            rows[0]["navigation"] = guide
+        return rows if 0 < len(rows) <= MAX_ANSWER_IMAGES else None
+
+
+def phrases(text):
+    tokens = source_words(text).split()
+    return {(a, b) for a, b in zip(tokens, tokens[1:])
+            if len(a) >= 3 and len(b) >= 3 and a not in STOP_WORDS and b not in STOP_WORDS}
+
+
+def cover_pages(db, question, evidence):
+    """Expand one strongly matched, native cover into a short visual document's complete figure set."""
+    if (db is None or not evidence or EXPLICIT_POSITION.search(question)
+            or not table_exists(db, "progressive_config")):
+        return []
+    wanted = phrases(question)
+    root = Path(db.execute("SELECT value FROM progressive_config WHERE key='root'").fetchone()[0])
+    for hit in evidence[:4]:
+        path = Path(hit["path"])
+        if (hit["locator"] != "page 1" or path.suffix.lower() != ".pdf" or not path.is_relative_to(root)
+                or not (wanted & phrases(hit["text"]))):
+            continue
+        try:
+            if path.stat().st_size <= MAX_COVER_PDF_BYTES:
+                if pages := short_pdf_pages(root, path, hit["digest"], cover_phrases=wanted):
+                    return pages
+        except (OSError, ValueError, RuntimeError, IndexError):
+            continue
+    return []
 
 
 def exact_slide(data, position):
