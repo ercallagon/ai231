@@ -732,7 +732,7 @@ def answer(db, question):
         file_name = Path(table["path"]).name
         return outcome("abstained", f"{file_name} doesn't mention {', '.join(sorted(missing))}, so it can't answer that.",
                        "subject_not_in_table", usage=completion.get("usage"), timings=timings,
-                       calculation={"plan": plan})
+                       calculation={"plan": plan, "missing": sorted(missing)})
     if not picked and plan["filters"] and (plan["group_by"] or plan["operation"] not in {"count", "list"}):
         # Live 2026-11-24: "Variety is Rex and Variety is Nova, by Variety" matched nothing and was spoken as an
         # answer with no values. A count or lookup of zero is a result; an aggregate over no rows is not.
