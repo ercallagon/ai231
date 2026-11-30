@@ -81,6 +81,14 @@ class VisualAnswerTest(unittest.TestCase):
             partial = self.ask_with(self.hit, question=question)
         self.assertEqual((partial["reason"], partial["sources"]), ("incomplete_chart_series", []))
 
+    def test_a_single_truncated_word_can_be_confirmed_by_the_visible_label(self):
+        question = "According to Asterhaven's district, he recovery chart, what was the trend?"
+        requested = "Asterhaven's district heat recovery"
+        self.assertTrue(app.chart_subject_matches(question, requested, "District heat recovery"))
+        self.assertFalse(app.chart_subject_matches(question, requested, "Winter peak load"))
+        self.assertFalse(app.chart_subject_matches(question.replace("he recovery", "load recovery"),
+                                                  requested, "District heat recovery"))
+
     def test_chart_fallback_checks_four_rows_but_sends_only_two_originals(self):
         raster = self.root / "charts.pdf"
         pixels = visual.original_pixels(self.hit)

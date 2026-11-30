@@ -6,7 +6,11 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 
 ## Batch 2B retrieval implementation (2026-11-30, offline laptop)
 
-Progressive deck context is searchable and excluded from quotable slide text. The production lookup returned both Birch Reach slide 2 sources at ranks 1 and 2. The chart path now reaches the intended rank-3 original within the two-image limit and rejects mismatched visible series. Seeded rebuild took 2.82 s and recomputed 24 of 215 vectors. Focused verification: 35 passed, seven subtests. Live correctness, latency and the real parked-reader news retest await spend approval. [Evidence](evidence/asterhaven-structure-implementation.json)
+Progressive deck context is searchable and excluded from quotable slide text. The production lookup returned both Birch Reach slide 2 sources at ranks 1 and 2. The chart path now reaches the intended rank-3 original within the two-image limit and rejects mismatched visible series. Seeded rebuild took 2.82 s and recomputed 24 of 215 vectors. Focused verification: 35 passed, seven subtests. Live qualification followed and is recorded below. [Evidence](evidence/asterhaven-structure-implementation.json)
+
+## Batch 2B live document qualification (2026-11-30, laptop)
+
+All six document cases passed across the logged runs, including both ambiguous slide wordings, the named deck, two charts and a missing-chart abstention. One focused test covers the final truncated-word verifier correction. The parked reader's single cached news case passed in three calls. Total recorded OpenRouter charges were $0.00981975 across 12 completions, with one failed request of unknown cost. [Evidence](evidence/asterhaven-structure-live.json)
 
 ## Batch 2B chart and slide retrieval (2026-11-30, offline laptop)
 

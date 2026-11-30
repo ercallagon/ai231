@@ -150,11 +150,15 @@ def complete_visual(question, images, *, years=(), chart=False):
         }
         prompt += (" Compare the subjects of all supplied originals before reading any numbers. "
                    "Copy the distinguishing series or subject phrase verbatim from the question into requested_series, "
-                   "including any qualifier needed to distinguish it. Leave it empty only when the question refers "
+                   "including any qualifier needed to distinguish it. Preserve the question's actual words even if "
+                   "speech recognition appears to have misspelled one. Copy that phrase exactly and correct the "
+                   "word only in your understanding of the request. Prefer the topic phrase over an organization "
+                   "name if it merely identifies the owner. Leave it empty only when the question refers "
                    "generically to a chart without naming a subject. Copy the exact visible chart title or series label "
                    "from the selected image into visible_series. For multiple series, copy the label of the one you read. "
                    "Filenames and page labels are identifiers only. Reject a different subject even if its years or "
-                   "shape match. If the subject or series is unclear, abstain and empty both series fields.")
+                   "shape match. Include the visible units with reported figures when the chart supplies units. "
+                   "If the subject or series is unclear, abstain and empty both series fields.")
     if years:
         schema = schema | {
             "properties": schema["properties"] | {"values": {"type": "array", "items": {"type": "string"}}},

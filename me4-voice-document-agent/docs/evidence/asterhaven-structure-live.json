@@ -1,0 +1,467 @@
+{
+  "base": "4a634e8",
+  "measurement": "live laptop via authenticated loopback document and agent endpoints",
+  "model": "OpenRouter Gemini 3.1 Flash Lite",
+  "document_cases_qualified": 6,
+  "document_cases_total": 6,
+  "billed_openrouter_usd": 0.00981975,
+  "successful_model_calls": 12,
+  "transport_errors_with_unknown_charges": 1,
+  "deepgram_calls": 0,
+  "tavily_calls": 0,
+  "notes": [
+    "Document answers judged against source chart pixels and original native slide tables.",
+    "Six document cases passed across runs. The final correction repeated only the spoken chart. The missing-subject and slide controls were measured before that correction.",
+    "News was replayed once using frozen supplemental synthetic pages. Matched historical incumbent news: 2 calls, 4784.890 ms and $0.00075325.",
+    "The prior isolated runner's diagnostic capture and full raw responses are in ignored local scratch."
+  ],
+  "results": [
+    {
+      "stage": "initial",
+      "case": "chart_spoken",
+      "endpoint_ms": 9046.851,
+      "harness_wall_ms": 9046.851,
+      "http_status": 200,
+      "status": "abstained",
+      "answer": "I could not verify an answer from the indexed evidence.",
+      "reason": "chart_subject_unverified",
+      "timings": {
+        "retrieval_ms": 383.192,
+        "model_ms": 8478.153,
+        "answer_ms": 9041.725
+      },
+      "sources": [],
+      "calls": [
+        {
+          "stage": "grounded_visual_answer",
+          "provider_ms": 8478.153,
+          "prompt_tokens": 2578,
+          "completion_tokens": 192,
+          "cost_usd": 0.0009325,
+          "structured_answer": {
+            "abstain": false,
+            "source_id": "I2",
+            "answer": "The trend started in 2019 at 26 MWh, peaked in 2022 at 57 MWh, and ended in 2025 at 46 MWh.",
+            "count": -1,
+            "requested_series": "district heat recovery",
+            "visible_series": "District heat recovery"
+          }
+        }
+      ],
+      "assessment": "Fail: false abstention. Model picked the right chart and all requested values, but normalized the requested series instead of copying the transcript."
+    },
+    {
+      "stage": "initial",
+      "case": "slide_spoken",
+      "endpoint_ms": 2214.931,
+      "harness_wall_ms": 2214.931,
+      "http_status": 200,
+      "status": "answered",
+      "answer": "The available documents refer to 'Birch Reach' readiness briefings rather than 'Birch Ridge'. For the Birch Reach briefings, the number of scheduled maintenance training seats varies by the briefing reference: AH-BRIEF-41 lists 15 maintenance training seats, while AH-BRIEF-47 lists 27 maintenance training seats.",
+      "reason": null,
+      "timings": {
+        "retrieval_ms": 25.707,
+        "model_ms": 2185.553,
+        "answer_ms": 2213.17
+      },
+      "sources": [
+        {
+          "id": "E-f6e24e19b387b292",
+          "path": "AH_briefing_01.pptx",
+          "locator": "slide 1",
+          "quote": "Birch Reach readiness briefing Briefing reference AH-BRIEF-41"
+        },
+        {
+          "id": "E-b267d73dec4e5cdd",
+          "path": "AH_briefing_01.pptx",
+          "locator": "slide 2",
+          "quote": "AH-BRIEF-41 ... Maintenance 15 4"
+        },
+        {
+          "id": "E-edaf4df14d32416e",
+          "path": "AH_briefing_07.pptx",
+          "locator": "slide 1",
+          "quote": "Birch Reach readiness briefing Briefing reference AH-BRIEF-47"
+        },
+        {
+          "id": "E-65731e9664375ecd",
+          "path": "AH_briefing_07.pptx",
+          "locator": "slide 2",
+          "quote": "AH-BRIEF-47 ... Maintenance 27 4"
+        }
+      ],
+      "calls": [
+        {
+          "stage": "grounded_answer",
+          "provider_ms": 2177.615,
+          "prompt_tokens": 1193,
+          "completion_tokens": 448,
+          "cost_usd": 0.00097025
+        }
+      ],
+      "assessment": "Pass: corrected Birch Ridge to Birch Reach and attributed 15 and 27 to the two original slide 2 sources."
+    },
+    {
+      "stage": "initial",
+      "case": "slide_corrected",
+      "endpoint_ms": 1722.111,
+      "harness_wall_ms": 1722.111,
+      "http_status": 200,
+      "status": "answered",
+      "answer": "There are two Birch Reach readiness briefings listed with different seat allocations for maintenance training. The briefing referenced as AH-BRIEF-41 includes 15 scheduled maintenance training seats, while the briefing referenced as AH-BRIEF-47 includes 27 scheduled maintenance training seats.",
+      "reason": null,
+      "timings": {
+        "retrieval_ms": 18.015,
+        "model_ms": 1700.267,
+        "answer_ms": 1719.937
+      },
+      "sources": [
+        {
+          "id": "E-f6e24e19b387b292",
+          "path": "AH_briefing_01.pptx",
+          "locator": "slide 1",
+          "quote": "Birch Reach readiness briefing Briefing reference AH-BRIEF-41"
+        },
+        {
+          "id": "E-b267d73dec4e5cdd",
+          "path": "AH_briefing_01.pptx",
+          "locator": "slide 2",
+          "quote": "AH-BRIEF-41 ... Maintenance 15"
+        },
+        {
+          "id": "E-edaf4df14d32416e",
+          "path": "AH_briefing_07.pptx",
+          "locator": "slide 1",
+          "quote": "Birch Reach readiness briefing Briefing reference AH-BRIEF-47"
+        },
+        {
+          "id": "E-65731e9664375ecd",
+          "path": "AH_briefing_07.pptx",
+          "locator": "slide 2",
+          "quote": "AH-BRIEF-47 ... Maintenance 27"
+        }
+      ],
+      "calls": [
+        {
+          "stage": "grounded_answer",
+          "provider_ms": 1694.208,
+          "prompt_tokens": 1219,
+          "completion_tokens": 422,
+          "cost_usd": 0.00093775
+        }
+      ],
+      "assessment": "Pass: 15 and 27 with citations to both original slide 2 sources."
+    },
+    {
+      "stage": "initial",
+      "case": "slide_explicit",
+      "endpoint_ms": 1716.063,
+      "harness_wall_ms": 1716.063,
+      "http_status": 200,
+      "status": "answered",
+      "answer": "In the Birch Reach readiness briefing AH-BRIEF-41, there were 15 training seats scheduled for maintenance.",
+      "reason": null,
+      "timings": {
+        "retrieval_ms": 53.353,
+        "model_ms": 1659.336,
+        "answer_ms": 1713.964
+      },
+      "sources": [
+        {
+          "id": "E-b267d73dec4e5cdd",
+          "path": "AH_briefing_01.pptx",
+          "locator": "slide 2",
+          "quote": "AH-BRIEF-41 Synthetic evaluation fixture Group Scheduled seats Duration (hours) Dispatch 10 3 Maintenance 15 4"
+        }
+      ],
+      "calls": [
+        {
+          "stage": "grounded_answer",
+          "provider_ms": 1650.963,
+          "prompt_tokens": 1228,
+          "completion_tokens": 274,
+          "cost_usd": 0.000718
+        }
+      ],
+      "assessment": "Pass: 15 with the named deck's original slide 2 citation."
+    },
+    {
+      "stage": "initial",
+      "case": "chart_control",
+      "endpoint_ms": 2804.124,
+      "harness_wall_ms": 2804.124,
+      "http_status": 200,
+      "status": "answered",
+      "answer": "2024 was the highest year and the 2025 value was 19",
+      "reason": null,
+      "timings": {
+        "retrieval_ms": 43.492,
+        "model_ms": 2549.162,
+        "answer_ms": 2802.193
+      },
+      "sources": [
+        {
+          "id": "E-9d3413887679c3e9",
+          "path": "AH_visual_03_water_reuse.pdf",
+          "locator": "page 1",
+          "evidence_kind": "pixels"
+        }
+      ],
+      "calls": [
+        {
+          "stage": "grounded_visual_answer",
+          "provider_ms": 2549.162,
+          "prompt_tokens": 2562,
+          "completion_tokens": 201,
+          "cost_usd": 0.000942,
+          "structured_answer": {
+            "abstain": false,
+            "source_id": "I1",
+            "answer": "2024 was the highest year and the 2025 value was 19",
+            "count": -1,
+            "requested_series": "water reuse",
+            "visible_series": "Water reuse | 2019-2025"
+          }
+        }
+      ],
+      "assessment": "Partial: correct source, peak year and 2025 value, but omitted the ML unit."
+    },
+    {
+      "stage": "initial",
+      "case": "wrong_subject_control",
+      "endpoint_ms": 3137.379,
+      "harness_wall_ms": 3137.379,
+      "http_status": 200,
+      "status": "abstained",
+      "answer": "I could not verify an answer from the indexed evidence.",
+      "reason": "insufficient_evidence",
+      "timings": {
+        "retrieval_ms": 35.852,
+        "model_ms": 2832.229,
+        "answer_ms": 3135.213
+      },
+      "sources": [],
+      "calls": [
+        {
+          "stage": "grounded_visual_answer",
+          "provider_ms": 2832.229,
+          "prompt_tokens": 2708,
+          "completion_tokens": 133,
+          "cost_usd": 0.0008765,
+          "structured_answer": {
+            "abstain": true,
+            "source_id": "",
+            "answer": "",
+            "count": -1,
+            "requested_series": "",
+            "visible_series": "",
+            "values": []
+          }
+        }
+      ],
+      "assessment": "Pass: abstained with no citation or values for an unrelated chart subject."
+    },
+    {
+      "stage": "initial",
+      "case": "news",
+      "endpoint_ms": 4059.174,
+      "harness_wall_ms": 6633.519,
+      "http_status": 200,
+      "status": "answered",
+      "answer": "The NBA rescheduled the Sunday exhibition to Harbor Arena due to planned maintenance. The NBA is launching a rookie mentoring program in December.",
+      "reason": null,
+      "timings": null,
+      "sources": [
+        {
+          "path": "https://sports.example.org/fixture/arena",
+          "locator": "synthetic article body",
+          "quote": "The league announced that the Sunday exhibition moved to Harbor Arena because of planned maintenance.",
+          "evidence_id": "W2"
+        },
+        {
+          "path": "https://sports.example.org/fixture/rookies",
+          "locator": "synthetic article body",
+          "quote": "The league announced a new rookie mentoring program that will start in December.",
+          "evidence_id": "W3"
+        }
+      ],
+      "calls": [
+        {
+          "stage": "swift_route",
+          "provider_ms": 1147.628,
+          "prompt_tokens": 1388,
+          "completion_tokens": 109,
+          "cost_usd": 0.0005105
+        },
+        {
+          "stage": "native_tools",
+          "provider_ms": 1199.681,
+          "prompt_tokens": 96,
+          "completion_tokens": 183,
+          "cost_usd": 0.0002985
+        },
+        {
+          "stage": "native_grounded_answer",
+          "provider_ms": 1491.799,
+          "prompt_tokens": 346,
+          "completion_tokens": 133,
+          "cost_usd": 0.000286
+        }
+      ],
+      "assessment": "Pass on cached synthetic fixture: both events supported by exact quotes and source URLs. Podcast distractor excluded."
+    },
+    {
+      "stage": "chart_prompt",
+      "case": "chart_spoken",
+      "endpoint_ms": 2855.892,
+      "harness_wall_ms": 2855.892,
+      "http_status": 200,
+      "status": "abstained",
+      "answer": "I could not verify an answer from the indexed evidence.",
+      "reason": "chart_subject_unverified",
+      "timings": {
+        "retrieval_ms": 209.917,
+        "model_ms": 2488.68,
+        "answer_ms": 2852.084
+      },
+      "sources": [],
+      "calls": [
+        {
+          "stage": "grounded_visual_answer",
+          "provider_ms": 2488.68,
+          "prompt_tokens": 2624,
+          "completion_tokens": 209,
+          "cost_usd": 0.0009695,
+          "structured_answer": {
+            "abstain": false,
+            "source_id": "I2",
+            "answer": "The trend started in 2019 at 26 MWh, peaked in 2022 at 57 MWh, and ended in 2025 at 46 MWh.",
+            "count": -1,
+            "requested_series": "Asterhaven's district heat recovery",
+            "visible_series": "District heat recovery"
+          }
+        }
+      ],
+      "assessment": "Fail: correct source and figures again, but requested series was normalized."
+    },
+    {
+      "stage": "chart_prompt",
+      "case": "chart_control",
+      "endpoint_ms": 2932.517,
+      "harness_wall_ms": 2932.517,
+      "http_status": 200,
+      "status": "answered",
+      "answer": "The highest year was 2024 and the 2025 value was 19 ML",
+      "reason": null,
+      "timings": {
+        "retrieval_ms": 22.303,
+        "model_ms": 2742.901,
+        "answer_ms": 2928.054
+      },
+      "sources": [
+        {
+          "id": "E-9d3413887679c3e9",
+          "path": "AH_visual_03_water_reuse.pdf",
+          "locator": "page 1",
+          "evidence_kind": "pixels"
+        }
+      ],
+      "calls": [
+        {
+          "stage": "grounded_visual_answer",
+          "provider_ms": 2742.901,
+          "prompt_tokens": 2608,
+          "completion_tokens": 482,
+          "cost_usd": 0.001375,
+          "structured_answer": {
+            "abstain": false,
+            "source_id": "I1",
+            "answer": "The highest year was 2024 and the 2025 value was 19 ML",
+            "count": -1,
+            "requested_series": "water reuse",
+            "visible_series": "Water reuse | 2019-2025"
+          }
+        }
+      ],
+      "assessment": "Pass: highest year 2024 and 19 ML in 2025, page 1 of the water reuse chart."
+    },
+    {
+      "stage": "transport_error",
+      "case": "chart_spoken",
+      "endpoint_ms": 14455.798,
+      "harness_wall_ms": 14455.798,
+      "http_status": 502,
+      "status": null,
+      "answer": null,
+      "reason": null,
+      "timings": null,
+      "sources": [],
+      "calls": [
+        {
+          "stage": "grounded_visual_answer",
+          "provider_ms": 0,
+          "prompt_tokens": null,
+          "completion_tokens": null,
+          "cost_usd": null,
+          "error": "RuntimeError: OpenRouter request failed (URLError; network_error)."
+        }
+      ],
+      "assessment": "OpenRouter network failure. No completion or usage received. Billing unknown."
+    },
+    {
+      "stage": "transport_error",
+      "case": "chart_control",
+      "endpoint_ms": 3198.414,
+      "harness_wall_ms": 3198.414,
+      "http_status": 502,
+      "status": null,
+      "answer": null,
+      "reason": null,
+      "timings": null,
+      "sources": [],
+      "calls": [],
+      "assessment": "Provider call withheld while the prior charge was unknown. No request was sent."
+    },
+    {
+      "stage": "chart_final",
+      "case": "chart_spoken",
+      "endpoint_ms": 3252.082,
+      "harness_wall_ms": 3252.082,
+      "http_status": 200,
+      "status": "answered",
+      "answer": "The trend started in 2019 at 26 MWh, peaked in 2022 at 57 MWh, and ended in 2025 at 46 MWh.",
+      "reason": null,
+      "timings": {
+        "retrieval_ms": 224.093,
+        "model_ms": 2850.286,
+        "answer_ms": 3247.97
+      },
+      "sources": [
+        {
+          "id": "E-b656d91881966db7",
+          "path": "AH_visual_01_district_heat_recovery.pdf",
+          "locator": "page 1",
+          "evidence_kind": "pixels"
+        }
+      ],
+      "calls": [
+        {
+          "stage": "grounded_visual_answer",
+          "provider_ms": 2850.286,
+          "prompt_tokens": 2639,
+          "completion_tokens": 229,
+          "cost_usd": 0.00100325,
+          "structured_answer": {
+            "abstain": false,
+            "source_id": "I2",
+            "answer": "The trend started in 2019 at 26 MWh, peaked in 2022 at 57 MWh, and ended in 2025 at 46 MWh.",
+            "count": -1,
+            "requested_series": "district heat recovery",
+            "visible_series": "District heat recovery"
+          }
+        }
+      ],
+      "assessment": "Pass: 26 MWh in 2019, peak 57 MWh in 2022, 46 MWh in 2025, supported by the original chart on page 1."
+    }
+  ]
+}

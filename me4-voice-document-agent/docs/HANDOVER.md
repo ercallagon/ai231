@@ -20,7 +20,17 @@ New progressive indexes keep deck context in a separate indexed FTS column. BGE 
 
 The chart path checks four ranked rows, caps the payload at two original images, and asks the same model call to identify the requested and visible series. An inconsistent named series is rejected before values are reported. With visual answering enabled, an explicit chart request without usable pixels abstains. The visual model transcribes the visible label. Local checks validate the question span and its alignment with that label. No independent image model verifies the transcription.
 
-The real 77-file seeded build took 2.82 s and reused 51 OCR checkpoints and 191 of 215 vectors. It kept the correct Asterhaven chart at rank 3 and made its pixels available beside the distractor. Both Birch Reach answer slides ranked 1 and 2. Focused checks passed 35 tests and seven subtests. The authenticated laptop chart and parked-reader endpoints also passed with fixture model replies. Live answer qualification and the separate single-news retest remain gated on approval for up to $0.05 OpenRouter. [Offline evidence](evidence/asterhaven-structure-implementation.json)
+The real 77-file seeded build took 2.82 s and reused 51 OCR checkpoints and 191 of 215 vectors. It kept the correct Asterhaven chart at rank 3 and made its pixels available beside the distractor. Both Birch Reach answer slides ranked 1 and 2. Focused checks passed 35 tests and seven subtests. The authenticated laptop chart and parked-reader endpoints also passed with fixture model replies. Live qualification followed under the approved $0.05 budget. [Offline evidence](evidence/asterhaven-structure-implementation.json)
+
+## Batch 2B live document qualification (2026-11-30, laptop)
+
+Six document cases passed across the bounded live runs. Both ambiguous Birch Reach wordings returned 15 and 27 seats with citations to the corresponding original slide 2 sources. The named deck returned 15 with its own slide citation. Those turns took 1.72–2.21 s each, one model call. The independent water reuse chart returned peak year 2024 and 19 ML in 2025 in 2.93 s after a units prompt correction. The missing-chart control abstained in 3.14 s without sources.
+
+The visual model twice returned the correct Asterhaven series and values but silently normalized the misheard subject. The verifier now accepts one truncated word only when the selected visible title supplies the expansion and at least two other topic words survived in the transcript. The final live turn took 3.25 s and cited the original chart on page 1 for 26 MWh in 2019, a peak of 57 MWh in 2022, and 46 MWh in 2025. One focused test rejected the wrong label and a non-prefix substitution. This does not generalize to arbitrary transcription errors or independently verify the model's transcription of pixels.
+
+The parked reader's single news retest answered from the two cached synthetic sources with exact quotes and source URLs. It used three calls, 4.06 s from HTTP submission, 6.63 s including harness setup, and $0.001095. Retain the branch as a candidate for later integration. One cached success leaves mixed requests and latency improvement unqualified.
+
+Total recorded OpenRouter charges were $0.00981975 for 12 completions. One transport failure returned no usage, so its charge is unknown. No separate live search or speech calls were made. [Live evidence](evidence/asterhaven-structure-live.json)
 
 ## Current state
 

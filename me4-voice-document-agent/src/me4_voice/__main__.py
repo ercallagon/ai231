@@ -90,11 +90,22 @@ def chart_subject_matches(question, requested, visible):
         return False
     if not subject:  # generic reference to a chart; the model still has to provide its visible label
         return True
-    if f" {' '.join(subject)} " not in f" {' '.join(words(question))} ":
-        return False
-    terms = set(subject) - {"the", "a", "an", "of", "for", "in", "chart", "graph", "plot", "series"}
-    # A single speech recognition substitution can leave two meaningful words intact.
-    return bool(terms) and len(terms & set(label)) >= max(min(2, len(terms)), (2 * len(terms) + 2) // 3)
+    ignored = {"the", "a", "an", "of", "for", "in", "chart", "graph", "plot", "series", "s"}
+    terms = set(subject) - ignored
+    label_terms = set(label) - ignored
+    query = words(question)
+    for start in range(len(query) - len(subject) + 1):
+        span = query[start:start + len(subject)]
+        if span == subject:
+            return bool(terms) and len(terms & label_terms) >= max(min(2, len(terms)), (2 * len(terms) + 2) // 3)
+        # Accept one truncated ASR word only when the visible label supplies the expansion
+        # and at least two other topic words in that same label survive in the transcript.
+        differences = [(heard, wanted) for heard, wanted in zip(span, subject) if heard != wanted]
+        if len(differences) == 1 and label_terms <= terms and len(label_terms & set(span)) >= 2:
+            heard, wanted = differences[0]
+            if wanted in label_terms and 2 <= len(heard) < len(wanted) and wanted.startswith(heard):
+                return True
+    return False
 
 
 def verify_visual(data, images, *, years=(), question="", chart=False):
