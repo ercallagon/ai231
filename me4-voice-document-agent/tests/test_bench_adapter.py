@@ -321,7 +321,7 @@ class AdapterHttpTest(unittest.TestCase):
                 (folder / f"{page_id}.md").write_text(markdown)
                 (folder / f"{page_id}.png").write_bytes(PNG)
             self.packs[pack] = folder
-        for target, value in (("enrich_bge", lambda db, model: 0), ("enrich_ocr", lambda db, root, tess: (0, 0))):
+        for target, value in (("enrich_bge", lambda db, model, **_: 0), ("enrich_ocr", lambda db, root, tess, **_: (0, 0))):
             patcher = patch.object(progressive, target, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -361,7 +361,7 @@ class AdapterHttpTest(unittest.TestCase):
 
     def test_ingest_near_the_deadline_answers_and_finishes_in_the_background(self):
         release, real = threading.Event(), progressive.enrich_bge
-        progressive.enrich_bge = lambda db, model: release.wait(10) and 0  # BGE still running at the deadline
+        progressive.enrich_bge = lambda db, model, **_: release.wait(10) and 0  # BGE still running at the deadline
         self.addCleanup(setattr, progressive, "enrich_bge", real)
         result = self.adapter.collections.ingest("harbor", str(self.packs["harbor"]), deadline=0.5)
         self.assertEqual((result["ok"], result["complete"], result["pages"]), (True, False, 3))

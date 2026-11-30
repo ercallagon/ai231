@@ -320,3 +320,37 @@ class ProgressiveEnrichmentTest(unittest.TestCase):
                           unchanged["vectors_processed"]), (0, 0, 0))
         print(f"Enrichment smoke: semantic query by {early['seconds']:.3f}s, resume {resume_s:.3f}s, "
               f"{final['vectors']} final vectors")
+
+
+def test_priority_ocr_checkpoint_defers_large_sources_and_resumes(tmp_path, monkeypatch):
+    import pymupdf
+
+    root = tmp_path / "originals"
+    root.mkdir()
+    for name, trailing in (("small.pdf", 0), ("large.pdf", 4096)):
+        with pymupdf.open() as pdf:
+            for _ in range(3):
+                pdf.new_page(width=80, height=80)
+            (root / name).write_bytes(pdf.tobytes() + b" " * trailing)
+    visited = []
+
+    def observe(pdf, start, end):
+        visited.extend((Path(pdf.name).name, n + 1) for n in range(start, end))
+        return []
+
+    monkeypatch.setattr(progressive, "pdf_visual_pages", observe)
+    monkeypatch.setattr(progressive, "PRIORITY_OCR_MAX_BYTES", 2048)
+    monkeypatch.setattr(progressive, "PRIORITY_OCR_PAGES", 2)
+    idx = tmp_path / "index.sqlite"
+    with closing(sqlite3.connect(idx)) as db:
+        db.row_factory = sqlite3.Row
+        publish_native(db, root, {"root": str(root)})
+        assert progressive.enrich_ocr(db, root, tmp_path, priority=True) == (0, 0)
+        assert visited == [("small.pdf", 1), ("small.pdf", 2)]
+        assert status(db)["ocr"]["examined"] == 2
+    with closing(sqlite3.connect(idx)) as db:
+        db.row_factory = sqlite3.Row
+        assert progressive.enrich_ocr(db, root, tmp_path) == (2, 0)
+        assert visited == [("small.pdf", 1), ("small.pdf", 2), ("small.pdf", 3),
+                           ("large.pdf", 1), ("large.pdf", 2), ("large.pdf", 3)]
+        assert status(db)["ocr_pending"] == 0

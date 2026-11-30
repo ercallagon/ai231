@@ -32,6 +32,9 @@ OCR_DPI = 180
 OCR_RASTER_DPI = 150
 OCR_LAYERED_SCAN_DPI = 132
 OCR_PAGE_BATCH = 8
+PRIORITY_OCR_MAX_BYTES = 8 * 1024 * 1024
+PRIORITY_OCR_PAGES = 16
+PRIORITY_OCR_SECONDS = 12
 OCR_NATIVE_WORDS = 40
 BATCH_SIZE = 16
 DIMENSIONS = 384
@@ -310,7 +313,7 @@ def pdf_visual_pages(document, start, end):
         yield f"page {index + 1}", image
 
 
-def enrich_ocr(db, root, tessdata):
+def enrich_ocr(db, root, tessdata, *, priority=False):
     import pymupdf
     from pptx.exc import PackageNotFoundError
 
@@ -334,15 +337,21 @@ def enrich_ocr(db, root, tessdata):
             return 0  # record this file's failure in the processing loop
 
     queue = deque(sorted(pending.fetchall(), key=lambda row: (size(row), row[0])))
+    if priority:
+        # Give small originals a bounded head start. The normal pass retains every unfinished source.
+        queue = deque(row for row in queue if (
+            Path(row[0]).suffix.lower() in {".pdf", *IMAGE_SUFFIXES}
+            and 0 < signatures.get(row[0], (0, 0, 0))[2] <= PRIORITY_OCR_MAX_BYTES))
     checked = set()
-    completed = pages = 0
+    completed = pages = examined = 0
+    deadline = monotonic() + PRIORITY_OCR_SECONDS
 
     def ocr(images, *, compress=True):
         for locator, image in images:
             with pymupdf.open("pdf", image.pdfocr_tobytes(compress=compress, language="eng", tessdata=str(tessdata))) as text_pdf:
                 yield locator, text_pdf[0].get_text(sort=True).strip()
 
-    while queue:
+    while queue and (not priority or (examined < PRIORITY_OCR_PAGES and monotonic() < deadline)):
         name, digest, start, attempted = queue.popleft()
         path = Path(name)
         try:
@@ -357,7 +366,8 @@ def enrich_ocr(db, root, tessdata):
                 # Open file-backed and visit a bounded range; do not hold several books in RAM or reread their bytes.
                 with pymupdf.open(path) as document:
                     total = len(document)
-                    end = min(start + OCR_PAGE_BATCH, total)
+                    batch = 1 if priority else OCR_PAGE_BATCH
+                    end = min(start + batch, total)
                     blocks = list(ocr(pdf_visual_pages(document, start, end), compress=False))
             else:
                 blocks = list(ocr(visual_pages(path, path.read_bytes())))
@@ -386,6 +396,7 @@ def enrich_ocr(db, root, tessdata):
             db.execute("INSERT OR REPLACE INTO progressive_ocr VALUES (?, ?, ?, ?)", (name, end, total, attempted))
             db.execute("UPDATE progressive_sources SET ocr_done=?, ocr_error=NULL WHERE path=?", (end == total, name))
         pages += len(blocks)
+        examined += end - start
         if end < total:
             queue.append((name, digest, end, attempted))
         else:
@@ -407,7 +418,7 @@ def load_model(path):
     )
 
 
-def enrich_bge(db, model_path):
+def enrich_bge(db, model_path, *, first_batch=False):
     count, after = 0, 0
     model = None
     while rows := db.execute(
@@ -431,6 +442,8 @@ def enrich_bge(db, model_path):
             db.execute("INSERT INTO progressive_progress VALUES ('vector_revision', 1) "
                        "ON CONFLICT(key) DO UPDATE SET value=value+1")
         count += len(rows)
+        if first_batch:
+            break
         after = rows[-1]["fts"]
     return count
 
@@ -735,19 +748,27 @@ def ingest(db_path, root, tessdata, model_path, seed=None, include=None):
             adopted_ocr, adopted_vectors = adopted_ocr + ocr_files, adopted_vectors + vectors
         prior = status(db)
         bge_started = monotonic()
-        embedded = enrich_bge(db, model_path)
+        embedded = enrich_bge(db, model_path, first_batch=True)
+        priority_started = monotonic()
+        first_bge_s = priority_started - bge_started
+        early_files, early_pages = enrich_ocr(db, root, tessdata, priority=True)
+        next_bge_started = monotonic()
+        priority_s = next_bge_started - priority_started
+        embedded += enrich_bge(db, model_path)
         ocr_started = monotonic()
-        first_bge_s = ocr_started - bge_started
+        native_bge_s = ocr_started - next_bge_started
         ocr_done, ocr_pages = enrich_ocr(db, root, tessdata)
         final_bge_started = monotonic()
         ocr_s = final_bge_started - ocr_started
         embedded += enrich_bge(db, model_path)
-        bge_s = first_bge_s + monotonic() - final_bge_started
+        bge_s = first_bge_s + native_bge_s + monotonic() - final_bge_started
         return status(db) | {"native_reused": reused, "native_processed": indexed,
-                             "ocr_files_processed": ocr_done, "ocr_pages_processed": ocr_pages,
+                             "ocr_files_processed": early_files + ocr_done, "ocr_pages_processed": early_pages + ocr_pages,
+                             "priority_ocr_files": early_files, "priority_ocr_pages": early_pages,
                              "vectors_reused": prior["vectors"], "vectors_processed": embedded,
                              "seed_ocr_files": adopted_ocr, "seed_vectors": adopted_vectors,
-                             "stage_seconds": {"native": round(native_s, 1), "ocr": round(ocr_s, 1),
+                             "stage_seconds": {"native": round(native_s, 1), "ocr": round(priority_s + ocr_s, 1),
+                                               "ocr_priority": round(priority_s, 1),
                                                "bge": round(bge_s, 1)}}
 
 

@@ -1,5 +1,11 @@
 # Architecture decisions
 
+## Prioritize first evidence before bulk vectors or full OCR
+
+Publish native text as before and commit one native BGE batch. Give small PDFs and standalone images a head start of up to 16 page units and a 12-second soft budget. Continue with the regular vectors and OCR passes, using the same durable page and vector checkpoints. Deliver chart and diagram pixels on demand when the source resolves. CSV exact evaluation and original citations are unchanged.
+
+Keep two-worker OCR as a throughput option if later needed for background completion. The matched speedup was insufficient for comprehensive readiness under the new deadline. Decline CLIP for this release after the expanded visual test missed the southern plate within the image cap. Its low-resolution rendering also incurred roughly 0.42 s per sampled illustrated-book page on WSL before encoding. Do not extrapolate the earlier small CLIP win to a thousand pages. The historical automatic caption run took 58.39 s wall time at eight concurrent requests for about 90 candidates and cost $0.06449. Scope any future generation to useful regions; that rate would already exceed the full deadline for the Marrowfen census of 1,344 raster candidates. The prior Mixedbread run verified 3/3 textless targets but needed 474 s to reach full readiness on 67 MiB uploaded, including an interruption and two upload stages. Its provider disclosure and original-location constraints still apply. Neither service was called again for this work.
+
 ## Resolve named visual pages directly and supplement blind ranking with saved caption terms
 
 Use the registered source digest and physical PDF page or PPTX slide to resolve a named location independent of FTS hits and OCR. Reuse the renderer, two-image budget, and citation checks. When one short PDF is named without a page, send its complete visual shortlist if it fits the image budget. A verified text-only cover may guide plate selection. Keep captions separate from the answer context and reserve at most one of two visual slots for an FTS5 hit from saved caption text. The source digest and locator still bind that slot to original pixels. Populate the new caption index on caption import. Existing indexes without it retain dense caption search.
