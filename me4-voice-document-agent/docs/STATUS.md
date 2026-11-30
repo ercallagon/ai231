@@ -1,5 +1,13 @@
 # Submission checkpoint
 
+## Pi qualification pause — Swift 1.3.4 (2026-11-30)
+
+Release `me4-capability-rc-fb0c08d` / code commit `fb0c08de76b2652cfb83fc570a8eea9ad8a706a3` is installed on the Pi; main release metadata is `51118a8`. The previous corpus and configuration have a rollback snapshot at `var/runtime/backups/20261130-193340-before-fb0c08de76b2`.
+
+Fresh Marrowfen import: first native evidence estimated at 150.6 s including the historical 124 s upload (5-minute gate passed). The 10-minute broad-readiness gate failed: 13/13 native files, 4,135 passages, 608/2,135 vectors, five OCR files pending. Ingestion is paused/resumable, not complete. Dashboard is running, voice disarmed; the monitor and ingestion worker are stopped. Partial-run measurements, nine production-route probes, costs and limitations are in [HANDOVER](HANDOVER.md#swift-134-pi-qualification-paused-2026-11-30); raw ignored evidence is under `scratch/release-1.3.4/`.
+
+This is a partial qualification, not a release-wide acceptance claim. Remaining focused gates: coordinator fact abstention, PPTX slide retrieval, missing-fact abstention, cross-document agreement, independent chart and web/direct routes. No physical voice, GitHub, or live web qualification was performed in this run.
+
 ## Cold visual discovery challenger (unreleased, laptop)
 
 Using original Marrowfen files and the established Gemini vision route, the named champion answered the thermal chart and both atlas plates correctly in 2.31–2.69 s with correct original citations. Independent review corrected an old evaluator premise. Wood physical page 8 depicts birds with long bills; it does not show animals with trunks. The model's earlier abstention on that prompt was correct. A valid wings question returned “spread” from page 8 in 4.35 s when given the locator.
