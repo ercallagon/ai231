@@ -407,14 +407,16 @@ def enrich_ocr(db, root, tessdata, *, priority=False, after_checkpoint=None):
     return completed, pages
 
 
-def load_model(path):
+def load_model(path, *, ingestion=False):
     try:
         from fastembed import TextEmbedding
     except ImportError:
         raise ValueError("Install FastEmbed in the progressive ingest environment.") from None
-    # Two threads leave the Pi's other cores to voice and the dashboard; a dedicated run may set ME4_BGE_THREADS.
-    threads = os.getenv("ME4_BGE_THREADS", "").strip()
-    threads = int(threads) if threads.isdigit() and 1 <= int(threads) <= 8 else 2
+    # Three threads improved Pi ingestion while leaving a core for foreground work. Only the
+    # dedicated scope gets the extra thread. Its CPU weight is lower than the dashboard's.
+    default_threads = 3 if ingestion and os.getenv("ME4_INGEST_SCOPE") == "1" else 2
+    override = os.getenv("ME4_BGE_THREADS", "").strip()
+    threads = int(override) if override.isdigit() and 1 <= int(override) <= 8 else default_threads
     return TextEmbedding(
         model_name=MODEL, threads=threads, providers=["CPUExecutionProvider"],
         specific_model_path=str(path), local_files_only=True,
@@ -756,7 +758,7 @@ def ingest(db_path, root, tessdata, model_path, seed=None, include=None):
         def get_model():
             nonlocal model
             if model is None:
-                model = load_model(model_path)
+                model = load_model(model_path, ingestion=True)
             return model
 
         def embed(**kwargs):

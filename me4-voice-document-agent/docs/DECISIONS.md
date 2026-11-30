@@ -1,5 +1,11 @@
 # Architecture decisions
 
+## Use three ONNX threads in the dedicated BGE ingest scope
+
+Keep the existing BGE representation and checksums. Only ingestion launched with `ME4_INGEST_SCOPE=1` defaults to three threads. Query inference and unscoped ingestion retain two threads, and `ME4_BGE_THREADS` still overrides either default. The scoped Pi test measured an 18% gain with identical vectors and no memory events. Four threads gave a smaller incremental gain and would occupy all four Pi cores.
+
+Snowflake Arctic-XS INT8 is a faster challenger and requires a separate model artifact and vectors. Keep the current BGE index and rollback path until the challenger establishes memory headroom during OCR and representative evidence coverage, including partially populated indexes. Hosted native preprocessing would add transfer, privacy and service dependencies. Selective or hierarchical indexing would change which passages have semantic coverage. Neither is needed for this compatible gain.
+
 ## Share one enrichment worker between durable OCR and BGE checkpoints
 
 Keep BGE and the initial native and priority OCR stages. After four more vector batches, start regular OCR and allow one vector batch after each committed OCR range if native semantic work remains. Reuse the same ONNX model within the run and drain remaining vectors at the end. This keeps original evidence, index formats, and resume behavior. On 71 sampled passages, reducing batch size to eight or grouping by text length left sampled vectors unchanged but took 21.89 s and 22.22 s versus 21.67 s for the current batch size. Retain batch size 16. The measured improvement is earlier OCR access on the laptop. Pi completion time and combined peak memory need a bounded check.

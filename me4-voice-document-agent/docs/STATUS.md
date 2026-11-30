@@ -1,5 +1,9 @@
 # Submission checkpoint
 
+## Semantic throughput candidate (isolated Pi and laptop)
+
+BGE remains the release candidate. Three threads in the dedicated Pi ingest scope produced 2.005 vectors/s versus 1.702 with two on the same 32 book passages. The vector hashes matched, cgroup peak was about 675 MiB, and memory pressure events were zero. Query defaults and existing artifacts are compatible. Four focused tests passed. An isolated Snowflake Arctic-XS INT8 probe ran at 5.415 vectors/s, enough to warrant further qualification. Full answer coverage, the two live abstention replays and the ten-minute readiness gate remain open. See [HANDOVER](HANDOVER.md#semantic-throughput-qualification).
+
 ## Swift 1.3.4 follow-up candidate (laptop)
 
 An offline replay with the original Marrowfen minutes and decks recovered Iona Vale and 34 West maintenance seats with verified citations. The missing phone number still abstained. The replay used provider doubles. In a bounded laptop probe with 142 embeddable passages, regular OCR started at 31.2 s versus 45.7 s, and vectors advanced from 80 to 96 while OCR remained pending. Focused checks passed 14 tests and 26 subtests. Pi readiness and live answer quality remain open. See [HANDOVER](HANDOVER.md#marrowfen-answer-and-enrichment-candidate).

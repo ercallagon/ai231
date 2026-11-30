@@ -376,7 +376,7 @@ def test_bulk_vectors_share_committed_ocr_checkpoints_and_resume(tmp_path, monke
         def passage_embed(self, texts, **kwargs):
             return (np.ones(progressive.DIMENSIONS) for _ in texts)
 
-    monkeypatch.setattr(progressive, "load_model", lambda _: Model())
+    monkeypatch.setattr(progressive, "load_model", lambda _, **kwargs: Model())
     monkeypatch.setattr(progressive, "BATCH_SIZE", 2)
     monkeypatch.setattr(progressive, "NATIVE_BGE_HEAD_START", 1)
     monkeypatch.setattr(progressive, "PRIORITY_OCR_PAGES", 0)
@@ -402,3 +402,18 @@ def test_bulk_vectors_share_committed_ocr_checkpoints_and_resume(tmp_path, monke
     assert visited == [0, 1, 1, 2]
     assert (result["vectors_reused"], result["vectors_processed"], result["vectors"]) == (6, 2, 8)
     assert result["ocr"]["examined"] == 3
+
+
+def test_scoped_ingestion_threads_keep_query_default_and_allow_override(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import sys
+
+    monkeypatch.setitem(sys.modules, "fastembed", SimpleNamespace(TextEmbedding=lambda **kw: kw["threads"]))
+    monkeypatch.delenv("ME4_BGE_THREADS", raising=False)
+    monkeypatch.delenv("ME4_INGEST_SCOPE", raising=False)
+    assert progressive.load_model(tmp_path, ingestion=True) == 2
+    monkeypatch.setenv("ME4_INGEST_SCOPE", "1")
+    assert progressive.load_model(tmp_path, ingestion=True) == 3
+    assert progressive.load_model(tmp_path) == 2
+    monkeypatch.setenv("ME4_BGE_THREADS", "4")
+    assert progressive.load_model(tmp_path, ingestion=True) == 4
