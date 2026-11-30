@@ -1,5 +1,11 @@
 # Submission checkpoint
 
+## Swift 1.3.3 release
+
+Tag `me4-capability-rc-b0851650f0d8` at `b0851650f0d84a432ec16a6c49ea2ffc172358b6`. The code-only SHA-256 is `f40de82f5bd3b8fc02a4aa80d82efa408339eaa96dbbf020ee29f38ac30557b4` (two local builds and a fresh sparse checkout agree). The full SHA-256 is `0f14eeaaf8891717c3e85309d10e665d213a0a880b8bff1e6c869f5f20bd0c67` (140 checksum-verified wheels reused under the identical lock). Update with `swift update` and restore the prior installation with `swift rollback`. Deck title context requires a new progressive index. The bounded reader remains experimental.
+
+The default sandbox reproduced loopback failures in the acceptance and benchmark HTTP tests and a timeout in the agent cancellation test. The offline full run with loopback enabled reported 471 passed, 29 failed, 1 skipped and 241 passed subtests in 338.42 s. Root mapping accounted for 22 installer and two CLI failures. The other five failures were in three photo tests (including two subtest failures) and the visual caption replay due to stale chart response doubles. Corrected fixtures exercise visible series, abstention and unknown IDs. Targeted reruns as the normal user with disk-backed temporary storage outside scratch passed 34 installer/photo tests and two subtests, plus five caption/CLI tests. All 29 reported failures cleared across runs. The egress guard recorded zero non-loopback connections. No provider inference or Pi contact.
+
 This file is the dated measurement log, newest section first after this summary. The release history and its index are in [HISTORY.md](HISTORY.md); the next steps are in [HANDOVER.md](HANDOVER.md).
 
 Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. The submitted workflow covers browser ZIP intake, progressive document search, cited answers, browser-controlled Pi USB voice, web research, and durable task status. The Pi's latest verified install remains Swift 1.3.1; main now stages 1.3.2 as a checksummed release. The original submission checkpoint adds setup files and documentation for reproducing that deployment. No Pi verification was performed for 1.3.2.

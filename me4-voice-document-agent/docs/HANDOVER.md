@@ -1,5 +1,11 @@
 # Handover: Swift ME4 after the first Pi live acceptance
 
+## Swift 1.3.3 release
+
+Tag `me4-capability-rc-b0851650f0d8` at `b0851650f0d84a432ec16a6c49ea2ffc172358b6`. The code-only SHA-256 is `f40de82f5bd3b8fc02a4aa80d82efa408339eaa96dbbf020ee29f38ac30557b4` (two local builds and a fresh sparse checkout agree). The full SHA-256 is `0f14eeaaf8891717c3e85309d10e665d213a0a880b8bff1e6c869f5f20bd0c67` (140 checksum-verified wheels reused under the identical lock). Update with `swift update` and restore the prior installation with `swift rollback`. Deck title context requires a new progressive index. The bounded reader remains experimental.
+
+The default sandbox reproduced loopback failures in the acceptance and benchmark HTTP tests and a timeout in the agent cancellation test. The offline full run with loopback enabled reported 471 passed, 29 failed, 1 skipped and 241 passed subtests in 338.42 s. Root mapping accounted for 22 installer and two CLI failures. The other five failures were in three photo tests (including two subtest failures) and the visual caption replay due to stale chart response doubles. Corrected fixtures exercise visible series, abstention and unknown IDs. Targeted reruns as the normal user with disk-backed temporary storage outside scratch passed 34 installer/photo tests and two subtests, plus five caption/CLI tests. All 29 reported failures cleared across runs. The egress guard recorded zero non-loopback connections. No provider inference or Pi contact.
+
 Current as of 2026-11-30 (Swift 1.3.1 remains installed on the Pi; the next code-only release is recorded below). Batch 2 had 3 PASS, 5 PARTIAL and 1 FAIL across nine top-level steps. Start with "Release 1.3.2 qualification" and "Pi live acceptance, batch 2"; sections below that say "unreleased" predate 1.3.2. This file is the entry point for the next agent (Codex): current deployment, what the live test showed, the gap register, the backlog with acceptance criteria, outstanding qualification, and repository continuity. Read it with [../AGENTS.md](../AGENTS.md), [STATUS.md](STATUS.md) (dated measurements), [DECISIONS.md](DECISIONS.md) (choices and why) and [HISTORY.md](HISTORY.md) (ME3 to now, rejected alternatives). Do not repeat what these files record as settled.
 
 ## Bounded-reader follow-up and release gate (2026-11-30)
