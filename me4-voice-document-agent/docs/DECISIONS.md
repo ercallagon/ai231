@@ -1,5 +1,11 @@
 # Architecture decisions
 
+## Preserve sparse candidates during vector backfill
+
+Use a bounded share of the existing FTS5 results alongside the leading hybrid results until text vector coverage is complete. The real partial Venus replay passed with this rule, so retain hybrid retrieval and skip blanket FTS5 fallback, embedding-provider migration and an extra reranker. Complete-index ranking is unchanged. Arctic INT8 remains deferred under the previous memory gate.
+
+For router-resolved contextual scalar facts, verify that a selected verbatim assertion concerns the resolved subject. Reuse the existing quote retry and decline ambiguous scope. Do not add a general semantic verifier or a serial model call to every answer. Broader claim/entity verification stays open for independently justified follow-up.
+
 ## Use the incumbent combined route for independent evidence reads
 
 Reuse the bounded reader's proven evidence-first sequence with the existing router and HTTPS acquisition. Pin source scope from the user's original turn, read original text, and synthesize public summaries and mixed answers in a single structured call. Retain the general tool harness for dependent reads, calculations and actions. The live plain named-host request and the mixed request succeeded. The final standings change passed offline only.

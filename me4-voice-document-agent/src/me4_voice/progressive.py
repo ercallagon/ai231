@@ -996,7 +996,7 @@ def unit_scores(ranking):
     return {row["id"]: (score - low) / (high - low) if high > low else 1.0 for row, score in ranking}
 
 
-def retrieve_dense(db, question, model_path, *, visual_hints=True, limit=6):
+def retrieve_dense(db, question, model_path, *, visual_hints=True, limit=6, partial=False):
     """Hybrid ranking: a convex combination of min-max-normalised BGE cosine and FTS5 bm25 over each ranking's top
     FUSION_DEPTH passages, then heading matches by reciprocal rank as in FTS-only retrieval. Score fusion keeps how
     far apart candidates are, which rank fusion discards (Bruch et al., ACM TOIS 2023). Held-out ViDoRe V3,
@@ -1037,4 +1037,9 @@ def retrieve_dense(db, question, model_path, *, visual_hints=True, limit=6):
         rows = fuse_headings(rows, headed, limit)
     if linked := linked_passage(db, question, rows):
         rows = [rows[0], linked, *(row for row in rows[1:] if row["id"] != linked["id"])]
+    if partial and lexical:
+        # Rows waiting for vectors must keep a path into the answer context. Reserve half the
+        # budget for FTS5 while retaining the best hybrid hits for semantic-only questions.
+        sparse = [row for row, _ in lexical[:limit // 2]]
+        rows = list({row["id"]: row for row in (*rows[:limit - len(sparse)], *sparse, *rows)}.values())
     return rows[:limit]

@@ -377,7 +377,27 @@ def gather(question, domains=(), **plan):
     return {"evidence": evidence, "search_ms": search_ms, "usage": data.get("usage")}
 
 
-def select(question, evidence, today=None):
+SCOPE_BREAK = re.compile(r"[;:!?&]|\.\s|,|\b(?:and|or|but|which|whereas|while|including|along with|compared with|"
+                         r"part of|belongs to|located in|lies in|is in|such as)\b",
+                         re.I)
+SCOPE_EXTENSION = re.compile(r"^\s+(?:and|or|region|area|territory|district|metro(?:politan)?|county|province)\b", re.I)
+
+
+def subject_assertion(quote, subject):
+    """A conservative scope check for a resolved scalar fact. A mention inside another
+    entity's statement is not evidence about the requested entity."""
+    # Do not split digit-grouping commas. Require the selected quote to be a single assertion.
+    span = re.sub(r"(?<=\d),(?=\d{3}\b)", "", quote).strip()
+    if SCOPE_BREAK.search(span):
+        return False
+    anchor = re.match(rf"(?:the\s+)?{re.escape(subject)}(?!\w)", span, re.I)
+    if anchor is None:
+        return False
+    tail = span[anchor.end():]
+    return bool(re.search(r"\w", tail)) and not SCOPE_EXTENSION.match(tail)
+
+
+def select(question, evidence, today=None, *, subject=None):
     """One OpenRouter quote selection, verified against the page text, then checked against the question's period."""
     today = today or datetime.now(UTC).date()
     need = period(question, today)
@@ -387,15 +407,18 @@ def select(question, evidence, today=None):
         return period_failure(evidence, need, "no_source_text" if not evidence else None), None, None
     if need["recent"]:  # the selector sees the newest sources first (undated last, search order otherwise kept)
         usable.sort(key=lambda row: row["date"] or "", reverse=True)
-    if SYNTHESIS.search(question):
+    if SYNTHESIS.search(question) and subject is None:
         return synthesize(question, usable, need, today)
-    result, model_ms, usage = select_once(question, usable, need, today)
+    scope = {"subject": subject} if subject else {}
+    result, model_ms, usage = select_once(question, usable, need, today, **scope)
     requests = 1
     if result.get("reason") in MODEL_FAILURES:  # the model's error, not missing evidence: one retry, no new search
         feedback = (f"Your previous selection was rejected ({result['reason']}"
                     + (f": {result['rejected_quote']!r} is not exact text of {result['rejected_id']}"
                        if result.get("rejected_quote") else "") + "). Copy one contiguous passage exactly.")
-        result, more_ms, more_usage = select_once(question, usable, need, today, feedback)
+        if result["reason"] == "subject_scope_unverified":
+            feedback += f" Select a single assertion specifically about {subject!r}, or abstain."
+        result, more_ms, more_usage = select_once(question, usable, need, today, feedback, **scope)
         model_ms, usage, requests = model_ms + more_ms, merged(usage, more_usage), requests + 1
     newer = [row for row in usable if need["recent"] and result["status"] == "answered" and row["date"]
              and row["date"] > (result["as_of"] or "") and row["id"] not in {s["id"] for s in result["sources"]}]
@@ -403,7 +426,7 @@ def select(question, evidence, today=None):
         # Live 2026-11-24: a 'latest' answer quoted an April page although an ESA page dated 1 November was in the
         # same results. The newer sources get one selection of their own; the older answer stands if they don't
         # establish one.
-        again, more_ms, more_usage = select_once(question, newer, need, today)
+        again, more_ms, more_usage = select_once(question, newer, need, today, **scope)
         model_ms, usage, requests = model_ms + more_ms, merged(usage, more_usage), requests + 1
         if again["status"] == "answered" and (again["as_of"] or "") > (result["as_of"] or ""):
             result = again | {"superseded": result["as_of"]}
@@ -422,7 +445,7 @@ def merged(*usages):
     return total
 
 
-def select_once(question, usable, need, today, feedback=""):
+def select_once(question, usable, need, today, feedback="", *, subject=None):
     urls = json.dumps({row["id"]: row["url"] for row in usable})
     dates = json.dumps({row["id"]: (f"{row['date_basis']} {row['date']}" if row["date"] else "undated")
                         for row in usable})
@@ -437,9 +460,13 @@ def select_once(question, usable, need, today, feedback=""):
         "Respect any requested publisher or page. "
         "Choose a short contiguous quote and preserve any punctuation inside it. "
         f"Abstain if the evidence is insufficient. Source URLs by evidence ID: {urls}. "
-        f"Source dates by evidence ID: {dates}" + (f"\n{feedback}" if feedback else ""), usable)
+        f"Source dates by evidence ID: {dates}" + (f"\n{feedback}" if feedback else "") +
+        (f"\nUse exactly one short assertion beginning with {subject!r} (optionally preceded by 'the'). "
+         "Stop before clauses about other entities. An incidental mention is insufficient." if subject else ""), usable)
     result = verify(completion, usable)
     if result["status"] == "answered":
+        if subject and (len(result["sources"]) != 1 or not subject_assertion(result["sources"][0]["quote"], subject)):
+            return abstain("subject_scope_unverified"), model_ms, completion.get("usage")
         rows = {row["id"]: row for row in usable}
         for source in result["sources"]:
             row = rows[source["id"]]
@@ -535,7 +562,8 @@ def needs_newer(result, need, today):
 # Global safeguards for one question, instead of a fixed number of attempts. Searches stop earlier when an
 # answer is verified, when a search adds no new pages, or when the failure can't be fixed by searching again.
 MAX_SEARCHES, MAX_SELECTIONS, MAX_CREDITS, SEARCH_BUDGET_S = 4, 5, 5, 25.0  # advanced depth costs 2 credits
-MODEL_FAILURES = {"invalid_model_response", "incomplete_model_response", "unsupported_quote", "unknown_evidence_id"}
+MODEL_FAILURES = {"invalid_model_response", "incomplete_model_response", "unsupported_quote", "unknown_evidence_id",
+                  "subject_scope_unverified"}
 
 
 def search_plans(need, seen_hosts):
@@ -562,7 +590,7 @@ def settle_recent(result, today):
                                f"newer information. {result['answer']}", "possibly_outdated": True}
 
 
-def research(question, domains=(), today=None, *, authority_question=None, require_first_party=False):
+def research(question, domains=(), today=None, *, authority_question=None, require_first_party=False, subject=None):
     """Search, read the pages, verify quotes and their period, and cite; search again only while it can help."""
     question = question.strip()
     if not question:
@@ -601,7 +629,8 @@ def research(question, domains=(), today=None, *, authority_question=None, requi
                 break
         else:
             try:
-                result, model_ms, model_usage = select(question, gathered["evidence"], today)
+                result, model_ms, model_usage = select(question, gathered["evidence"], today,
+                                                       **({"subject": subject} if subject else {}))
             except RuntimeError as error:  # the selector failed: keep what was already verified
                 attempts.append(record | {"outcome": "model_failed", "error": str(error)[:120]})
                 result = abstain("model_unavailable") | {

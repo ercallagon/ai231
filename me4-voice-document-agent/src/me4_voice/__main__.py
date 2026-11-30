@@ -170,7 +170,8 @@ def retrieve_evidence(db, question, bge_model=None, *, visual_hints=True, visual
             db.execute("BEGIN")
             index = progressive.status(db, visual_hints=visual_hints)
             dense = bge_model is not None and progressive.dense_ready(index)
-            evidence = (progressive.retrieve_dense(db, question, bge_model, visual_hints=visual_hints, limit=limit)
+            evidence = (progressive.retrieve_dense(db, question, bge_model, visual_hints=visual_hints, limit=limit,
+                                                   partial=index["vectors"] < index["embeddable"])
                         if dense else retrieve(db, question, limit))
             if named_deck:
                 decks = visual.named_sources(db, question)

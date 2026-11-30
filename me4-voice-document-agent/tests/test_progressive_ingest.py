@@ -138,6 +138,22 @@ class ProgressiveRetrievalTest(unittest.TestCase):
         self.assertIn(rows[assignment], hits)
         self.assertEqual(len({hit["id"] for hit in hits}), 6)
 
+    def test_partial_fusion_reserves_sparse_evidence_and_keeps_semantic_results(self):
+        from me4_voice.__main__ import retrieve_evidence
+
+        dense = [f"dense-{i}.txt" for i in range(12)]
+        sparse = [f"sparse-{i}.txt" for i in range(3)]
+        rows = self.index({name: "A semantic match." for name in dense} |
+                          {name: "Exact target term." for name in sparse}, dense)
+        scored = [(rows[name], score) for name, score in zip(sparse, (10., 9., 4.))]
+        with patch.object(progressive, "lexical_scored", return_value=scored):
+            hits, coverage, _ = retrieve_evidence(self.db, "target", self.model_path)
+        semantic, _, _ = retrieve_evidence(self.db, "unrelated wording", self.model_path)
+        self.assertLess(coverage["vectors"], coverage["embeddable"])
+        self.assertEqual(len({hit["id"] for hit in hits}), 6)
+        self.assertTrue({rows[name]["id"] for name in sparse} <= {hit["id"] for hit in hits})
+        self.assertEqual(semantic[0]["id"], rows[dense[0]]["id"])
+
     def test_incomplete_index_uses_fts_and_preserves_no_match_abstention(self):
         rows = self.index({"runbook.txt": "The Orion service window."})
         with patch.object(progressive, "retrieve_dense") as dense, patch("me4_voice.__main__.complete") as complete:

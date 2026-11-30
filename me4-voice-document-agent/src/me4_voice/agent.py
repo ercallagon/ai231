@@ -588,11 +588,13 @@ def documents_fallback(db_path, bge_model, question, reason):
     return None
 
 
-def public_research(question, authority_question=None):
+def public_research(question, authority_question=None, *, subject=None):
     """Run the established research pipeline with the same date, source and quote verification."""
     try:
-        result = (research.research(question, authority_question=authority_question) if authority_question else
-                  research.research(question))
+        scope = {"authority_question": authority_question} if authority_question else {}
+        if subject:
+            scope["subject"] = subject
+        result = research.research(question, **scope)
         result["timings"] = result.pop("timing_ms")
     except (OSError, RuntimeError, ValueError):
         result = outcome("abstained", "Web research failed, so I couldn't verify a public answer.", "web_failed")
@@ -858,8 +860,13 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             result = (not scoped_web and probe and fallback("web_unavailable")) or outcome(
                 "abstained", WEB_UNAVAILABLE, "web_unavailable")
         elif route == "web":
-            result = public_research(web_query, question if scoped_web else None)
-            if result["status"] != "answered" and probe and not scoped_web:
+            head, _, tail = web_query.partition(": ")
+            subject = (head if public_subject_candidate and continues(tail) and re.search(
+                rf"(?<!\w){re.escape(head)}(?!\w)", public_subject_candidate) and
+                not research.SYNTHESIS.search(web_query) else None)
+            result = public_research(web_query, question if scoped_web else None,
+                                     **({"subject": subject} if subject else {}))
+            if result["status"] != "answered" and probe and not scoped_web and not subject:
                 result = fallback("web_" + str(result["reason"])) or result
         elif route == "combined" and not web:
             # Live round 5 f04: "When did the FDA approve Syndros? Do the documents agree?" was routed to combined

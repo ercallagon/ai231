@@ -1,5 +1,9 @@
 # Submission checkpoint
 
+## Partial ranking and entity scope candidate (laptop)
+
+At 16 of 104 vectors, the production replay now retains Astronomy page 340 in its top six and reaches 5/5 complete evidence groups versus 4/5. The resolved Canberra follow-up rejects a quote about the surrounding territory. Three authorized live checks passed with original citations: standings, Iona Vale from the board minutes, and 34 from West Operations slide 2. Total $0.002444 OpenRouter, zero Tavily credits. These checks used a saved public page and synthetic originals. See [HANDOVER](HANDOVER.md#partial-ranking-and-entity-scope-qualification).
+
 ## Web grounding candidate (laptop)
 
 Live IEA-only and mixed source requests answered with the requested publisher and original citations. The mixed route used three model calls and one Tavily search. Standings passed a saved-source offline replay after quote and date fixes. Live standings remains open. See [HANDOVER](HANDOVER.md#web-scope-and-evidence-synthesis-candidate).

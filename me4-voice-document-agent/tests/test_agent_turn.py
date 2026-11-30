@@ -464,6 +464,27 @@ class RoutingContextAndCapabilityTests(unittest.TestCase):
         self.assertEqual((direct["route"], direct["answer"]), ("direct", "Canberra."),
                          "stable facts still follow G4's verified router policy")
 
+    def test_contextual_web_cannot_read_parent_territory_as_requested_city(self):
+        question = "And what's its current population?"
+        prior = [{"user": "What is the capital of Australia?", "swift": "Canberra.", "status": "answered",
+                  "route": "direct"}]
+        city = "Canberra city had an estimated population of 400,000 residents."
+        region = "The ACT territory including Canberra had a population of 490,000."
+        choice = {key: "" for key in agent.ROUTE_FIELDS} | {
+            "route": "web", "web_clause": 1, "web_subject": "Canberra", "task_publish": False, "task_edit": False}
+        self.search.return_value = ({"results": [{"url": URL, "raw_content": f"{region} {city}",
+                                                  "published_date": agent.datetime.now(agent.UTC).date().isoformat()}],
+                                     "usage": {"credits": 1}}, 4)
+        with patch.object(agent.openrouter, "request_completion", side_effect=[
+            (completion(choice), 1),
+            (completion({"abstain": False, "quotes": [{"id": "W1", "quote": region}]}), 1),
+            (completion({"abstain": False, "quotes": [{"id": "W1", "quote": city}]}), 1),
+        ]) as model:
+            result = agent.turn(self.db, question, history=prior)
+        self.assertEqual((result["route"], result["status"], result["answer"]), ("web", "answered", city))
+        self.assertEqual((result["sources"][0]["quote"], model.call_count), (city, 3))
+        self.search.assert_called_once_with(f"Canberra: {question}", ())
+
     def test_document_agreement_reuses_g15_verified_path_instead_of_agent_routing(self):
         from me4_voice.index import ingest
 

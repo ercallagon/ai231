@@ -1,5 +1,13 @@
 # Handover: Swift ME4 after the first Pi live acceptance
 
+## Partial ranking and entity scope qualification
+
+Replayed the existing 104-passage Marrowfen sample through production retrieval. At 16 vectors the old hybrid path lost Astronomy page 340 despite FTS5 ranking it third. Reserve up to half the answer context for the top lexical candidates while text vectors are incomplete, retaining the leading hybrid results and deduplicating by evidence ID. The exact Venus page moved from outside the top six to rank 6 and complete evidence recovery rose from 4/5 to 5/5. Full vector coverage kept the existing ranking and all five passed. The isolated partial Venus retrieval took 33.5 ms. No throughput claim follows from this ranking replay.
+
+Carry the router's validated subject from the preceding direct answer into the contextual scalar web selector. Require a single exact assertion headed by the requested entity. A valid quotation of the encompassing territory or a quote that mixes city and territory no longer passes through as the city answer. The existing single correction pass recovers the city assertion on the frozen competition, and abstains on scope ambiguity or absent facts. This is a conservative check for resolved scalar follow-ups. Other syntax may abstain, and multi-entity prose and mixed-source synthesis still lack general claim entailment verification.
+
+All three authorized laptop live checks passed through the production turn entry point. The standings turn read the saved official Formula 1 page and returned all three drivers with exact row citations in 4.82 s and two model calls. The coordinator answered Iona Vale from board minutes line 3 in 2.23 s and one call. The West deck returned 34 seats from original slide 2 in 3.48 s and two calls. OpenRouter billed $0.002444 across five completions. No Tavily search occurred. Raw timing, replies, and retrieval ranks are under ignored `scratch/grounding-followup/`. No rebuild, corpus rerun, or Pi deployment.
+
 ## Web scope and evidence synthesis candidate
 
 Carry named publishers and explicit hosts from the original turn into acquisition and enforce HTTPS domain filtering on returned text. Use the incumbent router for independently answerable mixed clauses, then read original local and public evidence and synthesize in one structured call. The bounded reader's prior cached success supported this sequence. There is no additional tool planner for these reads. Public summaries and standings use the existing grounded verifier with exact web quotes, separately from spoken prose. The scalar research fast path stays in place.

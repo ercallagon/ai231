@@ -46,3 +46,26 @@ class ResearchTests(unittest.TestCase):
     def test_model_can_abstain_with_retrieved_sources(self):
         result = research.verify(completion([], abstain=True), self.evidence)
         self.assertEqual((result["reason"], result["sources"]), ("insufficient_evidence", []))
+
+    def test_resolved_subject_scope_rejects_parent_and_mixed_assertions(self):
+        city = "Canberra city had an estimated population of 400,000 residents."
+        region = "The ACT including Canberra had nearly 490,000 residents."
+        ambiguous = "Canberra and its surrounding region had 490,000 residents."
+        attachment = "Canberra is in the ACT with nearly 490,000 residents."
+        evidence = research.retain_sources([{"url": URL, "raw_content": f"{city} {region} {ambiguous} {attachment}"}])
+        question = "Canberra: And what's its current population?"
+
+        def select(quote):
+            return completion([{"id": "W1", "quote": quote}]), 1
+
+        with patch.object(research, "complete", side_effect=[select(region), select(city)]) as model:
+            result, _, usage = research.select(question, evidence, subject="Canberra")
+        self.assertEqual((result["answer"], result["sources"][0]["quote"]), (city, city))
+        self.assertEqual((model.call_count, usage["model_requests"]), (2, 2))
+        for quote in (region, ambiguous, attachment, city + " " + region):
+            with self.subTest(quote=quote), patch.object(research, "complete", return_value=select(quote)):
+                result, _, _ = research.select(question, evidence, subject="Canberra")
+                self.assertEqual((result["reason"], result["sources"]), ("subject_scope_unverified", []))
+        with patch.object(research, "complete", return_value=(completion([], abstain=True), 1)) as model:
+            result, _, _ = research.select(question, evidence[:1], subject="Canberra")
+        self.assertEqual((result["reason"], model.call_count), ("insufficient_evidence", 1))
