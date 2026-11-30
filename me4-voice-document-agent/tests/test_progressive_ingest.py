@@ -354,3 +354,51 @@ def test_priority_ocr_checkpoint_defers_large_sources_and_resumes(tmp_path, monk
         assert visited == [("small.pdf", 1), ("small.pdf", 2), ("small.pdf", 3),
                            ("large.pdf", 1), ("large.pdf", 2), ("large.pdf", 3)]
         assert status(db)["ocr_pending"] == 0
+
+
+def test_bulk_vectors_share_committed_ocr_checkpoints_and_resume(tmp_path, monkeypatch):
+    import numpy as np
+    import pymupdf
+    import pytest
+
+    root = tmp_path / "originals"
+    root.mkdir()
+    for i in range(8):
+        (root / f"source-{i}.txt").write_text(f"Unique evidence {i}")
+    with pymupdf.open() as pdf:
+        for _ in range(3):
+            pdf.new_page(width=80, height=80)
+        pdf.save(root / "scan.pdf")
+    for name in (*progressive.MODEL_FILES, "eng.traineddata"):
+        (tmp_path / name).write_bytes(b"test")
+
+    class Model:
+        def passage_embed(self, texts, **kwargs):
+            return (np.ones(progressive.DIMENSIONS) for _ in texts)
+
+    monkeypatch.setattr(progressive, "load_model", lambda _: Model())
+    monkeypatch.setattr(progressive, "BATCH_SIZE", 2)
+    monkeypatch.setattr(progressive, "NATIVE_BGE_HEAD_START", 1)
+    monkeypatch.setattr(progressive, "PRIORITY_OCR_PAGES", 0)
+    monkeypatch.setattr(progressive, "OCR_PAGE_BATCH", 1)
+    db_path = tmp_path / "documents.sqlite"
+    visited = []
+
+    def pages(pdf, start, end):
+        visited.append(start)
+        with closing(sqlite3.connect(db_path)) as reader:
+            snapshot = status(reader)
+            if start == 0:
+                assert (snapshot["vectors"], snapshot["ocr_pending"]) == (4, 1)
+            if start == 1 and visited == [0, 1]:
+                assert (snapshot["vectors"], snapshot["ocr"]["examined"]) == (6, 1)
+                raise KeyboardInterrupt
+        return []
+
+    monkeypatch.setattr(progressive, "pdf_visual_pages", pages)
+    with pytest.raises(KeyboardInterrupt):
+        progressive.ingest(db_path, root, tmp_path, tmp_path)
+    result = progressive.ingest(db_path, root, tmp_path, tmp_path)
+    assert visited == [0, 1, 1, 2]
+    assert (result["vectors_reused"], result["vectors_processed"], result["vectors"]) == (6, 2, 8)
+    assert result["ocr"]["examined"] == 3

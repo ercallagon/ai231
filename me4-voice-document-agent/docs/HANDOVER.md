@@ -1,5 +1,11 @@
 # Handover: Swift ME4 after the first Pi live acceptance
 
+## Marrowfen answer and enrichment candidate
+
+The saved Pi responses reached the document route. A partial-index laptop replay recovered the coordinator sentence at rank 2 and the West slide at rank 1, with the competing East slide also present. The old quote request discarded file and locator labels, and routing could rewrite a standalone question. Preserve the original standalone question, pass source labels separately from quotable passage text, and bind a simple named-deck question to a uniquely identified original PPTX. The exact saved Pi prompts and rankings were unavailable. With provider doubles, the actual agent and quote verifier returned Iona Vale from the board minutes and 34 from West slide 2, with two modeled calls each. The missing phone number abstained. Live answer quality remains a separate gate.
+
+The Pi trace advanced from 16 to 608 vectors over 381 s after initial priority work, with the OCR count stationary. In the bounded 142-passage laptop probe using original controlled files and repeated book passages, normal OCR began at 31.2 s versus 45.7 s, before all native embeddings finished. The next committed round advanced from 80 to 96 vectors while regular OCR remained pending. A separate interruption test verified reuse of six committed vectors and the saved OCR position. Focused verification passed 14 tests and 26 subtests, including real local BGE/OCR, CSV and visual controls. Zero provider calls and no deployment. Raw experiments are under ignored `scratch/release-1.3.4/`. The deployed Swift 1.3.4 broad-readiness failure still stands. Qualify the two live answers and concurrent Pi memory and coverage before promoting these changes.
+
 ## Swift 1.3.4 Pi qualification paused (2026-11-30)
 
 Swift 1.3.4 (`fb0c08de76b2652cfb83fc570a8eea9ad8a706a3`, tag `me4-capability-rc-fb0c08d`) was installed on the Pi using the existing updater. The previous corpus/configuration is recoverable from `/home/ej/ai231/me4-voice-document-agent/var/runtime/backups/20261130-193340-before-fb0c08de76b2`. Release metadata is on main at `51118a8`; the code-only and ARM64 bundle checksums are recorded there. Focused tests passed 54 tests; the single defined release suite passed 309, skipped 36, and passed 185 subtests. No provider qualification was part of that suite.

@@ -1,5 +1,9 @@
 # Submission checkpoint
 
+## Swift 1.3.4 follow-up candidate (laptop)
+
+An offline replay with the original Marrowfen minutes and decks recovered Iona Vale and 34 West maintenance seats with verified citations. The missing phone number still abstained. The replay used provider doubles. In a bounded laptop probe with 142 embeddable passages, regular OCR started at 31.2 s versus 45.7 s, and vectors advanced from 80 to 96 while OCR remained pending. Focused checks passed 14 tests and 26 subtests. Pi readiness and live answer quality remain open. See [HANDOVER](HANDOVER.md#marrowfen-answer-and-enrichment-candidate).
+
 ## Pi qualification pause — Swift 1.3.4 (2026-11-30)
 
 Release `me4-capability-rc-fb0c08d` / code commit `fb0c08de76b2652cfb83fc570a8eea9ad8a706a3` is installed on the Pi; main release metadata is `51118a8`. The previous corpus and configuration have a rollback snapshot at `var/runtime/backups/20261130-193340-before-fb0c08de76b2`.

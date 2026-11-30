@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Share one enrichment worker between durable OCR and BGE checkpoints
+
+Keep BGE and the initial native and priority OCR stages. After four more vector batches, start regular OCR and allow one vector batch after each committed OCR range if native semantic work remains. Reuse the same ONNX model within the run and drain remaining vectors at the end. This keeps original evidence, index formats, and resume behavior. On 71 sampled passages, reducing batch size to eight or grouping by text length left sampled vectors unchanged but took 21.89 s and 22.22 s versus 21.67 s for the current batch size. Retain batch size 16. The measured improvement is earlier OCR access on the laptop. Pi completion time and combined peak memory need a bounded check.
+
 ## Expand verified native covers before buying visual representations
 
 For a visual turn with a phrase match on a retrieved native cover, open at most a four-page, 8 MiB PDF and use the existing complete two-image shortlist. Keep the cover text as verified navigation, and cite only the selected original image. Recognize illustration and engraving phrasing so the coordinator reaches that path. Allow the matched cover to recover its plates even when a caption ranks the cover itself.

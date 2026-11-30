@@ -37,6 +37,7 @@ PRIORITY_OCR_PAGES = 16
 PRIORITY_OCR_SECONDS = 12
 OCR_NATIVE_WORDS = 40
 BATCH_SIZE = 16
+NATIVE_BGE_HEAD_START = 4  # batches after priority OCR before sharing the worker with the regular OCR queue
 DIMENSIONS = 384
 
 
@@ -313,7 +314,7 @@ def pdf_visual_pages(document, start, end):
         yield f"page {index + 1}", image
 
 
-def enrich_ocr(db, root, tessdata, *, priority=False):
+def enrich_ocr(db, root, tessdata, *, priority=False, after_checkpoint=None):
     import pymupdf
     from pptx.exc import PackageNotFoundError
 
@@ -401,6 +402,8 @@ def enrich_ocr(db, root, tessdata, *, priority=False):
             queue.append((name, digest, end, attempted))
         else:
             completed += 1
+        if after_checkpoint is not None:
+            after_checkpoint()
     return completed, pages
 
 
@@ -418,8 +421,8 @@ def load_model(path):
     )
 
 
-def enrich_bge(db, model_path, *, first_batch=False):
-    count, after = 0, 0
+def enrich_bge(db, model_path, *, first_batch=False, max_batches=None, get_model=None):
+    count, after, batches = 0, 0, 0
     model = None
     while rows := db.execute(
         f"SELECT p.fts, e.id, {embedding_text(db)} AS text FROM progressive_passages p "
@@ -429,7 +432,7 @@ def enrich_bge(db, model_path, *, first_batch=False):
         if model is None:
             import numpy as np
 
-            model = load_model(model_path)
+            model = get_model() if get_model is not None else load_model(model_path)
         vectors = np.asarray(list(model.passage_embed(
             [" ".join(row["text"].split()) for row in rows], batch_size=BATCH_SIZE,
         )), dtype="<f4")
@@ -442,7 +445,8 @@ def enrich_bge(db, model_path, *, first_batch=False):
             db.execute("INSERT INTO progressive_progress VALUES ('vector_revision', 1) "
                        "ON CONFLICT(key) DO UPDATE SET value=value+1")
         count += len(rows)
-        if first_batch:
+        batches += 1
+        if first_batch or batches == max_batches:
             break
         after = rows[-1]["fts"]
     return count
@@ -747,21 +751,34 @@ def ingest(db_path, root, tessdata, model_path, seed=None, include=None):
             ocr_files, vectors = adopt_enrichment(db, source)
             adopted_ocr, adopted_vectors = adopted_ocr + ocr_files, adopted_vectors + vectors
         prior = status(db)
-        bge_started = monotonic()
-        embedded = enrich_bge(db, model_path, first_batch=True)
+        embedded, bge_s, model = 0, 0.0, None
+
+        def get_model():
+            nonlocal model
+            if model is None:
+                model = load_model(model_path)
+            return model
+
+        def embed(**kwargs):
+            nonlocal embedded, bge_s
+            started = monotonic()
+            embedded += enrich_bge(db, model_path, get_model=get_model, **kwargs)
+            bge_s += monotonic() - started
+
+        embed(first_batch=True)
         priority_started = monotonic()
-        first_bge_s = priority_started - bge_started
         early_files, early_pages = enrich_ocr(db, root, tessdata, priority=True)
-        next_bge_started = monotonic()
-        priority_s = next_bge_started - priority_started
-        embedded += enrich_bge(db, model_path)
+        priority_s = monotonic() - priority_started
+        embed(max_batches=NATIVE_BGE_HEAD_START)
+        progress = status(db)
+        share = progress["vectors"] < progress["embeddable"]
         ocr_started = monotonic()
-        native_bge_s = ocr_started - next_bge_started
-        ocr_done, ocr_pages = enrich_ocr(db, root, tessdata)
-        final_bge_started = monotonic()
-        ocr_s = final_bge_started - ocr_started
-        embedded += enrich_bge(db, model_path)
-        bge_s = first_bge_s + native_bge_s + monotonic() - final_bge_started
+        bge_before_ocr = bge_s
+        # One worker alternates committed ranges. Bulk native vectors cannot delay all remaining OCR.
+        ocr_done, ocr_pages = enrich_ocr(db, root, tessdata,
+                                          after_checkpoint=(lambda: embed(first_batch=True)) if share else None)
+        ocr_s = monotonic() - ocr_started - (bge_s - bge_before_ocr)
+        embed()
         return status(db) | {"native_reused": reused, "native_processed": indexed,
                              "ocr_files_processed": early_files + ocr_done, "ocr_pages_processed": early_pages + ocr_pages,
                              "priority_ocr_files": early_files, "priority_ocr_pages": early_pages,
