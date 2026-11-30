@@ -111,11 +111,15 @@ def compare(cases, as_of, post, *, arms=("incumbent", "challenger")):
                                       "citations": reply["sources"], "timings": reply.get("timings"),
                                       "tools": reply.get("tools")}
                         else:
+                            trace = {}
                             reply = raw_turn(case["question"], case["history"], read, openrouter.request_completion,
-                                             today=as_of, domains_by_issuer={"iea": ("iea.org",)})
+                                             today=as_of, domains_by_issuer={"iea": ("iea.org",),
+                                                                             "international energy agency":
+                                                                             ("iea.org",)},
+                                             diagnostics=trace)
                             answer = {"status": reply.status, "speech": reply.speech, "stages": reply.stages,
                                       "citations": [{k: v for k, v in asdict(c).items() if k != "original"}
-                                                    for c in reply.citations]}
+                                                    for c in reply.citations], "diagnostics": trace}
                     except RuntimeError as error:
                         if not any("error" in call for call in calls):
                             raise
@@ -130,7 +134,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--execute-paid", action="store_true")
     parser.add_argument("--run-budget-usd", type=float)
-    parser.add_argument("--case", choices=("news", "entity", "mixed"))
+    parser.add_argument("--case", choices=("news", "entity", "mixed", "heldout"))
     parser.add_argument("--arm", choices=("incumbent", "challenger"))
     args = parser.parse_args()
     fixture = json.loads(FIXTURE.read_text())

@@ -4,6 +4,10 @@ This file is the dated measurement log, newest section first after this summary.
 
 Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. The submitted workflow covers browser ZIP intake, progressive document search, cited answers, browser-controlled Pi USB voice, web research, and durable task status. The Pi's latest verified install remains Swift 1.3.1; main now stages 1.3.2 as a checksummed release. The original submission checkpoint adds setup files and documentation for reproducing that deployment. No Pi verification was performed for 1.3.2.
 
+## Scoped-workflow challenger diagnostic (2026-11-30; live laptop, isolated branch)
+
+Four matched synthetic cases showed incumbent completeness on 3/4; the challenger answered only the Canberra control after a bounded correction (1/4). Its lower cost was not an efficiency win at matched correctness: Canberra took 2.389 s/2 calls vs 2.174 s/2 calls. Diagnostics found over-strict phrase-to-quote anchoring, a referent equality check, and plan/source-scope errors on mixed questions. Reject the challenger for promotion; retain the established LangChain/LangGraph verified-route runtime. Actual metered OpenRouter spend was $0.00750875 across 24 responses; one sandboxed attempt got no provider response and remains unmetered/charge-unknown. No Tavily, Deepgram, Pi, or production use. Evidence: [scoped-workflow-diagnostic.json](evidence/scoped-workflow-diagnostic.json); handoff: [HANDOVER.md](HANDOVER.md#scoped-workflow-challenger-offline-branch-codexme4-scoped-workflow).
+
 | Verified workflow | Result |
 | --- | --- |
 | Pi boot and LAN | HTTPS returned after a real reboot. The dashboard and jobs worker became active at 8.36 s into boot. |

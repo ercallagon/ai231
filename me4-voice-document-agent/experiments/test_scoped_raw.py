@@ -42,7 +42,7 @@ def replay(case, plan, facts, pages=None):
     model = Mock(side_effect=response)
     reader = Mock(side_effect=lambda kind, *_: [p for p in pages if p.kind == kind])
     out = raw_turn(case["question"], case["history"], reader, model, today=AS_OF,
-                   domains_by_issuer={"iea": ("iea.org",)})
+                   domains_by_issuer={"iea": ("iea.org",), "international energy agency": ("iea.org",)})
     assert model.call_count == len(observed)
     print(json.dumps({"case": case["id"], "status": out.status, "stages": out.stages,
                       "calls": model.call_count, "reads": reader.call_count, "ms": round(out.elapsed_ms, 2)}))
@@ -67,19 +67,21 @@ def test_captured_exact_quote_is_not_enough(case_id, subject, aspect, reference)
 def test_mixed_uses_scoped_read_and_rejects_other_domains_before_model():
     c = CASES["mixed"]
     p = intent([need("documents", "Asterhaven", "start date"), need("web", "IEA", "founding year")],
-               "when was the IEA founded?", "IEA")
+               "when was the IEA founded?", "International Energy Agency")
     out, calls, reader = replay(c, p, [fact(0, "D1", c["pages"][0]["text"]), fact(1, "W2", c["pages"][3]["text"])])
     assert out.status == "answered"
     assert "2021" in out.speech and "1974" in out.speech and "Birch" not in out.speech
     assert [x.source for x in out.citations] == ["AH_service_scope.md", "https://www.iea.org/about/history"]
     assert calls[0][1]["previous_public_answer"] == ""
+    assert {item["id"] for item in calls[0][1]["available_local_evidence"]} == {"D1", "D2"}
     assert {page["id"] for page in calls[1][1]["pages"]} == {"D1", "D2", "W2"}
     assert ("web", "when was the IEA founded?", ("iea.org",)) in [a.args for a in reader.call_args_list]
     denied, calls, _ = replay(c, p, [], [Page(**row) for row in c["pages"][:-1]])
     assert denied.status == "abstained" and len(calls) == 1
     assert "ground_model" not in denied.stages
     denied, calls, reader = replay(c, p | {"public_clause": c["question"]}, [])
-    assert denied.status == "abstained" and len(calls) == 1 and not reader.called
+    assert denied.status == "abstained" and len(calls) == 1
+    assert all(a.args[0] == "documents" for a in reader.call_args_list)
 
 
 def test_independent_complete_news_synthesis_and_missing_slot():
@@ -119,7 +121,7 @@ def test_unanchored_referent_unknown_citation_and_unsupported_number():
     c = CASES["entity"]
     p = intent([need("web", "Canberra", "population")], c["question"], reference="Canberra")
     denied, _, reader = replay(c, p | {"public_reference": "ACT"}, [])
-    assert denied.status == "abstained" and not reader.called
+    assert denied.status == "abstained" and all(a.args[0] == "documents" for a in reader.call_args_list)
     actual = Page("W2", "web", "https://example.org/city", "body",
                   "Canberra has 400,000 residents.", "2026-11-29")
     for bad in (fact(0, "W2", actual.text, "Canberra has 490,000 residents"),
@@ -128,6 +130,27 @@ def test_unanchored_referent_unknown_citation_and_unsupported_number():
         assert out.status == "abstained"
     ok, _, _ = replay(c, p, [fact(0, "W2", actual.text)], [actual])
     assert ok.status == "answered"
+
+
+def test_summary_topic_uses_named_source_anchor_not_topic_phrase():
+    c = CASES["news"]
+    pages = [Page(**row) for row in c["pages"] + c["live_supplement"]]
+    plan = intent([need("web", "NBA", "arena change"), need("web", "NBA", "rookie program")], c["question"])
+    facts = [fact(0, "W2", pages[1].text, "The Sunday exhibition moved to Harbor Arena for maintenance."),
+             fact(1, "W3", pages[2].text, "A new rookie mentoring program starts in December.")]
+    out, observed, _ = replay(c, plan, facts, pages)
+    assert out.status == "answered" and len(out.citations) == 2
+    assert "Harbor Arena" in out.speech and "mentoring" in out.speech
+
+
+def test_full_followup_answer_and_expanded_issuer_resolve_through_configured_alias():
+    c = CASES["entity"]
+    actual = Page("W2", "web", "https://example.org/city", "body",
+                  "Canberra city had an estimated population of 400,000 residents.", "2026-11-29")
+    p = intent([need("web", "Canberra", "population")], c["question"],
+               reference="The capital of Australia is Canberra.")
+    out, _, _ = replay(c, p, [fact(0, "W2", actual.text)], [actual])
+    assert out.status == "answered" and "400,000" in out.speech
 
 
 def test_raw_fast_path_never_constructs_requests():

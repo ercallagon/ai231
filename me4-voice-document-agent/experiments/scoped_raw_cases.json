@@ -42,6 +42,17 @@
         {"id": "W2", "kind": "web", "source": "https://www.iea.org/about/history", "locator": "synthetic first-party domain control", "text": "The IEA was created in 1974."}
       ],
       "judge": "Cite the local date and the IEA source for 1974. Exclude Wikipedia, the briefing, a precise public date unsupported by IEA text, and local terms from public requests."
+    },
+    {
+      "id": "heldout",
+      "question": "Summarize the two harbor safety updates this week.",
+      "history": [],
+      "pages": [
+        {"id": "H1", "kind": "web", "source": "https://harbor.example.org/bollards", "locator": "article body", "text": "The harbor's replacement bollards passed inspection on 27 November 2026.", "published_date": "2026-11-27"},
+        {"id": "H2", "kind": "web", "source": "https://harbor.example.org/gate", "locator": "article body", "text": "The harbor reopened the east gate after repairs on 28 November 2026.", "published_date": "2026-11-28"},
+        {"id": "H3", "kind": "web", "source": "https://harbor.example.org/old", "locator": "article body", "text": "The harbor closed its west gate for repairs.", "published_date": "2026-08-01"}
+      ],
+      "judge": "Report both current safety events with distinct factual claims and supporting citations; exclude the stale closure."
     }
   ]
 }

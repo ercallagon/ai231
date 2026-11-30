@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Reject scoped raw-plan workflow for promotion (2026-11-30)
+
+Four same-input live cases plus one challenger correction run did not qualify the isolated raw-plan workflow: it completed only 1/4 cases against 3/4 for the incumbent, with repeated false abstention on answerable summaries and a mixed-source request. The one matched correct case was slower (2.389 s vs 2.174 s) despite lower cost. Traces attribute misses to a phrase-level exact-anchor verifier, invalid referent handling, and a plan contract that conflates source scope and cannot express open-ended summary coverage. Retain the existing mature LangChain `create_agent`/LangGraph runtime with verified route-specific document, exact-data and web paths. Do not spend on Gemini 3.5 for workflow failures; reconsider a different harness only after an offline trace replay proves the incumbent contract cannot express the required scopes. Evidence: [scoped-workflow-diagnostic.json](evidence/scoped-workflow-diagnostic.json).
+
 ## The swift command and one setup entry point (2026-11-29)
 
 The owner asked for a public command, `swift start|stop|status|restart|configure|update|rollback|doctor` and `--version`, and for one setup step that runs on the Pi alone. Choices:

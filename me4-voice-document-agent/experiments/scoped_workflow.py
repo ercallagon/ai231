@@ -194,9 +194,17 @@ def run(question: str, plan: Plan | Callable, readers: dict[str, Callable], *,
         if explicit:
             domains = explicit
         elif plan.authority:
-            if plan.authority.casefold() not in question.casefold():
+            registry = domains_by_issuer or {}
+            selected = tuple((key.casefold(), tuple(value)) for key, value in registry.items())
+            authority_domains = next((values for key, values in selected if key == plan.authority.casefold()), ())
+            mentioned_domains = {domain for key, values in selected
+                                 if re.search(rf"(?<!\w){re.escape(key)}(?!\w)", question, re.I)
+                                 for domain in values}
+            # The model may expand an acronym, but the user's actual source constraint must resolve
+            # through a configured alias to the same approved domain.
+            if not authority_domains or not set(authority_domains) & mentioned_domains:
                 return abstain()
-            domains = (domains_by_issuer or {}).get(plan.authority.casefold(), ())
+            domains = authority_domains
             if not domains:
                 return abstain()
         elif research.requires_authority(question) or re.search(r"\bwebsite\b", question, re.I):
