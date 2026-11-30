@@ -1,5 +1,15 @@
 # Handover: Swift ME4 after the first Pi live acceptance
 
+## Live orchestration qualification
+
+Live OpenRouter planning and generation ran through `/api/turn` and the existing durable worker. The indexed Marrowfen originals, saved IEA search results and the loopback GitHub API were reused. The document build read before queuing, completed in 8.52 s turn + 3.89 s worker, and named Iona Vale and the board minutes in the Chromium-checked artifact. It used six model calls including generation and two tool invocations. The GitHub read returned 06:40, cited README.md and its blob, and took 4.25 s with three model calls and one official MCP read.
+
+The first mixed build used nine calls and four tool invocations in 10.34 s turn + 3.46 s worker. Both cited reads succeeded but a numbered list in the goal triggered a false unverified-figure rejection. The generated artifact promoted the approved inspection date to a completed event, even though its own Chromium checks passed. Exclude list labels from the goal figure guard, request the clause around a date or quantity, and instruct the builder to preserve factual status.
+
+One live mixed retest took 10.75 s turn + 3.34 s worker with eight model calls and three tool invocations. The task queued on its first attempt and its checked artifact used the scheduled inspection date of 16 November 2026 and the supported IEA founding year of 1974. The turn gave the exact official IEA URL and board minutes locator. The artifact preserved publisher-level attribution only for the web source and dropped the exact page URL. Mixed artifact provenance is partial. One focused test passed for list labels versus unsupported decimal figures. No comparable latency improvement was established.
+
+Total recorded OpenRouter cost was $0.020250675, with zero Tavily credits and zero external writes. Neither live build requested publication. Prior loopback approval and restart evidence remains the publication control. Raw calls, task receipts, rendered artifacts and the independent audit are under ignored `scratch/dependent-live/`. Generated browser checks establish behavior and can pass incorrect prose. Close the original-source handoff and independent artifact claim verification before calling mixed artifact grounding complete.
+
 ## Dependent builds and GitHub file reads
 
 The Batch 2B countdown defect reproduced through `/api/turn`: a standalone local request queued a prior repository and publishing when the router proposed them. A fresh local build now omits prior chat from routing and clears inferred repository and publication options before submission. A local edit cannot fall back to a prior GitHub repository. Explicit build requests requiring uploaded or public evidence use the existing LangChain tool loop. The site tool refuses early submission until the required reads have verified sources. An accepted task supplies the receipt, and a repeated submission in that turn is refused.

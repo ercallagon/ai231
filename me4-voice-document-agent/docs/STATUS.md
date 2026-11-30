@@ -1,5 +1,9 @@
 # Submission checkpoint
 
+## Live dependent workflows (laptop)
+
+Actual model planning and generation passed document-to-artifact and GitHub-file-to-cited-answer checks. The mixed build retest preserved the facts and eliminated one unnecessary model round, but its artifact dropped the exact IEA page URL retained in the turn. Qualification remains partial for mixed artifact provenance. OpenRouter billed $0.020250675. See [HANDOVER](HANDOVER.md#live-orchestration-qualification).
+
 ## Dependent workflows candidate (offline laptop)
 
 Three production-route builds completed with Chromium checks from web, uploaded-document, and mixed evidence fixtures. The web build waited for approval before loopback publication. The official read-only MCP binary returned a GitHub file citation against loopback. The local-only repository regression reproduced and now passes. Model planning, web search and generation used doubles. See [HANDOVER](HANDOVER.md#dependent-builds-and-github-file-reads).

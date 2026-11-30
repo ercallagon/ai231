@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Keep factual status across the dependent build
+
+Quote the clause that establishes what a value means, preserve that status in the task, and have the generator avoid inferring completion. Disregard ordered list labels in task figure verification while still checking measurements and factual numbers. The mixed live retest corrected the tested statement and queued on the first attempt. Keep source precision at the turn and treat worker artifact provenance as a separate gate. Do not treat generator-authored Chromium checks as independent fact verification.
+
 ## Enforce read dependencies before submitting a site task
 
 Keep the native LangChain tool loop and existing durable worker. Let successful, cited reads satisfy explicitly requested document and public dependencies before queueing a build. Separate a fresh local request from stale edit or publication scope. Keep the current approval mechanism and the verified worker checks. Use the official MCP file receipt for file-level provenance. A structured source payload for durable artifacts remains deferred.

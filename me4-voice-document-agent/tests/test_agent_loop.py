@@ -237,6 +237,16 @@ class LoopTests(unittest.TestCase):
         self.assertNotIn("task", result)
         self.assertEqual(jobs.overview(self.jobs_db), before)
 
+    def test_task_goal_numbered_labels_are_not_treated_as_evidence_figures(self):
+        goal = "Show: 1. The date is 16 November 2026. 2. The founding year is 1974. Water level is 2.5 m."
+        state = agent_loop.Loop(self.db, submit=lambda _: {"id": "test", "kind": "site_task", "status": "queued"})
+        state.ground("16 November 2026", "1974")
+        args = {"goal": goal, "edit": False, "publish": False, "repository": ""}
+        blocked = state.use("start_site_task", args, "Build a webpage.")
+        self.assertIn("(2.5)", blocked["error"])
+        state.ground("2.5 m")
+        self.assertEqual(state.use("start_site_task", args, "Build a webpage.")["status"], "answered")
+
     def test_cancel_through_the_loop_still_needs_explicit_words(self):
         [tide] = [j for j in jobs.overview(self.jobs_db) if j["status"] == "running"]
         script = Script([call("task_status", op="cancel", ref="")], "Okay.")
