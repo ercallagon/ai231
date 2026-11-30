@@ -123,7 +123,8 @@ def compare(cases, as_of, post, *, arms=("incumbent", "challenger")):
                                                     for c in reply.citations], "diagnostics": trace}
                         else:
                             def local_read(query):
-                                return [Page(r["id"], "documents", Path(r["path"]).name, r["locator"], r["text"])
+                                return [{"id": r["id"], "source": Path(r["path"]).name,
+                                         "locator": r["locator"], "text": r["text"]}
                                         for r in verified_passages(db, query)]
 
                             def public_read(query, domains):
@@ -140,11 +141,14 @@ def compare(cases, as_of, post, *, arms=("incumbent", "challenger")):
                                                        "locator": page.locator, "text": page.text})
                                 return result
 
-                            domains = ("iea.org",) if "Check the IEA's website" in case["question"] else ()
+                            # The cached mixed fixture supplies an already authorized source scope.
+                            domains = ("iea.org",) if case["id"] == "mixed" else ()
+                            clause = "when was the IEA founded?" if domains else None
                             trace = {}
                             reply = native_evidence_turn(case["question"], local_read, public_read,
                                                          openrouter.request_tools, openrouter.request_completion,
-                                                         domains=domains, trace=trace)
+                                                         today=as_of, domains=domains, public_clause=clause,
+                                                         trace=trace)
                             answer = {"status": reply["status"], "claims": reply["claims"],
                                       "latency_ms": reply["latency_ms"], "trace": trace}
                     except RuntimeError as error:

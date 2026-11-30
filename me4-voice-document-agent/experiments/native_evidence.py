@@ -1,13 +1,15 @@
 """Experimental incumbent-harness evidence reads followed by one JSON-Schema synthesis call."""
 
-from dataclasses import dataclass
+from functools import cache
 import json
 from time import perf_counter
 
 from langchain.agents import create_agent
+from langchain.agents.middleware import ModelCallLimitMiddleware
+from langchain_core.tools import tool
 from pydantic import BaseModel, ConfigDict
 
-from me4_voice import openrouter, research
+from me4_voice import agent, research
 from me4_voice.llm import chat_model
 
 
@@ -31,12 +33,15 @@ distinct current event supported by the records. Leave unsupported parts unanswe
 requested part lacks support. Keep each claim concise and factual."""
 
 
-def turn(question, read_local, read_public, tool_request, synthesis_request, *, domains=(), trace=None):
+def turn(question, read_local, read_public, tool_request, synthesis_request, *,
+         today, domains=(), public_clause=None, trace=None):
+    """The caller supplies the authorized public clause and domains for an already scoped mixed request."""
     started = perf_counter()
     records = {}
     checks = []
+    available = set()
 
-    def save(kind, query, rows):
+    def save(kind, rows):
         kept = []
         for row in rows:
             record = dict(row)
@@ -45,18 +50,37 @@ def turn(question, read_local, read_public, tool_request, synthesis_request, *, 
                 checks.append({"id": record.get("id"), "accepted": False, "reason": "domain"})
                 continue
             identity = str(record["id"])
+            if identity in records and records[identity] != record:
+                checks.append({"id": identity, "accepted": False, "reason": "duplicate_id"})
+                continue
             records[identity] = record
+            available.add(kind)
             kept.append({"id": identity, "source": record.get("source"), "locator": record.get("locator"),
                          "text": record["text"]})
         return json.dumps(kept, ensure_ascii=False)
 
-    def documents(query: str) -> str:
+    @tool(return_direct=True)
+    @cache
+    def documents() -> str:
         """Retrieve local original evidence records for this request."""
-        return save("documents", query, read_local(query))
+        return save("documents", read_local(question))
 
-    def web(query: str) -> str:
+    @tool(return_direct=True)
+    @cache
+    def web() -> str:
         """Retrieve public evidence, enforcing the request's original source restriction."""
-        return save("web", query, read_public(query, domains))
+        query = public_clause if public_clause is not None else question
+        return save("web", read_public(query, domains))
+
+    @tool(return_direct=True)
+    def mixed_evidence() -> str:
+        """Retrieve both local records and records from the authorized public source."""
+        return json.dumps({"documents": json.loads(documents.invoke({})),
+                           "web": json.loads(web.invoke({}))}, ensure_ascii=False)
+
+    if public_clause is not None and (not domains or public_clause == question
+                                     or public_clause not in agent.web_clauses(question).values()):
+        return {"status": "abstained", "claims": [], "latency_ms": (perf_counter()-started)*1000, "trace": trace}
 
     def recorder(messages, tools):
         name = ",".join(tool["function"]["name"] for tool in tools) or "agent"
@@ -64,14 +88,20 @@ def turn(question, read_local, read_public, tool_request, synthesis_request, *, 
             trace.setdefault("calls", []).append(name)
         return tool_request(messages, tools)
 
-    native = create_agent(chat_model(recorder), [documents, web],
-                          system_prompt="Use only current-turn intent. Call only the read tools needed. Keep each query "
-                                        "limited to its source. Do not use prior conversation context.")
-    native.invoke({"messages": [("user", question)]}, {"max_concurrency": 2})
+    read_tools = [mixed_evidence] if public_clause is not None else [documents, web]
+    native = create_agent(chat_model(recorder), read_tools,
+                          middleware=[ModelCallLimitMiddleware(run_limit=1, exit_behavior="end")],
+                          system_prompt=f"Today is {today.isoformat()}. Call the appropriate evidence read tool. "
+                                        "It uses the current request and the caller's source restrictions. "
+                                        "A separate step will synthesize the answer.")
+    native.invoke({"messages": [("user", question)]}, {"max_concurrency": 1})
     if not records:
         return {"status": "abstained", "claims": [], "latency_ms": (perf_counter()-started)*1000,
                 "trace": trace}
-    data, elapsed = synthesis_request(PROMPT, json.dumps({"question": question, "evidence": list(records.values())},
+    missing = sorted({"documents", "web"} - available) if public_clause is not None else []
+    data, elapsed = synthesis_request(PROMPT, json.dumps({"question": question, "as_of": today.isoformat(),
+                                                         "missing_source_kinds": missing,
+                                                         "evidence": list(records.values())},
                                                          ensure_ascii=False), "native_grounded_answer",
                                      Answer.model_json_schema(), max_tokens=1200, effort="minimal")
     if trace is not None:
@@ -79,8 +109,11 @@ def turn(question, read_local, read_public, tool_request, synthesis_request, *, 
         trace["evidence_ids"] = list(records)
         trace["rejections"] = checks
     try:
-        parsed = Answer.model_validate_json(data["choices"][0]["message"]["content"])
-    except Exception:
+        choice = data["choices"][0]
+        if choice["finish_reason"] != "stop":
+            raise ValueError("incomplete synthesis")
+        parsed = Answer.model_validate_json(choice["message"]["content"])
+    except (KeyError, IndexError, TypeError, ValueError):
         return {"status": "abstained", "claims": [], "latency_ms": (perf_counter()-started)*1000,
                 "trace": trace}
     accepted = []
@@ -91,6 +124,7 @@ def turn(question, read_local, read_public, tool_request, synthesis_request, *, 
                              "source": row["source"], "locator": row["locator"], "quote": claim.quote})
         elif trace is not None:
             checks.append({"id": claim.evidence_id, "accepted": False, "reason": "id_or_quote"})
-    status = "answered" if accepted and not parsed.abstain else "abstained"
+    complete = len(accepted) == len(parsed.claims) and not parsed.abstain and not missing
+    status = "answered" if accepted and complete else "abstained"
     return {"status": status, "claims": accepted, "latency_ms": (perf_counter()-started)*1000,
             "provider_ms": elapsed, "trace": trace}

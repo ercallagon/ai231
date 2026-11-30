@@ -6,6 +6,8 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 
 ## Scoped-workflow challenger diagnostic (2026-11-30; live laptop, isolated branch)
 
+Offline follow-up to `91bc39a` passed three focused checks. Bound queries prevent the recorded 2024 rewrite from changing retrieval scope. The scoped mixed slice read both sources and reached synthesis in two stubbed model calls. The missing-official control retained the local claim. [Handoff](HANDOVER.md#native-read-and-synthesis-slice-qualification-2026-11-30-after-a7bb8b2).
+
 Follow-up native-read test: offline tool calling worked, but the first cached live summary caused 27 OpenRouter responses and 51.0 s of looping before the $0.01419025 spend stop. No synthesis or remaining matched cases. Candidate fails acceptance pending a one-read-round bound and offline proof. [Evidence](evidence/native-evidence-live.json).
 
 Follow-up architecture decision: simplify the incumbent native tool path. The offline compatibility probe found that the pinned model transport rejects the `tool_choice` field emitted by LangChain `ToolStrategy`. The evidence-only read and single synthesis path is proposed and remains unqualified. See [handoff](HANDOVER.md#architecture-decision-after-the-scoped-workflow-trial).
