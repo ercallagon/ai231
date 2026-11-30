@@ -45,6 +45,25 @@ The matched Lumenford case changed from an incorrect OCR-backed answer in Batch 
 
 Stopped live testing after R2. Cross-document contradictions, both CSV cases, OCR and PPTX answers, G5 direct/web latency, G19 timer audibility, and G20 repeated wakeword handling remain unrun for Batch 2B. OpenRouter reported $0.00160075 and Tavily usage was zero. Deepgram reported 26.38 billed ASR seconds and 281 TTS characters. The turn logs provide no Deepgram dollar charge. See [Batch 2B evidence](evidence/pi-live-batch2b.json).
 
+### Batch 2B continuation from `d2ea7c6`
+
+Used the existing Swift 1.3.2 installation and complete Asterhaven index. The following are single-turn Pi measurements from speech endpoint to first substantive audio sent. See the evidence JSON for routes, citations, tool calls, acknowledgement, answer hold and spend.
+
+| Route or capability | Result | First audio |
+| --- | --- | ---: |
+| Direct → contextual web | Canberra correct. Follow-up used ACT-wide population evidence for the city and disclosed the source date. One router call and four selector calls used four Tavily credits. | 2.927 s → 15.274 s |
+| Document → cross-document | Exact service date with the original Markdown citation. Then Swift abstained on the disagreement, despite both requested statements ranking first and second in replay. | 4.170 s → 6.658 s |
+| Visual | Typed chart control returned correct endpoints and peak with the original pixel citation. The intended chart ranked third for the spoken transcript and first for the typed wording. With captions off, the figure fallback inspects only the first two evidence rows. | Typed timing unavailable |
+| CSV | Exact 96,662 kWh across 1,803 rows, independently recalculated. A data attempt escalated to the agent. Speech took 42.638 s through playback completion and read out row/column details. | 13.327 s |
+| OCR → PPTX | Scan answer correct despite a name recognition error. PPTX answer abstained. Slide 2 was indexed but ranked outside the top six with both “Birch Ridge” and “Birch Reach.” Spoken correction did not recover it. | 4.693 s → 3.371 s |
+| Document + web | Agent obtained both dates but carried over an unrelated PPTX question, mixed deck attribution, and cited Wikipedia despite the request for the IEA's own website. | 19.146 s |
+| GitHub → background task → status | Read the correct main commit with official MCP after owner-name corrections. The following local-only site request inherited that repository and failed its read size guard. Publish was false and no approval was granted. A later status question reported the failure correctly. | 5.809 s → 5.331 s → 2.571 s |
+| Timer and wake | Local timer completed 0.313 s after due time. The owner heard an untimed beep. Wake-only speech in the open session was ignored, and the next task-status turn succeeded. Device backend was simulated. | 0.986 s for timer confirmation |
+
+**Failure boundaries.** The chart and GitHub cases show ASR sensitivity. The chart also demonstrates a narrow visual selection window and missing subject verification. The PPTX title-slide ranking defect persisted without the ASR error. The contradiction lost an answer after retrieval, and telemetry does not expose the exact rejected model output. The combined and task turns demonstrate context crossing into new requests. The combined turn also bypassed first-party enforcement for a named website request. The task worker behaved as designed once it received the wrong repository. The web citation's regional scope is a source-selection defect. Single turns do not qualify the 2.5 s direct or 4.5 s cited latency gates.
+
+Continuation telemetry recorded **$0.04757678 OpenRouter**, **43 itemized model calls**, and **5 Tavily credits**. The call count omits unitemized contradiction work. Typed and interrupted model charges are not included. Deepgram recorded 89.32 billed ASR seconds and 2,021 TTS characters, with no invoice amount in the turn logs. Original small CSV, the missing-budget case, fresh local artifact completion, and physical alert timing remain open. [Batch 2B evidence](evidence/pi-live-batch2b.json).
+
 ## Pi live acceptance, batch 2 (2026-11-29, Swift 1.3.1)
 
 Owner present; no code or deployment; evidence in [evidence/pi-live-batch2.json](evidence/pi-live-batch2.json) (raw captures in ignored `scratch/acceptance/live-batch2/`). Answer keys frozen before the first question. Single runs: not a latency distribution. **3 PASS, 5 PARTIAL, 1 FAIL.**

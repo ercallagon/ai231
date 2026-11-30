@@ -111,7 +111,7 @@
   "deepgram_actual_usd": null,
   "note": "Deepgram logs reported metered duration and characters. No invoice dollar amount was available in the turn records. First audio timing is software send time, not room acoustics. Owner confirmed both replies finished."
  },
- "unrun": [
+ "unrun_at_initial_stop": [
   "cross-document contradictions",
   "original CSV calculation",
   "larger CSV calculation",
@@ -121,5 +121,509 @@
   "timer audibility",
   "repeated wakeword",
   "unsupported-budget abstention"
- ]
+ ],
+ "continuation": {
+  "label": "pi",
+  "date": "2026-11-30",
+  "start_revision": "d2ea7c6",
+  "release": "1.3.2",
+  "corpus": "Existing complete Asterhaven index. All resume queries ran against it without another ingest.",
+  "voice_turns": [
+   {
+    "id": "direct",
+    "status": "pass",
+    "note": "Canberra confirmed. First audio missed 2.5 s.",
+    "transcript": "What's the capital of Australia?",
+    "route": "direct",
+    "outcome": "answered",
+    "reason": null,
+    "answer": "The capital of Australia is Canberra.",
+    "sources": [],
+    "tools": [],
+    "itemized_openrouter_calls": 1,
+    "openrouter_cost_usd": 0.00084875,
+    "tavily_credits": 0,
+    "qa_ms": 1987.2,
+    "routing_ms": 1966.5938430002825,
+    "acknowledgement_ms": null,
+    "substantive_first_audio_sent_ms": 2927.2,
+    "answer_held_ms": null,
+    "playback_drain_ms": 5378.1,
+    "deepgram_stt_billed_seconds": 2.9,
+    "deepgram_tts_characters": 38
+   },
+   {
+    "id": "web",
+    "status": "partial",
+    "note": "Resolved the Canberra follow-up into regional evidence, but the cited ABC Canberra post describes the Australian Capital Territory as a whole. The quote supports that region's estimate, not an exact city population. The latest-date assertion was not independently checked.",
+    "transcript": "And what's its current population?",
+    "route": "web",
+    "outcome": "answered",
+    "reason": null,
+    "answer": "The newest source I found is from 18 September 2026, so there may be newer information. The ACT's population has inched closer to half a million people, with the latest figures from the Australian Bureau of Statistics showing the territory is now home to nearly 490,000 people.",
+    "sources": [
+     {
+      "url": "https://www.facebook.com/abccanberra/posts/the-acts-population-has-inched-closer-to-half-a-million-people-with-the-latest-f/1594531622335073",
+      "quote": "The ACT's population has inched closer to half a million people, with the latest figures from the Australian Bureau of Statistics showing the territory is now home to nearly 490,000 people.",
+      "date": "2026-09-18"
+     }
+    ],
+    "tools": [],
+    "itemized_openrouter_calls": 5,
+    "openrouter_cost_usd": 0.009962,
+    "tavily_credits": 4,
+    "qa_ms": 14292.5,
+    "routing_ms": 1027.6314660000025,
+    "acknowledgement_ms": 1519.9,
+    "substantive_first_audio_sent_ms": 15274.4,
+    "answer_held_ms": 0,
+    "playback_drain_ms": 39594.9,
+    "deepgram_stt_billed_seconds": 3.58,
+    "deepgram_tts_characters": 335
+   },
+   {
+    "id": "document",
+    "status": "pass",
+    "note": "9 September 2021 matches the original Markdown line.",
+    "transcript": "When did Asterhaven start public heat service?",
+    "route": "documents",
+    "outcome": "answered",
+    "reason": null,
+    "answer": "Asterhaven commenced public heat service on 9 September 2021.",
+    "sources": [
+     {
+      "file": "AH_service_scope.md",
+      "locator": "Service scope register / Statement (lines 6–6)",
+      "quote": "Asterhaven commenced public heat service on 9 September 2021."
+     }
+    ],
+    "tools": [],
+    "itemized_openrouter_calls": 2,
+    "openrouter_cost_usd": 0.00134875,
+    "tavily_credits": 0,
+    "qa_ms": 2977.6,
+    "routing_ms": 1610.2448029996594,
+    "acknowledgement_ms": null,
+    "substantive_first_audio_sent_ms": 4170,
+    "answer_held_ms": null,
+    "playback_drain_ms": 18847,
+    "deepgram_stt_billed_seconds": 4.64,
+    "deepgram_tts_characters": 139
+   },
+   {
+    "id": "contradiction",
+    "status": "fail_abstained",
+    "note": "Transcript preserved the two sources and meaning. Both exact passages ranked first/second in local replay. The final route was clarify. Total cost includes unitemized earlier work, so the exact rejected response and call count are unavailable.",
+    "transcript": "How many heat pumps were active at the end of twenty twenty five? Do Asterhaven's operations and assurance reports agree?",
+    "route": "clarify",
+    "outcome": "abstained",
+    "reason": "route_uncertain",
+    "answer": "I could not choose a reliable source. Try naming the document or public topic.",
+    "sources": [],
+    "tools": [],
+    "itemized_openrouter_calls": 1,
+    "openrouter_cost_usd": 0.003089,
+    "tavily_credits": 0,
+    "qa_ms": 5358,
+    "routing_ms": 1244.7632759999578,
+    "acknowledgement_ms": 659.7,
+    "substantive_first_audio_sent_ms": 6658.4,
+    "answer_held_ms": 0,
+    "playback_drain_ms": 11379.6,
+    "deepgram_stt_billed_seconds": 9.2,
+    "deepgram_tts_characters": 79
+   },
+   {
+    "id": "csv",
+    "status": "pass",
+    "note": "Independent scan of the original CSV matched 96,662 kWh across 1,803 rows. The result reported the filters and row/column evidence. Owner noted slow, verbose spoken citations.",
+    "transcript": "What's the total March 2025 energy for normal read readings at Cobalt Wharf.",
+    "route": "agent",
+    "outcome": "answered",
+    "reason": null,
+    "answer": "The total March 2025 energy for normal read readings at Cobalt Wharf was 96,662 kWh.",
+    "sources": [
+     {
+      "file": "AH_2025_03_interval_telemetry.csv",
+      "locator": "rows 3, 9, 15, 21, 27, 33, 39, 45, 51, 57, 63, 69, …, column interval_energy_kwh",
+      "quote": "sum(interval_energy_kwh) where site is Cobalt Wharf and status is normal over 1803 of 12000 rows"
+     }
+    ],
+    "tools": [
+     {
+      "name": "search_documents",
+      "ok": true
+     },
+     {
+      "name": "table_calculation",
+      "ok": true
+     }
+    ],
+    "itemized_openrouter_calls": 7,
+    "openrouter_cost_usd": 0.00633425,
+    "tavily_credits": 0,
+    "qa_ms": 12216.5,
+    "routing_ms": 1476.8032420001873,
+    "acknowledgement_ms": 2186.3,
+    "substantive_first_audio_sent_ms": 13327.3,
+    "answer_held_ms": 0,
+    "playback_drain_ms": 42637.6,
+    "deepgram_stt_billed_seconds": 6.82,
+    "deepgram_tts_characters": 215
+   },
+   {
+    "id": "ocr",
+    "status": "pass",
+    "note": "Returned the correct date and window from the scanned notice, despite Oriole being recognized as Ariel.",
+    "transcript": "When is Ariel 81 scheduled for inspection?",
+    "route": "documents",
+    "outcome": "answered",
+    "reason": null,
+    "answer": "Scheduled date: 8 April 2026 Inspection window: 09:00 to 10:30 local time",
+    "sources": [
+     {
+      "file": "AH_scan_01_field_notice.pdf",
+      "locator": "page 1",
+      "quote": "Scheduled date: 8 April 2026 Inspection window: 09:00 to 10:30 local time"
+     }
+    ],
+    "tools": [],
+    "itemized_openrouter_calls": 2,
+    "openrouter_cost_usd": 0.00128225,
+    "tavily_credits": 0,
+    "qa_ms": 3397.1,
+    "routing_ms": 2049.010140000064,
+    "acknowledgement_ms": null,
+    "substantive_first_audio_sent_ms": 4692.9,
+    "answer_held_ms": null,
+    "playback_drain_ms": 20892.6,
+    "deepgram_stt_billed_seconds": 5.34,
+    "deepgram_tts_characters": 125
+   },
+   {
+    "id": "pptx",
+    "status": "fail_abstained",
+    "note": "Speech changed Birch Reach to Birch Ridge. Top-six replay with either name ranked title slides and omitted the indexed answer slide. Thus there is a slide-ranking problem even with the place corrected.",
+    "transcript": "How many maintenance training seat are in the Birch Ridge Readiness briefing?",
+    "route": "documents",
+    "outcome": "abstained",
+    "reason": "insufficient_evidence",
+    "answer": "I couldn't verify that from the indexed documents. I can check public sources if you ask.",
+    "sources": [],
+    "tools": [],
+    "itemized_openrouter_calls": 2,
+    "openrouter_cost_usd": 0.0015025,
+    "tavily_credits": 0,
+    "qa_ms": 2285.8,
+    "routing_ms": 1000.1822690001063,
+    "acknowledgement_ms": 1547.8,
+    "substantive_first_audio_sent_ms": 3370.5,
+    "answer_held_ms": 0,
+    "playback_drain_ms": 8761.7,
+    "deepgram_stt_billed_seconds": 6.72,
+    "deepgram_tts_characters": 90
+   },
+   {
+    "id": "correction",
+    "status": "fail_abstained",
+    "note": "Spoken place-name correction returned clarify and did not recover the prior slide question.",
+    "transcript": "No. I meant Birchreach, r e a c h.",
+    "route": "clarify",
+    "outcome": "abstained",
+    "reason": "route_uncertain",
+    "answer": "I could not choose a reliable source. Try naming the document or public topic.",
+    "sources": [],
+    "tools": [],
+    "itemized_openrouter_calls": 1,
+    "openrouter_cost_usd": 0.0009265,
+    "tavily_credits": 0,
+    "qa_ms": 1165.8,
+    "routing_ms": 1128.5240070001237,
+    "acknowledgement_ms": null,
+    "substantive_first_audio_sent_ms": 2105.7,
+    "answer_held_ms": null,
+    "playback_drain_ms": 6863.2,
+    "deepgram_stt_billed_seconds": 5.54,
+    "deepgram_tts_characters": 79
+   },
+   {
+    "id": "combined",
+    "status": "fail_scope_and_attribution",
+    "note": "Answered both requested dates but pulled in unrelated PPTX context and cited Wikipedia after a request for the IEA website. The extra 17-seat claim paired a briefing title with a number from another deck. The IEA date is supported by the quoted secondary source only.",
+    "transcript": "When did Astor Haven start heat service, and when was the IEA founded? Check the IEA's website.",
+    "route": "agent",
+    "outcome": "answered",
+    "reason": null,
+    "answer": "There are 15 maintenance training seats in the Birch Reach readiness briefing AH-BRIEF-41 and 17 in AH-BRIEF-47. Asterhaven began public heat service on 9 September 2021, and the IEA was founded on 18 November 1974.",
+    "sources": [
+     {
+      "file": "AH_service_scope.md",
+      "locator": "Service scope register / Statement (lines 6–6)",
+      "quote": "Asterhaven commenced public heat service on 9 September 2021."
+     },
+     {
+      "url": "https://en.wikipedia.org/wiki/International_Energy_Agency",
+      "quote": "the IEA was founded on November 18, 1974",
+      "date": null
+     },
+     {
+      "file": "AH_briefing_01.pptx",
+      "locator": "slide 1",
+      "quote": "ASTERHAVEN DISTRICT ENERGY COOPERATIVE Birch Reach: readiness briefing Briefing reference: AH-BRIEF-41"
+     },
+     {
+      "file": "AH_briefing_07.pptx",
+      "locator": "slide 1",
+      "quote": "ASTERHAVEN DISTRICT ENERGY COOPERATIVE Birch Reach: readiness briefing Briefing reference: AH-BRIEF-47"
+     },
+     {
+      "file": "AH_briefing_01.pptx",
+      "locator": "slide 2",
+      "quote": "Maintenance | 15"
+     },
+     {
+      "file": "AH_briefing_02.pptx",
+      "locator": "slide 2",
+      "quote": "Maintenance | 17"
+     }
+    ],
+    "tools": [
+     {
+      "name": "search_documents",
+      "ok": true
+     },
+     {
+      "name": "search_documents",
+      "ok": true
+     },
+     {
+      "name": "web_research",
+      "ok": true
+     },
+     {
+      "name": "search_documents",
+      "ok": true
+     },
+     {
+      "name": "search_documents",
+      "ok": true
+     }
+    ],
+    "itemized_openrouter_calls": 10,
+    "openrouter_cost_usd": 0.009649025,
+    "tavily_credits": 1,
+    "qa_ms": 18171.4,
+    "routing_ms": 1281.0175879999406,
+    "acknowledgement_ms": 1798.9,
+    "substantive_first_audio_sent_ms": 19145.6,
+    "answer_held_ms": 0,
+    "playback_drain_ms": 48138,
+    "deepgram_stt_billed_seconds": 8.78,
+    "deepgram_tts_characters": 311
+   },
+   {
+    "id": "github_interrupted",
+    "transcript": "On GitHub, what's the latest commit message on e r slash a I two three one main",
+    "status": "interrupted",
+    "deepgram_stt_billed_seconds": 8.54,
+    "openrouter_cost_usd": null
+   },
+   {
+    "id": "github_wrong",
+    "status": "fail_entity",
+    "note": "The wrong owner variant er-callagon was queried. Returned an unfound repository as an answered result.",
+    "transcript": "I meant the GitHub is e r kaleagan. E r c a l l a g o n.",
+    "route": "agent",
+    "outcome": "answered",
+    "reason": null,
+    "answer": "I could not find a repository named ai231 under the owner er-callagon on GitHub. The repository or user might be private, renamed, or misspelled.",
+    "sources": [
+     {
+      "url": "https://github.com/er-callagon/ai231"
+     }
+    ],
+    "tools": [
+     {
+      "name": "list_commits",
+      "ok": true
+     },
+     {
+      "name": "search_repositories",
+      "ok": true
+     },
+     {
+      "name": "search_repositories",
+      "ok": false
+     }
+    ],
+    "itemized_openrouter_calls": 5,
+    "openrouter_cost_usd": 0.0047685,
+    "tavily_credits": 0,
+    "qa_ms": 7250.5,
+    "routing_ms": 913.4855689999313,
+    "acknowledgement_ms": 1450,
+    "substantive_first_audio_sent_ms": 8306,
+    "answer_held_ms": 0,
+    "playback_drain_ms": 19455.4,
+    "deepgram_stt_billed_seconds": 6.74,
+    "deepgram_tts_characters": 171
+   },
+   {
+    "id": "github_interrupted",
+    "transcript": "Remed.",
+    "status": "interrupted",
+    "deepgram_stt_billed_seconds": 1.46,
+    "openrouter_cost_usd": null
+   },
+   {
+    "id": "github",
+    "status": "pass_after_correction",
+    "note": "Official GitHub MCP list_commits returned the main commit message, independently matched to d2ea7c6. The citation was the repository root.",
+    "transcript": "Remove the dash. It's straight, e r c a l l a g o n.",
+    "route": "agent",
+    "outcome": "answered",
+    "reason": null,
+    "answer": "The latest commit message on the main branch of ercallagon/ai231 is \"Record Pi Batch 2B chart qualification\".",
+    "sources": [
+     {
+      "url": "https://github.com/ercallagon/ai231"
+     }
+    ],
+    "tools": [
+     {
+      "name": "list_commits",
+      "ok": true
+     }
+    ],
+    "itemized_openrouter_calls": 3,
+    "openrouter_cost_usd": 0.00326225,
+    "tavily_credits": 0,
+    "qa_ms": 4758.6,
+    "routing_ms": 1680.9252849998302,
+    "acknowledgement_ms": 2306,
+    "substantive_first_audio_sent_ms": 5808.7,
+    "answer_held_ms": 0,
+    "playback_drain_ms": 14605.9,
+    "deepgram_stt_billed_seconds": 5.24,
+    "deepgram_tts_characters": 135
+   },
+   {
+    "id": "task",
+    "status": "fail_wrong_destination",
+    "note": "The local-only request was queued with source_repository ercallagon/ai231 from prior context. Worker failed at the repository size guard. No artifact or external write.",
+    "transcript": "Build a simple local countdown web page with start and reset buttons. Keep it local.",
+    "route": "agent",
+    "outcome": "answered",
+    "reason": null,
+    "answer": "I queued “Local countdown timer webpage” for ercallagon/ai231. Nothing is pushed until you approve the exact changed files in Tasks.",
+    "sources": [],
+    "tools": [
+     {
+      "name": "start_site_task",
+      "ok": true
+     }
+    ],
+    "itemized_openrouter_calls": 3,
+    "openrouter_cost_usd": 0.00372225,
+    "tavily_credits": 0,
+    "qa_ms": 4320.5,
+    "routing_ms": 1675.3646859997389,
+    "acknowledgement_ms": 2216.5,
+    "substantive_first_audio_sent_ms": 5330.6,
+    "answer_held_ms": 0,
+    "playback_drain_ms": 14443.8,
+    "deepgram_stt_billed_seconds": 7.36,
+    "deepgram_tts_characters": 133
+   },
+   {
+    "id": "timer",
+    "status": "partial_physical",
+    "note": "Timer action and durable completion passed. Owner heard a beep with uncertain timing. Physical light and display output were not expected under the simulated device backend.",
+    "transcript": "Set a timer for ten seconds.",
+    "route": "action",
+    "outcome": "answered",
+    "reason": null,
+    "answer": "Timer set for 10 seconds.",
+    "sources": [],
+    "tools": [],
+    "itemized_openrouter_calls": 0,
+    "openrouter_cost_usd": 0,
+    "tavily_credits": 0,
+    "qa_ms": 21.6,
+    "routing_ms": null,
+    "acknowledgement_ms": null,
+    "substantive_first_audio_sent_ms": 985.5,
+    "answer_held_ms": null,
+    "playback_drain_ms": 2782.6,
+    "deepgram_stt_billed_seconds": 3,
+    "deepgram_tts_characters": 26
+   },
+   {
+    "id": "task_status_wake",
+    "status": "pass",
+    "note": "Wake-only phrase was ignored in the open session, with no answer event. Follow-up reported the failed countdown task and reason, matching the durable receipt.",
+    "transcript": "Did my countdown web page finish?",
+    "route": "task_status",
+    "outcome": "answered",
+    "reason": null,
+    "answer": "The site task “Local countdown timer webpage” failed and is not finished: ai231 has more text files than Swift edits at once (12 files, 400 KB).",
+    "sources": [],
+    "tools": [],
+    "itemized_openrouter_calls": 1,
+    "openrouter_cost_usd": 0.00088075,
+    "tavily_credits": 0,
+    "qa_ms": 1572.4,
+    "routing_ms": 1555.081230000269,
+    "acknowledgement_ms": null,
+    "substantive_first_audio_sent_ms": 2570.8,
+    "answer_held_ms": null,
+    "playback_drain_ms": 13571.8,
+    "deepgram_stt_billed_seconds": 3.46,
+    "deepgram_tts_characters": 145
+   }
+  ],
+  "controls": {
+   "chart": {
+    "typed_answer": "26 MWh (2019), 57 MWh (2022 peak), 46 MWh (2025)",
+    "citation": "AH_visual_01_district_heat_recovery.pdf, page 1 (original pixels)",
+    "observed": "Owner reported dashboard answer and citation. Dedicated typed cost and timings were not captured.",
+    "replay": "In the production local retrieval replay, correct chart was third for the ASR transcript, after peak-load and prior-year operations. Correct chart was first for the typed wording. With no caption hints, the figure fallback inspects the first two evidence rows. This isolates an ASR-sensitive ranking and selection failure. The answer verifier accepted a different chart without establishing subject relevance."
+   },
+   "contradiction": {
+    "replay": "Both original statements ranked first and second. Direct readback confirmed 74 versus 69 as of 31 December 2025. No typed rerun. The candidate was available, but the live answer was lost after retrieval; the rejected router/model output was unavailable."
+   },
+   "pptx": {
+    "replay": "With Ridge and with Reach, the top six contained only briefing title slides. AH_briefing_01 slide 2 is indexed and states Maintenance | 15. User declined further typed tests; no typed PPTX result was captured."
+   },
+   "task": {
+    "receipt": "One worker run failed at read, repository_too_large, 4.21 s after enqueue.",
+    "publish": false,
+    "approval_granted": false,
+    "verification": "No generated artifact or GitHub write was observed. The failure precedes generation. Status matched the receipt."
+   },
+   "timer": {
+    "scheduled_seconds": 10,
+    "done_after_due_s": 0.313,
+    "backend": "simulated",
+    "physical": "Owner heard a beep with unclear timing. Cue playback timing, LED and display remain unverified."
+   },
+   "wake": {
+    "events": [
+     "speech_started",
+     "wake_phrase_ignored",
+     "turn_finished"
+    ],
+    "physical": "Owner reported no reply to the wake-only phrase and heard the task status afterward."
+   }
+  },
+  "usage": {
+   "voice_reported_openrouter_usd": 0.04757678,
+   "itemized_openrouter_calls": 43,
+   "tavily_credits": 5,
+   "recorded_deepgram_stt_billed_seconds": 89.32,
+   "recorded_deepgram_tts_characters": 2021,
+   "deepgram_invoice_usd": null,
+   "limits": "Totals use completed voice records and any logged interrupted STT meters. OpenRouter costs from interrupted turns or the typed chart, and STT metering for the ignored wake phrase, are not included. One contradiction turn reported more spend than its single itemized router call. No Deepgram dollar charge was exposed."
+  }
+ }
 }
