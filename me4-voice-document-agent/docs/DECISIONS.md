@@ -1,5 +1,11 @@
 # Architecture decisions
 
+## Resolve named visual pages directly and supplement blind ranking with saved caption terms
+
+Use the registered source digest and physical PDF page or PPTX slide to resolve a named location independent of FTS hits and OCR. Reuse the renderer, two-image budget, and citation checks. When one short PDF is named without a page, send its complete visual shortlist if it fits the image budget. A verified text-only cover may guide plate selection. Keep captions separate from the answer context and reserve at most one of two visual slots for an FTS5 hit from saved caption text. The source digest and locator still bind that slot to original pixels. Populate the new caption index on caption import. Existing indexes without it retain dense caption search.
+
+The local no-caption fallback still misses genuinely blind textless targets. Caption-only retrieval was sufficient on the small human-caption test. Automatic caption generation, exact live interpretation, and full-corpus coverage remain separate gates. The historical 91-caption run totaled 409 s of provider latency and $0.06449 in reported usage. Selective captioning can complement OCR where authorized, but those timings do not justify captioning the entire corpus. Keep comprehensive OCR unchanged.
+
 ## Process raster content alongside native PDF text
 
 Use the existing PyMuPDF/Tesseract engine with RGB. On text-dense pages, crop to the qualifying image area and blank indexed word boxes on the temporary OCR raster. Keep separate original-page provenance and the native text already indexed. Use 132 dpi for layered full-page scans, 180 dpi for partial raster figures next to native text, and 150 dpi for sparse text pages. Disable compression on the temporary PDF OCR interchange. Grayscale produced empty control outputs. PyMuPDF's built-in partial OCR preserved the OpenStax figure labels but took 9.42 and 3.74 s on the two sampled illustrated pages, with near-duplicate native text. Lower resolution and text-box overlap can still lose tiny or overlapping labels, and the existing minimum image-area gate remains. Existing committed OCR checkpoints are reused. Pixels from the original remain the source for visual answers.

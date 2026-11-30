@@ -128,6 +128,10 @@ def add_passage(db, identity, path, locator, digest, text, deck_context=""):
 
 def forget_source(db, path):
     if table_exists(db, "progressive_visual_pages"):
+        if table_exists(db, "progressive_visual_fts"):
+            db.execute("DELETE FROM progressive_visual_fts WHERE rowid IN "
+                       "(SELECT h.rowid FROM progressive_visual_hints h JOIN progressive_visual_pages p USING (id) "
+                       "WHERE p.path=?)", (path,))
         db.execute("DELETE FROM progressive_visual_hints WHERE id IN "
                    "(SELECT id FROM progressive_visual_pages WHERE path=?)", (path,))
         db.execute("DELETE FROM progressive_visual_pages WHERE path=?", (path,))
@@ -787,7 +791,18 @@ def store_visual_hints(db, pages, hints, *, overwrite):
                "REFERENCES progressive_visual_pages(id), description TEXT NOT NULL, vector BLOB NOT NULL)")
     db.executemany("INSERT OR IGNORE INTO progressive_visual_pages VALUES (?, ?, ?, ?)", pages)
     conflict = "DO UPDATE SET description=excluded.description, vector=excluded.vector" if overwrite else "DO NOTHING"
+    hints = list(hints)
+    existed = table_exists(db, "progressive_visual_fts")
+    db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS progressive_visual_fts "
+               "USING fts5(description, tokenize='porter')")
     db.executemany(f"INSERT INTO progressive_visual_hints VALUES (?, ?, ?) ON CONFLICT(id) {conflict}", hints)
+    if existed:
+        db.executemany("INSERT OR REPLACE INTO progressive_visual_fts(rowid, description) "
+                       "SELECT rowid, description FROM progressive_visual_hints WHERE id=?",
+                       ((identity,) for identity, _, _ in hints))
+    else:  # backfill old caption stores on the next import
+        db.execute("INSERT INTO progressive_visual_fts(rowid, description) "
+                   "SELECT rowid, description FROM progressive_visual_hints")
 
 
 def import_visual_hints(db_path, records_path, model_path):

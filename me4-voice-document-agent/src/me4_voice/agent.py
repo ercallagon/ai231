@@ -12,7 +12,7 @@ import sqlite3
 from time import perf_counter
 from uuid import uuid4
 
-from . import devices, openrouter, progressive, research, tables, task_status
+from . import devices, openrouter, progressive, research, tables, task_status, visual
 from .__main__ import AGREEMENT, VISUAL_QUESTION, ask, chart_years, in_depth, retrieve_evidence, verify
 from .devices import fast_command
 from .index import STOP_WORDS, retrieve, source_current, table_exists
@@ -363,6 +363,14 @@ def visual_document_answer(db_path, question, bge_model):
         return result | {"status": "abstained", "answer": "I couldn't verify this visual answer from the original page.",
                          "sources": [], "reason": "visual_evidence_required"}
     return result
+
+
+def names_visual_source(db_path, question):
+    try:
+        with open_index(db_path) as db:
+            return bool(visual.named_sources(db, question))
+    except (OSError, sqlite3.Error, ValueError):
+        return False
 
 
 def ready_visuals(db_path, question, bge_model):
@@ -729,8 +737,13 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
         return True
 
     is_visual_question = bool(VISUAL_QUESTION.search(question))
-    visuals = ready_visuals(db_path, question, bge_model) if 1 <= len(question) <= MAX_QUESTION else False
-    visual_probe = document_probe(db_path, question) if is_visual_question else []
+    explicit_position = visual.EXPLICIT_POSITION.search(question)
+    named_visual = (1 <= len(question) <= MAX_QUESTION and visual_answers_enabled()
+                    and (is_visual_question or explicit_position)
+                    and (names_visual_source(db_path, question)
+                         or (explicit_position and visual.FILENAME_REFERENCE.search(question))))
+    visuals = not named_visual and 1 <= len(question) <= MAX_QUESTION and ready_visuals(db_path, question, bge_model)
+    visual_probe = document_probe(db_path, question) if is_visual_question and not named_visual else []
     visual_text = any(Path(match["file"]).suffix.casefold() not in TABULAR for match in visual_probe)
     if not 1 <= len(question) <= MAX_QUESTION:
         route = "clarify"
@@ -746,7 +759,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
     elif desk is not None and (command := task_status.command(question)) and (
             answer := desk.run(*command, fast=True)) is not None:  # no model call; unknown references fall through
         route, result = "task_status", answer
-    elif (is_visual_question and (LOCAL_VISUAL.search(question) or visuals or visual_text)):
+    elif named_visual or (is_visual_question and (LOCAL_VISUAL.search(question) or visuals or visual_text)):
         # G18: a failed table plan escalated chart OCR to the general agent, bypassing G15's original-pixel
         # verifier. Route local visual questions, including calculated ones, through G15 before any agent route.
         announce("documents")

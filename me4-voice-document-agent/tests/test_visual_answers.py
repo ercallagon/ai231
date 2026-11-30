@@ -238,3 +238,91 @@ class VisualAnswerTest(unittest.TestCase):
             self.ask_with(self.hit, question=question)
         model.assert_not_called()
         text_model.assert_called_once_with(question, [self.hit])
+
+
+def test_named_page_reaches_the_agent_without_ocr_or_retrieval(tmp_path, monkeypatch):
+    import pymupdf
+    from me4_voice import agent
+
+    root = tmp_path / "originals"
+    root.mkdir()
+    path = root / "Field_atlas.pdf"
+    with pymupdf.open() as pdf:
+        for color in ((0, 1, 0), (1, 0, 0)):
+            page = pdf.new_page(width=80, height=80)
+            page.draw_rect(page.rect, color=None, fill=color)
+        pdf.save(path)
+    db_path = tmp_path / "index.sqlite"
+
+    def register():
+        with closing(sqlite3.connect(db_path)) as db:
+            db.row_factory = sqlite3.Row
+            progressive.publish_native(db, root, {"root": str(root)})
+            assert db.execute("SELECT count(*) FROM evidence").fetchone()[0] == 0
+
+    register()
+    monkeypatch.setenv("ME4_VISUAL_ANSWERS", "1")
+    question = "What color is on page 2 of Field atlas?"
+    with (patch.object(app, "retrieve_evidence", side_effect=AssertionError("unexpected retrieval")),
+          patch.object(app, "complete_visual", return_value=(reply(answer="red", count=-1), 1)) as model):
+        result = agent.turn(db_path, question, web=False)
+        (row, pixels), = model.call_args.args[1].values()
+        assert row["text"] == ""
+        assert pymupdf.Pixmap(pixels).pixel(10, 10) == (255, 0, 0)
+        assert (result["route"], result["answer"], result["sources"][0]["locator"]) == ("documents", "red", "page 2")
+        assert result["sources"][0]["id"] == evidence_id(root, path, sha256(path.read_bytes()).hexdigest(), "page 2")
+        for bad in ("page 9", "page 0", "page 1 to 2"):
+            refused = agent.turn(db_path, question.replace("page 2", bad), web=False)
+            assert refused["reason"] == "visual_context_unavailable"
+        missing = agent.turn(db_path, question.replace("Field atlas", "missing-atlas.pdf"), web=False)
+        assert missing["reason"] == "visual_context_unavailable"
+        other = root / "other"
+        other.mkdir()
+        (other / path.name).write_bytes(path.read_bytes())
+        register()
+        assert agent.turn(db_path, question, web=False)["reason"] == "visual_context_unavailable"
+        scoped = agent.turn(db_path, question.replace("Field atlas", "other/Field_atlas.pdf"), web=False)
+        assert scoped["sources"][0]["path"] == str(other / path.name)
+        (other / path.name).unlink()
+        register()
+        with path.open("ab") as changed:
+            changed.write(b"invalidated")
+        with closing(sqlite3.connect(db_path)) as db:
+            refused = app.ask(db, "What color is on page 2 of originals/Field_atlas.pdf?", visual_answers=True)
+        assert refused["reason"] == "source_changed_reingest" and not refused["sources"]
+        assert model.call_count == 2
+
+
+def test_lexical_caption_candidate_is_only_a_route_to_original_pixels(tmp_path):
+    import pymupdf
+
+    root = tmp_path / "originals"
+    root.mkdir()
+    path = root / "plates.pdf"
+    with pymupdf.open() as pdf:
+        for color in ((0, 1, 0), (1, 0, 0)):
+            page = pdf.new_page(width=80, height=80)
+            page.draw_rect(page.rect, color=None, fill=color)
+        pdf.save(path)
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.row_factory = sqlite3.Row
+        progressive.publish_native(db, root, {"root": str(root)})
+        digest = sha256(path.read_bytes()).hexdigest()
+        identity = evidence_id(root, path, digest, "page 2")
+        with db:
+            progressive.store_visual_hints(db, [(identity, str(path), "page 2", digest)],
+                                           [(identity, "northern survey plate with a red shape", b"unused")],
+                                           overwrite=True)
+        question = "Which shape is on the northern survey plate?"
+        with patch.object(app, "complete_visual", return_value=(reply(answer="red rectangle", count=-1), 1)) as model:
+            answer = app.ask(db, question, visual_answers=True)
+            (row, image), = model.call_args.args[1].values()
+            assert row["text"] == "" and "description" not in row
+            assert pymupdf.Pixmap(image).pixel(10, 10) == (255, 0, 0)
+            assert answer["sources"][0]["locator"] == "page 2"
+            model.reset_mock()
+            with db:
+                progressive.forget_source(db, str(path))
+            assert db.execute("SELECT count(*) FROM progressive_visual_fts").fetchone()[0] == 0
+            assert app.ask(db, question, visual_answers=True)["status"] == "abstained"
+            model.assert_not_called()

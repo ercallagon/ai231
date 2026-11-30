@@ -1,17 +1,25 @@
 """Prepare exact original-page pixels for an explicitly enabled visual answer."""
 
-from hashlib import sha256
+from contextlib import contextmanager
+from hashlib import file_digest, sha256
 from io import BytesIO
 from pathlib import Path
 import re
 from zipfile import BadZipFile
 
-from .index import IMAGE_SUFFIXES, image_size, table_exists
+from .index import IMAGE_SUFFIXES, evidence_id, image_size, question_tokens, table_exists
 from .progressive import IMAGE_COVERAGE, slide_picture
 
 
 MAX_IMAGE_BYTES = 6 * 1024 * 1024
 RASTER_TYPES = {"image/png", "image/jpeg", "image/gif", "image/bmp", "image/tiff"}
+
+
+EXPLICIT_POSITION = re.compile(r"\b(page|slide)\s+([0-9]{1,9})\b", re.I)
+FILENAME_REFERENCE = re.compile(r"[^\s/]+\.(?:pdf|pptx)\b", re.I)
+POSITION_RANGE = re.compile(r"\s*(?:[-–,]\s*|(?:to|through|and|or)\s+)[0-9]", re.I)
+MAX_NAMED_PDF_PAGES = 4
+MAX_ANSWER_IMAGES = 2
 
 
 class SourceChanged(ValueError):
@@ -34,6 +42,21 @@ def candidates(db, hits):
                  or title_raster_slide(row))]
 
 
+def caption_candidate(db, question):
+    """One lexical slot for caption matches. Return only the original provenance and native/OCR evidence."""
+    tokens = question_tokens(question)
+    if not tokens or not table_exists(db, "progressive_visual_fts"):
+        return None
+    query = " OR ".join(f'"{token}"' for token in tokens)
+    rows = db.execute(
+        "SELECT p.*, coalesce(e.text, '') AS text FROM progressive_visual_fts f "
+        "JOIN progressive_visual_hints h ON h.rowid=f.rowid JOIN progressive_visual_pages p USING (id) "
+        "JOIN progressive_sources s ON s.path=p.path AND s.digest=p.digest "
+        "LEFT JOIN progressive_passages passage ON passage.id=p.id LEFT JOIN evidence e ON e.rowid=passage.fts "
+        "WHERE progressive_visual_fts MATCH ? ORDER BY bm25(progressive_visual_fts), f.rowid LIMIT 3", (query,))
+    return next(iter(candidates(db, [dict(row) for row in rows])), None)
+
+
 def position_for(locator, unit):
     match = re.fullmatch(rf"{unit} ([1-9][0-9]*)", locator) if unit else None
     if not match:
@@ -49,6 +72,111 @@ def verified_data(row):
     if sha256(data).hexdigest() != row["digest"]:
         raise SourceChanged
     return data
+
+
+def file_stamp(path):
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def verified_stamp(row):
+    path = Path(row["path"])
+    if path.resolve(strict=True) != path:
+        raise SourceChanged
+    stamp = file_stamp(path)
+    with path.open("rb") as original:
+        if file_digest(original, "sha256").hexdigest() != row["digest"]:
+            raise SourceChanged
+    if file_stamp(path) != stamp:
+        raise SourceChanged
+    return stamp
+
+
+def source_current(row):
+    try:
+        verified_stamp(row)
+        return True
+    except (OSError, SourceChanged):
+        return False
+
+
+@contextmanager
+def verified_pdf(row):
+    import pymupdf
+
+    path = Path(row["path"])
+    stamp = verified_stamp(row)
+    with pymupdf.open(path) as pdf:
+        yield pdf
+    if file_stamp(path) != stamp:
+        raise SourceChanged
+
+
+def source_words(value):
+    return " ".join(re.findall(r"[^\W_]+", re.sub(r"[’']s\b", "", value.casefold())))
+
+
+def named_sources(db, question):
+    """Resolve only filenames registered in this progressive corpus, with exact relative paths for collisions."""
+    if db is None or not table_exists(db, "progressive_sources"):
+        return []
+    root = Path(db.execute("SELECT value FROM progressive_config WHERE key='root'").fetchone()[0])
+    query = f" {source_words(question)} "
+    explicit = EXPLICIT_POSITION.search(question)
+    matches, relative_matches = [], []
+    for name, digest in db.execute("SELECT path, digest FROM progressive_sources WHERE native_error IS NULL "
+                                   "AND digest IS NOT NULL"):
+        path = Path(name)
+        if path.suffix.casefold() not in {".pdf", ".pptx"} or not path.is_relative_to(root):
+            continue
+        row = (root, path, digest)
+        relative = path.relative_to(root)
+        if len(relative.parts) > 1 and f" {source_words(str(relative))} " in query:
+            relative_matches.append(row)
+        stem = source_words(path.stem)
+        if (f" {source_words(path.name)} " in query
+                or stem and (explicit or " " in stem) and f" {stem} " in query):
+            matches.append(row)
+    if len(relative_matches) == 1 and all(path.name == relative_matches[0][1].name for _, path, _ in matches):
+        return relative_matches
+    return matches
+
+
+def named_pages(db, question):
+    """None means ordinary retrieval. An empty list means the requested scope cannot be served safely."""
+    sources = named_sources(db, question)
+    positions = list(EXPLICIT_POSITION.finditer(question))
+    if not sources:
+        return [] if positions and FILENAME_REFERENCE.search(question) else None
+    if len(sources) != 1:
+        return [] if positions else None
+    root, path, digest = sources[0]
+    suffix = path.suffix.casefold()
+    unit = "page" if suffix == ".pdf" else "slide"
+
+    def row(locator):
+        return {"id": evidence_id(root, path, digest, locator), "path": str(path), "digest": digest,
+                "locator": locator, "text": ""}
+
+    if positions:
+        match = positions[0]
+        if (len(positions) != 1 or match[1].casefold() != unit or int(match[2]) == 0
+                or POSITION_RANGE.match(question[match.end():])):
+            return []
+        return [row(f"{unit} {int(match[2])}")]
+    if suffix != ".pdf":
+        return None
+    with verified_pdf({"path": str(path), "digest": digest}) as pdf:
+        if len(pdf) > MAX_NAMED_PDF_PAGES:
+            return None
+        pages = [row(f"page {number}") for number, page in enumerate(pdf, 1) if len(pdf) == 1 or has_figure(page)]
+        if len(pages) == MAX_ANSWER_IMAGES and pages[0]["locator"] != "page 1":
+            # A text-only cover can explain which otherwise unlabelled plate is on which page.
+            guide = " ".join(pdf[0].get_text().split())[:600]
+            if guide:
+                pages[0]["navigation"] = guide
+    # Keep the entire small shortlist or fall back to normal retrieval. Do not guess among excess candidates.
+    return pages if 0 < len(pages) <= MAX_ANSWER_IMAGES else None
 
 
 def exact_slide(data, position):
@@ -107,11 +235,15 @@ def photo_pixels(data, long_side=2048):
     raise ValueError("The photo is too detailed to send within the image budget.")
 
 
-def page_pixels(page, long_side=2048):
+def page_pixels(page, long_side=2048, max_bytes=None):
     import pymupdf
 
     scale = min(2, long_side / max(page.rect.width, page.rect.height))
-    return page.get_pixmap(matrix=pymupdf.Matrix(scale, scale)).tobytes("png")
+    pixmap = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale))
+    png = pixmap.tobytes("png")
+    if max_bytes is not None and len(png) > max_bytes:
+        return pixmap.tobytes("jpeg", jpg_quality=90)
+    return png
 
 
 def selected_images(path, data, known):
@@ -130,10 +262,7 @@ def selected_images(path, data, known):
                 locator = f"page {number}"
                 if locator in known:
                     continue
-                page_area = abs(page.rect)
-                raster = any(abs(pymupdf.Rect(item["bbox"]) & page.rect) >= page_area * IMAGE_COVERAGE
-                             for item in page.get_image_info())
-                if raster or vector_figure(page, page_area):
+                if has_figure(page):
                     yield locator, page_pixels(page, 1280)
     elif suffix == ".pptx":
         deck = Presentation(BytesIO(data))
@@ -147,11 +276,10 @@ def selected_images(path, data, known):
                     yield locator, photo_pixels(blob, 1280)
 
 
-def figure_rows(rows, limit=2):
+def figure_rows(rows, limit=MAX_ANSWER_IMAGES):
     """Retrieved PDF pages and PPTX slides whose original is a picture or chart, by the same local test the caption
     step uses to choose pages (no caption needed): text retrieval already found them, so their pixels can answer a
     visual question. Live round 4: a chart page whose text layer lists values out of order could not be read."""
-    import pymupdf
     from pptx.exc import PackageNotFoundError
 
     out = []
@@ -160,11 +288,8 @@ def figure_rows(rows, limit=2):
         try:
             if suffix == ".pdf":
                 position = position_for(row["locator"], "page")
-                with pymupdf.open(stream=verified_data(row), filetype="pdf") as pdf:
-                    page = pdf[position]
-                    area = abs(page.rect)
-                    figure = (any(abs(pymupdf.Rect(item["bbox"]) & page.rect) >= area * IMAGE_COVERAGE
-                                  for item in page.get_image_info()) or vector_figure(page, area))
+                with verified_pdf(row) as pdf:
+                    figure = has_figure(pdf[position])
             elif suffix == ".pptx":  # as candidates(): a slide whose native text goes beyond a title answers in text
                 slide, area = exact_slide(verified_data(row), position_for(row["locator"], "slide"))
                 figure = slide_picture(slide, area) is not None and (
@@ -178,6 +303,14 @@ def figure_rows(rows, limit=2):
         if len(out) == limit:
             break
     return out
+
+
+def has_figure(page):
+    import pymupdf
+
+    area = abs(page.rect)
+    return (any(abs(pymupdf.Rect(item["bbox"]) & page.rect) >= area * IMAGE_COVERAGE
+                for item in page.get_image_info()) or vector_figure(page, area))
 
 
 def vector_figure(page, page_area):
@@ -195,15 +328,13 @@ def original_pixels(row):
     if is_photo(row):
         return photo_pixels(verified_data(row))
     position = position_for(row["locator"], {".pdf": "page", ".pptx": "slide"}.get(suffix))
-    data = verified_data(row)
-
     if suffix == ".pdf":
-        with pymupdf.open(stream=data, filetype="pdf") as pdf:
+        with verified_pdf(row) as pdf:
             if position >= len(pdf):
                 raise ValueError("PDF page is out of range.")
-            return page_pixels(pdf[position])
+            return page_pixels(pdf[position], max_bytes=MAX_IMAGE_BYTES // MAX_ANSWER_IMAGES)
 
-    slide, area = exact_slide(data, position)
+    slide, area = exact_slide(verified_data(row), position)
     picture = slide_picture(slide, area)
     if picture is None:
         raise ValueError("PPTX slide has no supported raster picture.")
@@ -220,7 +351,7 @@ def prepare(rows):
             pixels = original_pixels(row)
         except SourceChanged:
             raise
-        except (OSError, ValueError, RuntimeError, BadZipFile, PackageNotFoundError):
+        except (OSError, ValueError, RuntimeError, IndexError, BadZipFile, PackageNotFoundError):
             continue
         if len(pixels) <= remaining:
             remaining -= len(pixels)

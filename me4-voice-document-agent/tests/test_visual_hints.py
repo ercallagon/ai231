@@ -110,7 +110,7 @@ class VisualHintsTest(unittest.TestCase):
         complete.assert_not_called()
         self.assertEqual(result["status"], "abstained")
 
-    def test_incomplete_index_ignores_imported_hints(self):
+    def test_incomplete_index_can_search_imported_hints_but_cannot_quote_them(self):
         self.index("Service interval is 12 days.")
         self.import_hints(self.hint(2, "Purple lighthouse."))
         with self.db:
@@ -120,7 +120,7 @@ class VisualHintsTest(unittest.TestCase):
             result = ask(self.db, "lighthouse", self.model_path)
         self.load.assert_not_called()
         complete.assert_not_called()
-        self.assertEqual(result["index"]["retrieval"], "fts5")
+        self.assertEqual(result["index"]["retrieval"], "bge")
         self.assertEqual(result["index"]["state"], "enriching")
         self.assertEqual(result["reason"], "no_retrieval_matches")
 

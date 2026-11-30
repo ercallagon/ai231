@@ -153,7 +153,7 @@ def verify_visual(data, images, *, years=(), question="", chart=False):
     if not 1 <= len(answer) <= 350 or count < -1:
         return abstain("invalid_model_response")
     row, _ = images[source_id]
-    if not source_current(row):
+    if not visual.source_current(row):
         return abstain("source_changed_reingest")
     return {"status": "answered", "answer": f"{count} {answer}" if count >= 0 else answer,
             "count": count if count >= 0 else None,
@@ -171,8 +171,11 @@ def retrieve_evidence(db, question, bge_model=None, *, visual_hints=True, visual
             dense = bge_model is not None and progressive.dense_ready(index)
             evidence = (progressive.retrieve_dense(db, question, bge_model, visual_hints=visual_hints, limit=limit)
                         if dense else retrieve(db, question, limit))
-            if dense and visual_hints and visual_answers:
-                visual_rows = visual.candidates(db, evidence)
+            if visual_hints and visual_answers:
+                visual_rows = visual.candidates(db, evidence) if dense else []
+                if exact := visual.caption_candidate(db, question):
+                    if not visual_rows or visual_rows[0]["id"] != exact["id"]:
+                        visual_rows = [*visual_rows[:1], exact]
         index["retrieval"] = "bge" if dense else "fts5"
     elif bge_model is not None:
         raise ValueError("BGE questions require a progressive index.")
@@ -283,9 +286,20 @@ def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False
     started = perf_counter()
     agreement = bool(AGREEMENT.search(question.rpartition("Current question:")[2]))
     visual_question, deep = bool(VISUAL_QUESTION.search(question)), agreement or in_depth(question)
-    evidence, index, visual_rows = retrieve_evidence(
-        db, question, bge_model, visual_hints=visual_hints, visual_answers=visual_answers and visual_question and not agreement,
-        limit=IN_DEPTH_PASSAGES if deep else 6)
+    targeted = None
+    if visual_answers and not agreement and (visual_question or visual.EXPLICIT_POSITION.search(question)):
+        try:
+            targeted = visual.named_pages(db, question)
+        except (OSError, visual.SourceChanged):
+            return abstain("source_changed_reingest") | {"timings": {
+                "retrieval_ms": round((perf_counter() - started) * 1_000, 3), "model_ms": None,
+                "answer_ms": round((perf_counter() - started) * 1_000, 3)}}
+    if targeted is None:
+        evidence, index, visual_rows = retrieve_evidence(
+            db, question, bge_model, visual_hints=visual_hints,
+            visual_answers=visual_answers and visual_question and not agreement, limit=IN_DEPTH_PASSAGES if deep else 6)
+    else:
+        evidence, index, visual_rows = [], None, targeted
     if agreement and evidence:
         evidence = compare_passages(db, evidence)
     photos = [row for row in evidence[:3] if visual.is_photo(row)] if visual_question else []
@@ -294,16 +308,18 @@ def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False
     if visual_answers and not agreement and visual_question and not visual_rows:
         visual_rows = visual.figure_rows(evidence[:4])  # the found page's chart or picture, without a caption
     retrieval_ms = (perf_counter() - started) * 1_000
-    model_ms = None
+    model_ms = pixel_prepare_ms = None
     metadata = {}
     years = chart_years(question) if visual_question else ()
     chart = visual_question and bool(years or CHART_SUBJECT.search(question))
     if visual_rows:
+        render_started = perf_counter()
         try:
-            images = visual.prepare(visual_rows[:2] if chart else visual_rows)
+            images = visual.prepare(visual_rows[:visual.MAX_ANSWER_IMAGES])
         except visual.SourceChanged:
             result = abstain("source_changed_reingest")
         else:
+            pixel_prepare_ms = (perf_counter() - render_started) * 1_000
             if images:
                 data, model_ms = (complete_visual(question, images, years=years, chart=True) if chart else
                                   complete_visual(question, images))
@@ -311,7 +327,7 @@ def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False
                 metadata = {field: data.get(field) for field in ("id", "model", "provider", "usage")}
             else:
                 result = abstain("visual_context_unavailable")
-    elif chart and visual_answers and not agreement:
+    elif targeted is not None or chart and visual_answers and not agreement:
         result = abstain("visual_context_unavailable")
     elif not evidence:
         result = abstain("no_retrieval_matches")
@@ -338,6 +354,7 @@ def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False
                 and result.get("reason") in {"no_retrieval_matches", "insufficient_evidence"}):
             result["answer"] = "I could not verify an answer from the available evidence. Index coverage is incomplete."
     result.update(metadata, timings={
+        **({"pixel_prepare_ms": round(pixel_prepare_ms, 3)} if pixel_prepare_ms is not None else {}),
         "retrieval_ms": round(retrieval_ms, 3),
         "model_ms": round(model_ms, 3) if model_ms is not None else None,
         "answer_ms": round((perf_counter() - started) * 1_000, 3),
