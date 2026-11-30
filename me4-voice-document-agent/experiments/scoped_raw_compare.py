@@ -19,6 +19,7 @@ from me4_voice.bench_adapter import Ledger
 from me4_voice.index import EVIDENCE_SCHEMA, ingest
 from scoped_raw import Page, raw_turn
 from scoped_workflow import verified_passages
+from native_evidence import turn as native_evidence_turn
 
 
 FIXTURE = Path(__file__).with_name("scoped_raw_cases.json")
@@ -110,7 +111,7 @@ def compare(cases, as_of, post, *, arms=("incumbent", "challenger")):
                                       "answer": reply["answer"], "speech": voice_server.spoken(reply),
                                       "citations": reply["sources"], "timings": reply.get("timings"),
                                       "tools": reply.get("tools")}
-                        else:
+                        elif arm == "challenger":
                             trace = {}
                             reply = raw_turn(case["question"], case["history"], read, openrouter.request_completion,
                                              today=as_of, domains_by_issuer={"iea": ("iea.org",),
@@ -120,6 +121,32 @@ def compare(cases, as_of, post, *, arms=("incumbent", "challenger")):
                             answer = {"status": reply.status, "speech": reply.speech, "stages": reply.stages,
                                       "citations": [{k: v for k, v in asdict(c).items() if k != "original"}
                                                     for c in reply.citations], "diagnostics": trace}
+                        else:
+                            def local_read(query):
+                                return [Page(r["id"], "documents", Path(r["path"]).name, r["locator"], r["text"])
+                                        for r in verified_passages(db, query)]
+
+                            def public_read(query, domains):
+                                matching = read("web", query, domains)
+                                period = research.period(query, as_of)
+                                result = []
+                                for page in matching:
+                                    row = {"id": page.id, "url": page.source, "text": page.text,
+                                           "published_date": page.published_date}
+                                    dated = research.dated([row], as_of)
+                                    if not dated or (research.in_window(dated[0], period, as_of)
+                                                     and research.names_year(dated[0], period)):
+                                        result.append({"id": page.id, "source": page.source,
+                                                       "locator": page.locator, "text": page.text})
+                                return result
+
+                            domains = ("iea.org",) if "Check the IEA's website" in case["question"] else ()
+                            trace = {}
+                            reply = native_evidence_turn(case["question"], local_read, public_read,
+                                                         openrouter.request_tools, openrouter.request_completion,
+                                                         domains=domains, trace=trace)
+                            answer = {"status": reply["status"], "claims": reply["claims"],
+                                      "latency_ms": reply["latency_ms"], "trace": trace}
                     except RuntimeError as error:
                         if not any("error" in call for call in calls):
                             raise
@@ -135,7 +162,7 @@ def main():
     parser.add_argument("--execute-paid", action="store_true")
     parser.add_argument("--run-budget-usd", type=float)
     parser.add_argument("--case", choices=("news", "entity", "mixed", "heldout"))
-    parser.add_argument("--arm", choices=("incumbent", "challenger"))
+    parser.add_argument("--arm", choices=("incumbent", "challenger", "native"))
     args = parser.parse_args()
     fixture = json.loads(FIXTURE.read_text())
     cases = [c for c in fixture["cases"] if not args.case or args.case == c["id"]]

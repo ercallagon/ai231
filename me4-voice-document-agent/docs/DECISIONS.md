@@ -2,6 +2,8 @@
 
 ## Simplify the incumbent tool path (2026-11-30)
 
+Live qualification of the experimental native-read path stopped on the first case after 27 billed calls and $0.01419025. Native tool calls work through the transport, but the agent loop rewrote the query repeatedly and never reached synthesis. Do not promote. First add an existing middleware call bound and prove the offline loop exits after one evidence round before requesting another live comparison. Evidence: [native evidence](evidence/native-evidence-live.json).
+
 Keep the routed Swift runtime and use native tool calls for bounded evidence reads on complex turns. Return source records from read tools and synthesize once per turn. Bind source restrictions before lookup and check original provenance at output. Reserve OpenAI Agents SDK for an execution boundary failure and Cohere native citations for a grounded synthesis failure after correct evidence reaches the model. An offline probe found that LangChain `ToolStrategy` requires a `tool_choice` field Swift's pinned transport currently refuses. Use the existing JSON Schema completion for the initial synthesis trial. See [handoff and qualification gates](HANDOVER.md#architecture-decision-after-the-scoped-workflow-trial).
 
 ## Reject scoped raw-plan workflow for promotion (2026-11-30)

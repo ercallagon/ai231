@@ -1,0 +1,21 @@
+{
+  "label": "native tool reads plus JSON Schema synthesis, live laptop",
+  "base": "a7bb8b2",
+  "model": "google/gemini-3.1-flash-lite via Google AI Studio",
+  "fixture": "experiments/scoped_raw_cases.json",
+  "completed_cases": 1,
+  "results": [{
+    "case": "news",
+    "status": "stopped_at_budget_guard",
+    "wall_ms": 51004.146,
+    "billed_usd": 0.01419025,
+    "returned_provider_responses": 27,
+    "attempts_including_budget_refusal": 28,
+    "reads": 27,
+    "accuracy": "not answered",
+    "observation": "The native agent repeatedly rewrote the query over historical October/November 2024, despite the fixed 2026 question and cached 2026 evidence. It did not reach synthesis."
+  }],
+  "offline_probe": "ordinary LangChain native tool calling passed through llm.PinnedTransport with two saved reads and one synthesis schema, one test passed, zero provider calls.",
+  "usage": {"openrouter_usd": 0.01419025, "tavily": 0, "deepgram": 0},
+  "decision": "do not promote; live acceptance failed before synthesis. The existing native agent loop needs a supported one-read-round bound. Remaining $0.00580975 is insufficient under the established $0.006 per-answer reserve, so stop provider testing within authorization."
+}
