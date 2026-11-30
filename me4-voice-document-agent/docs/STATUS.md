@@ -2,7 +2,7 @@
 
 This file is the dated measurement log, newest section first after this summary. The release history and its index are in [HISTORY.md](HISTORY.md); the next steps are in [HANDOVER.md](HANDOVER.md).
 
-Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. The submitted workflow covers browser ZIP intake, progressive document search, cited answers, browser-controlled Pi USB voice, web research, and durable task status. The last deployed implementation checkpoint is `16da5e5`. The submission checkpoint adds setup files and documentation for reproducing that deployment. (The Pi later ran Baseline 2, `57e7ecf065f2`; every candidate since is laptop-qualified and waits for the Pi.)
+Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. The submitted workflow covers browser ZIP intake, progressive document search, cited answers, browser-controlled Pi USB voice, web research, and durable task status. The Pi's latest verified install remains Swift 1.3.1; main now stages 1.3.2 as a checksummed release. The original submission checkpoint adds setup files and documentation for reproducing that deployment. No Pi verification was performed for 1.3.2.
 
 | Verified workflow | Result |
 | --- | --- |
@@ -12,6 +12,10 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 | Progressive scale | A 190 MiB Pi archive fixture produced its first verified citation in 1.81 s after ingest start. The run finished in 7 min 19 s with a forced restart and preserved committed native and OCR work. |
 | Polished dashboard | Chromium verified desktop and mobile layout, source citations, tasks, and Pi Start/Stop. A simulated service restart reconnected without replaying the interrupted turn. |
 | Web research | Prior live Tavily qualification returned verified quotes on two scoped questions and abstained on a missing fact. The Pi worker uses the same SQLite job state and retry rules. |
+
+## Swift 1.3.2 release qualification (2026-11-30; offline)
+
+Release commit/tag: `ed45ac0c60f55ad03c83700c1f6fdaf61fa10119` / `me4-capability-rc-ed45ac0c60f5`. Code-only bundle SHA-256 `42bef4d31134c2196a886ffe53ba5679b7c8a0faff5aaec03f98261cd13015d2`, identical across two local builds and one fresh sparse-clone build. Full bundle SHA-256 `716603fc2bdac8c58c85f0d3389a16d8a25d61f8a7b04bdcf93352b620d9a9c1` (140 wheels, 249.4 MiB compressed). Requirements are unchanged since the deployed environment baseline. See HANDOVER for the full-suite findings, targeted corrections, and Pi retest. One full suite was run: 445 passed, 5 failed, 46 skipped, 219 subtests passed. The five release-relevant failures were corrected and the focused follow-up passed 8 tests; the full suite was not repeated. No providers or Pi were contacted.
 
 ## G5 focused dispatch correction (2026-11-30; offline, after `ba7d5bf`)
 
