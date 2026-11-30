@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Use native caption adjacency for verified visual proposals
+
+Promote the bounded facing-page path into the existing answer implementation. Keep the caption outside citations and retain the original image page as pixel evidence. Preserve the established visual precedence and budgets. Defer blind book production lookup. A faster embedded JPEG2000 preview lost relevant page evidence, and full page composites remain too slow on the tested book. Keep compressed image metadata only as a cheap proposal candidate until document selection and held-out long-book recall qualify.
+
 ## Retain the visual champion and qualify facing-page proposals
 
 Keep local FTS5/BGE, selective OCR, named-page and short-cover resolution, and the existing two-original-pixel answer path. Recommend a narrow facing-page proposal for Luna when one uniquely retrieved native caption names a plate but contains no figure itself. On two real NASA controls, the figure-only path rejected both caption pages. The facing-page prototype recovered both exact image pages within two slots, without cloud preprocessing or extra model inference. This qualifies the proposal and rendering only.

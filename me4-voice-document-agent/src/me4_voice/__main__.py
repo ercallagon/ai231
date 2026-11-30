@@ -198,7 +198,7 @@ def retrieve_evidence(db, question, bge_model=None, *, visual_hints=True, visual
 
 VISUAL_QUESTION = re.compile(
     r"\b(charts?|graphs?|plots?|diagrams?|figures?|photos?|pictures?|images?|drawings?|maps?|screenshots?|"
-    r"illustrations?|engravings?|engraved|frontispieces?|"
+    r"illustrations?|engravings?|engraved|frontispieces?|(?:satellite|survey|illustrated)\s+plates?|"
     r"colou?rs?|look(?:s)? like|shown|depict\w*|visible|arrows?|bars?|trend|lines? on|pie|axis|legend|"
     r"shapes?|circles?|squares?|diamonds?|triangles?|hexagons?|slide\s+[1-9][0-9]*)\b", re.I)
 DECK_REFERENCE = re.compile(r"\b(?:decks?|presentations?|pptx)\b", re.I)
@@ -324,6 +324,13 @@ def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False
             visual_rows = cover
         elif not visual_rows:
             visual_rows = photos[:2] or visual.figure_rows(evidence[:4])
+            if not photos and not any(visual.phrases(question) & visual.phrases(row["text"]) for row in visual_rows):
+                try:
+                    visual_rows = visual.facing_pages(db, question, evidence) or visual_rows
+                except visual.SourceChanged:
+                    elapsed = round((perf_counter() - started) * 1_000, 3)
+                    return abstain("source_changed_reingest") | {"timings": {
+                        "retrieval_ms": elapsed, "model_ms": None, "answer_ms": elapsed}}
     retrieval_ms = (perf_counter() - started) * 1_000
     model_ms = pixel_prepare_ms = None
     metadata = {}

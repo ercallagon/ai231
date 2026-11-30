@@ -1,5 +1,13 @@
 # Handover: Swift ME4 after the first Pi live acceptance
 
+## Facing-page integration and blind book screen
+
+The production visual path now uses one unique native caption to propose adjacent original images when named, short-cover, or suitable figure evidence does not resolve the question. It verifies the PDF digest, caps the output at two full original image pages, and treats the caption as navigation. Duplicate or missing anchors decline the expansion. A changed original abstains before inference.
+
+The WSL replay on the original NASA PDFs sent the correct pixels and cited physical pages 138 and 13 through the actual agent route, with a scripted visual answer. Measured local route and preparation were 1.28 and 1.20 s, including source verification. The focused suite passed five tests covering exact image locators, atlas cover expansion, chart and wrong-series controls, and missing, duplicate and changed sources. A fresh paid interpretation was not authorized during this run. Pi timing is open.
+
+For the blind Wood query, composite PDF rendering plus cached CLIP on the first 16 and a uniform interior sample (31 actual pages, true book supplied) ranked page 8 sixth on the unanchored wording and second on the engraving wording. It took 15.79 s rendering + 2.54 s encoding at 982 MiB peak RSS. Reduced embedded JPEG2000 decoded 28 of 31 in 0.81 s after one correction, but demoted page 8 to 25th and 16th. Reject this shortcut for the layered scans. A metadata-only proposal using sparse text and encoded image size put page 8 fourth inside the fixed first 16 in 26 ms. It also gave a page-13 proposal in the Earth as Art control but cannot reach distant images by design. Preserve this as an experimental book candidate, not a broad default. The next bounded gate is to choose documents without the answer key and recover multiple held-out interior and front-matter originals within eight proposals before paying for reranking. Raw measurements and probes are in ignored `scratch/facing-qualification/`.
+
 ## Visual discovery decision and Luna handoff
 
 Retain the current architecture for demo qualification. The 1.3.4 Pi baseline gave first native evidence at about 151 s including historical upload. The 600 s broad gate still failed with 608/2,135 vectors and five OCR files pending. The later isolated three-thread BGE measurement improves throughput but does not qualify broad readiness. This screen used the existing WSL originals and cached models. It made no provider calls or Pi changes.

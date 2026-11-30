@@ -1,5 +1,9 @@
 # Submission checkpoint
 
+## Facing-page integration candidate
+
+Production replay recovered physical NASA pages 138 and 13 with provider doubles in 1.28 and 1.20 s on WSL. Five focused controls passed. The blind Wood screen rejected reduced embedded JPEG2000 as a fidelity shortcut and retained a fast metadata proposal as a prototype. No provider or Pi checks ran. See [HANDOVER](HANDOVER.md#facing-page-integration-and-blind-book-screen).
+
 ## Visual architecture screen and Luna handoff
 
 Keep the current champion. A bounded WSL proposal screen retained four of five blind visual targets at eight candidates. The unanchored illustrated book was the miss. An adjacent-page prototype recovered the two independently checked NASA image pages from unique native caption matches, with no-match fallback for a fabricated title. Exact visual answers and Pi readiness remain unqualified. See [HANDOVER](HANDOVER.md#visual-discovery-decision-and-luna-handoff).

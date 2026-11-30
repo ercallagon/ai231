@@ -368,3 +368,52 @@ def test_blind_cover_match_expands_two_original_plates(tmp_path, monkeypatch):
         result = agent.turn(db_path, "Which color is on the northern survey plate?", web=False)
         assert result["sources"][0]["locator"] == "page 2"
         assert [row["locator"] for row, _ in model.call_args.args[1].values()] == ["page 2", "page 3"]
+
+
+def test_facing_page_keeps_original_locator_and_rejects_unsafe_anchors(tmp_path):
+    import shutil
+    import pymupdf
+
+    root = tmp_path / "originals"
+    root.mkdir()
+    path = root / "sample.pdf"
+    question = "What appears in the Akpatok Island satellite plate?"
+    with pymupdf.open() as pdf, pymupdf.open() as raster:
+        picture = raster.new_page(width=100, height=100)
+        picture.draw_rect(picture.rect, color=None, fill=(1, 0, 0))
+        for n in range(1, 6):
+            page = pdf.new_page(width=160, height=100)
+            if n == 3:
+                page.insert_text((15, 30), "Akpatok Island")
+            if n in {2, 4}:
+                page.insert_image(page.rect, pixmap=picture.get_pixmap())
+        pdf.save(path)
+    with closing(sqlite3.connect(tmp_path / "index.sqlite")) as db:
+        db.row_factory = sqlite3.Row
+        progressive.publish_native(db, root, {"root": str(root)})
+
+        def inspect(_, images):
+            assert [row["locator"] for row, _ in images.values()] == ["page 2", "page 4"]
+            assert images["I1"][0]["navigation_locator"] == "page 3"
+            image = pymupdf.Pixmap(images["I2"][1])
+            assert image.pixel(image.width // 2, image.height // 2) == (255, 0, 0)
+            return reply(answer="red", count=-1, source_id="I2"), 1
+
+        with patch.object(app, "complete_visual", side_effect=inspect) as model:
+            result = app.ask(db, question, visual_answers=True)
+        assert result["status"] == "answered", result
+        assert result["sources"][0]["locator"] == "page 4"
+        model.assert_called_once()
+        hits = app.retrieve_evidence(db, question)[0]
+        assert visual.facing_pages(db, "Image of an unlisted site?", hits) == []
+        duplicate = root / "duplicate.pdf"
+        shutil.copyfile(path, duplicate)
+        progressive.publish_native(db, root, {"root": str(root)})
+        assert visual.facing_pages(db, question, hits) == []
+        duplicate.unlink()
+        progressive.publish_native(db, root, {"root": str(root)})
+        with path.open("ab") as changed:
+            changed.write(b"\nchanged")
+        with patch.object(app, "complete_visual") as model:
+            assert app.ask(db, question, visual_answers=True)["reason"] == "source_changed_reingest"
+        model.assert_not_called()
