@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Simplify the incumbent tool path (2026-11-30)
+
+Keep the routed Swift runtime and use native tool calls for bounded evidence reads on complex turns. Return source records from read tools and synthesize once per turn. Bind source restrictions before lookup and check original provenance at output. Reserve OpenAI Agents SDK for an execution boundary failure and Cohere native citations for a grounded synthesis failure after correct evidence reaches the model. An offline probe found that LangChain `ToolStrategy` requires a `tool_choice` field Swift's pinned transport currently refuses. Use the existing JSON Schema completion for the initial synthesis trial. See [handoff and qualification gates](HANDOVER.md#architecture-decision-after-the-scoped-workflow-trial).
+
 ## Reject scoped raw-plan workflow for promotion (2026-11-30)
 
 Four same-input live cases plus one challenger correction run did not qualify the isolated raw-plan workflow: it completed only 1/4 cases against 3/4 for the incumbent, with repeated false abstention on answerable summaries and a mixed-source request. The one matched correct case was slower (2.389 s vs 2.174 s) despite lower cost. Traces attribute misses to a phrase-level exact-anchor verifier, invalid referent handling, and a plan contract that conflates source scope and cannot express open-ended summary coverage. Retain the existing mature LangChain `create_agent`/LangGraph runtime with verified route-specific document, exact-data and web paths. Do not spend on Gemini 3.5 for workflow failures; reconsider a different harness only after an offline trace replay proves the incumbent contract cannot express the required scopes. Evidence: [scoped-workflow-diagnostic.json](evidence/scoped-workflow-diagnostic.json).

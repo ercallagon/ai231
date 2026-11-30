@@ -6,6 +6,8 @@ Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. T
 
 ## Scoped-workflow challenger diagnostic (2026-11-30; live laptop, isolated branch)
 
+Follow-up architecture decision: simplify the incumbent native tool path. The offline compatibility probe found that the pinned model transport rejects the `tool_choice` field emitted by LangChain `ToolStrategy`. The evidence-only read and single synthesis path is proposed and remains unqualified. See [handoff](HANDOVER.md#architecture-decision-after-the-scoped-workflow-trial).
+
 Four matched synthetic cases showed incumbent completeness on 3/4; the challenger answered only the Canberra control after a bounded correction (1/4). Its lower cost was not an efficiency win at matched correctness: Canberra took 2.389 s/2 calls vs 2.174 s/2 calls. Diagnostics found over-strict phrase-to-quote anchoring, a referent equality check, and plan/source-scope errors on mixed questions. Reject the challenger for promotion; retain the established LangChain/LangGraph verified-route runtime. Actual metered OpenRouter spend was $0.00750875 across 24 responses; one sandboxed attempt got no provider response and remains unmetered/charge-unknown. No Tavily, Deepgram, Pi, or production use. Evidence: [scoped-workflow-diagnostic.json](evidence/scoped-workflow-diagnostic.json); handoff: [HANDOVER.md](HANDOVER.md#scoped-workflow-challenger-offline-branch-codexme4-scoped-workflow).
 
 | Verified workflow | Result |
