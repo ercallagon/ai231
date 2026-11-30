@@ -97,7 +97,8 @@ class PhotoVisualTests(unittest.TestCase):
         for content, reason in (({"abstain": True, "source_id": "", "answer": "", "count": -1}, "insufficient_evidence"),
                                 ({"abstain": False, "source_id": "I9", "answer": "a cat", "count": -1},
                                  "unknown_visual_evidence_id")):
-            with self.subTest(reason=reason), patch.object(qa, "complete_visual", return_value=reply(content)):
+            selection = content | {"requested_series": "", "visible_series": ""}
+            with self.subTest(reason=reason), patch.object(qa, "complete_visual", return_value=reply(selection)):
                 result = self.ask("What colour is the tallest bar in the chart?", visual_answers=True)
                 self.assertEqual((result["status"], result["reason"], result["sources"]), ("abstained", reason, []))
 
