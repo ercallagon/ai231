@@ -30,8 +30,11 @@ MAX_FILES, MAX_BYTES, MAX_GOAL = 12, 400_000, 2_000
 SEGMENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 ALLOWED = {".html", ".css", ".js", ".json", ".svg", ".txt", ".md"}
 # The user's own words ask for a GitHub write (an authenticated typed instruction then needs no second approval).
-ASKS_TO_PUBLISH = re.compile(r"\b(?:publish\w*|github|pages|online|live|deploy\w*|push\w*|commit\w*|repo|repository|"
-                             r"upload\w*)\b", re.I)
+ASKS_TO_PUBLISH = re.compile(r"\b(?:publish|deploy|push|commit|upload)\b|"
+                             r"\bput\b[^.!?]{0,60}\b(?:on GitHub|online|live)\b|"
+                             r"\bcreate\b[^.!?]{0,50}\bGitHub\s+(?:repo|repository)\b", re.I)
+LOCAL_ONLY = re.compile(r"\b(?:local[- ]only|keep\b[^.!?]{0,25}\blocal|"
+                        r"(?:don't|do not|never|without)\s+(?:publish|publishing|push|pushing|deploy|deploying))\b", re.I)
 BUILD_POLLS, BUILD_INTERVAL_S = int(os.environ.get("ME4_PAGES_POLLS", "24")), float(os.environ.get("ME4_PAGES_POLL_S", "5"))
 GENERATE_SCHEMA = {
     "type": "object",

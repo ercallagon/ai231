@@ -421,6 +421,110 @@ class SiteTaskAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 200)
         return await response.json()
 
+    async def test_local_only_build_drops_inherited_repository_and_publish(self):
+        self.replies = [{"task_goal": "A separate tide clock", "task_publish": False, "task_edit": False}]
+        await self.turn("Make a tide clock webpage.")
+        self.replies = [{"task_goal": "Local countdown webpage", "task_publish": True, "task_edit": True,
+                         "task_repository": "swift-test/tide-clock"}]
+        turn = await self.turn("Build a countdown webpage with a reset button. Keep it local.")
+        self.assertEqual(turn["status"], "answered")
+        self.assertEqual(self.routes[-1]["recent_turns"], [])
+        job = jobs.get(self.jobs_db, turn["task"]["id"])
+        self.assertFalse(job["request"]["publish"])
+        self.assertNotIn("source_repository", job["request"])
+        self.assertNotIn("authorized", job["request"])
+        self.assertFalse(self.fake.writes())
+
+    async def test_dependent_site_builds_use_verified_reads_before_queueing(self):
+        import asyncio
+        from contextlib import closing
+        import sqlite3
+        from time import monotonic
+        from me4_voice.index import ingest
+        from test_agent_loop import IRS, Script, call, quote_selector
+
+        docs = Path(self.tmp) / "docs"
+        (docs / "mileage.md").write_text("# Reimbursement\n\nThe rate is 0.65 dollars per mile.\n")
+        with closing(sqlite3.connect(self.db)) as connection:
+            ingest(connection, docs)
+        cases = (
+            ("Search the web for the business mileage rate. Build a webpage showing it and publish it.",
+             ["web"], "Business rate: 76 cents per mile."),
+            ("Build a webpage from our uploaded documents on the mileage rate. Keep it local.",
+             ["documents"], "Local rate: 0.65 dollars per mile."),
+            ("Build a webpage comparing our uploaded documents with public sources on the mileage rate.",
+             ["documents", "web"], "Local rate: 0.65 dollars per mile. Business rate: 76 cents per mile."),
+        )
+        for question, kinds, body in cases:
+            with self.subTest(question=question):
+                publish = "publish it" in question
+                # Even a prematurely classified simple task must enter the existing multi-tool route.
+                self.replies = [{"task_goal": "Mileage rates", "task_publish": publish, "task_edit": False}]
+                empty = call("start_site_task", goal="Mileage rates", publish=publish, edit=False, repository="")
+                reads = [call("search_documents", query="mileage rate") if kind == "documents" else
+                         call("web_research", query="business mileage rate") for kind in kinds]
+                ready = call("start_site_task", goal=f"Mileage rates. {body}", publish=publish,
+                             edit=False, repository="")
+                script = Script([empty], reads, [ready], "The task receipt is ready.")
+                calls = []
+
+                def provider(prompt, content, name, schema, *args, **kwargs):
+                    calls.append(name)
+                    return (self.router(prompt, content, name, schema) if name == "swift_route" else
+                            quote_selector(prompt, content, name, schema, **kwargs))
+
+                start = monotonic()
+                with patch.object(agent, "web_available", return_value=True), \
+                        patch.object(agent.openrouter, "request_completion", side_effect=provider), \
+                        patch.object(agent.openrouter, "request_tools", side_effect=script), \
+                        patch.object(agent.research, "search", return_value=(
+                            {"results": [IRS], "usage": {"credits": 1}}, 0)) as search:
+                    turn = await self.turn(question)
+                turn_ms = round((monotonic() - start) * 1000)
+                self.assertEqual((turn["route"], turn["status"]), ("agent", "answered"), turn)
+                self.assertIn("verified evidence", script.tool_outputs()[0]["error"])
+                self.assertEqual(search.call_count, int("web" in kinds))
+                self.assertEqual(len(script.seen), 4)
+                self.assertEqual(len(calls), 1 + len(kinds))
+                self.assertEqual(len(turn["tools"]), len(kinds) + 2)
+                self.assertEqual({"web" if "url" in row else "documents" for row in turn["sources"]}, set(kinds))
+                job_id = turn["task"]["id"]
+
+                citations = ("<p>mileage.md, Reimbursement, line 3</p>" if "documents" in kinds else "")
+                if "web" in kinds:
+                    citations += f'<a href="{IRS["url"]}">IRS mileage rate</a>'
+                files = [{"path": "index.html", "content":
+                          f'<!doctype html><html><head><title>Mileage rates</title></head>'
+                          f'<body><main id="rates">{body}</main>{citations}</body></html>'}]
+                generator = Generator(files, checks=[{"click": "", "expect": "#rates", "contains": body}])
+                handler = site_task.Handler(generator=generator, chromium=str(CHROME) if CHROME.exists() else None,
+                                            poll_s=0, polls=2)
+                worker = lambda: jobs.Worker(self.jobs_db, handlers={site_task.KIND: handler}).serve(once=True)
+                worker_start = monotonic()
+                await asyncio.to_thread(worker)
+                job = jobs.get(self.jobs_db, job_id)
+                self.assertIn(body, generator.calls[0]["goal"])
+                self.assertFalse(self.fake.writes())
+                self.assertEqual(job["status"], "awaiting_approval" if publish else "completed", job)
+                if publish:
+                    response = await self.client.post(f"/api/jobs/{job_id}/approval", json={
+                        "approval_id": job["approval"]["id"], "approve": True})
+                    self.assertEqual(response.status, 200)
+                    await asyncio.to_thread(worker)
+                    job = jobs.get(self.jobs_db, job_id)
+                    self.assertEqual(job["status"], "completed", job)
+                    self.assertTrue(self.fake.writes())
+                    self.fake.log.clear()
+                self.assertTrue(job["result"]["tests"]["passed"])
+                self.assertEqual(job["result"]["tests"]["browser"], CHROME.exists())
+                artifact = await self.client.get(job["result"]["artifacts"][0]["url"])
+                self.assertEqual(artifact.status, 200)
+                self.assertIn(body, await artifact.text())
+                print(json.dumps({"workflow": kinds, "turn_ms": turn_ms,
+                                  "worker_ms": round((monotonic() - worker_start) * 1000),
+                                  "model_calls": len(calls) + len(script.seen), "tool_calls": len(turn["tools"]),
+                                  "browser": job["result"]["tests"]["browser"], "loopback_approval": publish}))
+
     async def test_agent_starts_edits_and_publishes_site_tasks_through_the_api(self):
         self.replies = [{"task_goal": "A one-page tide clock", "task_publish": False, "task_edit": False}]
         first = await self.turn("Make me a tide clock web page")

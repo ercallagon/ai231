@@ -894,7 +894,8 @@ def submit_site_task(jobs_db, conversation, task, origin="voice"):
         if base is not None:
             request |= {"base_task": base[0], "repository": base[1]["repository"],
                         "visibility": base[1]["visibility"]}
-        elif made := (jobs.conversation_repositories(jobs_db, conversation) if conversation else []):
+        elif made := (jobs.conversation_repositories(jobs_db, conversation)
+                      if conversation and not site_task.LOCAL_ONLY.search(task.get("instruction") or "") else []):
             request["source_repository"] = made[0]  # no stored site to build on: read the repository it produced
         else:
             raise ValueError("I couldn't find a site from this conversation to change.")

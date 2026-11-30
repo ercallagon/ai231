@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Enforce read dependencies before submitting a site task
+
+Keep the native LangChain tool loop and existing durable worker. Let successful, cited reads satisfy explicitly requested document and public dependencies before queueing a build. Separate a fresh local request from stale edit or publication scope. Keep the current approval mechanism and the verified worker checks. Use the official MCP file receipt for file-level provenance. A structured source payload for durable artifacts remains deferred.
+
 ## Preserve sparse candidates during vector backfill
 
 Use a bounded share of the existing FTS5 results alongside the leading hybrid results until text vector coverage is complete. The real partial Venus replay passed with this rule, so retain hybrid retrieval and skip blanket FTS5 fallback, embedding-provider migration and an extra reranker. Complete-index ranking is unchanged. Arctic INT8 remains deferred under the previous memory gate.

@@ -11,6 +11,7 @@ threads and call the async tools on that session's event loop.
 import asyncio
 import os
 import shlex
+from urllib.parse import quote
 
 from . import github
 
@@ -45,6 +46,18 @@ def selected(question):
     return set(CORE) | {name for pattern, names in GROUPS if pattern.search(question) for name in names}
 CALL_TIMEOUT_S = 20
 MAX_TEXT = 6000
+
+
+def file_source(args, output):
+    """Use the official server's successful text-file receipt to cite the file, not the repo root."""
+    header, _, text = output.partition("\n")
+    match = re.fullmatch(r"successfully downloaded text file \(SHA: ([a-f0-9]{40})\)", header, re.I)
+    path = str(args.get("path") or "").strip("/")
+    if not (match and path and text):
+        return None
+    ref = str(args.get("ref") or "HEAD").removeprefix("refs/heads/").removeprefix("refs/tags/")
+    return {"url": f"https://github.com/{quote(args['owner'], safe='')}/{quote(args['repo'], safe='')}"
+                   f"/blob/{quote(ref)}/{quote(path)}", "locator": f"{path} (Git blob {match[1]})"}
 
 
 def read_only(tool):

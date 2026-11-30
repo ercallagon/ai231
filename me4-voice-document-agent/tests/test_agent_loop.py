@@ -227,6 +227,16 @@ class LoopTests(unittest.TestCase):
         self.assertIn("publishing subject to your approval in Tasks", result["answer"])
         self.assertEqual(result["task"]["id"], job["id"])
 
+    def test_a_refused_dependency_cannot_turn_into_a_successful_task_receipt(self):
+        before = jobs.overview(self.jobs_db)
+        script = Script([call("start_site_task", goal="Prepare a maintenance brief", publish=False,
+                              edit=False, repository="")], "I queued the maintenance brief.")
+        result = self.loop(script).run("Build a webpage from our uploaded documents on maintenance.")
+        self.assertIn("verified evidence", script.tool_outputs()[0]["error"])
+        self.assertEqual((result["status"], result["reason"]), ("abstained", "task_not_queued"))
+        self.assertNotIn("task", result)
+        self.assertEqual(jobs.overview(self.jobs_db), before)
+
     def test_cancel_through_the_loop_still_needs_explicit_words(self):
         [tide] = [j for j in jobs.overview(self.jobs_db) if j["status"] == "running"]
         script = Script([call("task_status", op="cancel", ref="")], "Okay.")

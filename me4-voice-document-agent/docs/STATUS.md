@@ -1,5 +1,9 @@
 # Submission checkpoint
 
+## Dependent workflows candidate (offline laptop)
+
+Three production-route builds completed with Chromium checks from web, uploaded-document, and mixed evidence fixtures. The web build waited for approval before loopback publication. The official read-only MCP binary returned a GitHub file citation against loopback. The local-only repository regression reproduced and now passes. Model planning, web search and generation used doubles. See [HANDOVER](HANDOVER.md#dependent-builds-and-github-file-reads).
+
 ## Partial ranking and entity scope candidate (laptop)
 
 At 16 of 104 vectors, the production replay now retains Astronomy page 340 in its top six and reaches 5/5 complete evidence groups versus 4/5. The resolved Canberra follow-up rejects a quote about the surrounding territory. Three authorized live checks passed with original citations: standings, Iona Vale from the board minutes, and 34 from West Operations slide 2. Total $0.002444 OpenRouter, zero Tavily credits. These checks used a saved public page and synthetic originals. See [HANDOVER](HANDOVER.md#partial-ranking-and-entity-scope-qualification).

@@ -90,8 +90,8 @@ ROUTE_PROMPT = (
     "rows matching conditions. Use data for a row count plus an aggregate with the same filters. Write the "
     "standalone question in document_query, preserving every requested measure and filter. Use agent when "
     "independent table results must be compared or combined. "
-    "Use task when the user asks Swift to build, make, change or publish a website, web page, or small "
-    "browser app or game (not for questions). Set task_goal to a standalone description of what to build or "
+    "Use task for a standalone build, edit or publish request for a website, web page, small browser app or game. "
+    "If it needs document or public evidence first, use agent. Set task_goal to a standalone description of what to build or "
     "change, resolving references from recent_turns; set task_edit true when it changes the site Swift "
     "built earlier in this conversation; set task_publish true only when the user asks to publish it "
     "(GitHub, GitHub Pages, online, live, push, commit). Publishing always waits for the user's approval. "
@@ -616,6 +616,27 @@ def data_answer(db_path, question):
 
 CREATES = re.compile(r"\b(?:create|make|set\s+up|start|new)(?:\s+(?:a|an|my|new|public|private|github))*\s+"
                      r"(?:repo|repository)\s+(?:called\s+|named\s+)?[\"'“‘]?$", re.I)
+BUILD_SITE = re.compile(r"\b(?:build|make|create|generate|design)\b[^.!?]{0,100}\b(?:site|website|web\s?page|app|"
+                        r"dashboard|browser game)\b", re.I)
+SITE_DOC_READ = re.compile(r"\b(?:uploaded|indexed|local (?:files?|documents?)|(?:my|our)\s+(?:files?|documents?|"
+                           r"handbook|manual|report|spreadsheet|csv)|(?:from|according to)\s+(?:this|the)\s+"
+                           r"(?:handbook|manual|report|document|spreadsheet|csv))\b", re.I)
+SITE_WEB_READ = re.compile(r"\b(?:research|search|look up|check)\b[^.!?]{0,45}\b(?:web|online|sources?|website)\b|"
+                           r"\b(?:web research|public sources?)\b", re.I)
+
+
+def site_dependencies(question):
+    if not BUILD_SITE.search(question):
+        return set()
+    return {kind for kind, pattern in (("documents", SITE_DOC_READ), ("web", SITE_WEB_READ))
+            if pattern.search(question)} | ({"web"} if research.AUTHORITY_REQUEST.search(question) else set())
+
+
+def standalone_local_build(question):
+    from .site_task import LOCAL_ONLY
+
+    return (BUILD_SITE.search(question) and LOCAL_ONLY.search(question) and not re.search(
+        r"\b(?:previous|earlier|existing|edit|change|update|revise)\b", question, re.I))
 
 
 def creates_repository(question, repository):
@@ -631,6 +652,26 @@ def start_task(task, submit):
     """Hand a build or publish request to the durable task worker; the reply says what happens next."""
     if submit is None:
         return outcome("abstained", TASKS_UNAVAILABLE, "tasks_unavailable")
+    from . import site_task
+
+    task = dict(task)
+    instruction = task.get("instruction", "")
+    if site_task.LOCAL_ONLY.search(instruction):
+        task = task | {"publish": False, "edit": bool(task["edit"] and re.search(
+            r"\b(?:edit|change|update|revise)\b", instruction, re.I))}
+        task.pop("repository", None)
+        task.pop("new_repository", None)
+    else:
+        task["publish"] = bool(task["publish"] and site_task.ASKS_TO_PUBLISH.search(instruction))
+        for field in ("repository", "new_repository"):
+            if (repo := task.get(field)) and not (
+                creates_repository(instruction, repo)
+                or ((task["publish"] or re.search(r"\b(?:edit|change|modify|update|add)\b", instruction, re.I))
+                    and re.search(rf"(?<![\w./-])(?:{re.escape(repo)}|"
+                                  rf"{re.escape(repo.rpartition('/')[2])}\s+repo(?:sitory)?)"
+                                  rf"(?![\w./-])", instruction, re.I))
+            ):
+                task.pop(field)
     try:
         job = submit(task)
     except ValueError as error:
@@ -710,6 +751,8 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
     question = question.strip()
     if history is None:
         history = [{"user": previous_question, "status": "answered"}] if previous_question else []
+    if history and standalone_local_build(question):
+        history = []
     web = web_available() if web is None else web
     route, routing_ms, routing_usage, probe, routed_by = None, None, None, [], None
     fast, fast_match = None, None
@@ -880,6 +923,9 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
                 result = outcome("abstained", error.spoken, "web_failed")
             except (OSError, RuntimeError, ValueError):
                 result = outcome("abstained", COMBINED_MODEL_FAILED, "model_unavailable")
+        elif route == "task" and site_dependencies(question):
+            route, result = "agent", compose(db_path, bge_model, question, history, web, tasks, devices, desk,
+                                              operation_id, cancelled, reads, probe, services)
         elif route == "task":
             result = start_task(task | {"instruction": question}, tasks)
         elif route == "action":

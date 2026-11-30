@@ -176,6 +176,8 @@ class Loop:
         self.tool_usage = []  # what the tools themselves spent (quote selection, table plans, research)
         self.verified_authority = False
         self.authority_domains = None
+        self.evidence_kinds = set()
+        self.required_evidence = set()
 
     def ground(self, *texts):
         for text in texts:
@@ -246,9 +248,13 @@ class Loop:
             self.action = result.get("action") or self.action
         elif name == "start_site_task":
             goal = str(args["goal"]).strip()
+            if self.task:
+                return {"error": "This turn already queued a task. Use its receipt."}
             if extra := self.unverified(goal, question):
                 return {"error": f"Refused: the goal has figures no tool returned ({', '.join(sorted(extra))}). "
                                  "Gather them with a tool first, or leave them out."}
+            if missing := agent.site_dependencies(question) - self.evidence_kinds:
+                return {"error": f"Refused: verified evidence is still needed from {', '.join(sorted(missing))}."}
             task = {"goal": goal, "publish": bool(args.get("publish")), "edit": bool(args.get("edit")),
                     "instruction": question}
             if repository := str(args.get("repository") or "").strip().removesuffix(".git"):
@@ -296,8 +302,13 @@ class Loop:
             text = self.reads.call(name, args)
             self.private.append(text)  # repository content never goes into a web query
             owner, repo = args.get("owner"), args.get("repo")
+            sources = []
+            if owner and repo:
+                from . import mcp_reads
+                file = mcp_reads.file_source(args, text) if name == "get_file_contents" else None
+                sources = [file or {"url": f"https://github.com/{owner}/{repo}"}]
             result = {"status": "answered", "answer": text,
-                      "sources": [{"url": f"https://github.com/{owner}/{repo}"}] if owner and repo else []}
+                      "sources": sources}
         else:
             return {"error": f"Unknown tool {name}."}
         if name in {"search_documents", "table_calculation"} and result.get("status") == "answered":
@@ -307,6 +318,8 @@ class Loop:
         if name in STATE_TOOLS and result.get("answer"):
             self.receipts.append(result["answer"])
         if result.get("status") == "answered":
+            if result.get("sources") and name in EVIDENCE_TOOLS:
+                self.evidence_kinds.add("web" if name == "web_research" else "documents")
             self.sources += [s for s in result.get("sources") or [] if s not in self.sources]
             self.ground(result.get("answer"), *(s.get("quote") for s in result.get("sources") or []))
         return {"status": result.get("status"), "answer": result.get("answer"), "reason": result.get("reason"),
@@ -323,6 +336,7 @@ class Loop:
                            "interrupted", started, usage, model_ms, rounds)
 
     def messages(self, question):
+        self.required_evidence = agent.site_dependencies(question)
         # Live round 5 q05: with no hint that the user's files held the answer, the agent's first step was three web
         # searches for figures two indexed decks state. File names only, as the router sees them.
         found = (f" The user's indexed files {', '.join(self.documents)} contain words from this request: search "
@@ -340,6 +354,8 @@ class Loop:
             pass  # interrupted() already said what happened, in the receipts
         elif self.task or (not info and self.receipts):  # devices and tasks only: Swift's own receipts, never a paraphrase
             answer, status, reason = " ".join(self.receipts), "answered", None
+        elif status == "answered" and self.required_evidence:
+            answer, status, reason = "I couldn't verify the evidence and queue the requested build.", "abstained", "task_not_queued"
         elif status == "answered" and not self.sources and any(call["name"] in EVIDENCE_TOOLS for call in info):
             answer = "I couldn't verify an answer from the available evidence."
             if self.receipts:

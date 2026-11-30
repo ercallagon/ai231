@@ -1,5 +1,15 @@
 # Handover: Swift ME4 after the first Pi live acceptance
 
+## Dependent builds and GitHub file reads
+
+The Batch 2B countdown defect reproduced through `/api/turn`: a standalone local request queued a prior repository and publishing when the router proposed them. A fresh local build now omits prior chat from routing and clears inferred repository and publication options before submission. A local edit cannot fall back to a prior GitHub repository. Explicit build requests requiring uploaded or public evidence use the existing LangChain tool loop. The site tool refuses early submission until the required reads have verified sources. An accepted task supplies the receipt, and a repeated submission in that turn is refused.
+
+Three scripted production turns queued and built browsable artifacts. Web research to a site took 939 ms to queue and 1,267 ms in worker and approval handling. The uploaded-document build took 113/958 ms. The mixed-evidence build took 105/1,210 ms. They used 6/6/7 scripted turn model responses and 3/3/4 tool invocations, including the deliberately premature queue attempt. Each used one fixture generator. Chromium ran the artifact checks. The web publication case waited for approval, then verified its writes on a loopback GitHub API. Restart-mid-push readback also passed with the official MCP executable on loopback.
+
+The production GitHub README turn took 114 ms after MCP was connected, with three scripted model responses and one official read-only MCP call. It cited the original file URL and returned Git blob SHA. The branch or HEAD URL can change later. Model, web search, GitHub API, and generated content were simulated. No paid calls or external writes. Logs are in ignored `scratch/dependent-workflows/`.
+
+The durable worker still receives the evidence-derived goal, and turn citations stay separate. Automatic approval review rejected a proposed structured evidence handoff because it identified a possible change to the publication authorization boundary. That proposal was dropped. Broader workflows, autonomous live model planning, and verifying that generated prose matches original evidence remain open.
+
 ## Partial ranking and entity scope qualification
 
 Replayed the existing 104-passage Marrowfen sample through production retrieval. At 16 vectors the old hybrid path lost Astronomy page 340 despite FTS5 ranking it third. Reserve up to half the answer context for the top lexical candidates while text vectors are incomplete, retaining the leading hybrid results and deduplicating by evidence ID. The exact Venus page moved from outside the top six to rank 6 and complete evidence recovery rose from 4/5 to 5/5. Full vector coverage kept the existing ranking and all five passed. The isolated partial Venus retrieval took 33.5 ms. No throughput claim follows from this ranking replay.

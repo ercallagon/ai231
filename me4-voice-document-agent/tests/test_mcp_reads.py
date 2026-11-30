@@ -78,18 +78,30 @@ class OfficialServerReadsTests(unittest.IsolatedAsyncioTestCase):
         return [path for method, path, *_ in self.fake.log if method == "GET" and suffix in path]
 
     async def test_the_agent_reads_a_repository_file_and_cites_it(self):
-        from me4_voice import harness
+        from time import monotonic
+        from unittest.mock import patch
+        from me4_voice import agent
+        from test_agent_turn import route
         from test_agent_loop import Script, call
 
         script = Script([call("get_file_contents", owner="swift-test", repo="tide-clock", path="README.md")],
                         "The next high tide is at 06:40.")
-        result = await asyncio.to_thread(harness.run, self.loop(script), "When is the next high tide in my "
-                                         "tide-clock repository's README?")
+        db = self.loop(script).db_path
+        start = monotonic()
+        with patch.object(agent.openrouter, "request_completion", return_value=(route("agent"), 1)) as router, \
+                patch.object(agent.openrouter, "request_tools", side_effect=script):
+            result = await asyncio.to_thread(agent.turn, db, "When is the next high tide in my "
+                                             "tide-clock repository's README?", reads=self.reads, web=False)
+        self.assertEqual(result["route"], "agent")
         self.assertEqual((result["status"], result["answer"]), ("answered", "The next high tide is at 06:40."), result)
-        self.assertIn({"url": "https://github.com/swift-test/tide-clock"}, result["sources"])
+        [source] = result["sources"]
+        self.assertEqual(source["url"], "https://github.com/swift-test/tide-clock/blob/HEAD/README.md")
+        self.assertRegex(source["locator"], r"^README\.md \(Git blob [a-f0-9]{40}\)$")
         self.assertEqual([t["name"] for t in result["tools"]], ["get_file_contents"])
         self.assertTrue(self.reads_of("/contents/README.md"), "read through the official server")
         self.assertIn("06:40", str(script.tool_outputs()))
+        print(f"MCP file read turn: {round((monotonic() - start) * 1000)} ms, "
+              f"{router.call_count + len(script.seen)} scripted model calls, one official MCP read")
 
     async def test_a_github_query_never_carries_a_document_only_figure(self):
         from me4_voice import harness
