@@ -90,7 +90,7 @@ class ProgressiveRetrievalTest(unittest.TestCase):
         for name, body in documents.items():
             (self.root / name).write_text(body)
         publish_native(self.db, self.root, self.settings)
-        rows = {Path(row["path"]).name: dict(row) for row in self.db.execute("SELECT * FROM evidence")}
+        rows = {Path(row["path"]).name: dict(row) for row in self.db.execute("SELECT id,path,locator,digest,text FROM evidence")}
         if semantic_order:
             try:
                 import numpy as np

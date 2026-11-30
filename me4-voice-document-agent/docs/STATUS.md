@@ -4,6 +4,10 @@ This file is the dated measurement log, newest section first after this summary.
 
 Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. The submitted workflow covers browser ZIP intake, progressive document search, cited answers, browser-controlled Pi USB voice, web research, and durable task status. The Pi's latest verified install remains Swift 1.3.1; main now stages 1.3.2 as a checksummed release. The original submission checkpoint adds setup files and documentation for reproducing that deployment. No Pi verification was performed for 1.3.2.
 
+## Batch 2B retrieval implementation (2026-11-30, offline laptop)
+
+Progressive deck context is searchable and excluded from quotable slide text. The production lookup returned both Birch Reach slide 2 sources at ranks 1 and 2. The chart path now reaches the intended rank-3 original within the two-image limit and rejects mismatched visible series. Seeded rebuild took 2.82 s and recomputed 24 of 215 vectors. Focused verification: 35 passed, seven subtests. Live correctness, latency and the real parked-reader news retest await spend approval. [Evidence](evidence/asterhaven-structure-implementation.json)
+
 ## Batch 2B chart and slide retrieval (2026-11-30, offline laptop)
 
 On 77 Asterhaven archive originals and seven questions, complete evidence at six was 5/7 for BGE/FTS5, 6/7 with MiniLM and 7/7 with either Docling plus deck context or native extraction plus the same context. Checking four ranked rows within the existing two-image limit exposed the correct chart at rank 3. Original locator and digest checks passed for all scored top-six results. No answer model or hardware validation ran. [Evidence](evidence/asterhaven-structure-spike.json)

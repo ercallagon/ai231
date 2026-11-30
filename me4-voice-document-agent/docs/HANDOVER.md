@@ -14,6 +14,14 @@ Both Birch Reach training slides were outside the baseline top six for the ambig
 
 [Measured laptop evidence](evidence/asterhaven-structure-spike.json) · [Architecture decision](DECISIONS.md#retain-local-retrieval-for-batch-2b-charts-and-slides-2026-11-30)
 
+## Batch 2B retrieval implementation checkpoint (2026-11-30, laptop offline)
+
+New progressive indexes keep deck context in a separate indexed FTS column. BGE and seed/package keys include that context. The returned evidence still uses the original slide text, digest and ordinal. Old indexes open with their original behavior. Rebuild into a new progressive DB with the old DB as the seed to activate deck context. An identical ZIP can still reuse the active old index.
+
+The chart path checks four ranked rows, caps the payload at two original images, and asks the same model call to identify the requested and visible series. An inconsistent named series is rejected before values are reported. With visual answering enabled, an explicit chart request without usable pixels abstains. The visual model transcribes the visible label. Local checks validate the question span and its alignment with that label. No independent image model verifies the transcription.
+
+The real 77-file seeded build took 2.82 s and reused 51 OCR checkpoints and 191 of 215 vectors. It kept the correct Asterhaven chart at rank 3 and made its pixels available beside the distractor. Both Birch Reach answer slides ranked 1 and 2. Focused checks passed 35 tests and seven subtests. The authenticated laptop chart and parked-reader endpoints also passed with fixture model replies. Live answer qualification and the separate single-news retest remain gated on approval for up to $0.05 OpenRouter. [Offline evidence](evidence/asterhaven-structure-implementation.json)
+
 ## Current state
 
 | Item | Value |

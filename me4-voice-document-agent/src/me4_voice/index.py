@@ -182,7 +182,8 @@ def ingest(db, root):
 
 
 def excerpt(row):
-    return dict(row) | {"text": " ".join(row["text"].split())[:MAX_EXCERPT]}
+    return {key: row[key] for key in row.keys() if key != "deck_context"} | {
+        "text": " ".join(row["text"].split())[:MAX_EXCERPT]}
 
 
 HEADING_SELECTIVE = 30  # a word in more section headings than this (a manual's own title, "page") is not a cue
@@ -223,7 +224,7 @@ def heading_matches(db, tokens, limit=6):
         return len(wanted & set(re.findall(r"[^\W_]+", title)))
 
     ranked = sorted((row for row in rows if score(row)), key=lambda row: (-score(row), row["rowid"]))[:limit]
-    return [{key: row[key] for key in row.keys() if key != "rowid"} for row in ranked]
+    return [{key: row[key] for key in row.keys() if key not in {"rowid", "deck_context"}} for row in ranked]
 
 
 COMMON_SHARE = 0.05  # a word in more than 5% of passages adds little to bm25 but dominates its cost

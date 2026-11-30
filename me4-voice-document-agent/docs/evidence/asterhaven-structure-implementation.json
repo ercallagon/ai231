@@ -1,0 +1,70 @@
+{
+  "base": "d1a76e0",
+  "measurement": "offline laptop only",
+  "fixture": "77 PDF, PPTX, MD and TXT files from Asterhaven qualification",
+  "ingest": {
+    "state": "ready",
+    "files": 77,
+    "ocr_pending": 0,
+    "passages": 215,
+    "vectors": 215,
+    "embeddable": 215,
+    "failures": [],
+    "native_total": 77,
+    "native_pending": 0,
+    "visual_pages": 0,
+    "native_reused": 0,
+    "native_processed": 77,
+    "ocr_files_processed": 0,
+    "ocr_pages_processed": 0,
+    "vectors_reused": 191,
+    "vectors_processed": 24,
+    "seed_ocr_files": 51,
+    "seed_vectors": 191,
+    "stage_seconds": {
+      "native": 0.5,
+      "ocr": 0.1,
+      "bge": 2.0
+    },
+    "total_s": 2.821019105002051
+  },
+  "observed_retrieval": {
+    "spoken_chart": {
+      "rank": 3,
+      "source": "AH_visual_01_district_heat_recovery.pdf",
+      "locator": "page 1",
+      "images": [
+        "AH_visual_02_peak_load.pdf page 1",
+        "AH_visual_01_district_heat_recovery.pdf page 1"
+      ]
+    },
+    "spoken_and_corrected_slide": {
+      "ranks": [
+        1,
+        2
+      ],
+      "sources": [
+        "AH_briefing_01.pptx slide 2",
+        "AH_briefing_07.pptx slide 2"
+      ]
+    },
+    "named_deck_slide": {
+      "rank": 1,
+      "source": "AH_briefing_01.pptx slide 2"
+    },
+    "independent_water_reuse_chart": {
+      "rank": 1,
+      "source": "AH_visual_03_water_reuse.pdf page 1"
+    }
+  },
+  "offline_verification": {
+    "focused_passed": 35,
+    "subtests": 7,
+    "loopback_mock": "Authenticated document/chart and isolated news endpoint preflight passed"
+  },
+  "provider": {
+    "calls": 0,
+    "openrouter_usd": 0,
+    "live_status": "pending budget approval"
+  }
+}

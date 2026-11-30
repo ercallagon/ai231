@@ -76,7 +76,28 @@ def verify(data, evidence, *, web_evidence=None):
             "sources": sources}
 
 
-def verify_visual(data, images, *, years=()):
+CHART_SUBJECT = re.compile(r"\b(?:charts?|graphs?|plots?|series|axes|axis|legend)\b", re.I)
+
+
+def chart_subject_matches(question, requested, visible):
+    """Check that a visible label supports the reported span of the question."""
+    def words(value):
+        return re.findall(r"[^\W_]+", value.casefold())
+
+    label = words(visible)
+    subject = words(requested)
+    if not label or len(visible) > 180 or len(requested) > 120:
+        return False
+    if not subject:  # generic reference to a chart; the model still has to provide its visible label
+        return True
+    if f" {' '.join(subject)} " not in f" {' '.join(words(question))} ":
+        return False
+    terms = set(subject) - {"the", "a", "an", "of", "for", "in", "chart", "graph", "plot", "series"}
+    # A single speech recognition substitution can leave two meaningful words intact.
+    return bool(terms) and len(terms & set(label)) >= max(min(2, len(terms)), (2 * len(terms) + 2) // 3)
+
+
+def verify_visual(data, images, *, years=(), question="", chart=False):
     try:
         choice = data["choices"][0]
         if choice["finish_reason"] != "stop":
@@ -84,15 +105,21 @@ def verify_visual(data, images, *, years=()):
         selection = json.loads(choice["message"]["content"])
     except (KeyError, IndexError, TypeError, json.JSONDecodeError):
         return abstain("invalid_model_response")
-    if (not isinstance(selection, dict) or set(selection) != ({"abstain", "source_id", "answer", "count"} | ({"values"} if years else set()))
+    chart = chart or bool(years)
+    chart_fields = {"requested_series", "visible_series"} if chart else set()
+    expected = {"abstain", "source_id", "answer", "count"} | chart_fields | ({"values"} if years else set())
+    if (not isinstance(selection, dict) or set(selection) != expected
             or type(selection["abstain"]) is not bool or type(selection["count"]) is not int
-            or not all(isinstance(selection[key], str) for key in ("source_id", "answer"))):
+            or not all(isinstance(selection[key], str) for key in {"source_id", "answer"} | chart_fields)):
         return abstain("invalid_model_response")
     source_id, answer, count = selection["source_id"], " ".join(selection["answer"].split()), selection["count"]
     if selection["abstain"]:
-        return abstain("invalid_model_response" if source_id or answer or count != -1 or selection.get("values") else "insufficient_evidence")
+        return abstain("invalid_model_response" if source_id or answer or count != -1 or selection.get("values")
+                       or any(selection[key] for key in chart_fields) else "insufficient_evidence")
     if source_id not in images:
         return abstain("unknown_visual_evidence_id")
+    if chart and not chart_subject_matches(question, selection["requested_series"], selection["visible_series"]):
+        return abstain("chart_subject_unverified")
     if years:
         values = selection["values"]
         if (count != -1 or len(answer) > 45 or not isinstance(values, list) or len(values) != len(years)
@@ -254,24 +281,27 @@ def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False
     if visual_answers and not agreement and photos and not visual_rows:
         visual_rows = photos[:2]  # interpret the original photo, not its OCR text
     if visual_answers and not agreement and visual_question and not visual_rows:
-        visual_rows = visual.figure_rows(evidence[:2])  # the found page's chart or picture, without a caption
+        visual_rows = visual.figure_rows(evidence[:4])  # the found page's chart or picture, without a caption
     retrieval_ms = (perf_counter() - started) * 1_000
     model_ms = None
     metadata = {}
+    years = chart_years(question) if visual_question else ()
+    chart = visual_question and bool(years or CHART_SUBJECT.search(question))
     if visual_rows:
         try:
-            images = visual.prepare(visual_rows)
+            images = visual.prepare(visual_rows[:2] if chart else visual_rows)
         except visual.SourceChanged:
             result = abstain("source_changed_reingest")
         else:
             if images:
-                years = chart_years(question)
-                data, model_ms = (complete_visual(question, images, years=years) if years else
+                data, model_ms = (complete_visual(question, images, years=years, chart=True) if chart else
                                   complete_visual(question, images))
-                result = verify_visual(data, images, years=years)
+                result = verify_visual(data, images, years=years, question=question, chart=chart)
                 metadata = {field: data.get(field) for field in ("id", "model", "provider", "usage")}
             else:
                 result = abstain("visual_context_unavailable")
+    elif chart and visual_answers and not agreement:
+        result = abstain("visual_context_unavailable")
     elif not evidence:
         result = abstain("no_retrieval_matches")
     elif any(not source_current(row) for row in evidence):

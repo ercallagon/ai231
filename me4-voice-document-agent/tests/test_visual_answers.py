@@ -67,17 +67,45 @@ class VisualAnswerTest(unittest.TestCase):
                                               "locator": "page 2", "evidence_kind": "pixels"}])
 
     def test_chart_trend_uses_all_years_and_includes_an_interior_peak(self):
-        question = "How did the chart change from 2019 to 2022?"
+        question = "How did the depot output chart change from 2019 to 2022?"
         with patch.object(app, "complete_visual", return_value=(
-                reply(answer="", count=-1, values=["13%", "21%", "33%", "24%"]), 1)) as model:
+                reply(answer="", count=-1, values=["13%", "21%", "33%", "24%"],
+                      requested_series="depot output", visible_series="Depot output"), 1)) as model:
             result = self.ask_with(self.hit, question=question)
         self.assertEqual(model.call_args.kwargs["years"], (2019, 2020, 2021, 2022))
         self.assertEqual(result["answer"], "It went from 13% in 2019 to 24% in 2022, with a peak of 33% in 2021.")
         self.assertEqual(result["sources"][0]["locator"], "page 2")
         with patch.object(app, "complete_visual", return_value=(
-                reply(answer="", count=-1, values=["13%", "24%"]), 1)):
+                reply(answer="", count=-1, values=["13%", "24%"],
+                      requested_series="depot output", visible_series="Depot output"), 1)):
             partial = self.ask_with(self.hit, question=question)
         self.assertEqual((partial["reason"], partial["sources"]), ("incomplete_chart_series", []))
+
+    def test_chart_fallback_checks_four_rows_but_sends_only_two_originals(self):
+        raster = self.root / "charts.pdf"
+        pixels = visual.original_pixels(self.hit)
+        with self.pdf.open() as document:
+            for _ in range(2):
+                page = document.new_page(width=80, height=80)
+                page.insert_image(page.rect, stream=pixels)
+            raster.write_bytes(document.tobytes())
+        wrong = self.row(raster, "page 1", "Winter peak load")
+        target = self.row(raster, "page 2", "District heat recovery")
+        text = self.row(self.path, "section 1", "Unrelated")
+        selected = dict(answer="46 MWh", count=-1, requested_series="district, he recovery")
+        question = "What did the district, he recovery chart end at?"
+        with (patch.object(app, "retrieve_evidence", return_value=([wrong, text, target, wrong], None, [])),
+              patch.object(visual, "figure_rows", wraps=visual.figure_rows) as figures,
+              patch.object(app, "complete_visual", side_effect=[
+                  (reply(**selected, visible_series="Winter peak load"), 1),
+                  (reply(**selected, source_id="I2", visible_series="District heat recovery"), 1),
+              ]) as model):
+            bad = app.ask(None, question, visual_answers=True)
+            good = app.ask(None, question, visual_answers=True)
+        self.assertEqual((bad["reason"], bad["sources"]), ("chart_subject_unverified", []))
+        self.assertEqual((good["answer"], good["sources"][0]["locator"]), ("46 MWh", "page 2"))
+        self.assertEqual(len(figures.call_args.args[0]), 4)
+        self.assertEqual(len(model.call_args.args[1]), 2)
 
     def test_exact_pptx_slide_uses_existing_raster_picture_selection(self):
         from pptx import Presentation
@@ -148,14 +176,19 @@ class VisualAnswerTest(unittest.TestCase):
                                            ([text_only], "What does the chart show?", False)):
                 with (self.subTest(question=question, hits=len(hits)),
                       patch.object(progressive, "retrieve_dense", return_value=hits),
-                      patch.object(app, "complete_visual", return_value=(reply(answer="36", count=-1), 1)) as model,
+                      patch.object(app, "complete_visual", return_value=(reply(answer="36", count=-1, requested_series="",
+                                                               visible_series="Annual output"), 1)) as model,
                       patch.object(app, "complete", return_value=({}, 1)) as text_model):
                     with db:
                         db.execute("UPDATE progressive_sources SET ocr_done=1")
                         db.execute("INSERT OR IGNORE INTO progressive_vectors SELECT id, X'00' FROM evidence")
                     answer = app.ask(db, question, self.root, visual_answers=True)
                     self.assertEqual(model.called, pixels)
-                    self.assertEqual(text_model.called, not pixels)
+                    if not pixels and app.CHART_SUBJECT.search(question):
+                        text_model.assert_not_called()
+                        self.assertEqual(answer["reason"], "visual_context_unavailable")
+                    else:
+                        self.assertEqual(text_model.called, not pixels)
                     if pixels:
                         self.assertEqual(model.call_args.args[1]["I1"][0], figure)
                         self.assertEqual(answer["sources"][0]["evidence_kind"], "pixels")

@@ -99,8 +99,25 @@ def ensure_passages(db):
         db.execute(f"UPDATE progressive_passages SET embed=0 WHERE {TABLE_ROWS}")
 
 
-def add_passage(db, identity, path, locator, digest, text):
-    cursor = db.execute("INSERT INTO evidence VALUES (?, ?, ?, ?, ?)", (identity, path, locator, digest, text))
+def deck_context_enabled(db):
+    return any(row[1] == "deck_context" for row in db.execute("PRAGMA table_info(evidence)"))
+
+
+def embedding_text(db):
+    # The same input is hashed for seed/package reuse. A pre-context PPTX vector must be rebuilt.
+    return ("coalesce(e.deck_context || ' ', '') || e.text"
+            if deck_context_enabled(db) else "e.text")
+
+
+def add_passage(db, identity, path, locator, digest, text, deck_context=""):
+    fields = (identity, path, locator, digest, text)
+    if deck_context:
+        cursor = db.execute(
+            "INSERT INTO evidence(id,path,locator,digest,text,deck_context) VALUES (?,?,?,?,?,?)",
+            (*fields, deck_context),
+        )
+    else:
+        cursor = db.execute("INSERT INTO evidence(id,path,locator,digest,text) VALUES (?,?,?,?,?)", fields)
     db.execute("INSERT INTO progressive_passages VALUES (?, ?, ?, ?, ?)",
                (identity, path, cursor.lastrowid, locator, int(not table_rows(path, locator))))
 
@@ -131,7 +148,7 @@ def publish_native(db, root, settings, include=None):
         else:
             if table_exists(db, "evidence"):
                 raise ValueError("Progressive ingest needs a separate database from the default index.")
-            db.execute(EVIDENCE_SCHEMA)
+            db.execute(EVIDENCE_SCHEMA.removesuffix(")") + ", deck_context)")
             db.execute("CREATE TABLE progressive_config (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             db.execute("CREATE TABLE progressive_sources (path TEXT PRIMARY KEY, digest TEXT, "
                        "ocr_done INTEGER NOT NULL, native_error TEXT, ocr_error TEXT)")
@@ -140,6 +157,7 @@ def publish_native(db, root, settings, include=None):
         ensure_passages(db)
         if "parser" not in {row[1] for row in db.execute("PRAGMA table_info(progressive_sources)")}:
             db.execute("ALTER TABLE progressive_sources ADD COLUMN parser TEXT")  # an index from before the stamp
+        context_enabled = deck_context_enabled(db)
         previous = {row["path"]: row for row in db.execute("SELECT * FROM progressive_sources")}
         files = [path for path in input_files(root) if include is None or include(path)]
         db.executemany("INSERT OR REPLACE INTO progressive_progress VALUES (?, ?)",
@@ -175,8 +193,13 @@ def publish_native(db, root, settings, include=None):
                            "VALUES (?, ?, ?, ?, NULL, ?)", (name, digest, int(not needs_ocr), failure,
                                                              tables.PARSER if path.suffix.lower() in
                                                              tables.TABLE_SUFFIXES else None))
+                context = ""
+                if context_enabled and path.suffix.lower() == ".pptx":
+                    cover = next((body for locator, body in chunks if locator == "slide 1"), "")
+                    context = " ".join(cover.splitlines()[:3])[:400]
                 for locator, body in chunks:
-                    add_passage(db, evidence_id(root, path, digest, locator), name, locator, digest, body)
+                    add_passage(db, evidence_id(root, path, digest, locator), name, locator, digest, body,
+                                context if locator != "slide 1" else "")
                 tables.store(db, path, digest, found, lambda locator, path=path, digest=digest:
                              evidence_id(root, path, digest, locator))
                 indexed += failure is None
@@ -295,7 +318,7 @@ def load_model(path):
 
 def enrich_bge(db, model_path):
     pending = db.execute(
-        "SELECT e.id, e.text FROM progressive_passages p JOIN evidence e ON e.rowid=p.fts "
+        f"SELECT e.id, {embedding_text(db)} AS text FROM progressive_passages p JOIN evidence e ON e.rowid=p.fts "
         "JOIN progressive_sources s ON p.path=s.path LEFT JOIN progressive_vectors v ON p.id=v.id "
         "WHERE s.ocr_done=1 AND v.id IS NULL AND p.embed ORDER BY p.fts"
     ).fetchall()
@@ -402,7 +425,7 @@ class _Seed:
             return {(d, loc, sha): vector for d, loc, sha, vector in self.conn.execute(
                 "SELECT digest, locator, text_sha, vector FROM package_vectors")}
         return {(d, loc, sha256(text.encode()).digest()): vector for d, loc, text, vector in self.conn.execute(
-            "SELECT s.digest, p.locator, e.text, v.vector FROM progressive_vectors v "
+            f"SELECT s.digest, p.locator, {embedding_text(self.conn)}, v.vector FROM progressive_vectors v "
             "JOIN progressive_passages p ON p.id=v.id JOIN evidence e ON e.rowid=p.fts "
             "JOIN progressive_sources s ON s.path=p.path")}
 
@@ -535,7 +558,7 @@ def adopt_enrichment(db, seed_path):
             adopt_cache(db, conn)
         if not seed_vectors:
             return ocr_files, 0
-        missing = db.execute("SELECT p.id, s.digest, p.locator, e.text FROM progressive_passages p "
+        missing = db.execute(f"SELECT p.id, s.digest, p.locator, {embedding_text(db)} FROM progressive_passages p "
                              "JOIN evidence e ON e.rowid=p.fts JOIN progressive_sources s ON s.path=p.path "
                              "LEFT JOIN progressive_vectors v ON v.id=p.id WHERE v.id IS NULL AND s.ocr_done=1 "
                              "AND p.embed").fetchall()
@@ -577,7 +600,7 @@ def export_package(db_path, out_path):
             out.executemany("INSERT OR IGNORE INTO package_vectors VALUES (?, ?, ?, ?)", (
                 (row["digest"], row["locator"], sha256(row["text"].encode()).digest(), row["vector"])
                 for row in db.execute(
-                    "SELECT s.digest, p.locator, e.text, v.vector FROM progressive_vectors v "
+                    f"SELECT s.digest, p.locator, {embedding_text(db)} AS text, v.vector FROM progressive_vectors v "
                     "JOIN progressive_passages p ON p.id=v.id JOIN evidence e ON e.rowid=p.fts "
                     "JOIN progressive_sources s ON s.path=p.path")))
             if table_exists(db, "progressive_visual_hints"):

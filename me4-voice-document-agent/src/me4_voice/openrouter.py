@@ -132,7 +132,7 @@ def complete(question, evidence, *, effort="low"):
     }, ensure_ascii=False), "grounded_quotes", SCHEMA, effort=effort)
 
 
-def complete_visual(question, images, *, years=()):
+def complete_visual(question, images, *, years=(), chart=False):
     content = [{"type": "text", "text": question}]
     for identity, (row, pixels) in images.items():
         content.extend([
@@ -141,10 +141,24 @@ def complete_visual(question, images, *, years=()):
                                                         else "data:image/png;base64,") + b64encode(pixels).decode()}},
         ])
     prompt, schema = VISUAL_PROMPT, VISUAL_SCHEMA
-    if years:
+    if chart or years:
         schema = VISUAL_SCHEMA | {
-            "properties": VISUAL_SCHEMA["properties"] | {"values": {"type": "array", "items": {"type": "string"}}},
-            "required": [*VISUAL_SCHEMA["required"], "values"],
+            "properties": VISUAL_SCHEMA["properties"] | {
+                "requested_series": {"type": "string"}, "visible_series": {"type": "string"},
+            },
+            "required": [*VISUAL_SCHEMA["required"], "requested_series", "visible_series"],
+        }
+        prompt += (" Compare the subjects of all supplied originals before reading any numbers. "
+                   "Copy the distinguishing series or subject phrase verbatim from the question into requested_series, "
+                   "including any qualifier needed to distinguish it. Leave it empty only when the question refers "
+                   "generically to a chart without naming a subject. Copy the exact visible chart title or series label "
+                   "from the selected image into visible_series. For multiple series, copy the label of the one you read. "
+                   "Filenames and page labels are identifiers only. Reject a different subject even if its years or "
+                   "shape match. If the subject or series is unclear, abstain and empty both series fields.")
+    if years:
+        schema = schema | {
+            "properties": schema["properties"] | {"values": {"type": "array", "items": {"type": "string"}}},
+            "required": [*schema["required"], "values"],
         }
         prompt += (" For this chart trend, read the single series asked about directly from the marks, "
                    "including total labels if the question asks for totals. Trace each mark to its own year. "

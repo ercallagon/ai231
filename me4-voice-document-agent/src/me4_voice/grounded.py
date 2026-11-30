@@ -57,7 +57,9 @@ STYLES = {
         "need no quote of their own."), "answer": (
         "a complete, direct answer in plain sentences, at most 120 words, covering every part of the question. Keep "
         "each figure with its unit and basis (fiscal or calendar year, as-of date, average or period-end) and any "
-        "condition or exception the evidence attaches to it. Say so when sources disagree, and when the evidence "
+        "condition or exception the evidence attaches to it. If several decks match and report different figures, "
+              "attribute each supported figure to its own deck instead of assuming which one the user meant. "
+              "Say so when sources disagree, and when the evidence "
         "answers only part of the question. Every figure must come from your quotes or calculation. Text read from "
         "a chart can list its labels and its values as separate runs in any order: pair a value with a label only "
         "when the text itself pairs them, otherwise say the chart's values cannot be matched to labels from text.")},
