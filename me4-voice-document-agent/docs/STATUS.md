@@ -4,6 +4,10 @@ This file is the dated measurement log, newest section first after this summary.
 
 Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. The submitted workflow covers browser ZIP intake, progressive document search, cited answers, browser-controlled Pi USB voice, web research, and durable task status. The Pi's latest verified install remains Swift 1.3.1; main now stages 1.3.2 as a checksummed release. The original submission checkpoint adds setup files and documentation for reproducing that deployment. No Pi verification was performed for 1.3.2.
 
+## Bounded-reader live qualification and release gate (2026-11-30, laptop)
+
+Three additional OpenRouter cases passed on synthetic cached evidence: a context-contaminated mixed request restricted to the IEA site, a Canberra follow-up that distinguished city from territory population, and an independent mixed request restricted to an exact host. Mixed cases used 3 model calls each versus 5 in the recorded incumbent mixed case; the simple web follow-up was slower and used one extra call, so it remains on the incumbent fast path. Nine calls cost $0.00318850. Live Tavily acquisition was not tested; the reader remains unintegrated. The one release regression run stalled after emitting failures and was interrupted without a summary; the release gate is incomplete and no new Pi release was tagged or published. [Evidence](evidence/bounded-reader-followup.json)
+
 ## Batch 2B retrieval implementation (2026-11-30, offline laptop)
 
 Progressive deck context is searchable and excluded from quotable slide text. The production lookup returned both Birch Reach slide 2 sources at ranks 1 and 2. The chart path now reaches the intended rank-3 original within the two-image limit and rejects mismatched visible series. Seeded rebuild took 2.82 s and recomputed 24 of 215 vectors. Focused verification: 35 passed, seven subtests. Live qualification followed and is recorded below. [Evidence](evidence/asterhaven-structure-implementation.json)

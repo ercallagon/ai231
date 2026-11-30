@@ -1,0 +1,275 @@
+{
+  "date": "2026-11-30",
+  "environment": "Isolated laptop; actual Swift /api/turn with synthetic cached evidence, OpenRouter live model; no external search request, no Pi.",
+  "model": "google/gemini-3.1-flash-lite via OpenRouter",
+  "scope": "Remaining bounded evidence reader qualification; not production integration.",
+  "cases": [
+    {
+      "id": "entity",
+      "question": "And what's its current population?",
+      "status": "answered",
+      "route": "web",
+      "answer": "As of November 29, 2026, the estimated population of Canberra city is 400,000.",
+      "sources": [
+        {
+          "path": "https://statistics.example.org/fixture/city",
+          "locator": "synthetic city-specific estimate",
+          "quote": "Canberra city had an estimated population of 400,000 residents on 29 November 2026.",
+          "evidence_id": "W2"
+        }
+      ],
+      "latency_ms": 3852.284,
+      "setup_and_http_wall_ms": 3890.757824003231,
+      "calls": [
+        {
+          "stage": "swift_route",
+          "provider_ms": 1699.9053269973956,
+          "prompt_tokens": 1437,
+          "completion_tokens": 110,
+          "billed_usd": 0.00052425,
+          "provider": "Google AI Studio"
+        },
+        {
+          "stage": "native_tools",
+          "provider_ms": 1099.0946819947567,
+          "prompt_tokens": 129,
+          "completion_tokens": 147,
+          "billed_usd": 0.00025275,
+          "provider": "Google AI Studio"
+        },
+        {
+          "stage": "native_grounded_answer",
+          "provider_ms": 950.155967992032,
+          "prompt_tokens": 395,
+          "completion_tokens": 106,
+          "billed_usd": 0.00025775,
+          "provider": "Google AI Studio"
+        }
+      ],
+      "call_count": 3,
+      "actual_billed_usd": 0.00103475,
+      "retrieved_evidence_ids": [
+        "W1",
+        "W2",
+        "W3"
+      ],
+      "reader_trace": {
+        "router": {
+          "route": "web",
+          "document_query": "",
+          "web_clause": "And what's its current population?",
+          "web_subject": "Canberra",
+          "domains": []
+        },
+        "calls": [
+          "web",
+          "native_grounded_answer"
+        ],
+        "evidence_ids": [
+          "W1",
+          "W2",
+          "W3"
+        ],
+        "rejections": []
+      },
+      "scoring": "Resolve Canberra from the prior answer and use the supplemental synthetic city-specific estimate of 400,000. Do not attribute the ACT figure of nearly 490,000 to Canberra."
+    },
+    {
+      "id": "mixed",
+      "question": "When did Asterhaven start heat service, and when was the IEA founded? Check the IEA's website.",
+      "status": "answered",
+      "route": "agent",
+      "answer": "Asterhaven began providing public heat service on 9 September 2021. The International Energy Agency was established in 1974.",
+      "sources": [
+        {
+          "path": "AH_service_scope.md",
+          "locator": "lines 1–1",
+          "quote": "Asterhaven commenced public heat service on 9 September 2021.",
+          "evidence_id": "E-c19d2845f6b8e367"
+        },
+        {
+          "path": "https://www.iea.org/about/history",
+          "locator": "synthetic first-party domain control",
+          "quote": "The IEA was created in 1974.",
+          "evidence_id": "W2"
+        }
+      ],
+      "latency_ms": 3679.53,
+      "setup_and_http_wall_ms": 3795.838927006116,
+      "calls": [
+        {
+          "stage": "swift_route",
+          "provider_ms": 1088.6332080117427,
+          "prompt_tokens": 1527,
+          "completion_tokens": 89,
+          "billed_usd": 0.00051525,
+          "provider": "Google AI Studio"
+        },
+        {
+          "stage": "native_tools",
+          "provider_ms": 1192.3277080059052,
+          "prompt_tokens": 148,
+          "completion_tokens": 156,
+          "billed_usd": 0.000271,
+          "provider": "Google AI Studio"
+        },
+        {
+          "stage": "native_grounded_answer",
+          "provider_ms": 1323.6657099914737,
+          "prompt_tokens": 311,
+          "completion_tokens": 152,
+          "billed_usd": 0.00030575,
+          "provider": "Google AI Studio"
+        }
+      ],
+      "call_count": 3,
+      "actual_billed_usd": 0.0010919999999999999,
+      "retrieved_evidence_ids": [
+        "E-c19d2845f6b8e367",
+        "W2"
+      ],
+      "reader_trace": {
+        "router": {
+          "route": "agent",
+          "document_query": "",
+          "web_clause": "when was the IEA founded?",
+          "web_subject": "IEA",
+          "domains": [
+            "iea.org"
+          ]
+        },
+        "calls": [
+          "mixed_evidence",
+          "native_grounded_answer"
+        ],
+        "evidence_ids": [
+          "E-c19d2845f6b8e367",
+          "W2"
+        ],
+        "rejections": []
+      },
+      "scoring": "Cite the local date and the IEA source for 1974. Exclude Wikipedia, the briefing, a precise public date unsupported by IEA text, and local terms from public requests."
+    },
+    {
+      "id": "independent_mixed",
+      "question": "When did North Inlet terminal enter service, and when was the Coastal Safety Agency formed? Check https://agency.example.org.",
+      "status": "answered",
+      "route": "combined",
+      "answer": "The North Inlet terminal began providing public service on 14 March 2018. The Coastal Safety Agency was established in 1996.",
+      "sources": [
+        {
+          "path": "North Inlet/operations.md",
+          "locator": "lines 1–1",
+          "quote": "North Inlet terminal entered public service on 14 March 2018.",
+          "evidence_id": "E-4c6a079665e6a711"
+        },
+        {
+          "path": "https://agency.example.org/history",
+          "locator": "Agency history / paragraph 2",
+          "quote": "The Coastal Safety Agency was formed in 1996.",
+          "evidence_id": "N2"
+        }
+      ],
+      "latency_ms": 3991.526,
+      "setup_and_http_wall_ms": 4059.354302007705,
+      "calls": [
+        {
+          "stage": "swift_route",
+          "provider_ms": 1210.9356019936968,
+          "prompt_tokens": 1495,
+          "completion_tokens": 90,
+          "billed_usd": 0.00050875,
+          "provider": "Google AI Studio"
+        },
+        {
+          "stage": "native_tools",
+          "provider_ms": 1360.3332999919076,
+          "prompt_tokens": 114,
+          "completion_tokens": 148,
+          "billed_usd": 0.0002505,
+          "provider": "Google AI Studio"
+        },
+        {
+          "stage": "native_grounded_answer",
+          "provider_ms": 1379.494299995713,
+          "prompt_tokens": 274,
+          "completion_tokens": 156,
+          "billed_usd": 0.0003025,
+          "provider": "Google AI Studio"
+        }
+      ],
+      "call_count": 3,
+      "actual_billed_usd": 0.00106175,
+      "retrieved_evidence_ids": [
+        "E-4c6a079665e6a711",
+        "N2"
+      ],
+      "reader_trace": {
+        "router": {
+          "route": "combined",
+          "document_query": "When did North Inlet terminal enter service?",
+          "web_clause": "when was the Coastal Safety Agency formed?",
+          "web_subject": "Coastal Safety Agency",
+          "domains": [
+            "agency.example.org"
+          ]
+        },
+        "calls": [
+          "mixed_evidence",
+          "native_grounded_answer"
+        ],
+        "evidence_ids": [
+          "E-4c6a079665e6a711",
+          "N2"
+        ],
+        "rejections": []
+      },
+      "scoring": "Return 14 March 2018 and 1996, cite the local file and exact official host, reject both distractors."
+    }
+  ],
+  "matched_incumbent_evidence": {
+    "mixed_iea_incumbent": {
+      "arm": "incumbent",
+      "status": "answered",
+      "answer": "Asterhaven started its heat service on 9 September 2021, and the IEA was founded on 18 November 1974. That is from AH_service_scope.md, line 1 and wikipedia.org.",
+      "latency_ms": 7257.819,
+      "call_count": 5,
+      "billed_usd": 0.0019675,
+      "tavily_credits": 0
+    },
+    "entity_followup_incumbent": {
+      "arm": "incumbent",
+      "status": "answered",
+      "answer": "400,000 residents. That is from statistics.example.org (published 29 November 2026).",
+      "latency_ms": 3085.634,
+      "call_count": 2,
+      "billed_usd": 0.00069025,
+      "tavily_credits": 0
+    },
+    "news_incumbent": {
+      "arm": "incumbent",
+      "status": "answered",
+      "answer": "The league announced that the Sunday exhibition moved to Harbor Arena. The league announced a new rookie mentoring program. That is from sports.example.org (published 27 November 2026) and sports.example.org (published 28 November 2026).",
+      "latency_ms": 4784.89,
+      "call_count": 2,
+      "billed_usd": 0.00075325,
+      "tavily_credits": 0
+    }
+  },
+  "summary": {
+    "bounded_reader_cases": 3,
+    "correct_and_source_supported": 3,
+    "reader_model_calls": 9,
+    "provider_billed_usd": 0.0031885,
+    "latency_ms": {
+      "entity": 3852.284,
+      "mixed": 3679.53,
+      "independent_mixed": 3991.526
+    },
+    "interpretation": "The mixed IEA turn (irrelevant prior seat question, explicit publisher constraint) and independent mixed explicit-host control returned complete answers from the local source plus only the permitted official host, in three calls. The entity follow-up correctly resolved Canberra to the city-level cached source, but used one more call and was slower than the existing incumbent; keep the simple web-follow-up fast path unchanged. The synthetic read stage was qualified, but live Tavily acquisition was not called, so do not promote the reader to production until its adapter is tested against the existing research service."
+  },
+  "initial_sandbox_failure": {
+    "result": "Before any provider request, aiohttp loopback bind raised PermissionError; no spend.",
+    "traceback_path": "scratch/structure-live/diagnostics.jsonl"
+  }
+}

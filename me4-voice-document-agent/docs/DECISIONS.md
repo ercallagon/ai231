@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Keep bounded evidence reader isolated pending live search adapter (2026-11-30)
+
+The native LangChain reader passed three additional cached-source live turns: two mixed turns preserved source constraints and ignored unrelated conversational context in three model calls, improving on the recorded five-call incumbent mixed turn. A simple contextual web follow-up used an extra call and was slower, so the current fast path remains. Since the test reader consumed preselected synthetic pages and did not exercise live Tavily retrieval, do not integrate it into production yet. A promotion requires an authorized matched test that hands the existing research service's actual source records into the native reader, retains exact URL/date provenance, and keeps mixed turns within three model calls without degrading simple routes. [Evidence](evidence/bounded-reader-followup.json)
+
 ## Retain local retrieval for Batch 2B charts and slides (2026-11-30)
 
 The answer slide's native table was already indexed. Matching the same deck context recovered the target with both Swift's native extraction and Docling. Adopt the context representation first, with original text and provenance isolated from retrieval metadata. Preserve both answer slides for a place shared by multiple decks. The chart miss is a candidate selection problem compounded by a subject mismatch. Reuse the current figure selector with a wider ranked window and unchanged image budget. Require the original image to support the requested series before reporting figures. These changes require implementation and answer qualification.
