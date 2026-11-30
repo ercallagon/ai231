@@ -1,5 +1,9 @@
 # Submission checkpoint
 
+## Visual architecture screen and Luna handoff
+
+Keep the current champion. A bounded WSL proposal screen retained four of five blind visual targets at eight candidates. The unanchored illustrated book was the miss. An adjacent-page prototype recovered the two independently checked NASA image pages from unique native caption matches, with no-match fallback for a fabricated title. Exact visual answers and Pi readiness remain unqualified. See [HANDOVER](HANDOVER.md#visual-discovery-decision-and-luna-handoff).
+
 ## Durable artifact source evidence candidate
 
 The mixed live workflow preserved the IEA page URL, board minutes locator, and source status in the generated page. A separate claim audit passed. The focused negative fixture blocked an unsupported claim before publication and verified checkpoint reuse after approval. $0.006539 OpenRouter. See [HANDOVER](HANDOVER.md#durable-artifact-source-evidence).

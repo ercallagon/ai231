@@ -1,5 +1,11 @@
 # Architecture decisions
 
+## Retain the visual champion and qualify facing-page proposals
+
+Keep local FTS5/BGE, selective OCR, named-page and short-cover resolution, and the existing two-original-pixel answer path. Recommend a narrow facing-page proposal for Luna when one uniquely retrieved native caption names a plate but contains no figure itself. On two real NASA controls, the figure-only path rejected both caption pages. The facing-page prototype recovered both exact image pages within two slots, without cloud preprocessing or extra model inference. This qualifies the proposal and rendering only.
+
+Defer multimodal reranking until an independent eight-page proposal set recovers the known blind illustrated-book target. The measured pool missed it even though CLIP ranked it first with the full sample available. Defer bulk hosted embeddings and captions. Selective automatic captions remain the backstop candidate for a small, independently chosen page set, especially for the textless illustration. They do not support answers or citations themselves.
+
 ## Snapshot verified evidence and audit artifacts before release
 
 Carry original quotes and locators in the existing SQLite task request. Render exact source links in Swift code and use a separate structured verdict for factual support, independent of generated Chromium checks. Save that verdict as an existing LangGraph worker checkpoint before artifact completion or publication. Keep approval logic and recovery unchanged. This gate applies to evidence-backed builds and is bounded to generated source files.
