@@ -247,10 +247,10 @@ class ProgressiveEnrichmentTest(unittest.TestCase):
                     image.insert_text((32, 90), label, fontsize=21)
                     page = dst.new_page(width=420, height=180)
                     page.insert_image(page.rect, pixmap=image.get_pixmap())
-                # A searchable text layer makes this image-heavy page ineligible for OCR.
+                # Mixed content needs OCR for the raster-only label despite its searchable text layer.
                 if len(labels) > 1:
                     dst[0].insert_text((32, 20), "Page header")
-                    dst[-1].insert_textbox(dst[-1].rect, "archived notes " * 30, fontsize=8)
+                    dst[-1].insert_text((12, 15), ("archived notes " * 8 + "\n") * 4, fontsize=8)
                 dst.save(root / name)
 
         make_pdf("a_book.pdf", ["Orchid permit", "Violet permit", "Garden appendix"])
@@ -303,12 +303,17 @@ class ProgressiveEnrichmentTest(unittest.TestCase):
             final = progressive.ingest(db_path, root, tessdata, model)
         resume_s = monotonic() - resume_start
         self.assertEqual(resumed, [("a_book.pdf", 1), ("a_book.pdf", 2)])
-        self.assertEqual((final["native_reused"], final["native_processed"], final["ocr_pages_processed"]), (4, 0, 1))
-        self.assertEqual(final["ocr"], {"examined": 4, "attempted": 3})
+        self.assertEqual((final["native_reused"], final["native_processed"], final["ocr_pages_processed"]), (4, 0, 2))
+        self.assertEqual(final["ocr"], {"examined": 4, "attempted": 4})
         self.assertEqual((final["state"], final["passages"], final["vectors"]), ("ready", 6, 6))
         with closing(sqlite3.connect(db_path)) as reader:
             reader.row_factory = sqlite3.Row
             self.assertEqual(retrieve(reader, "orchid")[0]["id"], orchid["id"])
+            mixed = retrieve(reader, "Garden appendix")[0]
+            self.assertEqual(mixed["locator"], "page 3")
+            self.assertIn("Garden appendix", mixed["text"])
+            self.assertIn("archived notes", mixed["text"])
+            self.assertTrue(source_current(mixed))
             self.assertEqual(reader.execute("SELECT count(DISTINCT id) FROM evidence").fetchone()[0], 6)
         unchanged = progressive.ingest(db_path, root, tessdata, model)
         self.assertEqual((unchanged["native_processed"], unchanged["ocr_pages_processed"],

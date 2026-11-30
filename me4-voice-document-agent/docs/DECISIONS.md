@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Process raster content alongside native PDF text
+
+Use the existing PyMuPDF/Tesseract engine with RGB. On text-dense pages, crop to the qualifying image area and blank indexed word boxes on the temporary OCR raster. Keep separate original-page provenance and the native text already indexed. Use 132 dpi for layered full-page scans, 180 dpi for partial raster figures next to native text, and 150 dpi for sparse text pages. Disable compression on the temporary PDF OCR interchange. Grayscale produced empty control outputs. PyMuPDF's built-in partial OCR preserved the OpenStax figure labels but took 9.42 and 3.74 s on the two sampled illustrated pages, with near-duplicate native text. Lower resolution and text-box overlap can still lose tiny or overlapping labels, and the existing minimum image-area gate remains. Existing committed OCR checkpoints are reused. Pixels from the original remain the source for visual answers.
+
 ## Use one plan for spreadsheet counts and shared-filter aggregates
 
 Extend the existing data route and validated plan to request a row count alongside an ungrouped scalar aggregate on the same filtered rows. When a plain CSV exceeds the indexed prefix, run that bounded calculation against its digest-verified original with the same CSV reader and Decimal arithmetic. Preserve the index, row locators and existing executor for other plans. Full scans are capped at 128 MiB and 250,000 records, and the header must match the indexed schema. Retain DuckDB as an independent cross-check. It is available in the earlier laptop experiment environment and is absent from the deployed dependencies.

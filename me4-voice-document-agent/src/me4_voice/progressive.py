@@ -29,6 +29,8 @@ VISION_SUFFIXES = {".pdf", ".pptx", *IMAGE_SUFFIXES}
 OCR_LONG_SIDE = 4000  # larger photos are halved until they fit: bounded Pi memory and OCR time
 IMAGE_COVERAGE = 0.15
 OCR_DPI = 180
+OCR_RASTER_DPI = 150
+OCR_LAYERED_SCAN_DPI = 132
 OCR_PAGE_BATCH = 8
 OCR_NATIVE_WORDS = 40
 BATCH_SIZE = 16
@@ -258,17 +260,50 @@ def visual_pages(path, data):
                 yield f"slide {number}", pymupdf.Pixmap(picture.image.blob)
 
 
+def mask_native_words(image, words, matrix, dpi):
+    """Blank already indexed word boxes on the OCR raster. Original PDF pixels stay intact for citations."""
+    import numpy as np
+    import pymupdf
+
+    pixels = np.array(image.samples_mv, dtype=np.uint8).reshape(image.height, image.width, 3)
+    for word in words:
+        box = (pymupdf.Rect(word[:4]) * matrix).irect
+        # Allow a small offset between a hidden OCR text layer and the printed text beneath it.
+        x0, y0 = max(0, box.x0 - image.x - 2), max(0, box.y0 - image.y - 2)
+        x1, y1 = min(image.width, box.x1 - image.x + 2), min(image.height, box.y1 - image.y + 2)
+        if x1 > x0 and y1 > y0:
+            pixels[y0:y1, x0:x1] = 255
+    masked = pymupdf.Pixmap(pymupdf.csRGB, image.width, image.height, pixels.tobytes(), False)
+    masked.set_dpi(dpi, dpi)
+    return masked
+
+
 def pdf_visual_pages(document, start, end):
     import pymupdf
 
     for index in range(start, end):
         page = document[index]
-        coverage = max((abs(pymupdf.Rect(item["bbox"]) & page.rect) / abs(page.rect)
-                        for item in page.get_image_info()), default=0)
-        # Preserve sparse labels and scans as OCR candidates. A substantial existing text layer is searchable already.
-        if coverage >= IMAGE_COVERAGE and len(re.findall(r"\w+", page.get_text())) < OCR_NATIVE_WORDS:
-            dpi = min(OCR_DPI, OCR_LONG_SIDE * 72 / max(page.rect.width, page.rect.height))
-            yield f"page {index + 1}", page.get_pixmap(matrix=pymupdf.Matrix(dpi / 72, dpi / 72))
+        area = abs(page.rect)
+        regions = [region for item in page.get_image_info()
+                   if abs(region := pymupdf.Rect(item["bbox"]) & page.rect) >= IMAGE_COVERAGE * area]
+        if not regions:
+            continue
+        words = [word for word in page.get_text("words") if "\ufffd" not in word[4]]
+        dense = len(words) >= OCR_NATIVE_WORDS
+        clip = page.rect
+        dpi = OCR_RASTER_DPI
+        if dense:
+            # A text layer does not establish that captions, diagrams, or labels in the image are searchable.
+            clip = pymupdf.Rect()
+            for region in regions:
+                clip |= region
+            dpi = OCR_LAYERED_SCAN_DPI if any(abs(r) >= .9 * area for r in regions) else OCR_DPI
+        dpi = max(1, min(dpi, int(OCR_LONG_SIDE * 72 / max(clip.width, clip.height))))
+        image = page.get_pixmap(dpi=dpi, clip=clip, colorspace=pymupdf.csRGB)
+        if dense:
+            matrix = page.rotation_matrix * pymupdf.Matrix(dpi / 72, dpi / 72)
+            image = mask_native_words(image, words, matrix, dpi)
+        yield f"page {index + 1}", image
 
 
 def enrich_ocr(db, root, tessdata):
@@ -298,9 +333,9 @@ def enrich_ocr(db, root, tessdata):
     checked = set()
     completed = pages = 0
 
-    def ocr(images):
+    def ocr(images, *, compress=True):
         for locator, image in images:
-            with pymupdf.open("pdf", image.pdfocr_tobytes(language="eng", tessdata=str(tessdata))) as text_pdf:
+            with pymupdf.open("pdf", image.pdfocr_tobytes(compress=compress, language="eng", tessdata=str(tessdata))) as text_pdf:
                 yield locator, text_pdf[0].get_text(sort=True).strip()
 
     while queue:
@@ -319,7 +354,7 @@ def enrich_ocr(db, root, tessdata):
                 with pymupdf.open(path) as document:
                     total = len(document)
                     end = min(start + OCR_PAGE_BATCH, total)
-                    blocks = list(ocr(pdf_visual_pages(document, start, end)))
+                    blocks = list(ocr(pdf_visual_pages(document, start, end), compress=False))
             else:
                 blocks = list(ocr(visual_pages(path, path.read_bytes())))
                 end = total = 1  # photos and slide decks are scheduled as single units

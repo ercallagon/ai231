@@ -1,5 +1,11 @@
 # Submission checkpoint
 
+## Marrowfen OCR throughput (unreleased, isolated Pi and laptop)
+
+A read-only PDF census found 784 image-dense pages with an existing text layer in the 800-page illustrated book and 359 image-bearing text pages in OpenStax. Isolated Pi probes used the existing runtime and originals. On five matched illustrated-book pages, rendering plus OCR fell from 4.24 to 1.12 s/page (14 to 54 pages/min). Baseline recognition accounted for 3.60 of 4.24 s. Four sampled NASA pages fell from 2.32 to 1.25 s/page. Process peak RSS was 374 MiB in the incumbent probe and 301 MiB in the candidate probe, over small, differently sized batches. The production helper read the permit approver and date in 0.31 s, the two chart labels in 0.21 s, and the raster-only OpenStax page 998 labels in 0.42 s after opening the PDF. These are extraction times, excluding ingestion and answer inference. Three focused tests and three subtests passed, including recovery and mixed-page original locators. Probe outputs are under ignored `scratch/ocr-throughput/`.
+
+A census-weighted estimate from the Pi samples is about 21 minutes for PDF OCR work, before production orchestration and with considerable sampling uncertainty. The 20-minute end-to-end gate remains open. The original Pi run remains the historical incomplete run, with nine files still pending when stopped. No full corpus OCR or deployment was performed.
+
 ## Marrowfen CSV calculation correction (unreleased, laptop)
 
 Swift 1.3.3 routed the NOAA question to data and returned `plan_refused` in 31.08 s on the Pi. The planner prohibited the requested count and sum, and the 50,000-row indexed prefix could not support an exact result over the full CSV. An offline replay of the original wording and a paraphrase through the production agent returned 7,689 Texas records and 1,746 direct injuries in 1.03 and 1.14 s on the laptop. Each replay provided two deterministic completion responses (router and planner) and ran one real digest-verified CSV scan with original row citations. DuckDB and the evaluator independently agreed. Live model wording and Pi latency remain unmeasured.
