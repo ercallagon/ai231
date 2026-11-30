@@ -17,12 +17,16 @@ from me4_voice.index import EVIDENCE_SCHEMA
 
 
 def chart_png():
-    """A small bar chart: the tallest bar is red. Its only text is the axis labels."""
+    """A small bar chart: the tallest bar is red. The original image includes its title."""
     pixmap = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 300, 200), 0)
     pixmap.set_rect(pixmap.irect, (255, 255, 255))
     for x, height, colour in ((20, 60, (0, 0, 255)), (120, 160, (255, 0, 0)), (220, 90, (0, 128, 0))):
         pixmap.set_rect(pymupdf.IRect(x, 200 - height, x + 60, 200), colour)
-    return pixmap.tobytes("png")
+    with pymupdf.open() as pdf:
+        page = pdf.new_page(width=300, height=200)
+        page.insert_image(page.rect, pixmap=pixmap)
+        page.insert_text((12, 18), "Quarterly sales")
+        return page.get_pixmap().tobytes("png")
 
 
 def reply(content):
@@ -71,9 +75,12 @@ class PhotoVisualTests(unittest.TestCase):
     def test_enabled_visual_answers_read_the_original_pixels_and_cite_them_as_a_visual_reading(self):
         seen = {}
 
-        def vision(question, images):
+        def vision(question, images, *, years, chart):
+            self.assertTrue(chart)
+            self.assertEqual(years, ())
             seen["images"] = images
-            return reply({"abstain": False, "source_id": "I1", "answer": "the red middle bar", "count": -1})
+            return reply({"abstain": False, "source_id": "I1", "answer": "the red middle bar", "count": -1,
+                          "requested_series": "sales", "visible_series": "Quarterly sales"})
 
         with patch.object(qa, "complete", side_effect=AssertionError("OCR text used")), \
                 patch.object(qa, "complete_visual", side_effect=vision):
@@ -125,7 +132,8 @@ class PhotoVisualTests(unittest.TestCase):
         with patch.dict(os.environ, {"ME4_VISUAL_ANSWERS": "1"}):
             self.assertTrue(agent.visual_answers_enabled())
             with patch.object(qa, "complete_visual",
-                              return_value=reply({"abstain": False, "source_id": "I1", "answer": "red", "count": -1})):
+                              return_value=reply({"abstain": False, "source_id": "I1", "answer": "red", "count": -1,
+                                                  "requested_series": "", "visible_series": "Quarterly sales"})):
                 result = agent.ask_sync(str(self.db), "What colour is the tallest bar in the chart?", None)
         self.assertEqual(result["sources"][0]["evidence_kind"], "pixels")
 
