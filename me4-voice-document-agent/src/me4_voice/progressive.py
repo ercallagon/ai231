@@ -1,7 +1,8 @@
 """Local native, OCR, and embedding checkpoints in the evidence database."""
 
+from collections import deque
 from contextlib import closing, contextmanager
-from hashlib import sha256
+from hashlib import file_digest, sha256
 from io import BytesIO
 import json
 import os
@@ -28,6 +29,8 @@ VISION_SUFFIXES = {".pdf", ".pptx", *IMAGE_SUFFIXES}
 OCR_LONG_SIDE = 4000  # larger photos are halved until they fit: bounded Pi memory and OCR time
 IMAGE_COVERAGE = 0.15
 OCR_DPI = 180
+OCR_PAGE_BATCH = 8
+OCR_NATIVE_WORDS = 40
 BATCH_SIZE = 16
 DIMENSIONS = 384
 
@@ -53,8 +56,6 @@ def writer(path):
 
 
 def asset_digest(folder, names):
-    from hashlib import file_digest
-
     digest = sha256()
     for name in names:
         with (folder / name).open("rb") as asset:
@@ -68,6 +69,7 @@ def asset_digest(folder, names):
 PASSAGES_SCHEMA = ("CREATE TABLE IF NOT EXISTS progressive_passages (id TEXT PRIMARY KEY, path TEXT NOT NULL, "
                    "fts INTEGER NOT NULL, locator TEXT, embed INTEGER NOT NULL DEFAULT 1)", "CREATE INDEX IF NOT EXISTS progressive_passages_path "
                    "ON progressive_passages (path)",
+                   "CREATE INDEX IF NOT EXISTS progressive_passages_fts ON progressive_passages (fts)",
                    "CREATE TABLE IF NOT EXISTS progressive_progress (key TEXT PRIMARY KEY, value INTEGER NOT NULL)")
 COMMIT_FILES, COMMIT_SECONDS = 32, 1.0
 # CSV and spreadsheet row groups are answered exactly by the table route and stay FTS5-searchable; their column summary
@@ -131,6 +133,8 @@ def forget_source(db, path):
     db.execute("DELETE FROM evidence WHERE rowid IN (SELECT fts FROM progressive_passages WHERE path=?)", (path,))
     db.execute("DELETE FROM progressive_passages WHERE path=?", (path,))
     db.execute("DELETE FROM progressive_sources WHERE path=?", (path,))
+    if table_exists(db, "progressive_ocr"):
+        db.execute("DELETE FROM progressive_ocr WHERE path=?", (path,))
     tables.forget(db, path)
 
 
@@ -245,11 +249,7 @@ def visual_pages(path, data):
         yield "image", pixmap
     elif path.suffix.lower() == ".pdf":
         with pymupdf.open(stream=data, filetype="pdf") as document:
-            for number, page in enumerate(document, 1):
-                coverage = max((abs(pymupdf.Rect(item["bbox"]) & page.rect) / abs(page.rect)
-                                for item in page.get_image_info()), default=0)
-                if coverage >= IMAGE_COVERAGE:
-                    yield f"page {number}", page.get_pixmap(dpi=OCR_DPI)
+            yield from pdf_visual_pages(document, 0, len(document))
     else:
         deck = Presentation(BytesIO(data))
         area = deck.slide_width * deck.slide_height
@@ -258,47 +258,99 @@ def visual_pages(path, data):
                 yield f"slide {number}", pymupdf.Pixmap(picture.image.blob)
 
 
+def pdf_visual_pages(document, start, end):
+    import pymupdf
+
+    for index in range(start, end):
+        page = document[index]
+        coverage = max((abs(pymupdf.Rect(item["bbox"]) & page.rect) / abs(page.rect)
+                        for item in page.get_image_info()), default=0)
+        # Preserve sparse labels and scans as OCR candidates. A substantial existing text layer is searchable already.
+        if coverage >= IMAGE_COVERAGE and len(re.findall(r"\w+", page.get_text())) < OCR_NATIVE_WORDS:
+            dpi = min(OCR_DPI, OCR_LONG_SIDE * 72 / max(page.rect.width, page.rect.height))
+            yield f"page {index + 1}", page.get_pixmap(matrix=pymupdf.Matrix(dpi / 72, dpi / 72))
+
+
 def enrich_ocr(db, root, tessdata):
     import pymupdf
     from pptx.exc import PackageNotFoundError
 
     errors = (OSError, ValueError, RuntimeError, BadZipFile, PackageNotFoundError, KeyError)
-    pending = db.execute("SELECT path, digest FROM progressive_sources WHERE ocr_done=0 ORDER BY path").fetchall()
-    completed = pages = 0
-    for name, digest in pending:
-        path = Path(name)
-        blocks = []
+    with db:
+        db.execute("CREATE TABLE IF NOT EXISTS progressive_ocr (path TEXT PRIMARY KEY, "
+                   "examined INTEGER NOT NULL, total INTEGER NOT NULL, attempted INTEGER NOT NULL)")
+    pending = db.execute("SELECT s.path, digest, coalesce(p.examined, 0), coalesce(p.attempted, 0) "
+                         "FROM progressive_sources s LEFT JOIN progressive_ocr p USING (path) WHERE ocr_done=0")
+    signatures = {}
+
+    def signature(path):
+        stat = path.stat()
+        return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+    def size(row):
         try:
-            data = path.read_bytes()
-            if sha256(data).hexdigest() != digest:
+            signatures[row[0]] = signature(Path(row[0]))
+            return signatures[row[0]][2]
+        except OSError:
+            return 0  # record this file's failure in the processing loop
+
+    queue = deque(sorted(pending.fetchall(), key=lambda row: (size(row), row[0])))
+    checked = set()
+    completed = pages = 0
+
+    def ocr(images):
+        for locator, image in images:
+            with pymupdf.open("pdf", image.pdfocr_tobytes(language="eng", tessdata=str(tessdata))) as text_pdf:
+                yield locator, text_pdf[0].get_text(sort=True).strip()
+
+    while queue:
+        name, digest, start, attempted = queue.popleft()
+        path = Path(name)
+        try:
+            if signature(path) != signatures.get(name):
                 raise ValueError("source_changed")
-            for locator, image in visual_pages(path, data):
-                with pymupdf.open("pdf", image.pdfocr_tobytes(
-                    language="eng", tessdata=str(tessdata),
-                )) as text_pdf:
-                    blocks.append((locator, text_pdf[0].get_text(sort=True).strip()))
+            if name not in checked:
+                with path.open("rb") as source:
+                    if file_digest(source, "sha256").hexdigest() != digest:
+                        raise ValueError("source_changed")
+                checked.add(name)
+            if path.suffix.lower() == ".pdf":
+                # Open file-backed and visit a bounded range; do not hold several books in RAM or reread their bytes.
+                with pymupdf.open(path) as document:
+                    total = len(document)
+                    end = min(start + OCR_PAGE_BATCH, total)
+                    blocks = list(ocr(pdf_visual_pages(document, start, end)))
+            else:
+                blocks = list(ocr(visual_pages(path, path.read_bytes())))
+                end = total = 1  # photos and slide decks are scheduled as single units
+            if signature(path) != signatures[name]:
+                raise ValueError("source_changed")
         except errors as error:
             failure = "source_changed" if error.args == ("source_changed",) else type(error).__name__
             with db:
                 db.execute("UPDATE progressive_sources SET ocr_error=? WHERE path=?", (failure, name))
             continue
         with db:
-            native = {row["id"]: (row["rowid"], row["text"]) for row in db.execute(
-                "SELECT e.rowid, e.id, e.text FROM evidence e WHERE e.rowid IN "
-                "(SELECT fts FROM progressive_passages WHERE path=?)", (name,),
-            )}
             for locator, text in blocks:
                 if not text:
                     continue
                 identity = evidence_id(root, path, digest, locator)
-                if identity in native:
-                    rowid, body = native[identity]
-                    db.execute("UPDATE evidence SET text=? WHERE rowid=?", (body + "\n" + text, rowid))
-                else:
+                native = db.execute("SELECT e.rowid, e.text FROM progressive_passages p "
+                                    "JOIN evidence e ON e.rowid=p.fts WHERE p.id=?", (identity,)).fetchone()
+                if native is None:
                     add_passage(db, identity, name, locator, digest, text)
-            db.execute("UPDATE progressive_sources SET ocr_done=1, ocr_error=NULL WHERE path=?", (name,))
-        completed += 1
+                elif " ".join(text.split()) not in " ".join(native["text"].split()):
+                    db.execute("UPDATE evidence SET text=? WHERE rowid=?",
+                               (native["text"] + "\n" + text, native["rowid"]))
+                    db.execute("DELETE FROM progressive_vectors WHERE id=?", (identity,))
+            attempted += len(blocks)
+            db.execute("INSERT OR REPLACE INTO progressive_ocr VALUES (?, ?, ?, ?)", (name, end, total, attempted))
+            db.execute("UPDATE progressive_sources SET ocr_done=?, ocr_error=NULL WHERE path=?", (end == total, name))
         pages += len(blocks)
+        if end < total:
+            queue.append((name, digest, end, attempted))
+        else:
+            completed += 1
     return completed, pages
 
 
@@ -317,28 +369,31 @@ def load_model(path):
 
 
 def enrich_bge(db, model_path):
-    pending = db.execute(
-        f"SELECT e.id, {embedding_text(db)} AS text FROM progressive_passages p JOIN evidence e ON e.rowid=p.fts "
-        "JOIN progressive_sources s ON p.path=s.path LEFT JOIN progressive_vectors v ON p.id=v.id "
-        "WHERE s.ocr_done=1 AND v.id IS NULL AND p.embed ORDER BY p.fts"
-    ).fetchall()
-    if not pending:
-        return 0
-    model = load_model(model_path)
-    import numpy as np
+    count, after = 0, 0
+    model = None
+    while rows := db.execute(
+        f"SELECT p.fts, e.id, {embedding_text(db)} AS text FROM progressive_passages p "
+        "JOIN evidence e ON e.rowid=p.fts LEFT JOIN progressive_vectors v ON p.id=v.id "
+        "WHERE p.fts>? AND v.id IS NULL AND p.embed ORDER BY p.fts LIMIT ?", (after, BATCH_SIZE)
+    ).fetchall():
+        if model is None:
+            import numpy as np
 
-    for offset in range(0, len(pending), BATCH_SIZE):
-        batch = pending[offset:offset + BATCH_SIZE]
+            model = load_model(model_path)
         vectors = np.asarray(list(model.passage_embed(
-            [" ".join(row["text"].split()) for row in batch], batch_size=BATCH_SIZE,
+            [" ".join(row["text"].split()) for row in rows], batch_size=BATCH_SIZE,
         )), dtype="<f4")
-        if vectors.shape != (len(batch), DIMENSIONS) or not np.isfinite(vectors).all():
+        if vectors.shape != (len(rows), DIMENSIONS) or not np.isfinite(vectors).all():
             raise ValueError("BGE returned invalid passage vectors.")
         with db:
             db.executemany("INSERT INTO progressive_vectors VALUES (?, ?)", (
-                (row["id"], vector.tobytes()) for row, vector in zip(batch, vectors, strict=True)
+                (row["id"], vector.tobytes()) for row, vector in zip(rows, vectors, strict=True)
             ))
-    return len(pending)
+            db.execute("INSERT INTO progressive_progress VALUES ('vector_revision', 1) "
+                       "ON CONFLICT(key) DO UPDATE SET value=value+1")
+        count += len(rows)
+        after = rows[-1]["fts"]
+    return count
 
 
 def status(db, *, visual_hints=True):
@@ -356,6 +411,11 @@ def status(db, *, visual_hints=True):
     vectors = db.execute("SELECT count(*) FROM progressive_vectors").fetchone()[0]
     progress = dict(db.execute("SELECT key, value FROM progressive_progress")) if table_exists(
         db, "progressive_progress") else {}
+    ocr = None
+    if table_exists(db, "progressive_ocr"):
+        examined, attempted = db.execute("SELECT coalesce(sum(examined), 0), "
+                                         "coalesce(sum(attempted), 0) FROM progressive_ocr").fetchone()
+        ocr = {"examined": examined, "attempted": attempted}
     native_total = progress.get("native_total", files)
     native_pending = max(0, native_total - progress.get("native_done", native_total))
     failures = [dict(row) for row in db.execute(
@@ -374,15 +434,12 @@ def status(db, *, visual_hints=True):
         state = "ready" if passages or visual_count else "empty"
     return {"state": state, "files": files, "ocr_pending": pending, "passages": passages,
             "vectors": vectors, "embeddable": embeddable, "failures": failures, "native_total": native_total,
-            "native_pending": native_pending, "visual_pages": visual_count}
+            "native_pending": native_pending, "visual_pages": visual_count, "ocr": ocr}
 
 
 def dense_ready(index):
-    """BGE serves once enrichment has finished for every file that indexed. Files that failed alone ('incomplete')
-    do not hold the rest back: Pi 2026-11-27, one corrupt PDF in a ZIP kept a whole uploaded corpus on FTS5."""
-    return (index["state"] == "ready" or (index["state"] == "incomplete" and index["passages"] > 0
-                                          and not index["ocr_pending"]
-                                          and index["vectors"] >= index.get("embeddable", index["passages"])))
+    """Hybrid search can use committed vectors; FTS5 still searches every published passage."""
+    return bool(index["vectors"] or index.get("visual_pages"))
 
 
 PACKAGE_FORMAT = "swift-knowledge-1"
@@ -529,8 +586,8 @@ def adopt_enrichment(db, seed_path):
         for name, digest in pending:
             if digest not in seed.ocr_digests:
                 continue
-            local = {row[0]: (row[1], row[2]) for row in db.execute(
-                "SELECT e.locator, e.rowid, e.text FROM evidence e WHERE e.rowid IN "
+            local = {row[0]: (row[1], row[2], row[3]) for row in db.execute(
+                "SELECT e.locator, e.rowid, e.text, e.id FROM evidence e WHERE e.rowid IN "
                 "(SELECT fts FROM progressive_passages WHERE path=?)", (name,))}
             try:
                 seeded = seed.ocr(digest)
@@ -539,13 +596,14 @@ def adopt_enrichment(db, seed_path):
             if any(not isinstance(locator, str) or not isinstance(text, str) for locator, text in seeded.items()):
                 continue
             if any(locator not in seeded or not seeded[locator].startswith(text)
-                   for locator, (_, text) in local.items()):
+                   for locator, (_, text, _) in local.items()):
                 continue  # the seed's native text differs from this extraction: do the OCR here
             with db:
                 for locator, text in seeded.items():
                     if locator in local:
                         if text != local[locator][1]:
                             db.execute("UPDATE evidence SET text=? WHERE rowid=?", (text, local[locator][0]))
+                            db.execute("DELETE FROM progressive_vectors WHERE id=?", (local[locator][2],))
                     else:
                         add_passage(db, evidence_id(root, Path(name), digest, locator), name, locator, digest, text)
                 db.execute("UPDATE progressive_sources SET ocr_done=1, ocr_error=NULL WHERE path=?", (name,))
@@ -567,6 +625,9 @@ def adopt_enrichment(db, seed_path):
                  and valid_vector(vector)]
         with db:
             db.executemany("INSERT INTO progressive_vectors VALUES (?, ?)", found)
+            if found:
+                db.execute("INSERT INTO progressive_progress VALUES ('vector_revision', 1) "
+                           "ON CONFLICT(key) DO UPDATE SET value=value+1")
         return ocr_files, len(found)
 
 
@@ -634,10 +695,15 @@ def ingest(db_path, root, tessdata, model_path, seed=None, include=None):
             ocr_files, vectors = adopt_enrichment(db, source)
             adopted_ocr, adopted_vectors = adopted_ocr + ocr_files, adopted_vectors + vectors
         prior = status(db)
-        ocr_done, ocr_pages = enrich_ocr(db, root, tessdata)
-        ocr_s = monotonic() - started - native_s
+        bge_started = monotonic()
         embedded = enrich_bge(db, model_path)
-        bge_s = monotonic() - started - native_s - ocr_s
+        ocr_started = monotonic()
+        first_bge_s = ocr_started - bge_started
+        ocr_done, ocr_pages = enrich_ocr(db, root, tessdata)
+        final_bge_started = monotonic()
+        ocr_s = final_bge_started - ocr_started
+        embedded += enrich_bge(db, model_path)
+        bge_s = first_bge_s + monotonic() - final_bge_started
         return status(db) | {"native_reused": reused, "native_processed": indexed,
                              "ocr_files_processed": ocr_done, "ocr_pages_processed": ocr_pages,
                              "vectors_reused": prior["vectors"], "vectors_processed": embedded,
@@ -762,7 +828,10 @@ def vector_matrix(db, visual_hints):
                                 f"LIMIT 1), (SELECT id FROM {table} ORDER BY rowid DESC LIMIT 1) FROM {table}").fetchone())
 
     path = db.execute("PRAGMA database_list").fetchone()[2]
-    identity = (path, hints, version("progressive_vectors"), version("progressive_visual_hints") if hints else None)
+    revision = (db.execute("SELECT value FROM progressive_progress WHERE key='vector_revision'").fetchone()
+                if table_exists(db, "progressive_progress") else None)
+    identity = (path, hints, revision[0] if revision else 0, version("progressive_vectors"),
+                version("progressive_visual_hints") if hints else None)
     with _MATRICES_LOCK:
         cached = _MATRICES.get(identity[:2]) if path else None
         if cached and cached[0] == identity:

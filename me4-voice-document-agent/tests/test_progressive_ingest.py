@@ -216,3 +216,102 @@ class ProgressiveRetrievalTest(unittest.TestCase):
         self.assertEqual(result["status"], "abstained")
         self.assertEqual(result["reason"], "insufficient_evidence")
         self.assertEqual(result["sources"], [])
+
+
+class ProgressiveEnrichmentTest(unittest.TestCase):
+    def test_native_semantic_search_and_page_checkpoints_during_ocr(self):
+        import os
+        from time import monotonic
+
+        import pymupdf
+
+        from me4_voice.__main__ import retrieve_evidence
+        from me4_voice.index import source_current
+
+        model = Path(os.environ.get("ME4_TEST_BGE_MODEL", "/nonexistent"))
+        tessdata = Path(os.environ.get("ME4_TEST_TESSDATA", "/nonexistent"))
+        if not (model / "model_optimized.onnx").is_file() or not (tessdata / "eng.traineddata").is_file():
+            self.skipTest("local ME4_TEST_BGE_MODEL and ME4_TEST_TESSDATA required")
+
+        base = Path(self.enterContext(TemporaryDirectory()))
+        root = base / "originals"
+        root.mkdir()
+        db_path = base / "documents.sqlite"
+        (root / "manual.txt").write_text("The automobile requires gasoline.")
+        (root / "distractor.txt").write_text("The orchard grows peaches and pears.")
+
+        def make_pdf(name, labels):
+            with pymupdf.open() as dst, pymupdf.open() as raster:
+                for label in labels:
+                    image = raster.new_page(width=420, height=180)
+                    image.insert_text((32, 90), label, fontsize=21)
+                    page = dst.new_page(width=420, height=180)
+                    page.insert_image(page.rect, pixmap=image.get_pixmap())
+                # A searchable text layer makes this image-heavy page ineligible for OCR.
+                if len(labels) > 1:
+                    dst[0].insert_text((32, 20), "Page header")
+                    dst[-1].insert_textbox(dst[-1].rect, "archived notes " * 30, fontsize=8)
+                dst.save(root / name)
+
+        make_pdf("a_book.pdf", ["Orchid permit", "Violet permit", "Garden appendix"])
+        make_pdf("z_notice.pdf", ["Pump approval"])
+        real = progressive.pdf_visual_pages
+        order = []
+        started = monotonic()
+        early = {}
+
+        def observe(document, start, end):
+            name = Path(document.name).name
+            order.append((name, start))
+            if not early:
+                with closing(sqlite3.connect(db_path)) as reader:
+                    hits, index, _ = retrieve_evidence(reader, "What fuel does a car need?", model)
+                    self.assertEqual((index["retrieval"], index["vectors"], index["ocr_pending"]), ("bge", 4, 2))
+                    self.assertEqual(Path(hits[0]["path"]).name, "manual.txt")
+                    self.assertTrue(source_current(hits[0]))
+                    self.assertEqual(retrieve(reader, "What fuel does a car need?"), [])
+                    early["seconds"] = monotonic() - started
+            if (name, start) == ("a_book.pdf", 1):
+                raise KeyboardInterrupt("simulate stopping between committed page ranges")
+            yield from real(document, start, end)
+
+        with patch.object(progressive, "OCR_PAGE_BATCH", 1), \
+                patch.object(progressive, "pdf_visual_pages", side_effect=observe), \
+                self.assertRaises(KeyboardInterrupt):
+            progressive.ingest(db_path, root, tessdata, model)
+        self.assertEqual(order, [("z_notice.pdf", 0), ("a_book.pdf", 0), ("a_book.pdf", 1)])
+        with closing(sqlite3.connect(db_path)) as reader:
+            reader.row_factory = sqlite3.Row
+            orchid = retrieve(reader, "orchid")[0]
+            self.assertEqual(orchid["locator"], "page 1")
+            self.assertTrue(source_current(orchid))
+            snapshot = progressive.status(reader)
+            self.assertEqual(snapshot["ocr"], {"examined": 2, "attempted": 2})
+            self.assertEqual(snapshot["vectors"], 3)
+            self.assertIsNone(reader.execute("SELECT 1 FROM progressive_vectors WHERE id=?",
+                                             (orchid["id"],)).fetchone())
+
+        resumed = []
+
+        def remaining(document, start, end):
+            resumed.append((Path(document.name).name, start))
+            yield from real(document, start, end)
+
+        resume_start = monotonic()
+        with patch.object(progressive, "OCR_PAGE_BATCH", 1), \
+                patch.object(progressive, "pdf_visual_pages", side_effect=remaining):
+            final = progressive.ingest(db_path, root, tessdata, model)
+        resume_s = monotonic() - resume_start
+        self.assertEqual(resumed, [("a_book.pdf", 1), ("a_book.pdf", 2)])
+        self.assertEqual((final["native_reused"], final["native_processed"], final["ocr_pages_processed"]), (4, 0, 1))
+        self.assertEqual(final["ocr"], {"examined": 4, "attempted": 3})
+        self.assertEqual((final["state"], final["passages"], final["vectors"]), ("ready", 6, 6))
+        with closing(sqlite3.connect(db_path)) as reader:
+            reader.row_factory = sqlite3.Row
+            self.assertEqual(retrieve(reader, "orchid")[0]["id"], orchid["id"])
+            self.assertEqual(reader.execute("SELECT count(DISTINCT id) FROM evidence").fetchone()[0], 6)
+        unchanged = progressive.ingest(db_path, root, tessdata, model)
+        self.assertEqual((unchanged["native_processed"], unchanged["ocr_pages_processed"],
+                          unchanged["vectors_processed"]), (0, 0, 0))
+        print(f"Enrichment smoke: semantic query by {early['seconds']:.3f}s, resume {resume_s:.3f}s, "
+              f"{final['vectors']} final vectors")

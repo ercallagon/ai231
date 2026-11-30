@@ -746,7 +746,11 @@ function renderUpload(record) {
   if (snapshot) {
     messages.push(`${snapshot.indexed_files} of ${record.formats?.ready_for_ingest ?? snapshot.files} files searchable · ${snapshot.passages} passages.`);
     if (record.active && record.phase === "indexing") {
-      messages.push(`You can ask questions now. OCR pending on ${snapshot.ocr_pending} files. ${snapshot.vectors} passages embedded.`);
+      messages.push(`You can ask questions now. ${snapshot.vectors} of ${snapshot.embeddable} passages embedded.`);
+      messages.push(`OCR pending on ${snapshot.ocr_pending} files.`);
+      if (snapshot.ocr) {
+        messages.push(`OCR checkpoints cover ${snapshot.ocr.examined} pages or files, with ${snapshot.ocr.attempted} images processed.`);
+      }
     }
   } else if (importRunning(record)) {
     messages.push("The previous index stays available until the new archive has searchable passages.");

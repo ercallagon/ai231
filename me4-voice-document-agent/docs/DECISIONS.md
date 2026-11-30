@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Publish native vectors before OCR (unreleased)
+
+Keep the SQLite writer, FTS5, BGE and PyMuPDF/Tesseract. Commit native evidence as before, publish native BGE batches, then schedule OCR by source size with a rotating eight-page PDF batch. Commit the scan cursor and evidence together. Skip PDF OCR where a substantial native text layer already exists, and embed new or changed evidence in a final pass. Hybrid retrieval uses committed vectors alongside all searchable FTS5 rows. Version the vector cache on inserts and invalidate an affected vector when its text changes. The existing knowledge-package completion gate still requires finished OCR and embedding. The dashboard shows vector coverage and committed OCR progress. Mixed text/image pages with substantial native text can still hide distinct raster labels. The fixed word threshold and Pi resource behavior need representative hardware qualification.
+
 ## Keep bounded evidence reader isolated pending live search adapter (2026-11-30)
 
 The native LangChain reader passed three additional cached-source live turns: two mixed turns preserved source constraints and ignored unrelated conversational context in three model calls, improving on the recorded five-call incumbent mixed turn. A simple contextual web follow-up used an extra call and was slower, so the current fast path remains. Since the test reader consumed preselected synthetic pages and did not exercise live Tavily retrieval, do not integrate it into production yet. A promotion requires an authorized matched test that hands the existing research service's actual source records into the native reader, retains exact URL/date provenance, and keeps mixed turns within three model calls without degrading simple routes. [Evidence](evidence/bounded-reader-followup.json)

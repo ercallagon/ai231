@@ -1,5 +1,11 @@
 # Submission checkpoint
 
+## Progressive enrichment after Marrowfen (unreleased, laptop)
+
+Swift 1.3.3 on the Pi published 4,130 native passages across 13 files. After more than 20 minutes of enrichment, nine files still needed OCR and none of the 2,130 embeddable passages had vectors. See the saved Marrowfen qualification and monitor trace under ignored `scratch/marrowfen/`.
+
+On a matched four-file laptop fixture with real local BGE and Tesseract, 1.3.3 started OCR at 0.28 s with zero vectors and the paraphrased query missed. The candidate retrieved the exact original by 1.25 s with 4 vectors and both OCR files pending. After ingest, both versions returned the correct source with 6 vectors. End-to-end time was 2.11 s versus 1.65 s, OCR attempts were 4 versus 3, and peak RSS in this single-process measurement was 348 versus 456 MiB. Interrupting between page batches left the committed evidence searchable. Resume took 0.68 s, reused all four sources, and retained the original evidence ID. An unchanged rerun did zero extraction, OCR, or embedding work. Focused tests cover SQLite recovery, mixed ZIP OCR, package reuse and benchmark deadline behavior. Pi scale and memory remain to be verified.
+
 ## Swift 1.3.3 release
 
 Tag `me4-capability-rc-b0851650f0d8` at `b0851650f0d84a432ec16a6c49ea2ffc172358b6`. The code-only SHA-256 is `f40de82f5bd3b8fc02a4aa80d82efa408339eaa96dbbf020ee29f38ac30557b4` (two local builds and a fresh sparse checkout agree). The full SHA-256 is `0f14eeaaf8891717c3e85309d10e665d213a0a880b8bff1e6c869f5f20bd0c67` (140 checksum-verified wheels reused under the identical lock). Update with `swift update` and restore the prior installation with `swift rollback`. Deck title context requires a new progressive index. The bounded reader remains experimental.
