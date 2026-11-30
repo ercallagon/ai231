@@ -34,9 +34,13 @@ requested part lacks support. Keep each claim concise and factual."""
 
 
 def turn(question, read_local, read_public, tool_request, synthesis_request, *,
-         today, domains=(), public_clause=None, trace=None):
+         today, domains=(), public_clause=None, trace=None, history=(), allowed_kinds=("documents", "web"),
+         document_query=None, web_query=None):
     """The caller supplies the authorized public clause and domains for an already scoped mixed request."""
     started = perf_counter()
+    allowed_kinds = set(allowed_kinds)
+    if not allowed_kinds or not allowed_kinds <= {"documents", "web"}:
+        return {"status": "abstained", "claims": [], "latency_ms": (perf_counter()-started)*1000, "trace": trace}
     records = {}
     checks = []
     available = set()
@@ -63,20 +67,24 @@ def turn(question, read_local, read_public, tool_request, synthesis_request, *,
     @cache
     def documents() -> str:
         """Retrieve local original evidence records for this request."""
-        return save("documents", read_local(question))
+        return save("documents", read_local(document_query or question))
 
     @tool(return_direct=True)
     @cache
     def web() -> str:
         """Retrieve public evidence, enforcing the request's original source restriction."""
-        query = public_clause if public_clause is not None else question
+        query = web_query or public_clause or question
         return save("web", read_public(query, domains))
 
     @tool(return_direct=True)
     def mixed_evidence() -> str:
         """Retrieve both local records and records from the authorized public source."""
-        return json.dumps({"documents": json.loads(documents.invoke({})),
-                           "web": json.loads(web.invoke({}))}, ensure_ascii=False)
+        values = {}
+        if "documents" in allowed_kinds:
+            values["documents"] = json.loads(documents.invoke({}))
+        if "web" in allowed_kinds:
+            values["web"] = json.loads(web.invoke({}))
+        return json.dumps(values, ensure_ascii=False)
 
     if public_clause is not None and (not domains or public_clause == question
                                      or public_clause not in agent.web_clauses(question).values()):
@@ -88,18 +96,26 @@ def turn(question, read_local, read_public, tool_request, synthesis_request, *,
             trace.setdefault("calls", []).append(name)
         return tool_request(messages, tools)
 
-    read_tools = [mixed_evidence] if public_clause is not None else [documents, web]
+    if allowed_kinds == {"documents", "web"} and public_clause is not None:
+        read_tools = [mixed_evidence]
+    elif allowed_kinds == {"documents", "web"}:
+        read_tools = [documents, web]
+    else:
+        read_tools = [documents if "documents" in allowed_kinds else web]
     native = create_agent(chat_model(recorder), read_tools,
                           middleware=[ModelCallLimitMiddleware(run_limit=1, exit_behavior="end")],
                           system_prompt=f"Today is {today.isoformat()}. Call the appropriate evidence read tool. "
                                         "It uses the current request and the caller's source restrictions. "
                                         "A separate step will synthesize the answer.")
-    native.invoke({"messages": [("user", question)]}, {"max_concurrency": 1})
+    context = agent.recent_context(history) if history else []
+    native.invoke({"messages": [("user", json.dumps({"question": question, "recent_turns": context},
+                                                        ensure_ascii=False))]}, {"max_concurrency": 1})
     if not records:
         return {"status": "abstained", "claims": [], "latency_ms": (perf_counter()-started)*1000,
                 "trace": trace}
-    missing = sorted({"documents", "web"} - available) if public_clause is not None else []
+    missing = sorted(allowed_kinds - available) if len(allowed_kinds) > 1 and public_clause is not None else []
     data, elapsed = synthesis_request(PROMPT, json.dumps({"question": question, "as_of": today.isoformat(),
+                                                         "recent_turns": context,
                                                          "missing_source_kinds": missing,
                                                          "evidence": list(records.values())},
                                                          ensure_ascii=False), "native_grounded_answer",

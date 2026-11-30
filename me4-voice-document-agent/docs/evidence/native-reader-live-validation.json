@@ -1,0 +1,43 @@
+{
+  "date": "2026-11-30",
+  "base_commit": "f94baae445aaef9009402e5954fb62b0d9e82f63",
+  "qualification": "not_qualified",
+  "provider": "OpenRouter",
+  "model": "google/gemini-3.1-flash-lite",
+  "served_provider": "Google AI Studio",
+  "authorization": "additional OpenRouter budget approved up to USD 0.02",
+  "experiment": {
+    "input_path": "existing dashboard POST /api/turn via laptop aiohttp TestClient",
+    "synthetic_authorization": true,
+    "evidence": "frozen synthetic saved pages; no Tavily or Deepgram",
+    "attempted_case": "news",
+    "planned_cases": ["news", "entity", "mixed", "heldout", "independent_mixed"],
+    "stopped_after_first_failure": true
+  },
+  "attempted_case_result": {
+    "route": "not captured",
+    "answer": "no result returned to dashboard handler",
+    "failure": "AttributeError after three successful OpenRouter responses; exact frame was not captured",
+    "model_calls": 3,
+    "calls": [
+      {"stage": "swift_route", "provider_ms": 2299.081, "prompt_tokens": 1388, "completion_tokens": 109, "cost_usd": 0.0005105},
+      {"stage": "evidence_tool_read", "provider_ms": 1255.558, "prompt_tokens": 96, "completion_tokens": 173, "cost_usd": 0.0002835},
+      {"stage": "native_grounded_answer", "provider_ms": 1734.144, "prompt_tokens": 346, "completion_tokens": 133, "cost_usd": 0.000286}
+    ],
+    "provider_latency_sum_ms": 5288.783,
+    "actual_cost_usd": 0.00108,
+    "answer_correctness": "not assessable; no answer reached the caller",
+    "citation_support": "not assessable"
+  },
+  "matched_incumbent_reference": {
+    "case": "news",
+    "status": "answered",
+    "model_calls": 2,
+    "elapsed_ms": 4784.89,
+    "cost_usd": 0.00075325,
+    "source": "scratch/scoped-live-88cbfa1.jsonl"
+  },
+  "offline_checks": {"native_evidence_tests": "4 passed", "dashboard_api_smoke": "200 with test response; no provider"},
+  "unrun_cases": ["entity", "mixed", "heldout", "independent_mixed"],
+  "decision": "Do not promote. Stop further orchestration experiments until the post-inference AttributeError is independently located and fixed offline. The mixed-turn three-call and answer-quality gates remain untested."
+}

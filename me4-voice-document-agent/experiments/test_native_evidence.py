@@ -60,6 +60,34 @@ def test_recorded_runaway_completes_with_original_query():
     assert result["status"] == "answered" and result["claims"][0]["evidence_id"] == "W2"
 
 
+def test_contextual_route_uses_resolved_query_but_keeps_original_question_and_history():
+    question = "And what's its current population?"
+    history = [{"user": "What's the capital of Australia?", "swift": "The capital of Australia is Canberra.",
+                "route": "direct", "status": "answered"}]
+    row = {"id": "W2", "source": "https://statistics.example.org/canberra", "locator": "city estimate",
+           "text": "Canberra city had an estimated population of 400,000 residents on 29 November 2026."}
+
+    def tools(messages, schemas):
+        user = json.loads(messages[-1]["content"])
+        assert user == {"question": question, "recent_turns": history}
+        assert [schema["function"]["name"] for schema in schemas] == ["web"]
+        return tool_reply("web", {"query": "rewritten unrelated query"})
+
+    def public(query, domains):
+        assert query == "Canberra population estimate today" and domains == ()
+        return [row]
+
+    def synth(prompt, content, name, schema, **kwargs):
+        payload = json.loads(content)
+        assert payload["question"] == question and payload["recent_turns"] == history
+        assert payload["evidence"] == [row]
+        return synthesis_reply([row])
+
+    result = turn(question, lambda _: pytest.fail("unexpected local read"), public, tools, synth, today=TODAY,
+                  history=history, allowed_kinds=("web",), web_query="Canberra population estimate today")
+    assert result["status"] == "answered" and result["claims"][0]["evidence_id"] == "W2"
+
+
 @pytest.mark.parametrize("official_available", [True, False])
 def test_independent_mixed_read_binds_scope_and_keeps_supported_claims(official_available):
     question = "When did our depot open, and when was the canal restored? Check canal.example.org."
