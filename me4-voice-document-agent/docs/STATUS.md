@@ -1,5 +1,9 @@
 # Submission checkpoint
 
+## Marrowfen CSV calculation correction (unreleased, laptop)
+
+Swift 1.3.3 routed the NOAA question to data and returned `plan_refused` in 31.08 s on the Pi. The planner prohibited the requested count and sum, and the 50,000-row indexed prefix could not support an exact result over the full CSV. An offline replay of the original wording and a paraphrase through the production agent returned 7,689 Texas records and 1,746 direct injuries in 1.03 and 1.14 s on the laptop. Each replay provided two deterministic completion responses (router and planner) and ran one real digest-verified CSV scan with original row citations. DuckDB and the evaluator independently agreed. Live model wording and Pi latency remain unmeasured.
+
 ## Progressive enrichment after Marrowfen (unreleased, laptop)
 
 Swift 1.3.3 on the Pi published 4,130 native passages across 13 files. After more than 20 minutes of enrichment, nine files still needed OCR and none of the 2,130 embeddable passages had vectors. See the saved Marrowfen qualification and monitor trace under ignored `scratch/marrowfen/`.

@@ -315,9 +315,9 @@ class AnswerTests(Corpus):
         self.assertEqual(self.ask("weather in Paris", table=ledger)["reason"], "no_matching_table")
         with closing(sqlite3.connect(self.db_path)) as db, db:
             db.execute("UPDATE data_tables SET truncated=1 WHERE id=?", (ledger,))
-        self.assertEqual(self.ask("units by region", table=ledger, column="units")["reason"], "table_truncated")
+        self.assertEqual(self.ask("units by region", table=ledger, column="units", group_by="region")["reason"], "table_truncated")
         (self.root / "ledger.csv").write_text(LEDGER + "7,South,Foam,approved,1,1\n")
-        self.assertEqual(self.ask("units by region", table=ledger, column="units")["reason"], "source_changed_reingest")
+        self.assertEqual(self.ask("units by region", table=ledger, column="units", group_by="region")["reason"], "source_changed_reingest")
 
     def test_concurrent_queries_on_read_only_connections_agree(self):
         ledger = self.table_id("ledger.csv")
@@ -486,3 +486,45 @@ class DelimiterTests(unittest.TestCase):
 
     def test_an_ambiguous_sample_still_falls_back_to_the_sniffer(self):
         self.assertEqual(tables.sniff("one value\nanother\n").delimiter, ",")
+
+
+def test_agent_count_and_sum_use_the_complete_verified_csv(tmp_path):
+    root = tmp_path / "documents"
+    root.mkdir()
+    original = root / "register.csv"
+    original.write_text("State,Injuries,Note\nAlaska,1,first\nTexas,2,\"first\nreport\"\nTexas,,pending\nTexas,4,last\n")
+    db_path = tmp_path / "documents.sqlite"
+    with closing(sqlite3.connect(db_path)) as db, patch.object(tables, "MAX_ROWS", 2):
+        db.row_factory = sqlite3.Row
+        publish_native(db, root, {"root": str(root)})
+        table, = tables.catalog(db)
+    assert table["truncated"] and table["row_count"] == 2
+    calls = []
+
+    def provider(prompt, body, name, schema, **kwargs):
+        calls.append(name)
+        question = json.loads(body)["question"]
+        if name == "swift_route":
+            route = {"route": "data", "answer": "", "document_query": question, "web_clause": 0,
+                     "task_goal": "", "task_publish": False, "task_edit": False}
+            return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(route)}}]}, 0
+        assert name == "table_query"
+        assert json.loads(body)["tables"][0]["indexed_prefix"]
+        assert "with_row_count" in schema["required"]
+        return plan(table=table["id"], column="Injuries", with_row_count=True,
+                    filters=[{"column": "State", "op": "eq", "value": "Texas"}])
+
+    with patch.object(agent.openrouter, "request_completion", side_effect=provider), \
+            patch.object(agent, "compose", side_effect=AssertionError("unexpected escalation")):
+        result = agent.turn(db_path, "From register.csv, show the Texas record count and total injuries.", web=False)
+        assert (result["route"], result["status"]) == ("data", "answered")
+        assert result["calculation"]["matched_row_count"] == 3
+        assert result["calculation"]["results"][0]["value"] == "6"
+        assert result["calculation"]["results"][0]["nulls"] == 1
+        assert result["calculation"]["rows"] == [3, 4, 5]
+        assert result["sources"] == [{"path": str(original), "locator": "rows 3–5, column Injuries",
+                                      "quote": "count(*) and sum(Injuries) where State is Texas over 3 of 4 rows"}]
+        assert calls.count("table_query") == 1
+        original.write_text(original.read_text() + "Texas,99,changed\n")
+        refused = agent.turn(db_path, "From register.csv, show the Texas record count and total injuries.", web=False)
+        assert refused["reason"] == "source_changed_reingest" and not refused["sources"]

@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Use one plan for spreadsheet counts and shared-filter aggregates
+
+Extend the existing data route and validated plan to request a row count alongside an ungrouped scalar aggregate on the same filtered rows. When a plain CSV exceeds the indexed prefix, run that bounded calculation against its digest-verified original with the same CSV reader and Decimal arithmetic. Preserve the index, row locators and existing executor for other plans. Full scans are capped at 128 MiB and 250,000 records, and the header must match the indexed schema. Retain DuckDB as an independent cross-check. It is available in the earlier laptop experiment environment and is absent from the deployed dependencies.
+
 ## Publish native vectors before OCR (unreleased)
 
 Keep the SQLite writer, FTS5, BGE and PyMuPDF/Tesseract. Commit native evidence as before, publish native BGE batches, then schedule OCR by source size with a rotating eight-page PDF batch. Commit the scan cursor and evidence together. Skip PDF OCR where a substantial native text layer already exists, and embed new or changed evidence in a final pass. Hybrid retrieval uses committed vectors alongside all searchable FTS5 rows. Version the vector cache on inserts and invalidate an affected vector when its text changes. The existing knowledge-package completion gate still requires finished OCR and embedding. The dashboard shows vector coverage and committed OCR progress. Mixed text/image pages with substantial native text can still hide distinct raster labels. The fixed word threshold and Pi resource behavior need representative hardware qualification.

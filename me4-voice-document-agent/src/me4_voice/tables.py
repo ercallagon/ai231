@@ -8,14 +8,20 @@ original file, sheet and row numbers. A table cut at the row limit never gets an
 
 import csv
 from decimal import Decimal, InvalidOperation, localcontext
+from hashlib import file_digest
 import io
 import json
+import os
+from pathlib import Path
 import re
 from time import perf_counter
 
 from . import ooxml, openrouter
 
 MAX_ROWS, MAX_COLUMNS, ROW_GROUP = 50_000, 200, 25
+FULL_CSV_MAX_BYTES = 128 * 1024 * 1024
+FULL_CSV_MAX_ROWS = 250_000
+CSV_SCALARS = {"count", "sum", "average", "min", "max", "count_distinct"}
 TABLE_SUFFIXES = {".csv", ".xlsx"}
 # The table parse a progressive index records per spreadsheet. A file parsed by an older parser is parsed again on
 # the next ingest (its digest alone would reuse it); nothing else is re-read. 2: title rows, section rows that end at
@@ -35,6 +41,7 @@ PLAN_SCHEMA = {
     "type": "object",
     "properties": {
         "abstain": {"type": "boolean"},
+        "with_row_count": {"type": "boolean"},
         "table": {"type": "string"},
         "operation": {"type": "string", "enum": list(OPERATIONS)},
         "column": {"type": "string"},
@@ -47,7 +54,7 @@ PLAN_SCHEMA = {
         "compare_column": {"type": "string"},
         "across": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["abstain", "table", "operation", "column", "filters", "group_by", "compare_column", "across"],
+    "required": ["abstain", "table", "operation", "column", "filters", "group_by", "compare_column", "across", "with_row_count"],
     "additionalProperties": False,
 }
 PLAN_PROMPT = (
@@ -63,8 +70,11 @@ PLAN_PROMPT = (
     "(YYYY-MM-DD) as plain text. Set group_by to a column only when the question asks per group; to compare "
     "groups such as two varieties, set group_by to that column and do not filter it (each filter must hold for "
     "the same row). "
-    "If answering needs two or more separate calculations, such as one row's value compared with an average or "
-    "total, set abstain=true; comparing groups with group_by is one calculation. "
+    "If the user asks for both the number of matching rows and a scalar aggregate over those same rows, "
+    "set with_row_count=true and put the other aggregate in operation. Count rows, including rows with an "
+    "empty aggregate cell. Otherwise set with_row_count=false. Use one shared set of filters. "
+    "If the question requires independently filtered or compared calculations that the plan cannot represent, "
+    "set abstain=true. A CSV with an indexed prefix may still support a full-file scalar aggregate. "
     "If the tables cannot answer it exactly, set abstain=true. Leave unused text fields empty."
 )
 
@@ -154,13 +164,13 @@ def build_table(rows, truncated, sheet=None):
             "truncated": truncated or width < max(len(cells) for _, cells in rows)}
 
 
-def sniff(text):
+def sniff(text, *, partial=False):
     """Pick the delimiter that splits the first lines into one consistent column count (>1), as csv.reader parses
     them. csv.Sniffer is superlinear and often inconclusive: on a 1,553-file corpus it spent 0.43 s per ledger
     (155 of 160 s of native parsing) before falling back to csv.excel. Sniffer still decides ambiguous samples."""
     lines = text[:65536].splitlines()[:40]
     if len(lines) > 1:
-        sample = "\n".join(lines[:-1] if len(text) > 65536 else lines)
+        sample = "\n".join(lines[:-1] if partial or len(text) > 65536 else lines)
         consistent = []
         for delimiter in ",;\t|":
             widths = {len(row) for row in csv.reader(io.StringIO(sample), delimiter=delimiter) if row}
@@ -291,6 +301,11 @@ def specific_terms(question):
     return terms
 
 
+def term_stem(term):
+    stem = term.casefold().removesuffix("'s")
+    return stem[:-1] if len(stem) > 4 and stem.endswith("s") else stem
+
+
 def unsupported_terms(db, table, question):
     """Terms the question names that appear nowhere in the table: its file, sheet, columns or cells. Pi 2026-11-27:
     "When is the North region cutoff for Kelp packing?" was answered as the maximum Week where Block is North from a
@@ -299,8 +314,7 @@ def unsupported_terms(db, table, question):
                       *(c["name"] for c in table["columns"])]).casefold()
     missing = []
     for term in specific_terms(question):
-        stem = term.casefold().removesuffix("'s")
-        stem = stem[:-1] if len(stem) > 4 and stem.endswith("s") else stem
+        stem = term_stem(term)
         if stem in names or db.execute("SELECT 1 FROM data_rows WHERE table_id=? AND instr(lower(cells), ?) LIMIT 1",
                                        (table["id"], stem)).fetchone():
             continue
@@ -333,6 +347,9 @@ def validate(plan, tables):
     elif plan["operation"] not in OPERATIONS or (plan["column"] not in columns and not (
             plan["operation"] == "count" and plan["column"] == "")):
         return None, "The calculation named a column the table doesn't have."
+    if not isinstance(plan.get("with_row_count"), bool) or (plan["with_row_count"] and (
+            plan["operation"] not in CSV_SCALARS - {"count"} or plan["group_by"])):
+        return None, "The count and calculation must use the same ungrouped rows."
     if plan["group_by"] and plan["group_by"] not in columns:
         return None, "The calculation grouped by a column the table doesn't have."
     for item in plan["filters"]:
@@ -541,6 +558,70 @@ def execute(db, table, plan, question=""):
     return picked, results, len(groups)
 
 
+class FullCSVLimit(ValueError):
+    pass
+
+
+class CSVSourceChanged(ValueError):
+    pass
+
+
+def full_csv_aggregate(table, plan, question):
+    """Read the verified original for scalar queries that exceed the indexed row limit."""
+    path = Path(table["path"])
+    columns = [c["name"] for c in table["columns"]]
+    types = {c["name"]: c["type"] for c in table["columns"]}
+    names = (path.name + " " + " ".join(columns)).casefold()
+    need = {term_stem(term) for term in specific_terms(question) if term_stem(term) not in names}
+    target = columns.index(plan["column"]) if plan["column"] else None
+    filters = [(columns.index(f["column"]), types[f["column"]], f["op"], f["value"]) for f in plan["filters"]]
+    picked = []
+
+    def signature(raw):
+        stat = os.fstat(raw.fileno())
+        return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+    if not path.is_file() or path.resolve() != path:
+        raise CSVSourceChanged
+    with path.open("rb") as raw:
+        original = signature(raw)
+        if original[2] > FULL_CSV_MAX_BYTES:
+            raise FullCSVLimit
+        if file_digest(raw, "sha256").hexdigest() != table["digest"]:
+            raise CSVSourceChanged
+        raw.seek(0)
+        with io.TextIOWrapper(raw, encoding="utf-8-sig", newline="") as text:
+            sample = text.read(65537)
+            text.seek(0)
+            row_count = 0
+            for n, cells in enumerate(csv.reader(text, sniff(sample, partial=len(sample) > 65536)), 1):
+                if n > FULL_CSV_MAX_ROWS + table["header_row"]:
+                    raise FullCSVLimit
+                if n < table["header_row"]:
+                    continue
+                cells = [cell.strip() or None for cell in cells]
+                if n == table["header_row"]:
+                    if cells != columns:
+                        raise FullCSVLimit
+                    continue
+                if not any(cells):
+                    continue
+                row_count += 1
+                if len(cells) > len(columns):
+                    raise FullCSVLimit
+                cells.extend([None] * (len(columns) - len(cells)))
+                if need:
+                    body = " ".join(c for c in cells if c is not None).casefold()
+                    need.difference_update({word for word in need if word in body})
+                if all(matches(cells[i], kind, op, value) for i, kind, op, value in filters):
+                    picked.append((n, cells[target] if target is not None else "row"))
+            if signature(raw) != original or not os.path.samestat(path.stat(), os.fstat(raw.fileno())):
+                raise CSVSourceChanged
+    value, nulls, excluded = aggregate(plan["operation"], picked, types.get(plan["column"], "text"))
+    results = [{"group": "", "value": value, "rows": len(picked), "nulls": nulls, "excluded": excluded}]
+    return picked, results, row_count, need
+
+
 def describe(plan):
     parts = [f"{f['column']} {dict(eq='is', ne='is not', gt='>', ge='≥', lt='<', le='≤', contains='contains')[f['op']]} "
              f"{f['value']}" for f in plan["filters"]]
@@ -597,7 +678,7 @@ def answer(db, question):
     tables = relevant(catalog(db), question)
     if not tables:
         return outcome("abstained", "I couldn't find an indexed table for that calculation.", "no_matching_table")
-    offered = [{"id": t["id"], "file": t["path"].rsplit("/", 1)[-1], "sheet": t["sheet"], "rows": t["row_count"],
+    offered = [{"id": t["id"], "file": t["path"].rsplit("/", 1)[-1], "sheet": t["sheet"], "rows": t["row_count"], "indexed_prefix": t["truncated"],
                 "columns": [{k: c[k] for k in ("name", "type", "nulls", "examples")}
                             | ({"examples": labels} if (labels := row_labels(db, t, index)) else {})
                             for index, c in enumerate(t["columns"])]}
@@ -611,6 +692,8 @@ def answer(db, question):
         plan = json.loads(choice["message"]["content"]) if choice["finish_reason"] == "stop" else None
     except (KeyError, IndexError, TypeError, ValueError):
         plan = None
+    if isinstance(plan, dict):
+        plan.setdefault("with_row_count", False)  # accept saved single-result plans during replay
     if not isinstance(plan, dict) or set(plan) != set(PLAN_SCHEMA["required"]):
         return outcome("abstained", "I couldn't form a reliable calculation for that.", "plan_invalid",
                        usage=completion.get("usage"), timings=timings)
@@ -618,19 +701,38 @@ def answer(db, question):
     if table is None:
         return outcome("abstained", problem, "plan_refused", usage=completion.get("usage"), timings=timings,
                        calculation={"plan": plan})
-    if missing := unsupported_terms(db, table, question):
-        file_name = table["path"].rsplit("/", 1)[-1]
-        return outcome("abstained", f"{file_name} doesn't mention {', '.join(missing)}, so it can't answer that.",
-                       "subject_not_in_table", usage=completion.get("usage"), timings=timings,
-                       calculation={"plan": plan, "missing": missing})
-    from .index import source_current  # the original must still match the indexed digest
+    full_csv = (table["truncated"] and Path(table["path"]).suffix.casefold() == ".csv"
+                and plan["operation"] in CSV_SCALARS and not plan["group_by"]
+                and not any(c.get("section") for c in table["columns"]))
+    total_rows = table["row_count"]
+    missing = []
+    if full_csv:
+        try:
+            picked, results, total_rows, missing = full_csv_aggregate(table, plan, question)
+            group_count = 1
+        except CSVSourceChanged:
+            return outcome("abstained", "The original table changed. Reindex before calculating.",
+                           "source_changed_reingest", usage=completion.get("usage"), timings=timings)
+        except (OSError, FullCSVLimit, csv.Error, UnicodeError):
+            return outcome("abstained", "I couldn't read the complete CSV within the calculation limits.",
+                           "table_truncated", usage=completion.get("usage"), timings=timings)
+    else:
+        missing = unsupported_terms(db, table, question)
+        from .index import source_current  # the original must still match the indexed digest
 
-    if not source_current({"path": table["path"], "digest": table["digest"]}):
-        return outcome("abstained", "The original table changed. Reindex before calculating.", "source_changed_reingest")
-    if table["truncated"] and plan["operation"] != "list":
-        return outcome("abstained", f"This table has more rows than Swift indexes ({MAX_ROWS:,}), so I can't give "
-                       "an exact result.", "table_truncated", usage=completion.get("usage"), timings=timings)
-    picked, results, group_count = execute(db, table, plan, question)
+        if not missing and not source_current({"path": table["path"], "digest": table["digest"]}):
+            return outcome("abstained", "The original table changed. Reindex before calculating.",
+                           "source_changed_reingest", usage=completion.get("usage"), timings=timings)
+        if not missing and table["truncated"] and plan["operation"] != "list":
+            return outcome("abstained", f"This table has more rows than Swift indexes ({MAX_ROWS:,}), so I can't give "
+                           "an exact result.", "table_truncated", usage=completion.get("usage"), timings=timings)
+        if not missing:
+            picked, results, group_count = execute(db, table, plan, question)
+    if missing:
+        file_name = Path(table["path"]).name
+        return outcome("abstained", f"{file_name} doesn't mention {', '.join(sorted(missing))}, so it can't answer that.",
+                       "subject_not_in_table", usage=completion.get("usage"), timings=timings,
+                       calculation={"plan": plan})
     if not picked and plan["filters"] and (plan["group_by"] or plan["operation"] not in {"count", "list"}):
         # Live 2026-11-24: "Variety is Rex and Variety is Nova, by Variety" matched nothing and was spoken as an
         # answer with no values. A count or lookup of zero is a result; an aggregate over no rows is not.
@@ -665,11 +767,13 @@ def answer(db, question):
     trace = (f"{plan['column']} - {plan['compare_column']}" if plan["operation"] == "change" else
              f"{plan['operation']}({', '.join(plan['across'])})" if plan["operation"] in ROW_OPERATIONS else
              f"{plan['operation']}({plan['column'] or '*'})") + (f" where {describe(plan)}" if plan["filters"] else "") + (
-        f" by {plan['group_by']}" if plan["group_by"] else "") + f" over {len(rows)} of {table['row_count']} rows"
+        f" by {plan['group_by']}" if plan["group_by"] else "") + f" over {len(rows)} of {total_rows} rows"
+    if plan["with_row_count"]:
+        trace = "count(*) and " + trace
     timings["answer_ms"] = round((perf_counter() - started) * 1000, 1)
     return outcome("answered", text,  # speech and the dashboard add the file, sheet and rows from sources
                    sources=[{"path": table["path"], "locator": locator, "quote": trace}],
-                   calculation={"plan": plan, "rows": rows[:500], "results": [
+                   calculation={"plan": plan, "rows": rows[:500], "matched_row_count": len(rows), "results": [
                        {**r, "value": show(r["value"]) if not isinstance(r["value"], list) else r["value"]}
                        for r in results]},
                    usage=completion.get("usage"), timings=timings, model=openrouter.MODEL)
