@@ -38,6 +38,10 @@ class VisualCaptionTest(TestCase):
             for number, height in enumerate((80, 170, 100)):
                 left = 60 + number * 110
                 page.draw_rect((left, 240 - height, left + 75, 240), color=None, fill=(hue, .2, .7))
+            with self.pymupdf.open() as label:
+                title = label.new_page(width=200, height=24)
+                title.insert_text((8, 16), "Quarterly sales")
+                page.insert_image((55, 10, 255, 34), pixmap=title.get_pixmap())
             path.write_bytes(pdf.tobytes())
 
     def publish(self, path, root):
@@ -88,7 +92,8 @@ class VisualCaptionTest(TestCase):
     def test_uploaded_visual_question_uses_one_local_retrieval_and_one_visual_answer(self):
         with patch.object(visual_captions, "describe", return_value=self.reply()):
             visual_captions.enrich(self.index, self.root, .01)
-        response = {"abstain": False, "source_id": "I1", "answer": "middle bar", "count": -1}
+        response = {"abstain": False, "source_id": "I1", "answer": "middle bar", "count": -1,
+                    "requested_series": "", "visible_series": "Quarterly sales"}
         model = {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(response)}}]}
         with patch.dict(os.environ, {"ME4_VISUAL_ANSWERS": "1"}), \
                 patch.object(agent.openrouter, "request_completion") as router, \
