@@ -30,6 +30,21 @@ The full run reported 456 passed, 39 failed, and 1 skipped in 242.57 s. Targeted
 
 No Pi contact or provider calls occurred. The owner should use `swift update`. Rollback remains `swift rollback`. Run the short Pi retest below after installation.
 
+## Pi live acceptance, Batch 2B (2026-11-30, Swift 1.3.2)
+
+Swift 1.3.2 was installed and serving authenticated HTTPS on the Pi. Visual answering was on and automatic captioning was off. The 90-file Asterhaven archive matched the frozen checksum. It contained 84 unfamiliar files and six byte-identical Lumenford files. The Pi used the prior index as an enrichment seed. Exact per-file reuse counts were unavailable.
+
+From archive storage, the monitor saw inventory at 0.59 s, first searchable evidence at 5.69 s, at least 95% of files with evidence at 21.87 s, and all 90 at 25.04 s. OCR completed by 32.43 s and the full run by 62.66 s, with 5,989 passages, 228 vectors and zero recorded native or OCR errors. The full browser transfer interval was unavailable. Mean system CPU use across cores was 35.6%. The dashboard service peaked at a sampled 589 MiB, available system memory stayed above 2,419 MiB at samples, and peak temperature was 59.5 °C with no reported throttling.
+
+| Case | Accuracy and original citation | Acknowledgement | First substantive audio sent | Answer hold |
+| --- | --- | ---: | ---: | ---: |
+| R1, prior Lumenford chart | PASS. Documents route read pixels from `03_energy_performance.pdf` page 1 and gave 14 MWh in 2020, 41 MWh peak in 2022, and 32 MWh in 2025. | 0.679 s | 4.979 s | 0 s |
+| R2, unfamiliar Asterhaven chart | **FAIL.** Documents route cited the peak-load chart and gave its MW figures for a heat-recovery question. The transcript lost “heat.” The spoken answer and citation did not support the requested subject. | 0.651 s | 5.265 s | 0 s |
+
+The matched Lumenford case changed from an incorrect OCR-backed answer in Batch 2 to a correct pixel-cited answer. First substantive audio fell from 13.110 s to 4.979 s and still missed the 4.5 s target. These are individual runs on the same source with different question wording, recognition and corpus. R2 was a wrong-source answer, not an abstention. This run cannot isolate recognition, retrieval and answer selection as separate causes.
+
+Stopped live testing after R2. Cross-document contradictions, both CSV cases, OCR and PPTX answers, G5 direct/web latency, G19 timer audibility, and G20 repeated wakeword handling remain unrun for Batch 2B. OpenRouter reported $0.00160075 and Tavily usage was zero. Deepgram reported 26.38 billed ASR seconds and 281 TTS characters. The turn logs provide no Deepgram dollar charge. See [Batch 2B evidence](evidence/pi-live-batch2b.json).
+
 ## Pi live acceptance, batch 2 (2026-11-29, Swift 1.3.1)
 
 Owner present; no code or deployment; evidence in [evidence/pi-live-batch2.json](evidence/pi-live-batch2.json) (raw captures in ignored `scratch/acceptance/live-batch2/`). Answer keys frozen before the first question. Single runs: not a latency distribution. **3 PASS, 5 PARTIAL, 1 FAIL.**

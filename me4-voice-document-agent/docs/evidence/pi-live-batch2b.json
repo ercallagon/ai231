@@ -1,0 +1,125 @@
+{
+ "label": "pi",
+ "date": "2026-11-30",
+ "release": "1.3.2",
+ "release_commit": "ed45ac0",
+ "main_at_start": "a12b062",
+ "status": "stopped_on_material_accuracy_failure",
+ "readiness": {
+  "dashboard_https_unauthenticated": 401,
+  "services": "LAN and jobs running, zero restarts at preflight",
+  "visual_answers": true,
+  "automatic_captions": false
+ },
+ "ingestion": {
+  "archive": "Swift_ME4_Asterhaven_medium_dataset.zip",
+  "sha256": "d77f578ab5f1bb46523718018777140793f77ef781d77b47a0ffc4f3bd15e46b",
+  "bytes": 3305526,
+  "files": 90,
+  "unfamiliar_files": 84,
+  "prior_byte_identical_files": 6,
+  "cache": "Prior index supplied as seed. Exact per-file reused enrichment counts unavailable. No whole-archive reuse.",
+  "timing_reference": "Seconds after archive file mtime on Pi, observed by roughly 0.5 s sampling. Complete browser transfer interval unavailable.",
+  "receiving_seen_before_archive_mtime_s": 1.47,
+  "inventory_seen_s": 0.59,
+  "first_searchable_seen_s": 5.69,
+  "files_at_first_searchable": 9,
+  "reached_95_percent_evidence_seen_s": 21.87,
+  "all_files_with_evidence_seen_s": 25.04,
+  "ocr_complete_seen_s": 32.43,
+  "complete_seen_s": 62.66,
+  "evidence_files": 90,
+  "passages": 5989,
+  "vectors": 228,
+  "native_errors": 0,
+  "ocr_errors": 0,
+  "ingestion_error": null,
+  "system_cpu_mean_percent_all_cores": 35.6,
+  "dashboard_sampled_peak_mib": 589.23,
+  "jobs_sampled_peak_mib": 20.2,
+  "minimum_system_available_mib": 2419.3,
+  "ingestion_scope_sample": {
+   "cpu_seconds_to_sample": 61.74,
+   "memory_peak_to_sample_mib": 590.75
+  },
+  "peak_temperature_c": 59.5,
+  "throttled_final": "0x0"
+ },
+ "turns": [
+  {
+   "id": "R1",
+   "subject": "Lumenford depot energy chart",
+   "corpus": "Prior source, byte-identical in new ZIP",
+   "route": "documents",
+   "status": "pass_accuracy_missed_latency",
+   "transcript": "According to the Lumen Forts Depot energy chart, describe recovered breaking energy from twenty to twenty twenty five, including the starting value, peak year end value, and ending value.",
+   "answer": "14 MWh in 2020, peak 41 MWh in 2022, 32 MWh in 2025",
+   "citation": {
+    "file": "03_energy_performance.pdf",
+    "locator": "page 1",
+    "kind": "pixels",
+    "supports_requested_answer": true
+   },
+   "acknowledgement_ms": 678.7,
+   "first_audio_sent_ms": 4979.2,
+   "answer_held_ms": 0,
+   "qa_ms": 3831.2,
+   "playback_drain_ms": 21566.3,
+   "openrouter_cost_usd": 0.000957,
+   "deepgram_stt_billed_seconds": 14.28,
+   "deepgram_tts_reported_characters": 167,
+   "matched_batch2": {
+    "id": "B2-4",
+    "acknowledgement_ms": 2305.9,
+    "first_audio_sent_ms": 13109.5,
+    "answer_held_ms": 0,
+    "openrouter_cost_usd": 0.006079,
+    "comparison": "Same original chart, different wording, recognition and corpus. Batch 2 gave wrong endpoint through data then agent with OCR; this turn used the documents path with pixels. Single turns."
+   }
+  },
+  {
+   "id": "R2",
+   "subject": "Asterhaven district heat recovery chart",
+   "corpus": "Unfamiliar source",
+   "route": "documents",
+   "status": "fail_material_wrong_source",
+   "transcript": "According to Asterhaven's district, he recovery chart, what was the twenty nineteen to twenty twenty five trend, including the start, peak year, and value, and end?",
+   "answer": "Start 2019 at 16 MW, peak year 2023 at 25 MW, end 2025 at 20 MW",
+   "citation": {
+    "file": "AH_visual_02_peak_load.pdf",
+    "locator": "page 1",
+    "kind": "pixels",
+    "supports_requested_answer": false
+   },
+   "expected_source": "AH_visual_01_district_heat_recovery.pdf, page 1",
+   "failure": "Returned an answer about a different chart. ASR dropped the term heat. This establishes an end-to-end wrong-source failure but does not isolate retrieval versus answer selection. No abstention or typed control.",
+   "acknowledgement_ms": 650.5,
+   "first_audio_sent_ms": 5264.9,
+   "answer_held_ms": 0,
+   "qa_ms": 3007.9,
+   "playback_drain_ms": 23739.3,
+   "openrouter_cost_usd": 0.00064375,
+   "deepgram_stt_billed_seconds": 12.1,
+   "deepgram_tts_reported_characters": 114
+  }
+ ],
+ "usage": {
+  "openrouter_reported_usd": 0.00160075,
+  "tavily_credits": 0,
+  "deepgram_stt_billed_seconds": 26.38,
+  "deepgram_tts_reported_characters": 281,
+  "deepgram_actual_usd": null,
+  "note": "Deepgram logs reported metered duration and characters. No invoice dollar amount was available in the turn records. First audio timing is software send time, not room acoustics. Owner confirmed both replies finished."
+ },
+ "unrun": [
+  "cross-document contradictions",
+  "original CSV calculation",
+  "larger CSV calculation",
+  "OCR answer",
+  "PPTX answer",
+  "web and direct latency",
+  "timer audibility",
+  "repeated wakeword",
+  "unsupported-budget abstention"
+ ]
+}
