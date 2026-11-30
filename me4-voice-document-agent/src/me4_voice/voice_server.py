@@ -881,6 +881,8 @@ def submit_task(jobs_db, conversation, task, origin="voice"):
 def submit_site_task(jobs_db, conversation, task, origin="voice"):
     """Start a site task for the agent. An edit continues the latest finished site of this conversation."""
     request = {"goal": task["goal"], "publish": task["publish"]}
+    if task.get("evidence"):
+        request["evidence"] = task["evidence"]
     if conversation:
         request["conversation_id"] = conversation
     if task.get("repository"):  # an existing GitHub repository: read, rebuild, test, then push only the changes
@@ -894,6 +896,8 @@ def submit_site_task(jobs_db, conversation, task, origin="voice"):
         if base is not None:
             request |= {"base_task": base[0], "repository": base[1]["repository"],
                         "visibility": base[1]["visibility"]}
+            if base[1].get("evidence"):
+                request["evidence"] = [*base[1]["evidence"], *request.get("evidence", ())]
         elif made := (jobs.conversation_repositories(jobs_db, conversation)
                       if conversation and not site_task.LOCAL_ONLY.search(task.get("instruction") or "") else []):
             request["source_repository"] = made[0]  # no stored site to build on: read the repository it produced
@@ -948,6 +952,8 @@ class JobRoutes:
         try:
             body = await request.json()
             kind = body.pop("kind")
+            # Source snapshots come only from verified agent reads or a verified prior task.
+            body.pop("evidence", None)
             if kind == "web_research" and not agent.web_available():
                 return web.json_response({"error": jobs.WEB_NOT_CONFIGURED.replace(
                     "nothing was searched", "the research task was not started")}, status=503)

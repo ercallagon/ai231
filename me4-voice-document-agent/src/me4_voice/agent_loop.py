@@ -258,7 +258,8 @@ class Loop:
             if missing := agent.site_dependencies(question) - self.evidence_kinds:
                 return {"error": f"Refused: verified evidence is still needed from {', '.join(sorted(missing))}."}
             task = {"goal": goal, "publish": bool(args.get("publish")), "edit": bool(args.get("edit")),
-                    "instruction": question}
+                    "instruction": question,
+                    "evidence": [source for source in self.sources if source.get("quote")]}
             if repository := str(args.get("repository") or "").strip().removesuffix(".git"):
                 if not agent.REPOSITORY_RE.fullmatch(repository):
                     return {"error": "Refused: that is not a repository name."}

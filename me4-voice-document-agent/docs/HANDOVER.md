@@ -1,5 +1,15 @@
 # Handover: Swift ME4 after the first Pi live acceptance
 
+## Durable artifact source evidence
+
+The agent now copies verified quotes, exact URLs, and original local IDs/locators into the durable site request. Raw dashboard task submissions cannot supply trusted evidence. The worker uses the stored excerpts for generation and renders exact links and excerpts in an original-sources section. Local labels keep the file name and original locator. Evidence-backed edits carry the preceding task's source records. Publication approval conditions are unchanged.
+
+An independent structured OpenRouter call checks the generated files against the stored excerpts after existing Chromium checks and before exposing or publishing the artifact. The check uses its own prompt and verdict and is checkpointed. A focused offline regression with a scripted independent verdict rejected an unsupported completion claim despite passing Chromium. A supported artifact kept a URL with a query and fragment and its local locator, waited for loopback approval, then reused generation and verification on a new worker. One focused test passed. The optional duplicate under the official GitHub MCP suite was skipped.
+
+The one approved live mixed workflow used the existing index and saved IEA search results. It kept the board's approval on 16 November 2026, the IEA founding in 1974, the exact IEA page URL, and board minutes line 3 in the final HTML. Task status was completed. The turn took 12.00 s and the worker 6.51 s, with nine model calls total and three tool invocations. The independent audit took 1.31 s. Total $0.006539 OpenRouter, zero Tavily and zero writes. Raw evidence is under ignored `scratch/site-evidence/`.
+
+The audit is bounded and model based. It reviews generated source files and supported claims, while Chromium verifies behavior. It does not exhaustively enumerate every possible interactive state or guarantee semantic correctness. The live check covered one static mixed artifact.
+
 ## Live orchestration qualification
 
 Live OpenRouter planning and generation ran through `/api/turn` and the existing durable worker. The indexed Marrowfen originals, saved IEA search results and the loopback GitHub API were reused. The document build read before queuing, completed in 8.52 s turn + 3.89 s worker, and named Iona Vale and the board minutes in the Chromium-checked artifact. It used six model calls including generation and two tool invocations. The GitHub read returned 06:40, cited README.md and its blob, and took 4.25 s with three model calls and one official MCP read.

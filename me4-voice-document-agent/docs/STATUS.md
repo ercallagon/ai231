@@ -1,5 +1,9 @@
 # Submission checkpoint
 
+## Durable artifact source evidence candidate
+
+The mixed live workflow preserved the IEA page URL, board minutes locator, and source status in the generated page. A separate claim audit passed. The focused negative fixture blocked an unsupported claim before publication and verified checkpoint reuse after approval. $0.006539 OpenRouter. See [HANDOVER](HANDOVER.md#durable-artifact-source-evidence).
+
 ## Live dependent workflows (laptop)
 
 Actual model planning and generation passed document-to-artifact and GitHub-file-to-cited-answer checks. The mixed build retest preserved the facts and eliminated one unnecessary model round, but its artifact dropped the exact IEA page URL retained in the turn. Qualification remains partial for mixed artifact provenance. OpenRouter billed $0.020250675. See [HANDOVER](HANDOVER.md#live-orchestration-qualification).

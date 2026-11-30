@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Snapshot verified evidence and audit artifacts before release
+
+Carry original quotes and locators in the existing SQLite task request. Render exact source links in Swift code and use a separate structured verdict for factual support, independent of generated Chromium checks. Save that verdict as an existing LangGraph worker checkpoint before artifact completion or publication. Keep approval logic and recovery unchanged. This gate applies to evidence-backed builds and is bounded to generated source files.
+
 ## Keep factual status across the dependent build
 
 Quote the clause that establishes what a value means, preserve that status in the task, and have the generator avoid inferring completion. Disregard ordered list labels in task figure verification while still checking measurements and factual numbers. The mixed live retest corrected the tested statement and queued on the first attempt. Keep source precision at the turn and treat worker artifact provenance as a separate gate. Do not treat generator-authored Chromium checks as independent fact verification.

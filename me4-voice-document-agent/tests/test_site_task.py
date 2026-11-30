@@ -62,6 +62,63 @@ class SiteTaskTests(unittest.TestCase):
         self.assertEqual(request["repository"], "kestrel-64-relay-site")
         self.assertEqual(request["visibility"], "private")
 
+    def test_evidence_audit_blocks_bad_facts_and_survives_approval_resume(self):
+        exact_url = "https://www.iea.org/about/mission/history-of-the-iea?x=1&y=2#history"
+        evidence = [
+            {"id": "E-test", "path": "/local/originals/minutes.md", "locator": "lines 3–3",
+             "quote": "The board approved a reservoir inspection on 16 November 2026."},
+            {"id": "W1", "url": exact_url, "quote": "The IEA was founded in 1974."},
+        ]
+        checked = []
+
+        def independent(_, payload, name, schema, **kwargs):
+            self.assertEqual(name, "artifact_grounding")
+            request = json.loads(payload)
+            self.assertEqual(request["sources"][1]["url"], exact_url)
+            self.assertEqual(request["sources"][0]["locator"], "lines 3–3")
+            content = request["artifact_files"][0]["content"]
+            checked.append(content)
+            issues = ["The page claims completion, but the minutes only approve the inspection."] if (
+                "was conducted" in content) else []
+            return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps({"issues": issues})}}]}, 1
+
+        def builder(sentence):
+            return Generator([{"path": "index.html", "content": (
+                "<!doctype html><html><head><title>Fact sheet</title></head>"
+                f"<body><main>{sentence} The IEA was founded in 1974.</main></body></html>")}],
+                checks=[{"click": "", "expect": "main", "contains": "16 November 2026"}])
+
+        def handler(generator):
+            return site_task.Handler(generator=generator, chromium=str(CHROME) if CHROME.exists() else None,
+                                     poll_s=0, polls=2)
+
+        with patch.object(site_task.openrouter, "request_completion", side_effect=independent):
+            bad_id = self.submit(evidence=evidence)
+            bad = builder("The inspection was conducted on 16 November 2026.")
+            self.run_worker(handler(bad))
+            failed = jobs.get(self.db, bad_id)
+            self.assertEqual((failed["status"], failed["error"]["code"]), ("failed", "artifact_evidence_unsupported"))
+            self.assertIsNone(jobs.stored_files(self.db, bad_id))
+            self.assertFalse(self.fake.writes())
+            good_id = self.submit(evidence=evidence)
+            good = builder(evidence[0]["quote"])
+            self.run_worker(handler(good))
+            pending = jobs.get(self.db, good_id)
+            self.assertEqual(pending["request"]["evidence"], evidence)
+            self.assertEqual(pending["status"], "awaiting_approval")
+            self.assertFalse(self.fake.writes())
+            self.approve(good_id)
+            self.run_worker(handler(good))
+        done = jobs.get(self.db, good_id)
+        self.assertEqual(done["status"], "completed", done["error"])
+        self.assertTrue(done["result"]["tests"]["evidence"]["passed"])
+        self.assertEqual(len(checked), 2, "the restarted worker reused the successful audit")
+        self.assertEqual(len(good.calls), 1, "generation also resumes from its checkpoint")
+        [page] = jobs.stored_files(self.db, good_id)["files"]
+        self.assertIn('href="' + exact_url.replace("&", "&amp;") + '"', page["content"])
+        self.assertIn("minutes.md · lines 3–3", page["content"])
+        self.assertNotIn("/local/originals/", page["content"])
+
     def submit(self, **request):
         return jobs.submit_task(self.db, site_task.KIND, {"goal": "Make a tide clock page", "repository": "tide-clock",
                                                           "publish": True, "visibility": "public"} | request)
@@ -501,7 +558,8 @@ class SiteTaskAgentTests(unittest.IsolatedAsyncioTestCase):
                                             poll_s=0, polls=2)
                 worker = lambda: jobs.Worker(self.jobs_db, handlers={site_task.KIND: handler}).serve(once=True)
                 worker_start = monotonic()
-                await asyncio.to_thread(worker)
+                with patch.object(site_task.site_evidence, "audit", return_value={"passed": True}):
+                    await asyncio.to_thread(worker)
                 job = jobs.get(self.jobs_db, job_id)
                 self.assertIn(body, generator.calls[0]["goal"])
                 self.assertFalse(self.fake.writes())
@@ -510,7 +568,8 @@ class SiteTaskAgentTests(unittest.IsolatedAsyncioTestCase):
                     response = await self.client.post(f"/api/jobs/{job_id}/approval", json={
                         "approval_id": job["approval"]["id"], "approve": True})
                     self.assertEqual(response.status, 200)
-                    await asyncio.to_thread(worker)
+                    with patch.object(site_task.site_evidence, "audit", return_value={"passed": True}):
+                        await asyncio.to_thread(worker)
                     job = jobs.get(self.jobs_db, job_id)
                     self.assertEqual(job["status"], "completed", job)
                     self.assertTrue(self.fake.writes())
