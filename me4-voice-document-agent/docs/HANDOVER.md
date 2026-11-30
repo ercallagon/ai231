@@ -2,6 +2,18 @@
 
 Current as of 2026-11-30 (Swift 1.3.1 remains installed on the Pi; the next code-only release is recorded below). Batch 2 had 3 PASS, 5 PARTIAL and 1 FAIL across nine top-level steps. Start with "Release 1.3.2 qualification" and "Pi live acceptance, batch 2"; sections below that say "unreleased" predate 1.3.2. This file is the entry point for the next agent (Codex): current deployment, what the live test showed, the gap register, the backlog with acceptance criteria, outstanding qualification, and repository continuity. Read it with [../AGENTS.md](../AGENTS.md), [STATUS.md](STATUS.md) (dated measurements), [DECISIONS.md](DECISIONS.md) (choices and why) and [HISTORY.md](HISTORY.md) (ME3 to now, rejected alternatives). Do not repeat what these files record as settled.
 
+## Batch 2B chart and slide retrieval spike (2026-11-30)
+
+Preserve Swift 1.3.2 as the control and park the bounded-reader branch at `07adbe1`. The recorded `AttributeError` is reproducible in the ignored runner's cleanup. aiohttp's `TestClient` has no `closed` attribute. An unconditional `await client.close()` passed offline and corrected the ignored runner. The original response was not preserved, so its answer and citations remain unqualified.
+
+The offline laptop spike used 77 PDF, PPTX, Markdown and TXT originals from the Asterhaven archive, including its earlier Lumenford distractors and similar Asterhaven charts and decks. It reproduced the spoken chart's intended page at rank 3 and the typed control at rank 1. The two-row fallback prepared only the peak-load chart for the spoken phrase. Looking at four rows and retaining the existing two-image cap prepared both original charts. The change qualifies evidence availability only. The current verifier checks the chosen image ID and series but does not establish that the series belongs to the requested subject.
+
+Both Birch Reach training slides were outside the baseline top six for the ambiguous spoken and corrected questions. The original native tables show 15 maintenance seats for AH-BRIEF-41 and 27 for AH-BRIEF-47. The Batch 2B agent's incidental 17 for the second deck is unsupported. Both Docling Office with deck context and Swift's existing parser with the same context placed the answer slides at ranks 1 and 2 for both ambiguous wordings. They placed the explicitly named deck's slide at rank 1. Both achieved complete evidence for 7/7 questions at six, versus 5/7 for the baseline and 6/7 for the MiniLM reranker. The reranker promoted the spoken chart to rank 1 but could not recover the corrected slide question from its top-20 shortlist.
+
+**Decision.** Keep the local BGE/FTS5 pipeline. Add deck title/reference as retrieval metadata with a separate original slide evidence payload. Preserve the higher ranked answer slides from both matching decks and attribute their values separately or clarify when a single deck is required. For charts, use the existing figure selector across four ranked rows and keep its two-image and byte limits. Require a subject or series match in original pixels before using chart values. Test explicit wrong-subject rejection and exact citations before promotion. Docling remains a targeted parser fallback for formats or layouts where native extraction omits useful content. Mixedbread remains a managed challenger for blind textless discovery, with privacy and original citation gates.
+
+[Measured laptop evidence](evidence/asterhaven-structure-spike.json) · [Architecture decision](DECISIONS.md#retain-local-retrieval-for-batch-2b-charts-and-slides-2026-11-30)
+
 ## Current state
 
 | Item | Value |

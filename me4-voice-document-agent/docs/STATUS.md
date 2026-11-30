@@ -4,6 +4,10 @@ This file is the dated measurement log, newest section first after this summary.
 
 Swift ME4 runs as an authenticated LAN dashboard on a headless Raspberry Pi 5. The submitted workflow covers browser ZIP intake, progressive document search, cited answers, browser-controlled Pi USB voice, web research, and durable task status. The Pi's latest verified install remains Swift 1.3.1; main now stages 1.3.2 as a checksummed release. The original submission checkpoint adds setup files and documentation for reproducing that deployment. No Pi verification was performed for 1.3.2.
 
+## Batch 2B chart and slide retrieval (2026-11-30, offline laptop)
+
+On 77 Asterhaven archive originals and seven questions, complete evidence at six was 5/7 for BGE/FTS5, 6/7 with MiniLM and 7/7 with either Docling plus deck context or native extraction plus the same context. Checking four ranked rows within the existing two-image limit exposed the correct chart at rank 3. Original locator and digest checks passed for all scored top-six results. No answer model or hardware validation ran. [Evidence](evidence/asterhaven-structure-spike.json)
+
 | Verified workflow | Result |
 | --- | --- |
 | Pi boot and LAN | HTTPS returned after a real reboot. The dashboard and jobs worker became active at 8.36 s into boot. |

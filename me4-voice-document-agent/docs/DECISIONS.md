@@ -1,5 +1,11 @@
 # Architecture decisions
 
+## Retain local retrieval for Batch 2B charts and slides (2026-11-30)
+
+The answer slide's native table was already indexed. Matching the same deck context recovered the target with both Swift's native extraction and Docling. Adopt the context representation first, with original text and provenance isolated from retrieval metadata. Preserve both answer slides for a place shared by multiple decks. The chart miss is a candidate selection problem compounded by a subject mismatch. Reuse the current figure selector with a wider ranked window and unchanged image budget. Require the original image to support the requested series before reporting figures. These changes require implementation and answer qualification.
+
+MiniLM improved a narrow chart rank but incurred a serial rerank and could not recover a slide outside its shortlist. Docling Office established a working local fallback for PPTX. It produced the same rankings as native extraction with context on these cases and added a separate install. Keep it available for proven extraction misses. The historical Mixedbread results establish stronger blind visual retrieval on a different corpus. Hosted originals, locator mapping, and measured latency still prevent a replacement. ColModernVBERT exceeded the existing laptop CPU memory gate on its first image. [Evidence](evidence/asterhaven-structure-spike.json)
+
 ## The swift command and one setup entry point (2026-11-29)
 
 The owner asked for a public command, `swift start|stop|status|restart|configure|update|rollback|doctor` and `--version`, and for one setup step that runs on the Pi alone. Choices:
