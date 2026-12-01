@@ -63,6 +63,19 @@ The BGE window committed 48 vectors. The stop reached its bounded kill fallback 
 
 Keep the current application and scheduling. The highest observed active status response was 76.1 ms and hybrid retrieval 302.8 ms. These are local HTTPS and in-process retrieval results on short resumed windows. HTTP turn timing covers the utility route. Browser rendering, LAN transport, provider waits, long sustained mixed load and cold ingest are outside this measurement. No provider credits were used. Raw traces and the runner are under ignored `scratch/marrowfen-1.3.5/responsiveness*`.
 
+## NASA facing-page recovery on the full Marrowfen index
+
+Both old NASA abstentions reproduced as a source-selection failure on the Pi. The full partial-BGE index ranked the correct native captions first (physical pages 137 and 12), but each title appeared three times in the same book. The global uniqueness guard rejected the native caption because the contents and credits also matched. The fallback prepared two unrelated Astronomy pages for each prompt. The error occurred before original-page delivery or live verification.
+
+With repeated matches in one PDF, inspect at most four original matching pages and require one standalone native title present in the question with an adjacent figure. Multiple qualifying captions, a match in another PDF, and larger match sets still decline the expansion. Keep digest verification and the two-image payload limit. The source locator is the selected original image page. The caption supplies navigation only.
+
+| Original Pi prompt | Live candidate result | Original physical page | Wall time |
+| --- | --- | --- | --- |
+| What is shown in the satellite plate titled Swimming with Ice Cubes? | Ice floating on the Great Lakes | `NASA_Earth_2019.pdf` page 138 | 10.26 s |
+| Find the satellite image showing Akpatok Island. | Located the satellite image of Akpatok Island | `NASA_Earth_as_Art.pdf` page 13 | 7.08 s |
+
+Both used one Gemini 3.1 Flash Lite visual call served by Google AI Studio and two verified image candidates. Total billed cost was $0.00178825. The focused checks passed for repeated in-book references, forged index-only matches, duplicated or changed originals, chart series, wrong chart rejection, the image cap, and the short atlas cover. The live candidate ran from scratch on the installed ARM64 runtime and existing checkpoint. Historical source locations and latency remain in the 1.3.5 live matrix. Blind illustrations without a searchable caption and general visual recall remain unqualified. Baseline and live candidate traces are in ignored `scratch/facing-qualification/pi-{baseline,candidate-live}.jsonl`.
+
 ## Serial Arctic versus BGE release decision
 
 Keep champion `259ff40` for the consolidated release. A matched Pi replay used the staged Arctic artifact, 70 vectors, nine sequential OCR pages, concurrent production retrieval, four carried-forward questions and two scorable held-out book questions. Times start with the sample native index ready. Neither arm crossed the cgroup or thermal limits. The unrelated parallel configuration was not rerun.

@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Qualify facing-page selection against repeated book titles
+
+Accept the bounded in-book caption disambiguation. The 1.3.5 probe ranked both native captions first and lost them at the uniqueness check. The candidate inspected native headings and adjacency, recovered both physical originals in one live visual call each, and preserved the ambiguity and image limits. Keep the existing retrieval and visual verification paths. See [HANDOVER](HANDOVER.md#nasa-facing-page-recovery-on-the-full-marrowfen-index).
+
 ## Retain ingestion resource isolation after the Pi responsiveness check
 
 Resolve the apparent dashboard failure as monitor accounting. In the earlier run, all 18 attempted requests succeeded and 21 resource rows omitted HTTP. The matched BGE and OCR probes returned 323/323 HTTPS replies. BGE raised hybrid retrieval p95 from 110 to 295 ms under higher CPU load. Status p95 stayed below 67 ms, the original locator remained rank 1, and the index stayed readable. Keep the existing limits and worker scheduling. Apply the monitor correction in the ignored runner and retain the longer cold-run and provider-latency gates. See [HANDOVER](HANDOVER.md#pi-responsiveness-during-paused-marrowfen-enrichment).

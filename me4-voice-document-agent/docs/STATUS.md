@@ -1,5 +1,9 @@
 # Submission checkpoint
 
+## NASA facing-page correction
+
+Both original NASA questions passed live on the Pi with physical image-page citations. The corrected path resolves one original caption when the same title repeats in contents or credits. It retains original-file verification and the two-image cap. Candidate evaluation used the existing paused corpus and ran from scratch. See [HANDOVER](HANDOVER.md#nasa-facing-page-recovery-on-the-full-marrowfen-index).
+
 ## Pi responsiveness during resumed enrichment
 
 All 18 historical dashboard requests succeeded. The other 21 entries sampled resources only. Two matched Pi probes returned 323/323 successful HTTPS replies while BGE and OCR advanced the existing checkpoint. Active status p95 was 66.9 ms for BGE and 22.4 ms for OCR. Hybrid retrieval slowed under load and recovered afterward, with the same original passage ranked first. Both workers stopped and SQLite checkpoint checks passed. See [HANDOVER](HANDOVER.md#pi-responsiveness-during-paused-marrowfen-enrichment).

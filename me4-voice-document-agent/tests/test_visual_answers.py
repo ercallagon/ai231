@@ -383,6 +383,8 @@ def test_facing_page_keeps_original_locator_and_rejects_unsafe_anchors(tmp_path)
         picture.draw_rect(picture.rect, color=None, fill=(1, 0, 0))
         for n in range(1, 6):
             page = pdf.new_page(width=160, height=100)
+            if n == 1:
+                page.insert_text((15, 30), "Contents: Akpatok Island, Canada")
             if n == 3:
                 page.insert_text((15, 30), "Akpatok Island")
             if n in {2, 4}:
@@ -406,6 +408,13 @@ def test_facing_page_keeps_original_locator_and_rejects_unsafe_anchors(tmp_path)
         model.assert_called_once()
         hits = app.retrieve_evidence(db, question)[0]
         assert visual.facing_pages(db, "Image of an unlisted site?", hits) == []
+        # An OCR/index-only match on page 5 cannot create a second native caption.
+        with db:
+            digest = hits[0]["digest"]
+            locator = "page 5"
+            progressive.add_passage(db, progressive.evidence_id(root, path, digest, locator),
+                                    str(path), locator, digest, "Akpatok Island")
+        assert len(visual.facing_pages(db, question, hits)) == 2
         duplicate = root / "duplicate.pdf"
         shutil.copyfile(path, duplicate)
         progressive.publish_native(db, root, {"root": str(root)})

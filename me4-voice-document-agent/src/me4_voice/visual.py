@@ -217,21 +217,23 @@ def cover_pages(db, question, evidence):
 
 
 def facing_pages(db, question, evidence):
-    """Use one unique native caption to propose original images on immediately adjacent pages."""
+    """Resolve one native caption and propose original images on immediately adjacent pages."""
     if db is None or EXPLICIT_POSITION.search(question) or not evidence or not table_exists(db, "progressive_config"):
         return []
     wanted = phrases(question)
     anchors = [row for row in evidence[:4] if Path(row["path"]).suffix.lower() == ".pdf"
                and re.fullmatch(r"page [1-9][0-9]*", row["locator"]) and wanted & phrases(row["text"])]
-    if len(anchors) != 1:
+    if not anchors or len({row["path"] for row in anchors}) != 1:
         return []
     anchor = anchors[0]
     matched = wanted & phrases(anchor["text"])
     match_query = " OR ".join(f'"{first} {second}"' for first, second in sorted(matched))
-    duplicates = db.execute(
-        "SELECT id FROM evidence WHERE evidence MATCH ? AND lower(path) LIKE '%.pdf' LIMIT 2", (match_query,)
+    matching = db.execute(
+        "SELECT id,path,locator FROM evidence WHERE evidence MATCH ? AND lower(path) LIKE '%.pdf' LIMIT 5",
+        (match_query,),
     ).fetchall()
-    if [row[0] for row in duplicates] != [anchor["id"]]:
+    if (not 1 <= len(matching) <= 4 or anchor["id"] not in {row[0] for row in matching}
+            or any(row[1] != anchor["path"] for row in matching)):
         return []
     path = Path(anchor["path"])
     root = Path(db.execute("SELECT value FROM progressive_config WHERE key='root'").fetchone()[0])
@@ -239,20 +241,33 @@ def facing_pages(db, question, evidence):
         return []
     try:
         with verified_pdf(anchor) as pdf:
-            position = position_for(anchor["locator"], "page")
-            caption = pdf[position]
-            guide = " ".join(caption.get_text().split())
-            if not matched & phrases(guide) or has_figure(caption):
-                return []
-            rows = []
-            for adjacent in (position - 1, position + 1):
-                if 0 <= adjacent < len(pdf) and has_figure(pdf[adjacent]):
-                    locator = f"page {adjacent + 1}"
-                    rows.append({"id": evidence_id(root, path, anchor["digest"], locator), "path": str(path),
-                                 "digest": anchor["digest"], "locator": locator, "text": ""})
-            if rows:
-                rows[0].update(navigation=guide[:600], navigation_locator=anchor["locator"])
-            return rows
+            proposals = []
+            query = f" {source_words(question)} "
+            for _, _, caption_locator in matching:
+                position = position_for(caption_locator, "page")
+                caption = pdf[position]
+                native = caption.get_text()
+                guide = " ".join(native.split())
+                if not matched & phrases(guide):
+                    continue
+                # Repeated book titles are often contents or credits entries. In that case require a
+                # standalone native title present in the question and a figure on an adjacent page.
+                if len(matching) > 1 and not any(
+                    matched & phrases(line) and f" {source_words(line)} " in query for line in native.splitlines()
+                ):
+                    continue
+                if has_figure(caption):
+                    continue
+                rows = []
+                for adjacent in (position - 1, position + 1):
+                    if 0 <= adjacent < len(pdf) and has_figure(pdf[adjacent]):
+                        locator = f"page {adjacent + 1}"
+                        rows.append({"id": evidence_id(root, path, anchor["digest"], locator), "path": str(path),
+                                     "digest": anchor["digest"], "locator": locator, "text": ""})
+                if rows:
+                    rows[0].update(navigation=guide[:600], navigation_locator=caption_locator)
+                    proposals.append(rows)
+            return proposals[0] if len(proposals) == 1 else []
     except SourceChanged:
         raise
     except (OSError, ValueError, RuntimeError, IndexError):
