@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Reject the 1.3.5 qualification as a cold-readiness gate
+
+Do not treat the 2026-12-02 Pi run as a fresh-processing pass: its ingestion command supplied the paused 1.3.4 database as `--seed`, and the production code adopts matching OCR and BGE vectors. Read-only counts prove 1,056 vectors and OCR for 8/13 files were reusable. Preserve both imports and the resumable checkpoint; do not delete or overwrite either. Before the official benchmark, run one isolated no-seed index and verify zero adopted vectors/OCR. Separately, the live mixed-source call did not complete, the artifact request exhausted eight model rounds with repeated task-start failures, and blind NASA/book discovery abstained. Keep the current champion and deployment unchanged while these acceptance gaps remain. See the dated evidence in HANDOVER and ignored `scratch/marrowfen-1.3.5/`.
+
 ## Retain BGE after the matched serial Pi comparison
 
 Reject serial Arctic INT8 for the consolidated release. Its throughput, memory and read-latency gains did not preserve final retrieval on a held-out paraphrase. Keep the existing three-thread BGE writer, original model digest and checkpoint format. This selection avoids an index migration. Do not infer whole-corpus readiness from the bounded comparison.
