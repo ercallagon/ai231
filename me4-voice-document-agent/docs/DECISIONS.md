@@ -2,7 +2,7 @@
 
 ## Qualify the Arctic memory option under actual Pi contention
 
-Retain BGE and durable interleaving in production. Carry Arctic INT8 without the writer CPU memory arena forward as the combined Pi candidate. The supported FastEmbed option reduced both sampled combined process memory and wall time on WSL. BGE with overlapping parallel OCR delayed early scan evidence, so its modest completion gain is insufficient. Keep resource bounds and verify the target hardware, source recovery, and compatibility before promoting a different vector space or adding OCR workers.
+Retain BGE and durable interleaving in production. Both ARM Arctic configurations passed the small evidence and safety checks. Two OCR workers improved milestone completion but did not advance first scan availability and increased foreground latency with limited soft-limit headroom. Do not promote this combined configuration. Keep arena-disabled serial Arctic as a candidate. Require matched early coverage against the incumbent and persist the exact model identity per index before any future model switch. Existing BGE vectors must stay in their original space.
 
 ## Use native caption adjacency for verified visual proposals
 

@@ -2,7 +2,24 @@
 
 ## Combined enrichment resource screen
 
-ARM follow-up reached the Pi at the supplied address. The preflight reported ARM64, 3,710,784 KiB available RAM, 46.85 °C and 93 GiB free storage. Model staging blocked the benchmark. Both raw and compressed SSH transfers stalled or timed out. A lightweight bundle reached the Pi, but a direct download of the pinned 22,972,992-byte Snowflake ONNX artifact stopped at 1,293,661 bytes after 35 s. No test worker started. A final SSH check found no leftover probe directory or worker scope and reported `get_throttled=0x0`. Logs are in ignored `scratch/combined-readiness/pi-matched*.log`. Stage the pinned model with a verified SHA-256 before running the preserved serial, overlap and checkpoint probes. Champion `259ff40` and its BGE index format are unchanged.
+The Pi comparison completed after one resumable `rsync --append-verify` transfer from WSL. The 24.60 MB bundle took about 130 s and the pinned 22,972,992-byte ONNX matched its SHA-256 on the Pi. This was experiment staging time. The application ingested no new upload. Both arms used the existing 1 GiB soft and 1.5 GiB hard scope limits with the writer CPU arena confirmed disabled.
+
+| Pi measurement | Arctic serial OCR | Arctic two-worker overlap |
+| --- | ---: | ---: |
+| Worker wall time | 24.45 s | 15.48 s |
+| Last OCR result committed | 23.73 s | 14.70 s |
+| Embedding throughput while encoding | 5.51 vectors/s | 4.78 vectors/s |
+| First hybrid text evidence / first searchable permit | 4.07 / 5.16 s | 4.07 / 5.24 s |
+| Concurrent hybrid retrieval p95 | 20.17 ms | 35.62 ms |
+| Worker cgroup peak / combined process PSS | 619 / 789 MiB | 962 / 1,148 MiB |
+| Minimum system RAM available | 2,800 MiB | 2,393 MiB |
+| Average system CPU busy / peak temperature | 40.0% / 51.8 °C | 69.2% / 54.6 °C |
+
+Both arms produced 70 vectors and nine OCR pages with identical extracted-text hashes, verified all four original evidence groups and locators, and reported zero cgroup memory or thermal throttling events. Checkpoint reopen preserved 16 vectors byte-for-byte and the original permit row. The resumed index matched the uninterrupted 70 evidence IDs and passed SQLite integrity checking. This was a controlled checkpoint exit and reopen of the probe. No crash was injected. Raw logs are in ignored `scratch/combined-readiness/pi-resumable-comparison.log` and `pi-checkpoint-reopen.log`. No probe scopes remained active. The verified model is staged in the Pi's ME4 scratch directory for reuse.
+
+Keep production champion `259ff40`. Overlap cut worker wall time by 37%, but the first searchable scan did not improve, foreground p95 rose by 77%, and overlap came within 62 MiB of the worker's soft limit on this small workload. The automatic approval review rejected the production parallel-OCR/model-path patch on these promotion criteria. No production implementation, model-space change, provider call or deployment occurred. Upload-inclusive broad readiness at 5–10 minutes remains unqualified. In particular, 2,135 vectors at 4.78 vectors/s plus the prior 196 s upload is about 10.7 minutes before other preparation if all vectors are required. Early question coverage needs its own measure. Keep serial Arctic as a candidate for a matched, readiness-focused test before switching model spaces.
+
+The earlier ARM staging attempt reached the Pi with 3,710,784 KiB RAM available, 46.85 °C and 93 GiB free storage. Raw and compressed SSH copies stalled or timed out, and direct download stopped at 1,293,661 bytes after 35 s. The resumable transfer resolved that blocker. Earlier staging logs remain in ignored `scratch/combined-readiness/pi-matched*.log`.
 
 The Pi was unreachable at the known LAN addresses. This cycle screened candidates on WSL and preserved champion `259ff40`. No ARM result or production code change. The earlier isolated Pi results remain separate evidence. The bounded workload used 70 committed vectors, nine OCR pages from original Marrowfen files, and concurrent foreground retrieval through the existing hybrid code while a single SQLite writer advanced coverage. Times start after the sample native index was available. All configurations recovered four of four original evidence groups and produced matching OCR text hashes. This small fixture does not establish general retrieval parity.
 

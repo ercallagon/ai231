@@ -2,7 +2,7 @@
 
 ## Combined readiness screen
 
-Keep `259ff40`. SSH reached the Pi, but the pinned Arctic artifact could not be staged within the transfer deadlines. The bounded ARM runner remains unexecuted. The prior WSL overlap candidate finished a 70-vector and nine-page workload in 11.36 s versus 29.41 s, with all four evidence groups intact. Confirmed ONNX arena disablement reduced paired process-tree PSS by 27%. Combined ARM pressure, restart behavior and the 10-minute broad gate remain open. See [HANDOVER](HANDOVER.md#combined-enrichment-resource-screen).
+Keep `259ff40`. Resumable staging and checksum verification passed. On the Pi, Arctic overlap improved worker completion from 24.45 s to 15.48 s, with all four evidence groups verified and no cgroup pressure events. First scan availability held at about 5.2 s, concurrent p95 rose from 20.17 to 35.62 ms, and the worker peak reached 962 MiB. Controlled checkpoint reopen reused 16 vectors and the scan row. No production promotion. The 5–10 minute broad gate remains open. See [HANDOVER](HANDOVER.md#combined-enrichment-resource-screen).
 
 ## Facing-page integration candidate
 
