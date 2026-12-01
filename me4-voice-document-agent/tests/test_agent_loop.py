@@ -247,6 +247,28 @@ class LoopTests(unittest.TestCase):
         state.ground("2.5 m")
         self.assertEqual(state.use("start_site_task", args, "Build a webpage.")["status"], "answered")
 
+    def test_verified_site_locators_are_metadata_not_factual_figures(self):
+        submitted = []
+
+        def submit(task):
+            submitted.append(task)
+            return {"id": "test", "kind": "site_task", "status": "queued"}
+
+        state = agent_loop.Loop(self.db, submit=submit)
+        state.sources = [
+            {"path": "/docs/minutes.md", "locator": "Approvals (lines 27–29)", "quote": "Approved 12 units."},
+            {"url": "https://example.org/archive/2022/report", "quote": "The units are pending delivery."},
+        ]
+        state.ground("Approved 12 units.")
+        goal = "Show 12 approved units. Cite minutes.md, lines 27-29. Cite https://example.org/archive/2022/report."
+        args = {"goal": goal, "edit": False, "publish": False, "repository": ""}
+        self.assertIn("(27)", state.use("start_site_task", args | {"goal": goal + " Show 27 units."},
+                                       "Build a local page.")["error"])
+        self.assertIn("(27, 30)", state.use("start_site_task", args | {"goal": goal.replace("29", "30")},
+                                       "Build a local page.")["error"])
+        self.assertEqual(state.use("start_site_task", args, "Build a local page.")["status"], "answered")
+        self.assertEqual(submitted[0]["evidence"], state.sources)
+
     def test_cancel_through_the_loop_still_needs_explicit_words(self):
         [tide] = [j for j in jobs.overview(self.jobs_db) if j["status"] == "running"]
         script = Script([call("task_status", op="cancel", ref="")], "Okay.")

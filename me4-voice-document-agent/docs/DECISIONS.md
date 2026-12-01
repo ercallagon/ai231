@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Champion–challenger follow-up for mixed research and durable artifacts
+
+Accept the narrowly scoped candidate for source control. Clarify the existing combined routing rule and exclude only references to verified source metadata from the artifact goal's numeric check. The idle Pi comparison cut mixed model calls from six to three. The exact live artifact payload reproduces the old locator rejection, and the candidate produced a local artifact with both original citations and a passing factual audit. Retain the installed 1.3.5 release until the next deployment decision. Cold readiness, contention and blind visual coverage remain separate qualification gates. See [HANDOVER](HANDOVER.md#swift-135-mixed-research-and-artifact-follow-up-2026-12-02).
+
 ## Reject the 1.3.5 qualification as a cold-readiness gate
 
 Do not treat the 2026-12-02 Pi run as a fresh-processing pass: its ingestion command supplied the paused 1.3.4 database as `--seed`, and the production code adopts matching OCR and BGE vectors. Read-only counts prove 1,056 vectors and OCR for 8/13 files were reusable. Preserve both imports and the resumable checkpoint; do not delete or overwrite either. Before the official benchmark, run one isolated no-seed index and verify zero adopted vectors/OCR. Separately, the live mixed-source call did not complete, the artifact request exhausted eight model rounds with repeated task-start failures, and blind NASA/book discovery abstained. Keep the current champion and deployment unchanged while these acceptance gaps remain. See the dated evidence in HANDOVER and ignored `scratch/marrowfen-1.3.5/`.

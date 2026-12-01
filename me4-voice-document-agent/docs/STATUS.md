@@ -1,5 +1,9 @@
 # Submission checkpoint
 
+## Swift 1.3.5 mixed research and artifact corrections
+
+On the idle Pi, the candidate completed mixed research in 10.16 s with both exact citations and three model calls (installed replay 19.88 s and six calls). The local artifact queued on the first task start and completed with both original excerpts, four Chromium checks and an independent factual audit. Candidate code ran in scratch with the deployed runtime and existing index. See [HANDOVER](HANDOVER.md#swift-135-mixed-research-and-artifact-follow-up-2026-12-02).
+
 ## Swift 1.3.5 live qualification: incomplete, do not start official benchmark
 
 The Pi remains on `566e485467e2`; dashboard and durable-worker services are active, and the isolated ingestion worker was stopped at a resumable checkpoint. The apparent cold-import run accidentally used the previous 1.3.4 index as `--seed` (1,056 vectors and OCR for 8/13 files), so its 5/10-minute processing measurements are not valid cold results. On the resulting partial index, native, semantic, scan, CSV, PPTX, one chart and GitHub-read controls answered with citations; both named NASA image questions and blind illustrated-page discovery abstained. The mixed document/web request timed out; evidence-backed artifact generation hit the agent step limit without creating a task. Do not proceed to the official benchmark until a no-seed run and these route gaps are resolved. Full measurements and the minimal next checks are in [HANDOVER](HANDOVER.md#swift-135-live-marrowfen-qualification--not-accepted-2026-12-02); raw evidence is ignored under `scratch/marrowfen-1.3.5/`.

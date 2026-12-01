@@ -40,8 +40,10 @@ PROMPT = (
     "derived figure with calculate. Request lookups that do not depend on each other together, as several tool "
     "calls in one step (for a comparison, one search per side), and use table_calculation only for the indexed "
     "spreadsheet and CSV tables. If a document search abstains, try narrower searches, one topic at a time. To "
-    "build a site from documents or research, first gather the facts, then call start_site_task with a goal that "
-    "includes them with the source, exact status and qualifiers. Never pass just a date when the evidence says "
+    "build a site from documents or research, first gather the facts. When the user requests separate named "
+    "sources, obtain a verified quote from each before starting the task. Then call start_site_task with a goal "
+    "that includes the facts, exact status and qualifiers. Swift attaches the exact citations from the verified "
+    "tool results. Do not rewrite their locators or URLs into the goal. Never pass just a date when the evidence says "
     "what happened or was only planned. For any other change on GitHub (repositories, files, branches, pull requests, merges, issues, "
     "comments, releases, forks, Pages, workflows), call start_github_task once with the complete request; answer "
     "questions about GitHub with the read tools, and read a repository the user names (owner/name) with "
@@ -66,7 +68,7 @@ TOOLS = {
         "value": {"type": "string", "description": "colour, percent, duration, time, text or place; may be empty"}}),
     "start_site_task": ("Start a durable background task that builds a website, page, small app or game, and "
                         "publishes it only if the user asked (always after their approval).", {
-        "goal": {"type": "string", "description": "what to build, including the verified facts it must show"},
+        "goal": {"type": "string", "description": "what to build and the verified facts to show; Swift attaches citations"},
         "publish": {"type": "boolean"},
         "edit": {"type": "boolean", "description": "true to change the site built earlier in this conversation"},
         "repository": {"type": "string", "description": "a GitHub repository the user named (one to change, or the name for a new one), "
@@ -188,6 +190,22 @@ class Loop:
     def unverified(self, text, question):
         return figures(text) - with_conversions(self.grounded | figures(question))
 
+    def site_goal_facts(self, goal):
+        """Exclude exact source references from the numeric fact check. The worker carries them separately."""
+        for source in self.sources:
+            if not source.get("quote"):
+                continue
+            if url := source.get("url"):
+                goal = re.sub(rf"(?<![\w/]){re.escape(url)}(?=$|[\s)\]>,;]|\.(?:\s|$))", "", goal)
+            if source.get("path") and (locator := source.get("locator")):
+                filename = re.escape(source["path"].rsplit("/", 1)[-1])
+                # Accept the original location with an optional section label and equivalent range dash.
+                for location in {locator, locator.rpartition(" (")[2].removesuffix(")")} - {""}:
+                    location = re.escape(location).replace("–", "[-–—]").replace(r"\-", "[-–—]")
+                    goal = re.sub(rf"(?<![\w.-]){filename}\s*[,·:(]?\s*{location}(?![\w\-–—]|\.\d)",
+                                  "", goal, flags=re.I)
+        return ORDERED_LIST_MARK.sub(r"\1", goal)
+
     def leak(self, query, question):
         """A private identifier in a web query, else None.
 
@@ -252,7 +270,7 @@ class Loop:
             goal = str(args["goal"]).strip()
             if self.task:
                 return {"error": "This turn already queued a task. Use its receipt."}
-            if extra := self.unverified(ORDERED_LIST_MARK.sub(r"\1", goal), question):
+            if extra := self.unverified(self.site_goal_facts(goal), question):
                 return {"error": f"Refused: the goal has figures no tool returned ({', '.join(sorted(extra))}). "
                                  "Gather them with a tool first, or leave them out."}
             if missing := agent.site_dependencies(question) - self.evidence_kinds:
