@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Retain BGE after the matched serial Pi comparison
+
+Reject serial Arctic INT8 for the consolidated release. Its throughput, memory and read-latency gains did not preserve final retrieval on a held-out paraphrase. Keep the existing three-thread BGE writer, original model digest and checkpoint format. This selection avoids an index migration. Do not infer whole-corpus readiness from the bounded comparison.
+
 ## Qualify the Arctic memory option under actual Pi contention
 
 Retain BGE and durable interleaving in production. Both ARM Arctic configurations passed the small evidence and safety checks. Two OCR workers improved milestone completion but did not advance first scan availability and increased foreground latency with limited soft-limit headroom. Do not promote this combined configuration. Keep arena-disabled serial Arctic as a candidate. Require matched early coverage against the incumbent and persist the exact model identity per index before any future model switch. Existing BGE vectors must stay in their original space.

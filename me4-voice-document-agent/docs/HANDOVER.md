@@ -1,5 +1,21 @@
 # Handover: Swift ME4 after the first Pi live acceptance
 
+## Serial Arctic versus BGE release decision
+
+Keep champion `259ff40` for the consolidated release. A matched Pi replay used the staged Arctic artifact, 70 vectors, nine sequential OCR pages, concurrent production retrieval, four carried-forward questions and two scorable held-out book questions. Times start with the sample native index ready. Neither arm crossed the cgroup or thermal limits. The unrelated parallel configuration was not rerun.
+
+| Pi measurement | BGE, 3 writer threads | Arctic INT8, 2 writer threads, arena off |
+| --- | ---: | ---: |
+| First 16 vectors / first searchable scan | 8.43 / 9.46 s | 3.64 / 5.22 s |
+| Worker completion | 47.76 s | 24.42 s |
+| Embedding throughput | 1.94 vectors/s | 5.51 vectors/s |
+| Concurrent retrieval p95 | 109.72 ms | 28.27 ms |
+| Worker cgroup peak / combined sampled PSS | 870 / 1,128 MiB | 622 / 789 MiB |
+| CPU busy / peak temperature | 69.0% / 61.7 °C | 41.9% / 59.5 °C |
+| Final original evidence groups at six | 6/6 | 5/6 |
+
+The exact page for the held-out Hale/Palomar paraphrase (Astronomy physical page 209) appeared with 16 and 32 Arctic vectors, disappeared by 48, and stayed outside the final top six. BGE kept that page at every observed hybrid milestone. Both recovered the other held-out page (Hubble Ultra-Deep Field, physical page 226), all four controls and identical OCR hashes. Exclude the third proposed held-out probe from both denominators. Its scorer required `tidal`, but the source says `tides`, so the saved results cannot establish retrieval success for that question. This exclusion does not affect the demonstrated Palomar regression. Evidence is in ignored `scratch/combined-readiness/pi-serial-heldout.log` and `pi-serial-heldout.py`. Serial Arctic is rejected for this release. No model-space migration or index rebuild is needed. Upload-inclusive broad readiness remains unqualified.
+
 ## Combined enrichment resource screen
 
 The Pi comparison completed after one resumable `rsync --append-verify` transfer from WSL. The 24.60 MB bundle took about 130 s and the pinned 22,972,992-byte ONNX matched its SHA-256 on the Pi. This was experiment staging time. The application ingested no new upload. Both arms used the existing 1 GiB soft and 1.5 GiB hard scope limits with the writer CPU arena confirmed disabled.

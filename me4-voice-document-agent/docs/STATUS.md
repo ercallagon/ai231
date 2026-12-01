@@ -1,5 +1,9 @@
 # Submission checkpoint
 
+## Consolidated candidate keeps BGE
+
+Matched serial Pi screening found that Arctic cut enrichment from 47.76 s to 24.42 s and improved early scan availability, but lost a held-out original astronomy page as the index filled. BGE retained all six scorable evidence groups at six; Arctic retained five. Keep three-thread BGE and the existing index format. See [HANDOVER](HANDOVER.md#serial-arctic-versus-bge-release-decision).
+
 ## Combined readiness screen
 
 Keep `259ff40`. Resumable staging and checksum verification passed. On the Pi, Arctic overlap improved worker completion from 24.45 s to 15.48 s, with all four evidence groups verified and no cgroup pressure events. First scan availability held at about 5.2 s, concurrent p95 rose from 20.17 to 35.62 ms, and the worker peak reached 962 MiB. Controlled checkpoint reopen reused 16 vectors and the scan row. No production promotion. The 5–10 minute broad gate remains open. See [HANDOVER](HANDOVER.md#combined-enrichment-resource-screen).
