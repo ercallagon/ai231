@@ -2,6 +2,8 @@
 
 ## Combined enrichment resource screen
 
+ARM follow-up remains blocked on access. The saved SSH address returned no route, the other historical address timed out, and `rpi5.local` did not resolve. The bounded Pi runner in ignored `scratch/combined-readiness/` is prepared and syntax-checked. It runs arena-disabled Arctic with serial and two-worker OCR, samples the existing cgroup limits and foreground retrieval, and has a disposable checkpoint reopen probe. The runner has yet to execute on ARM. Champion `259ff40` and its BGE index format are unchanged.
+
 The Pi was unreachable at the known LAN addresses. This cycle screened candidates on WSL and preserved champion `259ff40`. No ARM result or production code change. The earlier isolated Pi results remain separate evidence. The bounded workload used 70 committed vectors, nine OCR pages from original Marrowfen files, and concurrent foreground retrieval through the existing hybrid code while a single SQLite writer advanced coverage. Times start after the sample native index was available. All configurations recovered four of four original evidence groups and produced matching OCR text hashes. This small fixture does not establish general retrieval parity.
 
 | WSL configuration | Enrichment complete | Vectors/s | OCR complete | First searchable permit | Hybrid query p95 |

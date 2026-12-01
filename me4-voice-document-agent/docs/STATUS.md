@@ -2,7 +2,7 @@
 
 ## Combined readiness screen
 
-Keep `259ff40`. The Pi was unreachable. The best WSL overlap candidate finished a 70-vector and nine-page workload in 11.36 s versus 29.41 s, with all four evidence groups intact. Confirmed ONNX arena disablement reduced paired process-tree PSS by 27%. Combined ARM pressure, restart behavior and the 10-minute broad gate remain open. See [HANDOVER](HANDOVER.md#combined-enrichment-resource-screen).
+Keep `259ff40`. The saved Pi addresses remain unreachable. The bounded ARM runner is prepared and syntax-checked. The prior WSL overlap candidate finished a 70-vector and nine-page workload in 11.36 s versus 29.41 s, with all four evidence groups intact. Confirmed ONNX arena disablement reduced paired process-tree PSS by 27%. Combined ARM pressure, restart behavior and the 10-minute broad gate remain open. See [HANDOVER](HANDOVER.md#combined-enrichment-resource-screen).
 
 ## Facing-page integration candidate
 
