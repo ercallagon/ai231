@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Close the blind illustration screen for this release
+
+Retain `a742abc`. Document-diverse front-matter metadata and retrieval-ranked neighboring pages, alone and combined, found zero of four new textless targets at eight proposals and missed both Wood controls. Reject these proposal paths even though their metadata overhead is small. Keep prior selective captions as an opt-in retrieval aid and retain exact original-pixel citation verification. Proceed with the local code-only candidate and carry blind visual coverage as a release limitation. See [HANDOVER](HANDOVER.md#final-blind-illustration-screen-and-release-preparation).
+
 ## Qualify facing-page selection against repeated book titles
 
 Accept the bounded in-book caption disambiguation. The 1.3.5 probe ranked both native captions first and lost them at the uniqueness check. The candidate inspected native headings and adjacency, recovered both physical originals in one live visual call each, and preserved the ambiguity and image limits. Keep the existing retrieval and visual verification paths. See [HANDOVER](HANDOVER.md#nasa-facing-page-recovery-on-the-full-marrowfen-index).

@@ -76,6 +76,21 @@ With repeated matches in one PDF, inspect at most four original matching pages a
 
 Both used one Gemini 3.1 Flash Lite visual call served by Google AI Studio and two verified image candidates. Total billed cost was $0.00178825. The focused checks passed for repeated in-book references, forged index-only matches, duplicated or changed originals, chart series, wrong chart rejection, the image cap, and the short atlas cover. The live candidate ran from scratch on the installed ARM64 runtime and existing checkpoint. Historical source locations and latency remain in the 1.3.5 live matrix. Blind illustrations without a searchable caption and general visual recall remain unqualified. Baseline and live candidate traces are in ignored `scratch/facing-qualification/pi-{baseline,candidate-live}.jsonl`.
 
+## Final blind illustration screen and release preparation
+
+Keep `a742abc` for release preparation. The last bounded Pi screen used the existing Marrowfen checkpoint and four long books. Physical page labels were fixed from a small contact sheet of originals before ranking. The four new textless targets were two front-matter images and two interior satellite images. The known Wood frontispiece and a Wood interior engraving with adjacent print were controls. Questions supplied visual descriptions without book names, captions, or page hints.
+
+| Candidate | New textless targets | Wood controls |
+| --- | --- | --- |
+| Champion image selection, two payload slots | 0/4 | 0/2 |
+| Document-diverse front-matter metadata, up to eight proposals | 0/4 | 0/2 |
+| FTS5/BGE top-six page neighborhoods, up to eight proposals | 0/4 | 0/2 |
+| Combined metadata and neighborhood shortlist, up to eight proposals | 0/4 | 0/2 |
+
+Front-matter inspection visited the first 16 pages per book. The metadata pass took 679 ms on the Pi, including original-file verification, and used 93 MiB peak RSS at that stage. Warm FTS5/BGE retrieval was 76.3 ms median and the additional neighboring-page metadata work took 2.4 ms median. The whole replay, including the champion's rendering and query model, peaked at 444 MiB RSS. The metadata ranks favored covers and large rasters. The nearby ranks stayed near the wrong topical match, sometimes in another book. A downstream reranker cannot recover a page absent at eight proposals. Previously measured caption and managed retrieval results stay on record. No new model, provider request or index was used.
+
+Built one local code-only bundle for `a742abc215bf` against the deployed `566e485467e2` requirements. Its SHA-256 passed local verification. Candidate archive and raw screen are under ignored `scratch/facing-qualification/`. The bundle includes the mixed research, artifact and NASA corrections. Release regression and the usual reproducibility and publication gates remain pending. Broad blind visual discovery remains unqualified.
+
 ## Serial Arctic versus BGE release decision
 
 Keep champion `259ff40` for the consolidated release. A matched Pi replay used the staged Arctic artifact, 70 vectors, nine sequential OCR pages, concurrent production retrieval, four carried-forward questions and two scorable held-out book questions. Times start with the sample native index ready. Neither arm crossed the cgroup or thermal limits. The unrelated parallel configuration was not rerun.

@@ -1,5 +1,9 @@
 # Submission checkpoint
 
+## Blind illustration screen closed
+
+Keep `a742abc`. The final Pi screen found no held-out target using document-diverse metadata or query-ranked neighboring pages. No providers were used. One checksummed code-only candidate was prepared locally against the deployed environment. Qualification and publication remain pending. See [HANDOVER](HANDOVER.md#final-blind-illustration-screen-and-release-preparation).
+
 ## NASA facing-page correction
 
 Both original NASA questions passed live on the Pi with physical image-page citations. The corrected path resolves one original caption when the same title repeats in contents or credits. It retains original-file verification and the two-image cap. Candidate evaluation used the existing paused corpus and ran from scratch. See [HANDOVER](HANDOVER.md#nasa-facing-page-recovery-on-the-full-marrowfen-index).
