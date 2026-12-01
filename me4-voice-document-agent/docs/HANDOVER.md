@@ -6,6 +6,8 @@ Release preparation retained the three-thread BGE champion. The initial laptop g
 
 The defined laptop suite completed with 315 passes, 37 skips, 192 subtests passed and six failures. All six failed cases and related research cases passed the focused retest (27 passes and 23 subtests). Earlier candidate checks passed six focused CLI, partial-FTS and restart tests. The official class benchmark and full-corpus Pi readiness remain separate gates.
 
+Release code `566e485467e2` has three byte-identical code-only builds, including one from a fresh sparse checkout. The full build reuses all 140 wheels from the prior release, with each SHA-256 checked against the unchanged ARM64 lock. Both bundle checksums are in [release.json](../deploy/pi/release.json). Update from 1.3.4 using `swift update`, start with `swift start --mode disarmed` for a text smoke check, and return to the saved release and data with `swift rollback` if needed.
+
 ## Serial Arctic versus BGE release decision
 
 Keep champion `259ff40` for the consolidated release. A matched Pi replay used the staged Arctic artifact, 70 vectors, nine sequential OCR pages, concurrent production retrieval, four carried-forward questions and two scorable held-out book questions. Times start with the sample native index ready. Neither arm crossed the cgroup or thermal limits. The unrelated parallel configuration was not rerun.
