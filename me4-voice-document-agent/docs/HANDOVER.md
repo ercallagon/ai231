@@ -1,5 +1,23 @@
 # Handover: Swift ME4 after the first Pi live acceptance
 
+## Combined enrichment resource screen
+
+The Pi was unreachable at the known LAN addresses. This cycle screened candidates on WSL and preserved champion `259ff40`. No ARM result or production code change. The earlier isolated Pi results remain separate evidence. The bounded workload used 70 committed vectors, nine OCR pages from original Marrowfen files, and concurrent foreground retrieval through the existing hybrid code while a single SQLite writer advanced coverage. Times start after the sample native index was available. All configurations recovered four of four original evidence groups and produced matching OCR text hashes. This small fixture does not establish general retrieval parity.
+
+| WSL configuration | Enrichment complete | Vectors/s | OCR complete | First searchable permit | Hybrid query p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| BGE, sequential OCR | 29.41 s | 4.05 | 28.24 s | 6.15 s | 41.52 ms |
+| Arctic INT8, sequential OCR | 21.93 s | 7.58 | 21.50 s | 4.09 s | 17.42 ms |
+| BGE, two overlapping OCR workers | 24.20 s | 3.06 | 22.97 s | 7.34 s | 51.80 ms |
+| Arctic INT8, two overlapping OCR workers | 14.45 s | 7.06 | 13.96 s | 4.12 s | 41.14 ms |
+| Arctic INT8, two overlapping OCR workers, CPU memory arena disabled | 11.36 s | 7.80 | 10.96 s | 4.11 s | 19.39 ms |
+
+The resource-instrumented Arctic overlap control finished in 14.54 s at 1,538 MiB sampled process-tree PSS. Setting FastEmbed's supported `enable_cpu_mem_arena=False` on the writer lowered the sampled peak to 1,126 MiB (27% less) and the writer's own peak RSS from 1,107 to 767 MiB. The first option experiment passed the setting in the wrong shape and is excluded from that comparison. The corrected run confirmed the setting on the live ONNX session. These are WSL process measurements, not Pi cgroup measurements.
+
+Shortlist Arctic without the arena, with serial OCR as the lower-contention comparison and two overlapping workers as the faster challenger. On the Pi, keep the existing 1 GiB soft and 1.5 GiB hard worker limits and current CPU/IO priorities. Run the bounded foreground read workload under those limits before considering production model compatibility, checkpoint replay or promotion. Require stable citations and identical OCR output, no pressure events that stall reads, and a clear improvement in both early scan readiness and completion. BGE with overlapping OCR alone delayed the permit and slowed embedding, so do not promote it on these results.
+
+The prior Pi Time to First Evidence result remains credible. The 10-minute broad gate is still unqualified. The earlier isolated Arctic rate of 5.36 vectors/s implies about 399 s for 2,135 vectors alone. With the observed 196 s upload and native publication milestone it leaves essentially no serial OCR budget. Test overlap on ARM before using it in readiness estimates. Raw logs and reusable scope runner are in ignored `scratch/combined-readiness/`. No provider use, corpus rerun, deployment, or Pi processes started.
+
 ## Facing-page integration and blind book screen
 
 The production visual path now uses one unique native caption to propose adjacent original images when named, short-cover, or suitable figure evidence does not resolve the question. It verifies the PDF digest, caps the output at two full original image pages, and treats the caption as navigation. Duplicate or missing anchors decline the expansion. A changed original abstains before inference.

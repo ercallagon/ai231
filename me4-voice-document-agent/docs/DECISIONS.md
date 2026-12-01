@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Qualify the Arctic memory option under actual Pi contention
+
+Retain BGE and durable interleaving in production. Carry Arctic INT8 without the writer CPU memory arena forward as the combined Pi candidate. The supported FastEmbed option reduced both sampled combined process memory and wall time on WSL. BGE with overlapping parallel OCR delayed early scan evidence, so its modest completion gain is insufficient. Keep resource bounds and verify the target hardware, source recovery, and compatibility before promoting a different vector space or adding OCR workers.
+
 ## Use native caption adjacency for verified visual proposals
 
 Promote the bounded facing-page path into the existing answer implementation. Keep the caption outside citations and retain the original image page as pixel evidence. Preserve the established visual precedence and budgets. Defer blind book production lookup. A faster embedded JPEG2000 preview lost relevant page evidence, and full page composites remain too slow on the tested book. Keep compressed image metadata only as a cheap proposal candidate until document selection and held-out long-book recall qualify.
