@@ -1,5 +1,9 @@
 # Submission checkpoint
 
+## Pi responsiveness during resumed enrichment
+
+All 18 historical dashboard requests succeeded. The other 21 entries sampled resources only. Two matched Pi probes returned 323/323 successful HTTPS replies while BGE and OCR advanced the existing checkpoint. Active status p95 was 66.9 ms for BGE and 22.4 ms for OCR. Hybrid retrieval slowed under load and recovered afterward, with the same original passage ranked first. Both workers stopped and SQLite checkpoint checks passed. See [HANDOVER](HANDOVER.md#pi-responsiveness-during-paused-marrowfen-enrichment).
+
 ## Swift 1.3.5 mixed research and artifact corrections
 
 On the idle Pi, the candidate completed mixed research in 10.16 s with both exact citations and three model calls (installed replay 19.88 s and six calls). The local artifact queued on the first task start and completed with both original excerpts, four Chromium checks and an independent factual audit. Candidate code ran in scratch with the deployed runtime and existing index. See [HANDOVER](HANDOVER.md#swift-135-mixed-research-and-artifact-follow-up-2026-12-02).

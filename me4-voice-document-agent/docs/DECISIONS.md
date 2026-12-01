@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Retain ingestion resource isolation after the Pi responsiveness check
+
+Resolve the apparent dashboard failure as monitor accounting. In the earlier run, all 18 attempted requests succeeded and 21 resource rows omitted HTTP. The matched BGE and OCR probes returned 323/323 HTTPS replies. BGE raised hybrid retrieval p95 from 110 to 295 ms under higher CPU load. Status p95 stayed below 67 ms, the original locator remained rank 1, and the index stayed readable. Keep the existing limits and worker scheduling. Apply the monitor correction in the ignored runner and retain the longer cold-run and provider-latency gates. See [HANDOVER](HANDOVER.md#pi-responsiveness-during-paused-marrowfen-enrichment).
+
 ## Champion–challenger follow-up for mixed research and durable artifacts
 
 Accept the narrowly scoped candidate for source control. Clarify the existing combined routing rule and exclude only references to verified source metadata from the artifact goal's numeric check. The idle Pi comparison cut mixed model calls from six to three. The exact live artifact payload reproduces the old locator rejection, and the candidate produced a local artifact with both original citations and a passing factual audit. Retain the installed 1.3.5 release until the next deployment decision. Cold readiness, contention and blind visual coverage remain separate qualification gates. See [HANDOVER](HANDOVER.md#swift-135-mixed-research-and-artifact-follow-up-2026-12-02).
