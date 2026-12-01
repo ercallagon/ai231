@@ -52,10 +52,10 @@ SCRIPT = {  # what a correct router returns for each question
 }
 
 
-def page(heading, note=""):
+def page(heading, note="", result="65.75"):
     return (f'<!doctype html><html lang="en"><head><title>Harbour trials</title></head><body><h1 id="h">{heading}'
             f'</h1><p id="n">{note}</p><button id="b">Show</button><p id="o"></p><script>document.getElementById("b")'
-            '.onclick = () => { document.getElementById("o").textContent = "65.75"; };</script></body></html>')
+            f'.onclick = () => {{ document.getElementById("o").textContent = {json.dumps(result)}; }};</script></body></html>')
 
 
 class Models:
@@ -81,6 +81,11 @@ class Models:
             table = next(t for t in body["tables"] if t["sheet"] == "Trials")
             return self.reply({"abstain": False, "table": table["id"], "operation": "average", "column": "Yield",
                                "filters": [{"column": "Site", "op": "eq", "value": "Harbour"}], "group_by": "", "compare_column": "", "across": []})
+        if name == "artifact_grounding":
+            artifact = next(row["content"] for row in body["artifact_files"] if row["path"] == "index.html")
+            excerpts = " ".join(row["quote"] for row in body["sources"])
+            facts = [fact for fact in ("65.75", "4.2 bar", "class 2 insulated gloves") if fact in artifact]
+            return self.reply({"issues": [fact for fact in facts if fact.casefold() not in excerpts.casefold()]})
         raise AssertionError(name)
 
     @staticmethod
@@ -90,10 +95,13 @@ class Models:
 
 
 def generator(goal, existing=None, failures=None):
-    note = "The Kestrel line is commissioned at 4.2 bar." if existing else ""
+    safety = "safety page" in goal.casefold()
+    note = ("The Kestrel line is commissioned at 4.2 bar. Wear class 2 insulated gloves near the Kestrel pumps."
+            if safety else "The Kestrel line is commissioned at 4.2 bar." if existing else "")
+    title, result = ("Kestrel safety", "Safety guidance") if safety else ("Harbour average 65.75", "65.75")
     return {"summary": goal[:80], "files": site_task.checked_files([{"path": "index.html",
-                                                                      "content": page("Harbour average 65.75", note)}]),
-            "checks": [{"click": "#b", "expect": "#o", "contains": "65.75"}], "model_ms": 1.0, "usage": {}}
+                                                                      "content": page(title, note, result)}]),
+            "checks": [{"click": "#b", "expect": "#o", "contains": result}], "model_ms": 1.0, "usage": {}}
 
 
 @unittest.skipIf(voice_server is None, "voice requirements not installed")
@@ -236,7 +244,7 @@ class EndToEndTests(unittest.IsolatedAsyncioTestCase):
         build = await self.turn(client, "Build a one-page site showing that average and publish it")
         self.assertEqual(build["route"], "task")
         self.assertNotIn("published", build["answer"].replace("Publishing", ""), "no success claimed at start")
-        steer = await self.turn(client, "Also add the Kestrel line's pressure to the page")
+        steer = await self.turn(client, "Also add the Kestrel line's pressure to the page and publish that edit")
         self.assertIn("to follow the current build", steer["answer"])
         first, second = build["task"]["id"], steer["task"]["id"]
 

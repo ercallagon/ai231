@@ -349,8 +349,9 @@ class GitHubTaskApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("publish it to GitHub as you asked", asked["answer"])
         # The router's flag alone (no publishing word from the user) never authorizes a write.
         unasked = await self.turn(client, "Build a tide clock page", site, Script(), DASHBOARD_TOKEN)
-        self.assertNotIn("authorized", jobs.get(self.jobs_db, unasked["task"]["id"])["request"])
-        self.assertIn("approval", unasked["answer"])
+        request = jobs.get(self.jobs_db, unasked["task"]["id"])["request"]
+        self.assertNotIn("authorized", request)
+        self.assertFalse(request["publish"])
 
 
     async def test_a_new_repository_name_in_the_users_words_names_the_new_site(self):

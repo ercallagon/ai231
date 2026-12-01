@@ -410,7 +410,8 @@ class CombinedPeriodTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp).resolve() / "docs"
             folder.mkdir()
-            (folder / "briefing.md").write_text("# Briefing\n\nOur memo backs the Senate candidate from Michigan.\n")
+            memo = "Our Senate memo backs Abdul El-Sayed in Michigan."
+            (folder / "briefing.md").write_text(f"# Briefing\n\n{memo}\n")
             db = Path(tmp) / "documents.sqlite"
             with closing(sqlite3.connect(db)) as conn:
                 ingest(conn, folder)
@@ -420,16 +421,18 @@ class CombinedPeriodTests(unittest.TestCase):
                        "raw_content": "Abdul El-Sayed won the 2026 U.S. Senate election in Michigan."}
 
             def run(pages, web_quote):
-                def selector(question, evidence):
+                def selector(_, content, name, schema, **kwargs):
+                    self.assertEqual(name, "grounded_answer")
+                    evidence = json.loads(content[0]["text"])["evidence"]
                     doc = next(r for r in evidence if r["id"].startswith("E"))
                     web = next(r for r in evidence if r["id"].startswith("W"))
                     return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps({
-                        "abstain": False, "quotes": [
-                            {"id": doc["id"], "quote": "Our memo backs the Senate candidate from Michigan."},
-                            {"id": web["id"], "quote": web_quote}]})}}], "usage": {}}, 5.0
+                        "abstain": False, "invalid_premise": False, "images": [], "calculation": "",
+                        "answer": f"{memo} {web_quote}", "quotes": [
+                            {"id": doc["id"], "quote": memo}, {"id": web["id"], "quote": web_quote}]})}}], "usage": {}}, 5.0
                 gathered = {"evidence": research.retain_sources(pages), "search_ms": 1.0, "usage": {}}
                 with patch.object(research, "gather", return_value=gathered), \
-                        patch.object(agent.openrouter, "complete", side_effect=selector):
+                        patch.object(agent.openrouter, "request_completion", side_effect=selector):
                     return agent.combined(str(db), None, "Does our memo back the 2026 winner?",
                                           "Senate candidate memo", "Who won the 2026 Senate election in Michigan?")
 

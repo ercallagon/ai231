@@ -365,7 +365,7 @@ def answer(question, evidence, *, context="", premise=False, max_tokens=1200, st
                        "or abstain if a second file does not support the comparison. One short contiguous quote "
                        "per file, on the disputed point, is enough. Name each file by its source label.")
         data, _ = openrouter.request_completion(prompt, evidence.content(question, context), "grounded_answer",
-                                                SCHEMA, max_tokens, **({"effort": effort} if effort else {}))
+                                                SCHEMA, max_tokens=max_tokens, **({"effort": effort} if effort else {}))
         usages.append(data.get("usage"))
         try:
             choice = data["choices"][0]

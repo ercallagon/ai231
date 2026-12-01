@@ -1,5 +1,11 @@
 # Handover: Swift ME4 after the first Pi live acceptance
 
+## Swift 1.3.5 consolidated qualification
+
+Release preparation retained the three-thread BGE champion. The initial laptop gate exposed three regressions. Year grounding now recognizes a textual dateline whose year and clock were joined during extraction, without treating arbitrary digit strings as years. Host detection no longer mistakes a named `.csv` or other supported local file for a bare public domain. Mixed synthesis passes its token budget through the existing metered completion interface. Release fixtures now exercise the structured mixed answer, independently audited artifacts and current-turn authorization for publication.
+
+The defined laptop suite completed with 315 passes, 37 skips, 192 subtests passed and six failures. All six failed cases and related research cases passed the focused retest (27 passes and 23 subtests). Earlier candidate checks passed six focused CLI, partial-FTS and restart tests. The official class benchmark and full-corpus Pi readiness remain separate gates.
+
 ## Serial Arctic versus BGE release decision
 
 Keep champion `259ff40` for the consolidated release. A matched Pi replay used the staged Arctic artifact, 70 vectors, nine sequential OCR pages, concurrent production retrieval, four carried-forward questions and two scorable held-out book questions. Times start with the sample native index ready. Neither arm crossed the cgroup or thermal limits. The unrelated parallel configuration was not rerun.

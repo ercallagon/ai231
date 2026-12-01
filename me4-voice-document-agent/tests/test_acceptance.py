@@ -31,7 +31,7 @@ class Frozen:
         self.recorder = None
 
     def request_completion(self, prompt, content, name, schema, **kwargs):
-        case, body = self.recorder.case, json.loads(content)
+        case, body = self.recorder.case, json.loads(content if isinstance(content, str) else content[0]["text"])
         if name == "swift_route":
             reply = acceptance.DEFAULTS | case["router"]
             if reply["route"] in ("web", "combined"):
@@ -41,13 +41,16 @@ class Frozen:
                     if (reply["route"] != "combined" or k != "1") and all(w.casefold() in v.casefold() for w in words)
                     and not any(re.search(rf"\b{re.escape(e)}\b", v, re.I) for e in excluded))
             return completion(reply)
-        if name == "grounded_quotes":
+        if name in ("grounded_quotes", "grounded_answer"):
             quotes = []
             for pattern in case["quotes"]:
                 quotes += [next({"id": row["id"], "quote": sentence} for row in body["evidence"]
                                 if row["id"] not in {q["id"] for q in quotes}
                                 for sentence in re.split(r"(?<=\.)\s+", " ".join(row["text"].split()))
                                 if re.search(pattern, sentence))]
+            if name == "grounded_answer":
+                return completion({"abstain": False, "invalid_premise": False, "quotes": quotes,
+                                   "images": [], "calculation": "", "answer": " ".join(q["quote"] for q in quotes)})
             return completion({"abstain": False, "quotes": quotes})
         if name == "table_query":
             return completion(case["plan"] | {"table": body["tables"][0]["id"]})

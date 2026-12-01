@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, build_opener
 
 from . import openrouter
+from .index import SUFFIXES
 from .openrouter import NoRedirect
 
 complete = partial(openrouter.complete, effort="minimal")
@@ -25,7 +26,7 @@ AUTHORITY_REQUEST = re.compile(r"\b(?:official(?:ly)?|first[- ]party|primary sou
                                r"(?:manufacturer|publisher)(?:['’]s)? (?:guidance|instructions|recommendations?|docs?|"
                                r"advice|manuals?|website)|[\w.-]+['’]s\s+(?:own\s+)?(?:website|site))\b", re.I)
 HOST = r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}"
-EXPLICIT_HOST = re.compile(rf"\b(?:https?://|site:|(?:from|on|domain|use|check|at|only)\s+)({HOST})(?![a-z0-9-]|\.[a-z0-9-])", re.I)
+EXPLICIT_HOST = re.compile(rf"\b(https?://|site:|(?:from|on|domain|use|check|at|only)\s+)({HOST})(?![a-z0-9-]|\.[a-z0-9-])", re.I)
 SYNTHESIS = re.compile(r"\b(?:summari[sz]\w*|roundup|standings|headlines|top\s+(?:\d+|two|three|four|five))\b", re.I)
 SECOND_LEVEL = {"ac", "co", "com", "edu", "gov", "net", "org"}
 AUTHORITY_SCHEMA = {
@@ -34,8 +35,14 @@ AUTHORITY_SCHEMA = {
 }
 
 
+def explicit_domains(question):
+    return tuple(host.lower() for prefix, host in EXPLICIT_HOST.findall(question)
+                 if prefix.strip().lower() in {"http://", "https://", "site:", "domain"}
+                 or Path(host.lower()).suffix not in SUFFIXES)
+
+
 def requires_authority(question):
-    return bool(EXPLICIT_HOST.search(question) or AUTHORITY_REQUEST.search(question))
+    return bool(explicit_domains(question) or AUTHORITY_REQUEST.search(question))
 
 
 def domain_match(url, domains, *, secure=False):
@@ -50,7 +57,7 @@ def domain_match(url, domains, *, secure=False):
 
 def authority_domains(question, domains=()):
     """Pin a user-specified host, or conservatively resolve a named publisher's canonical domain."""
-    explicit = tuple(dict.fromkeys(domain.lower().rstrip(".") for domain in domains or EXPLICIT_HOST.findall(question)))
+    explicit = tuple(dict.fromkeys(domain.lower().rstrip(".") for domain in domains or explicit_domains(question)))
     if explicit:
         return tuple(domain for domain in explicit if re.fullmatch(HOST, domain)), None
     data, _ = openrouter.request_completion(
@@ -149,6 +156,7 @@ MONTHS = {name: number for number, names in enumerate(
      ("jul", "july"), ("aug", "august"), ("sep", "sept", "september"), ("oct", "october"), ("nov", "november"),
      ("dec", "december")), 1) for name in names}
 MONTH = r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+FUSED_YEAR_CLOCK = re.compile(rf"\b{MONTH}\.? \d{{1,2}},? (?:19|20)\d{{2}}(?=(?:[01]?\d|2[0-3]):[0-5]\d\b)", re.I)
 DATE_PATTERNS = (
     (re.compile(r"\b(20\d\d)-(\d\d)-(\d\d)"), lambda m: (int(m[1]), int(m[2]), int(m[3]))),
     (re.compile(rf"\b{MONTH}\.? (\d{{1,2}}),? (20\d\d)\b", re.I), lambda m: (int(m[3]), MONTHS[m[1].lower()[:3]], int(m[2]))),
@@ -275,14 +283,19 @@ def names_year(row, need, quote=None):
     wanted = set(need["years"])
     if quote is None:
         return bool(row["date"] and int(row["date"][:4]) in wanted) or any(str(y) in row["text"] for y in wanted)
-    named = {int(year) for year in re.findall(r"\b(19\d\d|20\d\d)\b", quote)}
+    def years(text):
+        # Some extracted datelines join a year to the adjacent clock (e.g. 20261:15 AM).
+        separated = FUSED_YEAR_CLOCK.sub(r"\g<0> ", text)
+        return {int(year) for year in re.findall(r"\b(19\d\d|20\d\d)\b", separated)}
+
+    named = years(quote)
     if named:
         return bool(named & wanted)
     if row["date"] and int(row["date"][:4]) in wanted:
         return True
     at = row["text"].find(quote)
     context = row["text"][max(0, at - 200):at + len(quote) + 200] if at >= 0 else ""
-    if any(re.search(rf"\b{year}\b", context) for year in wanted):
+    if years(context) & wanted:
         return True
     # Dated report and standings pages often give the edition once, above many rows.
     # Require agreement between the year in the page route and the opening text.
