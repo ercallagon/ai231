@@ -1,5 +1,9 @@
 # Submission checkpoint
 
+## Swift 1.3.5 published and installed
+
+GitHub tag and installed Pi revision are `me4-capability-rc-566e485467e2` (`566e485467e2`). The code-only updater reused the ARM64 environment and preserved the original BGE index, paused Marrowfen import and durable task data. Service health, original-page retrieval, installed web routing with provider doubles and the durable worker heartbeat passed. Full corpus and physical voice qualification remain pending. See [HANDOVER](HANDOVER.md#swift-135-consolidated-qualification).
+
 ## Consolidated candidate keeps BGE
 
 Matched serial Pi screening found that Arctic cut enrichment from 47.76 s to 24.42 s and improved early scan availability, but lost a held-out original astronomy page as the index filled. BGE retained all six scorable evidence groups at six; Arctic retained five. Keep three-thread BGE and the existing index format. See [HANDOVER](HANDOVER.md#serial-arctic-versus-bge-release-decision).
