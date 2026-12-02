@@ -5,9 +5,13 @@ This is the authoritative readiness record against the original requirements:
 - the original ME4 objectives (`Swift_ME4_Baseline_3_Autonomous_Prompt.md`, section 2);
 - the final capability brief (`Swift_ME4_Final_Capability_Completion.md`, sections 2–9).
 
-**Baseline.** Swift 1.3.10 (`2c05df97385f`) is installed on the Pi; `swift rollback` returns to 1.3.9. Two commits on main are unreleased:
+**Baseline.** Swift 1.3.10 (`2c05df97385f`) is installed on the Pi and remains the fallback; `swift rollback` returns to 1.3.9. The consolidated candidate on `main` is not released. It adds:
 - `8ff8dc2`: task status names the newest task;
-- `0492569`: docs.
+- `31f5781`: Codex's `70c9ee0`, connected-capability tool filtering;
+- `8f4ffc7`: overlapped web fallback search;
+- documentation commits.
+
+Router compression `5fbe2d5` was held, not promoted ([PROMPT-CONTEXT-COMPARISON](PROMPT-CONTEXT-COMPARISON.md)).
 
 **Out of scope here.** Prompt and context engineering, history management and citation preservation belong to Codex's parallel work and are not reassessed.
 
@@ -41,11 +45,11 @@ Evidence paths are relative to `docs/` unless noted. `B1-Cxx` refers to [pi-live
 | 9 | RGB LED and TM1637 display (GPIO BCM 17/27/22, 23/24) | **IMPL** + OFFLINE | B1-C04: route and receipt only; "no real LED changed". Backend `simulated` on the Pi (B2-8a addendum) | Physical output never verified; needs wiring + `swift configure --devices pi` |
 | 10 | Thermostat / smart home | **OFFLINE** | Home Assistant MCP double (stdio and HTTP + bearer) | No real Home Assistant available → **N/A** unless an instance is provided |
 | 11 | Music / media (Spotify) | **OFFLINE**; speaker volume and mute **LIVE-Pi** | B2-8b: volume and mute PASS (physical). Spotify double only | Live Spotify not verified (no linked account) |
-| 12 | Web research with references | **LIVE-Pi** | B1-C06, B2-9: cited, publisher date | Latency: 13.9 s first audio against 4.5 s (G5, see 29) |
+| 12 | Web research with references | **LIVE-Pi** | B1-C06, B2-9: cited, publisher date | Latency: 13.9 s first audio against 4.5 s (G5, see 29). Candidate `8f4ffc7` saves 2.2–3.6 s on time-sensitive questions (LIVE-laptop) |
 | 13 | Coding and artifact generation (site task: generate, test, repair) | **LIVE-Pi** | 2026-12-02: Kestrel-64 task completed in 4.7 s with 2/2 Chromium checks ([STATUS](STATUS.md) 1.3.10). 1.3.5 artifact with 4 checks + audit | A water-saving task failed its own checks; the repair did not converge (recorded, not a defect of the mechanism) |
 | 14 | GitHub research (official MCP server reads) | **LIVE-Pi** (Baseline 2) + **LIVE-laptop** | Two unfamiliar repos compared; private repo read ([CAPABILITIES](CAPABILITIES.md)) | — |
-| 15 | GitHub publishing and management (15 operations) | **LIVE-laptop** + OFFLINE | Disposable repo: create, push, issue, rename, release, delete after approval (404 verified). 35 offline tests, 14 through the official binary | **GitHub Pages: FAIL live (HTTP 403, token lacks Pages permission)**. Fork, PR merge and workflow trigger are offline only |
-| 16 | Durable background tasks, status, recovery | **LIVE-Pi** | SIGKILL mid-task resumed with no new spend; restart durability; 1.3.9: "continue" resumed an interrupted task | Status selection defect fixed locally (`8ff8dc2`), unreleased |
+| 15 | GitHub publishing and management (15 operations) | **LIVE-laptop** + OFFLINE | Disposable repo: create, push, issue, rename, release, delete after approval (404 verified). 35 offline tests, 14 through the official binary | **GitHub Pages: FAIL live.** The `POST /repos/{o}/{r}/pages` call returned HTTP 403. The Pi's fine-grained token (expires 2027-01-30) can read Pages: `GET .../pages` returns 200, checked read-only 2026-12-02. It lacks *Pages: write*. Fork, PR merge and workflow trigger are offline only |
+| 16 | Durable background tasks, status, recovery | **LIVE-Pi** | SIGKILL mid-task resumed with no new spend; restart durability; 1.3.9: "continue" resumed an interrupted task | Status selection fix `8ff8dc2` in the candidate (OFFLINE + replay of the Pi jobs database), unreleased |
 | 17 | Approval-controlled actions | **LIVE-Pi** + LIVE-laptop | Reject path: job cancelled, GET 404 (Baseline 2). Deletion waited for one approval (laptop) | — |
 | 18 | General-purpose tool execution (agent over 8 tools + MCP) | **LIVE-laptop** | Frozen acceptance sets ([CAPABILITIES](CAPABILITIES.md)) | — |
 | 19 | Persistent conversation, task and spend state | **LIVE-Pi** | Turns, tasks, spend and devices identical after restarting both services ([STATUS](STATUS.md) Baseline 2) | — |
@@ -63,7 +67,7 @@ Evidence paths are relative to `docs/` unless noted. `B1-Cxx` refers to [pi-live
 | 26 | Security: authentication, TLS, secrets, untrusted code | **LIVE-Pi** + OFFLINE | `__Host-` cookie token, rotated 2026-12-02 (old → 401). HTTPS with own CA. Secret scan on every push. Generated code only in sandboxed Chromium | G17: TLS certificate is tied to the init-time address; a Wi-Fi change gives a name mismatch |
 | 27 | Provider accounting and budget bounds | **LIVE-Pi** | Per-turn `cost_usd`, Tavily credits, benchmark ledger with `ME4_BENCH_BUDGET_USD` | — |
 | 28 | Dashboard UX (upload progress, formats, health, tasks, artifacts, reload persistence) | **LIVE-Pi** | Authenticated browser ZIP intake (`16da5e5`). Desktop/mobile polish (`f7c3e6e`) | G23: Mute is speaker-only; the label is ambiguous |
-| 29 | Performance parity (first audio ≤2.5 s direct, ≤4.5 s cited) | **FAIL** (targets) | B2-8a direct 2.73 s; B2-8b 2.6–3.8 s; B2-9 web 13.9 s (G5). Document answers since then are 1.4–3.3 s turn time (not first audio) | Not re-measured as first audio on 1.3.10 |
+| 29 | Performance parity (first audio ≤2.5 s direct, ≤4.5 s cited) | **FAIL** (targets); improved in the candidate | Stage times from 53 Pi turns: ASR finish 0.33–0.67 s, TTS first byte 0.55–0.91 s, router 0.9–2.0 s, document model 1.2–3.3 s, web 3.9–18.4 s, agent loop 2.6–16.9 s. First audio: direct 1.9–2.9 s, documents 3.4–5.3 s, web 7.3–20.7 s. Candidate `8f4ffc7`: −2.2–3.6 s on time-sensitive web questions (LIVE-laptop) ([STATUS](STATUS.md)) | Router call and unstreamed verified answers remain. First audio not re-measured on the Pi |
 
 ## 3. Original ME4 document objectives
 
@@ -92,9 +96,14 @@ Ordered by impact on the submission.
 3. **Large-corpus scalability (31).** The only recorded large-file-count run failed and predates the ingest rework.
    - Either re-run `site-360.zip` once on the Pi (about 40 min, $0 without captions);
    - or record that scale is qualified up to the Marrowfen and finance sizes and list 1,500+ files as a known limit.
-4. **GitHub Pages (15).** Add the *Pages: write* permission to the fine-grained token, then re-run the existing site-task publish once. Otherwise state that Pages is offline-verified only.
-5. **First-audio latency targets (29).** Already measured as missed. The voice session (2) gives the current numbers. If they still miss, record them as a known limitation; no further work is in scope.
-6. **Release `8ff8dc2`** with Codex's prompt/context changes in the next consolidated release.
+4. **GitHub Pages (15).** Edit the existing fine-grained token on GitHub (Settings → Developer settings → Fine-grained tokens): set repository permission *Pages* to **Read and write** and change nothing else.
+   - The value does not change, so `var/config/credentials/github.env` on the Pi stays as it is.
+   - Then re-run one site-task publish to a disposable public repository (about $0.005).
+   - Pages on a private repository would also need a paid plan, so publish public only.
+5. **First-audio latency (29).** Release the candidate, then measure first audio in the voice session (2). The next largest delays are:
+   - the router call on non-fast-path turns (0.9–2.0 s);
+   - verified answers that are spoken only after verification ends.
+6. **Release the consolidated candidate** after the voice session, with `swift rollback` to 1.3.10 available.
 7. **Accepted as N/A or known limitation (record only, no action):**
    - boot startup (23, owner decision);
    - physical LED and display (9, unless wired);
