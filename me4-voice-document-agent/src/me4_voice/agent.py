@@ -477,6 +477,47 @@ def document_probe(db_path, question):
     return matches
 
 
+# Corvane on the Pi 2026-12-02: "... in the 2024 USGS earthquake file" went to web research in 2 of 3 runs, and "In the
+# scanned Origin of Species ..." got clarify, although each names an uploaded file. The probe matches passage text, not
+# file names. A question that names an indexed file and asks for nothing external stays with the local evidence.
+EXTERNAL_REQUEST = re.compile(r"\b(?:online|internet|web(?:sites?)?|search(?:es|ing)?|google|look (?:it |this |that )?up|"
+                              r"public sources?|news|latest|newest|most recent|current(?:ly)?|today|right now|"
+                              r"this (?:week|month|year))\b", re.I)
+NAME_NOISE = STOP_WORDS | {"pdf", "docx", "pptx", "xlsx", "csv", "tsv", "txt", "md", "png", "jpg", "jpeg", "tif", "tiff",
+                           "file", "files", "document", "the", "of", "and"}
+
+
+def name_terms(text):
+    return [w for w in dict.fromkeys(re.findall(r"[^\W_]+", text.casefold()))
+            if w not in NAME_NOISE and (len(w) >= 3 or any(c.isdigit() for c in w))]
+
+
+def named_sources(db_path, question):
+    """Indexed files the question names: at least two, and at least half, of the file name's words occur in it
+    (a shared prefix of four or more letters counts, so "earthquake" names "Earthquakes", "scanned" names "scan")."""
+    words = name_terms(question)
+    if not words:
+        return []
+    try:
+        with open_index(db_path) as db:
+            paths = [row[0] for row in db.execute("SELECT path FROM progressive_sources")] if table_exists(
+                db, "progressive_sources") else []
+    except (OSError, sqlite3.Error, ValueError):
+        return []
+
+    def said(term):
+        return any(w == term or (min(len(w), len(term)) >= 4 and (w.startswith(term) or term.startswith(w)))
+                   for w in words)
+
+    named = []
+    for path in paths:
+        terms = name_terms(Path(path).stem.replace(".", " "))
+        hits = sum(map(said, terms))
+        if hits >= 2 and 2 * hits >= len(terms):
+            named.append(Path(path).name)
+    return named
+
+
 # A plainly worded question whose own terms all occur in one indexed passage goes straight to the documents, before
 # the router (live round 4: the router took 0.9-1.7 s before every documents answer). Anything that could be web,
 # conversation, a task, a device, a table, a comparison or a follow-up still goes to the router, as does every
@@ -870,6 +911,11 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
         if route in {"clarify", "direct"} and local_followup:
             # Follow-ups to a cited answer must verify it again instead of repeating an uncited fact from history.
             route, doc = "documents", f"Prior question: {prior_question}\nCurrent question: {question}"
+        local_only = bool(route in {"web", "clarify", "agent"} and not scoped_web and not EXTERNAL_REQUEST.search(question)
+                          and (named := named_sources(db_path, question)))
+        if local_only and route in {"web", "clarify"}:
+            tabular = all(Path(name).suffix.casefold() in TABULAR for name in named)
+            route, doc = ("data" if tabular else "documents"), question
         if (route == "web" and joined and web_query == question and continues(question)):
             # Live 2026-11-24, router only: for "And when is the launch planned?" and "What about 2018?" after a
             # web question, 9 of 12 replies chose the bare clause, which names no subject to search for.
@@ -937,7 +983,8 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
         elif route == "action":
             result = run_action(devices, operation_id, task["action"], task["value"])
         elif route == "agent":  # several capabilities in one request: the bounded tool loop composes them
-            result = compose(db_path, bge_model, question, history, web, tasks, devices, desk, operation_id,
+            result = compose(db_path, bge_model, question, history, web and not local_only, tasks, devices, desk,
+                             operation_id,
                              cancelled, reads, probe, services)
         elif route == "task_status" and desk is not None and task["op"] == "cancel" and not desk.explicit_cancel(
                 question):

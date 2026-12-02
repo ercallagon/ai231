@@ -567,3 +567,44 @@ def test_a_greyscale_scan_is_ocred_as_rgb(tmp_path):
 
         with pymupdf.open("pdf", pixmap.pdfocr_tobytes(language="eng", tessdata=str(Path(assets) / "tessdata"))) as d:
             assert "Okafor" in d[0].get_text()
+
+
+def test_a_question_naming_an_uploaded_file_stays_local_unless_it_asks_for_outside_sources(tmp_path):
+    from me4_voice import agent
+
+    root = tmp_path / "originals"
+    root.mkdir()
+    (root / "Darwin_Origin_of_Species_scan.txt").write_text("This preservation of favourable variations I call Natural Selection.")
+    (root / "Harbor_notes.txt").write_text("Harbor opens at nine.")
+    db_path = tmp_path / "index.sqlite"
+    with closing(sqlite3.connect(db_path)) as db:
+        db.row_factory = sqlite3.Row
+        publish_native(db, root, {"root": str(root)})
+    question = "In the scanned Origin of Species, what does Darwin call this preservation?"
+    assert agent.named_sources(db_path, question) == ["Darwin_Origin_of_Species_scan.txt"]
+    assert agent.named_sources(db_path, "What time does the harbor open?") == []  # one name word is not a name
+
+    def router(route, web_clause=0):
+        def provider(prompt, content, name, schema, max_tokens=1024, **_):
+            if name == "swift_route":
+                return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps({
+                    "route": route, "answer": "Which document?" if route == "clarify" else "", "document_query": "",
+                    "web_clause": web_clause, "task_goal": "", "task_publish": False, "task_edit": False})}}]}, 4.0
+            raise RuntimeError("no further model call in this test")
+        return provider
+
+    seen = []
+    with patch.object(agent.openrouter, "request_completion", side_effect=router("clarify")), \
+            patch.object(agent, "fast_documents", return_value=None), \
+            patch.object(agent, "ask_sync", side_effect=lambda db, q, bge: seen.append(q) or {
+                "status": "answered", "answer": "Natural Selection", "reason": None, "sources": []}):
+        assert agent.turn(db_path, question, web=True)["route"] == "documents"
+    assert seen == [question]
+    with patch.object(agent.openrouter, "request_completion", side_effect=router("agent")), \
+            patch.object(agent, "fast_documents", return_value=None), \
+            patch.object(agent, "compose", side_effect=lambda *a, **k: {"status": "answered", "answer": str(a[4]),
+                                                                         "reason": None, "sources": []}) as compose:
+        agent.turn(db_path, question, web=True)
+        assert compose.call_args[0][4] is False, "the agent gets no web tool for a named local source"
+        agent.turn(db_path, "Search online for what Darwin's Origin of Species scan is famous for.", web=True)
+        assert compose.call_args[0][4] is True, "an explicit outside request keeps web research"
