@@ -552,6 +552,28 @@ FAST_PUBLIC_EXCLUDE = re.compile(r"\b(?:github|repositories?|repos?|commits?|pul
                                  r"(?:documents?|files?|manuals?|reports?|tables?|spreadsheets?|charts?|slides?)\b", re.I)
 FAST_AGREEMENT_EXCLUDE = re.compile(r"\b(?:web|online|internet|public|official|website|github|repository|repo|"
                                    r"commits?|pull requests?|issues?)\b", re.I)
+EXPLICIT_WEB_FACT = re.compile(
+    rf"(?P<query>(?:who|what|when|where|how (?:many|much|long))\b[^?!;]+\?)\s+"
+    rf"(?:use|check)\s+(?P<host>{research.HOST})[.!]?", re.I)
+EXPLICIT_WEB_LOCAL = re.compile(r"\b(?:my|our|mine|ours|uploaded|indexed|attached|local files?|"
+                                r"documents?|handbooks?|spreadsheets?)\b", re.I)
+
+
+def explicit_web_fact(db_path, question, history, services):
+    """Skip routing for one public fact with a separate explicit source instruction."""
+    if history:
+        return None
+    match = EXPLICIT_WEB_FACT.fullmatch(question)
+    if not match or FAST_PUBLIC_EXCLUDE.search(question) or COMPUTED.search(question):
+        return None
+    query, host = match["query"], match["host"].casefold()
+    if (research.explicit_domains(question) != (host,) or research.requires_authority(query)
+            or continues(query) or VISUAL_QUESTION.search(query) or EXPLICIT_WEB_LOCAL.search(query)
+            or host == "github.com" or host.endswith(".github.com")
+            or (services and services.schemas(question))
+            or document_probe(db_path, query) or named_sources(db_path, query)):
+        return None
+    return query
 
 
 def stems(words):
@@ -851,14 +873,14 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
           and (fast := fast_answer(db_path, bge_model, question, fast_match["kind"])) is not None
           and fast["status"] == "answered"):
         route, result = fast_match["kind"], fast | {"fast_route": fast_match}
-    elif (FAST_PUBLIC_CURRENT.search(question) and not history and not FAST_PUBLIC_EXCLUDE.search(question)
+    elif ((public_query := explicit_web_fact(db_path, question, history, services)) is not None
+          or (FAST_PUBLIC_CURRENT.search(question) and not history and not FAST_PUBLIC_EXCLUDE.search(question)
           and not COMPUTED.search(question) and not AGREEMENT.search(question) and not LOCAL_VISUAL.search(question)
-          and not document_probe(db_path, question)):
-        # Explicit currentness plus no local/context/tool intent is enough to enter source-verified research.
-        # The router would only choose `web` before the same search and selector, adding a serial model round-trip.
+          and not document_probe(db_path, question))):
+        # A public fact with an explicit source or currentness can use the existing grounded research path.
         route = "web"
         announce("web")
-        result = (public_research(question, question if scoped_web else None) if web else
+        result = (public_research(public_query or question, question if scoped_web else None) if web else
                   outcome("abstained", WEB_UNAVAILABLE, "web_unavailable"))
     else:
         # A question the fast path already asked the documents, and they abstained, is not asked again.

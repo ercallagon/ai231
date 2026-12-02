@@ -1,5 +1,9 @@
 # Submission checkpoint
 
+## Isolated explicit-domain voice routing pilot
+
+Two matched laptop web turns with explicit domains each used one fewer model call and saved 1.67–1.80 s at matched exact quotes and domains. The narrow bypass remains on its own branch. Existing voice latency gates and the consolidated candidate remain separate. [Checkpoint](VOICE-ROUTING-CHECKPOINT.md)
+
 ## Consolidated candidate after 1.3.10 (local, not released)
 
 Main carries five changes on top of the installed 1.3.10. None is deployed; 1.3.10 stays the fallback.

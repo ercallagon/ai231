@@ -308,9 +308,62 @@ class AgentTurnTests(unittest.TestCase):
             return completion({"abstain": False, "quotes": [{"id": page["id"], "quote": PUBLIC}]}), 1
 
         with patch.object(agent.openrouter, "request_completion", side_effect=provider) as model:
-            result = agent.turn(self.db, question)
+            result = agent.turn(self.db, question, previous_question="Tell me about AcmeTools.")
         self.search.assert_called_once_with("What does AcmeTools recommend?", ("acmetools.example",))
         self.assertEqual((result["status"], result["sources"][0]["url"], model.call_count), ("answered", official, 2))
+
+    def test_explicit_standalone_web_fact_skips_router_with_grounding_and_voice_ack(self):
+        question = "When was AcmeTools founded? Check acmetools.example."
+        official = "https://acmetools.example/history"
+        quote = "AcmeTools was founded in 1974."
+        self.search.return_value = ({"results": [
+            {"url": "https://acmetools.example.reseller.test/ad", "raw_content": "Founded in 1982."},
+            {"url": official, "raw_content": quote},
+        ], "usage": {"credits": 1}}, 4)
+        events = []
+
+        def provider(_, content, schema, __, **kwargs):
+            events.append(schema)
+            self.assertEqual(schema, "grounded_quotes")
+            [page] = json.loads(content)["evidence"]
+            self.assertEqual(page["text"], quote)
+            return completion({"abstain": False, "quotes": [{"id": page["id"], "quote": quote}]}), 1
+
+        with patch.object(agent.openrouter, "request_completion", side_effect=provider), \
+                patch.object(agent.openrouter, "stream_completion", side_effect=AssertionError("No router")):
+            result = agent.turn(self.db, question, on_route=events.append,
+                                on_text=lambda *_: self.fail("Unverified speech"))
+        self.search.assert_called_once_with("When was AcmeTools founded?", ("acmetools.example",))
+        self.assertEqual((result["route"], result["answer"], result["sources"][0]["url"]), ("web", quote, official))
+        self.assertEqual(events, ["web", "grounded_quotes"])
+
+    def test_explicit_web_bypass_leaves_context_mixed_sources_and_integrations_to_router(self):
+        from types import SimpleNamespace
+
+        plain = "When was AcmeTools founded? Check acmetools.example."
+        assert agent.explicit_web_fact(self.db, plain, [], None)
+        for question in ("When was the IEA founded? Use iea.org.",
+                         "How many points did Lando Norris score in the 2024 Formula 1 drivers' standings? Use formula1.com."):
+            with self.subTest(question=question):
+                self.assertIsNotNone(agent.explicit_web_fact(self.db, question, [], None))
+        candidates = (
+            plain,  # resolved only with actual conversation
+            "What does the Lumen handbook say about beacon restart? Check acmetools.example.",
+            "When was AcmeTools founded? What does the Lumen handbook say? Check acmetools.example.",
+            "When was the latest commit made? Check github.com.",
+            "When was it founded? Check acmetools.example.",
+            "What shape is shown in the diagram? Check acmetools.example.",
+            "What should I publish? Use acmetools.example.",
+            "What documents mention Octavia? Check acmetools.example.",
+            "What is my account balance? Check acmetools.example.",
+            "When was AcmeTools founded? Check acmetools.example. Build a site.",
+        )
+        for index, question in enumerate(candidates):
+            with self.subTest(question=question):
+                history = [{"user": "Tell me about AcmeTools."}] if index == 0 else []
+                self.assertIsNone(agent.explicit_web_fact(self.db, question, history, None))
+        self.assertIsNone(agent.explicit_web_fact(self.db, plain, [],
+                                                 SimpleNamespace(schemas=lambda _: [{"tool": "example"}])))
 
     def test_web_summary_speaks_prose_and_keeps_original_table_rows(self):
         question = "Summarize the top three finishers and their scores in 2024."
