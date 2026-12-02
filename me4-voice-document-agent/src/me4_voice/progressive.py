@@ -37,6 +37,7 @@ PRIORITY_OCR_PAGES = 16
 PRIORITY_OCR_SECONDS = 12
 OCR_NATIVE_WORDS = 40
 BATCH_SIZE = 16
+MAX_TOKENS = 512  # BGE-small's input length, special tokens included
 NATIVE_BGE_HEAD_START = 4  # batches after priority OCR before sharing the worker with the regular OCR queue
 DIMENSIONS = 384
 
@@ -314,7 +315,8 @@ def pdf_visual_pages(document, start, end):
         yield f"page {index + 1}", image
 
 
-def enrich_ocr(db, root, tessdata, *, priority=False, after_checkpoint=None):
+def enrich_ocr(db, root, tessdata, *, priority=False, after_checkpoint=None, input_full=None):
+    """input_full(text) -> True when text already fills BGE's input, so appended OCR cannot change its vector."""
     import pymupdf
     from pptx.exc import PackageNotFoundError
 
@@ -385,14 +387,15 @@ def enrich_ocr(db, root, tessdata, *, priority=False, after_checkpoint=None):
                 if not text:
                     continue
                 identity = evidence_id(root, path, digest, locator)
-                native = db.execute("SELECT e.rowid, e.text FROM progressive_passages p "
+                native = db.execute(f"SELECT e.rowid, e.text, {embedding_text(db)} AS embedded FROM progressive_passages p "
                                     "JOIN evidence e ON e.rowid=p.fts WHERE p.id=?", (identity,)).fetchone()
                 if native is None:
                     add_passage(db, identity, name, locator, digest, text)
                 elif " ".join(text.split()) not in " ".join(native["text"].split()):
                     db.execute("UPDATE evidence SET text=? WHERE rowid=?",
                                (native["text"] + "\n" + text, native["rowid"]))
-                    db.execute("DELETE FROM progressive_vectors WHERE id=?", (identity,))
+                    if input_full is None or not input_full(native["embedded"]):
+                        db.execute("DELETE FROM progressive_vectors WHERE id=?", (identity,))
             attempted += len(blocks)
             db.execute("INSERT OR REPLACE INTO progressive_ocr VALUES (?, ?, ?, ?)", (name, end, total, attempted))
             db.execute("UPDATE progressive_sources SET ocr_done=?, ocr_error=NULL WHERE path=?", (end == total, name))
@@ -405,6 +408,20 @@ def enrich_ocr(db, root, tessdata, *, priority=False, after_checkpoint=None):
         if after_checkpoint is not None:
             after_checkpoint()
     return completed, pages
+
+
+def input_limit(model_path):
+    """text -> True when BGE's 512-token input is already full. The model truncates there, so text appended after a
+    whitespace break leaves the vector byte-identical (Marrowfen: 757 of 1,344 OCR pages were recomputed for nothing)."""
+    try:
+        from tokenizers import Tokenizer
+
+        tokenizer = Tokenizer.from_file(str(Path(model_path) / "tokenizer.json"))
+    except Exception:  # tokenizers raises a bare Exception; without it every OCR change re-embeds, as before
+        return None
+    tokenizer.no_truncation()
+    tokenizer.no_padding()
+    return lambda text: len(tokenizer.encode(" ".join(text.split())).ids) >= MAX_TOKENS
 
 
 def load_model(path, *, ingestion=False):
@@ -769,7 +786,8 @@ def ingest(db_path, root, tessdata, model_path, seed=None, include=None):
 
         embed(first_batch=True)
         priority_started = monotonic()
-        early_files, early_pages = enrich_ocr(db, root, tessdata, priority=True)
+        input_full = input_limit(model_path)
+        early_files, early_pages = enrich_ocr(db, root, tessdata, priority=True, input_full=input_full)
         priority_s = monotonic() - priority_started
         embed(max_batches=NATIVE_BGE_HEAD_START)
         progress = status(db)
@@ -777,7 +795,7 @@ def ingest(db_path, root, tessdata, model_path, seed=None, include=None):
         ocr_started = monotonic()
         bge_before_ocr = bge_s
         # One worker alternates committed ranges. Bulk native vectors cannot delay all remaining OCR.
-        ocr_done, ocr_pages = enrich_ocr(db, root, tessdata,
+        ocr_done, ocr_pages = enrich_ocr(db, root, tessdata, input_full=input_full,
                                           after_checkpoint=(lambda: embed(first_batch=True)) if share else None)
         ocr_s = monotonic() - ocr_started - (bge_s - bge_before_ocr)
         embed()

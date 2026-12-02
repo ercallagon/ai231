@@ -433,3 +433,41 @@ def test_scoped_ingestion_threads_keep_query_default_and_allow_override(tmp_path
     assert progressive.load_model(tmp_path) == 2
     monkeypatch.setenv("ME4_BGE_THREADS", "4")
     assert progressive.load_model(tmp_path, ingestion=True) == 4
+
+
+def test_ocr_keeps_a_vector_whose_bge_input_was_already_full(tmp_path):
+    import os
+    import pymupdf
+
+    root = tmp_path / "originals"
+    root.mkdir()
+    with pymupdf.open() as pdf:
+        for words in (700, 20):
+            page = pdf.new_page(width=600, height=4000)
+            page.insert_textbox(pymupdf.Rect(10, 10, 590, 3990), " ".join(f"word{i}" for i in range(words)), fontsize=6)
+        pdf.save(root / "book.pdf")
+    with pymupdf.open() as label:
+        label.new_page().insert_text((20, 40), "Figure label Kestrel")
+        ocr_pdf = label.tobytes()
+
+    class Raster:
+        def pdfocr_tobytes(self, **kwargs):
+            return ocr_pdf
+
+    with closing(sqlite3.connect(tmp_path / "index.sqlite")) as db, \
+            patch.object(progressive, "pdf_visual_pages", lambda doc, start, end: [
+                (f"page {n + 1}", Raster()) for n in range(start, end)]):
+        db.row_factory = sqlite3.Row
+        publish_native(db, root, {"root": str(root)})
+        ids = {row["locator"]: row["id"] for row in db.execute("SELECT id, locator FROM progressive_passages")}
+        with db:
+            db.executemany("INSERT INTO progressive_vectors VALUES (?, ?)", [(i, b"v") for i in ids.values()])
+        progressive.enrich_ocr(db, root, tmp_path, input_full=lambda text: len(text.split()) >= 500)
+        kept = {row[0] for row in db.execute("SELECT id FROM progressive_vectors")}
+        assert kept == {ids["page 1"]}  # the full page keeps its vector; the short page is re-embedded
+        assert [row[0] for row in db.execute("SELECT count(*) FROM evidence WHERE text LIKE '%Kestrel%'")] == [2]
+    assert progressive.input_limit(tmp_path) is None  # no tokenizer: every OCR change re-embeds, as before
+    assets = os.getenv("ME4_TEST_PI_ASSETS")
+    if assets and (Path(assets) / "bge-small/tokenizer.json").is_file():
+        full = progressive.input_limit(Path(assets) / "bge-small")
+        assert full(" ".join(["astronomy"] * 600)) and not full("A short caption about Saturn.")
