@@ -34,6 +34,7 @@ from .__main__ import VISUAL_QUESTION, retrieve_evidence
 NAME = "swift-me4"
 PAGE_CHARS = 8_000  # ViDoRe V3 page markdown: p90 5.2k, max 7.7k characters (hr sample)
 CONTEXT_CHARS = 24_000  # about 6k tokens of text per answer
+GOLD_CONTEXT_CHARS = 48_000  # gold mode: every supplied page is relevant; 24k dropped whole gold pages (BENCHMARK Round 11)
 E2E_PAGES = 5
 IMAGE_PAGES = 2  # original page images sent with a visual question, or a page whose markdown is nearly empty
 THIN_MARKDOWN = 200
@@ -214,9 +215,9 @@ def page_image(path):
         return None
 
 
-def page_evidence(question, pages):
+def page_evidence(question, pages, budget=CONTEXT_CHARS):
     """pages: [(page_id, markdown, image_path)] in rank order -> grounded.Evidence within the context budget."""
-    passages, images, budget = [], {}, CONTEXT_CHARS
+    passages, images = [], {}
     wants_pixels = bool(VISUAL_QUESTION.search(question))
     for rank, (page_id, markdown, image_path) in enumerate(pages):
         text = (markdown or "").strip()[:min(PAGE_CHARS, budget)]
@@ -331,7 +332,7 @@ class Adapter:
         if mode == "gold":
             pages = [(str(c.get("page_id")), c.get("markdown") or "", c.get("image_path"))
                      for c in body.get("context") or []]
-            evidence = page_evidence(question, pages)
+            evidence = page_evidence(question, pages, GOLD_CONTEXT_CHARS)
         elif mode == "web":
             evidence = web_evidence(question, body.get("pages") or [])
             premise = True

@@ -441,6 +441,15 @@ class AdapterHttpTest(unittest.TestCase):
         self.assertEqual([e["id"] for e in json.loads(sent[0][0]["text"])["evidence"]], ["g__p3"])
         self.assertEqual(len(sent[0]), 1)  # no image: the probe sends image_path None
 
+    def test_gold_context_keeps_whole_gold_pages_beyond_the_e2e_budget(self):
+        pages = [(f"g__p{i}", f"Page {i}. " + "x" * 7_000, None) for i in range(1, 9)]  # about 56k characters
+        e2e = bench_adapter.page_evidence("q", pages)
+        gold = bench_adapter.page_evidence("q", pages, bench_adapter.GOLD_CONTEXT_CHARS)
+        self.assertEqual(sum(len(p["text"]) for p in e2e.passages.values()), bench_adapter.CONTEXT_CHARS)
+        self.assertEqual(len(gold.passages), 7)  # six whole pages, then the seventh cut at the budget
+        self.assertTrue(all(len(p["text"]) == 7_008 for p in list(gold.passages.values())[:6]))
+        self.assertEqual(sum(len(p["text"]) for p in gold.passages.values()), bench_adapter.GOLD_CONTEXT_CHARS)
+
     def test_web_answer_reads_local_html_as_of_query_time_without_search(self):
         page = Path(self.tmp.name) / "0.html"
         page.write_text("<html><head><title>T</title><script>var x='Fact: 99';</script></head><body>"

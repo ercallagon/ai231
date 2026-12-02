@@ -1,3 +1,31 @@
+# Round 12: gold-page budget and page images (2026-12-02; laptop, held-out ViDoRe, no official data)
+
+Raw data is in ignored `scratch/bench-readiness/r12/`. The judge is crb's ViDoRe prompt with `openai/gpt-5-mini`, an approximate stand-in for the official judge.
+
+**Gold-page budget: adopted on `main`.** Gold mode now uses 48,000 characters (`GOLD_CONTEXT_CHARS`); end-to-end mode stays at 24,000. crb sends every gold page, highest relevance first, so the 24k cut dropped supplied evidence.
+
+| Held-out pack (all questions) | Gold contexts over 24k | Over 48k |
+| --- | --- | --- |
+| Pharma (364) | 15 | 0 |
+| Finance (309) | 109 | 36 |
+| Energy (308) | 28 | 8 |
+| Physics (302) | 1 | 0 |
+
+Round 11 measured +1 correct of 6 affected questions at 48k. The extra cost falls only on truncated contexts. This is not a verification relaxation, and Swift's own answers are unchanged.
+
+**Page images for visual-content gold questions: screened, not promoted** (`experiments/benchmark/experiment_i.py`).
+- *Why it was tested:* the adapter attaches an original page image only for visual wording or near-empty markdown. On held-out questions whose content type is Image, Infographic or Chart, that happens for 5 of 152 physics, 5 of 168 pharma and 0 of 80 energy questions. crb's ADAPTER.md allows gold mode to use `image_path`.
+- *Picks:* fixed before any answer was seen. Four per pack from physics, pharma and energy, taken by stride over the visual-content questions whose first two gold pages have a PNG.
+
+| Arm (n=12) | Correct | Partial | Missing | Calls | Tokens in / out | $ | p50 / max s |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Text (committed) | 3 | 1 | 8 | 19 | 63.7k / 7.9k | 0.028 | 3.3 / 5.4 |
+| Plus first two gold page images | 3 | 4 | 5 | 15 | 77.3k / 8.4k | 0.027 | 5.4 / 12.0 |
+
+- *What changed:* images turned three abstentions into partial answers. They gained energy-309 (LNG 271 TWh over pipeline, from the chart) and lost pharma-221 (an abstention).
+- *Decision:* only `Correct` scores in ViDoRe, so correctness is unchanged, latency is +2.1 s at the median and the arm is not promoted. It remains the first candidate for a CS-heavy pack if more evidence appears.
+- *Spend:* answers $0.0549 (34 calls) plus judge $0.0058, $0.0608 in total under the shared ledger (ceiling $2.6773).
+
 # Round 11: extract-then-synthesize and complete evidence (2026-12-02; laptop, held-out ViDoRe, no official data)
 
 This ends the synthesis workstream for now. Raw data is in ignored `scratch/bench-readiness/r11/`. Judge: crb ViDoRe prompt with gpt-5-mini.
