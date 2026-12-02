@@ -271,7 +271,8 @@ def spoken(result):
             citations.append(f"{spoken_name(source['path'])}, {spoken_locator(source['locator'])}")
     citations = list(dict.fromkeys(citations))  # two quotes from one page are one source when spoken
     # Only cited answers (verbatim quotes, never streamed): a direct answer's text must match what already streamed.
-    answer = speakable_quote(result["answer"]) if result.get("sources") else result["answer"]
+    # A long written answer is shown whole; its verified lead and any disclosed gap are spoken (cited.spoken).
+    answer = speakable_quote(result.get("spoken_answer") or result["answer"]) if result.get("sources") else result["answer"]
     if citations and answer and answer[-1] not in ".!?":
         answer += "."
     suffix = f" That is from {' and '.join(citations)}." if citations and not result.get("task") else ""

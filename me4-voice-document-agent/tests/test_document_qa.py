@@ -105,31 +105,39 @@ class WrittenAnswerTest(unittest.TestCase):
                               "Then the operator checks the valve and resets the alarm.\n")
             ingest(db, Path(directory))
             row = retrieve(db, "Juniper pump restart")[0]
-            written = {"abstain": False, "invalid_premise": False, "images": [], "calculation": "",
-                       "quotes": [{"id": row["id"], "quote": "The Juniper pump waits 45 seconds"}],
-                       "answer": "The pump waits 45 seconds, then the operator checks the valve and resets the alarm."}
-            completion = {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(written)}}],
-                          "usage": {"cost": 0.002}}
-            with patch.object(openrouter, "request_completion", return_value=(completion, 9.0)) as model:
+
+            def unit(content, text):
+                return next(line.split("]")[0][1:] for line in content[0]["text"].splitlines() if text in line)
+
+            def cited_reply(prompt, content, *args, **options):
+                self.assertIn("Begin with one sentence that directly answers", prompt)
+                reply = (f"The pump waits 45 seconds [{unit(content, '45 seconds')}]. Then the operator checks the "
+                         f"valve and resets the alarm [{unit(content, 'checks the valve')}]. It restarts at 90 "
+                         f"percent [{unit(content, 'checks the valve')}].")
+                return {"choices": [{"finish_reason": "stop", "message": {"content": reply}}],
+                        "usage": {"cost": 0.002}}, 9.0
+
+            with patch.object(openrouter, "request_text", side_effect=cited_reply):
                 result = ask(db, "Explain how the Juniper pump restart works.")
-            self.assertEqual(model.call_args[0][2], "grounded_answer")
+            # Each sentence stands on its own citations: the invented "90 percent" sentence is dropped, never shown.
             self.assertEqual((result["status"], result["answer_kind"], result["answer"]),
-                             ("answered", "written", written["answer"]))
-            self.assertEqual(result["sources"], [{"id": row["id"], "path": str(source), "locator": row["locator"],
-                                                  "quote": "The Juniper pump waits 45 seconds"}])
+                             ("answered", "written", "The pump waits 45 seconds. Then the operator checks the valve "
+                                                     "and resets the alarm."))
+            self.assertEqual(result["sources"][0], {"id": row["id"], "path": str(source), "locator": row["locator"],
+                                                    "quote": "The Juniper pump waits 45 seconds."})
             self.assertEqual(result["usage"], {"calls": [{"cost": 0.002}]})
             with patch.object(openrouter, "request_completion", return_value=(
                     response(row["id"], "The Juniper pump waits 45 seconds."), 9.0)) as model:
                 quoted = ask(db, "How long does the Juniper pump wait?")
             self.assertEqual((model.call_args[0][2], quoted["answer"]),
                              ("grounded_quotes", "The Juniper pump waits 45 seconds."))
-            with patch.object(openrouter, "request_completion", return_value=(completion, 9.0)), \
-                    patch("me4_voice.grounded.paired_series", return_value=True):
+            with patch.object(openrouter, "request_text", side_effect=cited_reply), \
+                    patch("me4_voice.cited.paired_series", return_value=True):
                 unaligned = ask(db, "Explain how the Juniper pump restart works.")
             self.assertEqual((unaligned["reason"], unaligned["answer"]), ("unaligned_series", UNALIGNED_SERIES),
                              "a refused chart pairing says why instead of a generic abstention")
             source.write_text("The Juniper pump waits 54 seconds.\n")
-            with patch.object(openrouter, "request_completion", return_value=(completion, 9.0)):
+            with patch.object(openrouter, "request_text", side_effect=cited_reply):
                 stale = ask(db, "Explain how the Juniper pump restart works.")
             self.assertEqual((stale["status"], stale["reason"], stale["sources"]),
                              ("abstained", "source_changed_reingest", []))

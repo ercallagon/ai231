@@ -55,3 +55,26 @@ class CitedAnswerTest(unittest.TestCase):
         cut = {"choices": [{"finish_reason": "length", "message": {"content": None}}], "usage": {}}
         result, model = run(cut, text("TCNs are highest at 24% [1.3]."))
         self.assertEqual((result["status"], model.call_count), ("answered", 2))
+
+
+class DeliveryAndSalvageTest(unittest.TestCase):
+    def test_a_gap_disclosure_is_kept_uncited_but_states_no_fact(self):
+        reply = ("TCNs have the highest share, at 24% [1.3]. The evidence does not give the rates for Spain. "
+                 "The evidence does not mention Portugal's 31% rate.")
+        result, _ = run(text(reply), question="What are the fixed-term rates for TCNs and for Spain?")
+        self.assertEqual(result["answer"], "TCNs have the highest share, at 24%. The evidence does not give the rates "
+                                           "for Spain.")
+        self.assertEqual([c["reason"] for c in result["checked"]], [None, None, "uncited"])
+        result, _ = run(text("The evidence does not give the rates for Spain."), question="Rates for Spain?")
+        self.assertEqual((result["status"], result["reason"]), ("abstained", "insufficient_evidence"))
+
+    def test_the_spoken_answer_is_the_verified_lead_and_any_gap(self):
+        long = "Nationals saw a decrease from 14% to 11% between 2018 and 2023 [1.2]. " * 1 + " ".join(
+            f"Point {word} restates that TCNs are highest at 24% for the record [1.3]." for word in "abcde")
+        reply = long + " The evidence does not cover Spain."
+        result, _ = run(text(reply), question="How do fixed-term contract shares differ, including Spain?")
+        self.assertTrue(result["answer"].endswith("The evidence does not cover Spain."))
+        self.assertLess(len(result["spoken_answer"].split()), len(result["answer"].split()))
+        self.assertTrue(result["spoken_answer"].startswith("Nationals saw a decrease from 14% to 11%"))
+        self.assertTrue(result["spoken_answer"].endswith("The evidence does not cover Spain. The full answer is on "
+                                                         "screen."))

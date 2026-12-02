@@ -285,14 +285,16 @@ def chart_years(question):
 
 
 def written(question, evidence, *, compare_sources=False):
-    """A verified written answer (grounded.answer, complete style) over the retrieved passages, with each quote
-    cited by file and locator."""
-    from . import grounded  # grounded -> agent_loop -> agent imports this module
+    """A verified written answer over the retrieved passages, with each quote cited by file and locator. In-depth
+    questions get cited sentences (cited.answer: each sentence checked on its own citations, a short spoken lead);
+    agreement questions keep grounded's attributed two-source comparison."""
+    from . import cited as cited_answers, grounded  # grounded -> agent_loop -> agent imports this module
 
     rows = {row["id"]: row for row in evidence}
     passages = [{"id": row["id"], "text": row["text"], "document": row["path"], "label": f"{Path(row['path']).name}, {row['locator']}"}
                 for row in evidence]
-    result = grounded.answer(question, grounded.Evidence(passages), style="complete", compare_sources=compare_sources)
+    result = (grounded.answer(question, grounded.Evidence(passages), style="complete", compare_sources=True)
+              if compare_sources else cited_answers.answer(question, grounded.Evidence(passages)))
     usage = {"calls": result["usage"]}
     if result["status"] != "answered":
         return abstain(result["reason"] or "insufficient_evidence") | ({"answer": UNALIGNED_SERIES} if result[
@@ -302,6 +304,7 @@ def written(question, evidence, *, compare_sources=False):
     if any(not source_current(rows[source["id"]]) for source in cited):
         return abstain("source_changed_reingest") | {"usage": usage}
     return {"status": "answered", "answer": result["answer"], "answer_kind": "written",
+            **({"spoken_answer": result["spoken_answer"]} if result.get("spoken_answer") else {}),
             "sources": [{"id": source["id"], "path": rows[source["id"]]["path"],
                          "locator": rows[source["id"]]["locator"], "quote": source["quote"]} for source in cited],
             "usage": usage, "model_requests": result["model_requests"]}
