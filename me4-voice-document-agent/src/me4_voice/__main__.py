@@ -90,10 +90,15 @@ def chart_subject_matches(question, requested, visible):
         return False
     if not subject:  # generic reference to a chart; the model still has to provide its visible label
         return True
+    query = words(question)
+    # Pi 2026-12-02 (G18): the question named the visible series verbatim ("recovered braking energy") while
+    # requested_series held the document title. A visible label of two or more words that the question itself
+    # contains, word for word, identifies the requested subject.
+    if len(label) >= 2 and any(query[i:i + len(label)] == label for i in range(len(query) - len(label) + 1)):
+        return True
     ignored = {"the", "a", "an", "of", "for", "in", "chart", "graph", "plot", "series", "s"}
     terms = set(subject) - ignored
     label_terms = set(label) - ignored
-    query = words(question)
     for start in range(len(query) - len(subject) + 1):
         span = query[start:start + len(subject)]
         if span == subject:
@@ -106,6 +111,10 @@ def chart_subject_matches(question, requested, visible):
             if wanted in label_terms and 2 <= len(heard) < len(wanted) and wanted.startswith(heard):
                 return True
     return False
+
+
+SHARED_UNIT = re.compile(r"(?:[A-Za-z%/$\u20ac\u00a3]+(?: [A-Za-z/]+){0,2})?")
+VALUE_UNIT = re.compile(r"(-?[0-9]{1,12}(?:\.[0-9]{1,6})?)\s*([A-Za-z][A-Za-z/]{0,11})")
 
 
 def verify_visual(data, images, *, years=(), question="", chart=False):
@@ -133,6 +142,17 @@ def verify_visual(data, images, *, years=(), question="", chart=False):
         return abstain("chart_subject_unverified")
     if years:
         values = selection["values"]
+        # Pi 2026-12-02 (G18): every value carried the same visible unit ("14 MWh"), as the general chart rule asks.
+        # One shared unit moves to answer; the numbers are unchanged. Mixed or partial units stay refused.
+        if isinstance(values, list) and values and all(isinstance(value, str) for value in values):
+            units = {match.group(2) if (match := VALUE_UNIT.fullmatch(value.strip())) else None for value in values}
+            if len(units) == 1 and None not in units:
+                values = [VALUE_UNIT.fullmatch(value.strip()).group(1) for value in values]
+                answer = units.pop()
+        # Pi 2026-12-02 (G18): answer holds the shared unit, but the model wrote a sentence there and the template
+        # spliced it after every value. Only a short unit is kept; otherwise the verified numbers stand alone.
+        if not SHARED_UNIT.fullmatch(answer):
+            answer = ""
         if (count != -1 or len(answer) > 45 or not isinstance(values, list) or len(values) != len(years)
                 or any(not isinstance(value, str) or not re.fullmatch(r"-?[0-9]{1,12}(?:\.[0-9]{1,6})?%?", value)
                        for value in values)

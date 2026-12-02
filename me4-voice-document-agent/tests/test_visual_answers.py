@@ -81,6 +81,34 @@ class VisualAnswerTest(unittest.TestCase):
             partial = self.ask_with(self.hit, question=question)
         self.assertEqual((partial["reason"], partial["sources"]), ("incomplete_chart_series", []))
 
+    def test_a_shared_unit_on_every_value_moves_to_the_answer(self):
+        question = "How did the depot output chart change from 2019 to 2022?"
+        series = {"requested_series": "depot output", "visible_series": "Depot output"}
+        with patch.object(app, "complete_visual", return_value=(
+                reply(answer="9 MWh increase", count=-1, values=["14 MWh", "41 MWh", "28 MWh", "32 MWh"], **series), 1)):
+            result = self.ask_with(self.hit, question=question)
+        self.assertEqual(result["answer"], "It went from 14 MWh in 2019 to 32 MWh in 2022, with a peak of 41 MWh in 2020.")
+        with patch.object(app, "complete_visual", return_value=(
+                reply(answer="18 MWh increase, with the peak in 2022", count=-1, values=["14", "41", "28", "32"],
+                      **series), 1)):
+            result = self.ask_with(self.hit, question=question)
+        self.assertEqual(result["answer"], "It went from 14 in 2019 to 32 in 2022, with a peak of 41 in 2020.")
+        for values in (["14 MWh", "41 GWh", "28 MWh", "32 MWh"], ["14 MWh", "41", "28 MWh", "32 MWh"],
+                       ["14 MWh", "41 MWh", "28 MWh"]):
+            with patch.object(app, "complete_visual", return_value=(
+                    reply(answer="", count=-1, values=values, **series), 1)):
+                self.assertEqual(self.ask_with(self.hit, question=question)["reason"], "incomplete_chart_series")
+
+    def test_a_visible_series_named_verbatim_in_the_question_matches(self):
+        question = ("In the Lumenford depot energy performance chart, how much did recovered braking energy change "
+                    "from 2020 to 2025?")
+        self.assertTrue(app.chart_subject_matches(question, "Lumenford depot energy performance",
+                                                  "Recovered braking energy"))
+        self.assertFalse(app.chart_subject_matches(question, "Lumenford depot energy performance",
+                                                   "Recovered heating energy"))
+        self.assertFalse(app.chart_subject_matches("How many expedited reports were received in 2011?",
+                                                   "total reports", "Expedited"))  # one word is not enough
+
     def test_a_single_truncated_word_can_be_confirmed_by_the_visible_label(self):
         question = "According to Asterhaven's district, he recovery chart, what was the trend?"
         requested = "Asterhaven's district heat recovery"

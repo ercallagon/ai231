@@ -432,11 +432,44 @@ The totals count the nine top-level steps: step 2 is one partial ZIP workflow co
 - **Resources:** 45.8-51.6 °C at the readings, `throttled=0x0` at every one; dashboard 499 MiB at the end, 0 restarts. The only journal errors were GitHub MCP shutdowns at `swift restart`.
 - **ME3 comparison (existing evidence, ME3 not rerun; not controlled, no speed-up claimed):** ME3's web answer was cut off and lost its citation; ME4 step 9 completed with one, at 13.9 s against ME3's 8.28-12.30 s backend replay to packet (different start points). ME3 direct first PCM 4.74 s after text injection, no ASR; ME4 1.95-2.73 s from speech end in steps 6-8, one 3.83 s. ME3 barge-in to silence unavailable; ME4 owner-confirmed, software 2.4 ms. Not comparable: document tasks, WER, acoustic latency.
 
+### G18 qualification on installed 1.3.6 (2026-12-02, Pi)
+
+**Method.** Typed turns through `agent.turn` of installed release `2dcc543e5eb3`, on the Pi, with the release's venv, OCR, BGE and `ME4_VISUAL_ANSWERS=1`.
+- *Isolated index:* a scratch index, not the live corpus, which now holds the Harbor field packet. It contained the original Batch 2 archive (SHA-256 `40b06636…`, 6 files) plus one unfamiliar slide: ViDoRe held-out `CDER_Office_of_Surveillance_and_Epidemiology_2018_Update__p9`, as a one-page image PDF.
+- *Ingestion:* 7 files and 14 passages in 4.7 s, every vector ready, 0 failures.
+- *Ground truth:* read directly from the original page images. No LLM judge.
+- *Unchanged:* live corpus, services and installed release. Fix retests overlaid only the two changed modules from a scratch copy of the release package.
+
+| Case | Ground truth (original pixels) | 1.3.6 as installed | With fix | Turn s (with fix) |
+| --- | --- | --- | --- | --- |
+| Original Lumenford chart: change 2020-2025 and peak | 14 → 32 MWh (+18), peak 41 MWh in 2022 | **FAIL:** abstained (`incomplete_chart_series`; values read correctly but sent as "14 MWh") | **PASS:** "It went from 14 in 2020 to 32 in 2025, with a peak of 41 in 2022.", cited to `03_energy_performance.pdf` page 1 (pixels); 1 model call | 3.2-3.4 |
+| Unfamiliar FAERS chart: total reports 2015 and 2018, difference | 1,727,478 and 1,971,272 (2018 through 20 November), 243,794 | **PASS:** exact values and difference, cited to the slide's page 1 (pixels); 2.8 s. It did not state the partial-year note. | not retested (path unaffected) | — |
+| Negative: exact expedited reports in 2011 | The segment is unlabelled; 782,098 is the year's total | **PASS:** abstained (`chart_subject_unverified`); 1.9 s | **PASS:** abstained again | 3.0 |
+
+- **Negative control caveat:** both abstentions came from the subject check ("Expedited" is one word). The model's draft guessed 496,256 from bar height, so value-level refusal of unlabelled segments is untested.
+- **Reference answer error:** the held-out reference for ho_pharma-284 itself reports 782,098 as "expedited".
+
+**Defects found and fixed** (all were in the shipped chart path; `__main__.verify_visual`, `chart_subject_matches`, plus one prompt clause in `openrouter.complete_visual`):
+1. *Unit on values.* The chart prompt both asked for visible units with figures and for bare numbers per year, so the model wrote "14 MWh" and the series was refused. Now one shared unit on every value moves to the unit slot; mixed or partial units stay refused. The prompt now says "no unit (14, not 14 MWh)".
+2. *Subject check.* The model copied the document title into `requested_series` while the question named the visible series verbatim ("recovered braking energy"). A visible label of two or more words contained word for word in the question now matches; a one-word label does not.
+3. *Garbled answer* (revealed once 1-2 passed). The model wrote a sentence into the unit slot, and the template spliced it after every value ("14 18 MWh increase, … in 2020"). Only a short unit (no digits, at most 3 words) is kept; otherwise the verified numbers stand alone. The unit is now omitted when the model misuses the slot.
+
+**Tests.** Focused modules `test_visual_answers`, `test_g15`, `test_document_qa` and `test_agent_turn` all pass: 57 passed. They include new tests for the accepted cases, for mixed and partial units, for a non-verbatim label and a one-word label, and for the garbled-unit case.
+
+**Cost and calls.**
+- *Fix retests:* 4 model calls at $0.0037, per-reply `cost`.
+- *Unfixed baseline turns:* not captured per call by the first runner, about 4-5 calls.
+- *Provider counter:* rose $0.019 since the last Round 11 reading. That is an upper bound for this task, because it may include delayed accounting.
+
+**Not qualified:** a spoken/voice run, the dashboard route, the live Harbor corpus, multi-series value refusal, and a release containing the fix (none built or deployed).
+
+**Benchmark readiness issue: gold-page truncation.** The adapter's `CONTEXT_CHARS = 24_000` drops whole gold pages for 13 of 60 recorded held-out gold-page questions. In finance-89 it dropped exactly the pages holding the missing figures. Official gold mode shows all gold pages, so this loses supported answers. On 6 affected questions a 48k budget gave +1 correct (BENCHMARK Round 11). Decide the gold-mode budget before any official run; it is unchanged here.
+
 ### Material gaps from batch 2 (G19 has an offline correction; Pi retest pending)
 
 | ID | Severity | Gap | Confirmed | Hypothesis, to reproduce offline first |
 | --- | --- | --- | --- | --- |
-| G18 | Offline fix verified; Pi retest pending | Batch 2's confident wrong chart figure with an unsupported citation | Router chose `data`, escalated to `agent`; OCR text with ticks, values and years was cited without pixels | Chart-like questions with non-tabular visual evidence now preempt agent/data routes and require original-pixel support; ambiguous table entities no longer force this route. Pi readable-chart and independent-chart checks remain pending. |
+| G18 | Pi-qualified on 1.3.6 with the 2026-12-02 chart fix (not yet released); see G18 qualification | Batch 2's confident wrong chart figure with an unsupported citation | Router chose `data`, escalated to `agent`; OCR text with ticks, values and years was cited without pixels | Chart-like questions with non-tabular visual evidence now preempt agent/data routes and require original-pixel support; ambiguous table entities no longer force this route. Pi readable-chart and independent-chart checks remain pending. |
 | G15 | Offline comparison path retained; Pi retest pending | Steps 3 and 4 both took the agent route | G18's visual gate and G15's comparison are covered by focused offline tests; the historical Pi run did not qualify them | Verify two-source attribution on Pi and separately verify chart correctness (see short retest). |
 | G19 | Offline fix verified; audible Pi check pending | Timer was marked due 0.46 s after its deadline; session returned to wake 62.8 s after setting. Playback success and exact cue timing were not recorded. | Idle open sessions now permit a cue; speech and playback still defer it. The inferred ~42 s delay was not an audible measurement. |
 | G5 | Dispatch correction verified offline; live latency open | Batch 2 cited answers generally exceeded 4.5 s | Current public queries can skip the redundant route call; document agreement uses G15 when two local non-tabular sources are retrieved. External answer latency remains provider/voice dependent. |

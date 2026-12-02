@@ -184,7 +184,7 @@ def complete_visual(question, images, *, years=(), chart=False):
         prompt += (" For this chart trend, read the single series asked about directly from the marks, "
                    "including total labels if the question asks for totals. Trace each mark to its own year. "
                    f"Return values in this exact year order: {', '.join(map(str, years))}. Use a numeric string "
-                   "per year and retain percent signs for rates. Convert axis scale to actual values. "
+                   "per year with no unit (14, not 14 MWh) and retain percent signs for rates. Convert axis scale to actual values. "
                    "Put the shared unit, if any, in answer (empty for counts or percentages), with count=-1. "
                    "If any requested value or the series is unclear, abstain with an empty values list.")
     return request_completion(prompt, content, "grounded_visual_answer", schema)
