@@ -503,3 +503,44 @@ def test_a_transparent_slide_picture_is_ocr_ready_and_a_mupdf_error_fails_only_i
         errors = dict(db.execute("SELECT path, ocr_error FROM progressive_sources"))
     assert errors[str(root / "briefing.pptx")] == "FzErrorArgument"
     assert errors[str(root / "notes.txt")] is None
+
+
+def test_any_parser_or_ocr_error_fails_only_its_file_is_reported_and_resume_continues(tmp_path):
+    """One file's failure of any exception type never stops the import or blocks a resume, and is listed."""
+    import zlib
+
+    import pymupdf
+
+    root = tmp_path / "originals"
+    root.mkdir()
+    (root / "broken.docx").write_bytes(b"not really a docx")
+    (root / "notes.txt").write_text("Kestrel notes stay searchable.")
+    (root / "later.txt").write_text("Osprey arrives after the failures.")
+    for name in ("scan.png", "photo.png"):
+        pixmap = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 30), 0)
+        pixmap.clear_with(255)
+        pixmap.save(root / name)
+    real_extract = progressive.extract
+
+    def extract(path, data, found):  # an lxml-style error type that no whitelist named
+        if path.name == "broken.docx":
+            raise SyntaxError("malformed XML part")
+        return real_extract(path, data, found)
+
+    def raster(self, *args, **kwargs):
+        raise zlib.error("corrupt image stream")
+
+    with closing(sqlite3.connect(tmp_path / "index.sqlite")) as db, patch.object(progressive, "extract", extract):
+        db.row_factory = sqlite3.Row
+        publish_native(db, root, {"root": str(root)})
+        with patch.object(pymupdf.Pixmap, "pdfocr_tobytes", raster):
+            progressive.enrich_ocr(db, root, tmp_path)  # must not raise
+        first = status(db)
+        with patch.object(pymupdf.Pixmap, "pdfocr_tobytes", raster):
+            progressive.enrich_ocr(db, root, tmp_path)  # the resume retries, records again, and finishes
+        failures = {Path(row["path"]).name: (row["native_error"], row["ocr_error"]) for row in status(db)["failures"]}
+        searchable = {Path(row[0]).name for row in db.execute("SELECT path FROM evidence")}
+    assert first["state"] == "incomplete"
+    assert failures == {"broken.docx": ("SyntaxError", None), "scan.png": (None, "error"),
+                        "photo.png": (None, "error")}
+    assert {"notes.txt", "later.txt"} <= searchable

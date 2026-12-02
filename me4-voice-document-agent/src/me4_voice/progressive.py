@@ -11,9 +11,7 @@ import re
 import sqlite3
 import threading
 from time import monotonic
-from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
-import csv
 
 from . import tables
 
@@ -150,10 +148,9 @@ def forget_source(db, path):
 
 
 def publish_native(db, root, settings, include=None):
-    from pptx.exc import PackageNotFoundError
-
-    errors = (OSError, ValueError, RuntimeError, BadZipFile, PackageNotFoundError, ParseError, UnicodeDecodeError,
-              csv.Error, KeyError)  # python-pptx raises KeyError for a ZIP without OOXML parts
+    # One file's parser error, of any type, fails that file alone and is reported by class (python-pptx raises
+    # KeyError, lxml XMLSyntaxError, MuPDF FzErrorBase). Database errors are outside the try and still stop the run.
+    errors = Exception
     reused = indexed = 0
     with db:
         db.execute("BEGIN IMMEDIATE")
@@ -327,10 +324,10 @@ def pdf_visual_pages(document, start, end):
 def enrich_ocr(db, root, tessdata, *, priority=False, after_checkpoint=None, input_full=None):
     """input_full(text) -> True when text already fills BGE's input, so appended OCR cannot change its vector."""
     import pymupdf
-    from pptx.exc import PackageNotFoundError
 
-    # MuPDF's own errors do not derive from RuntimeError; one unreadable image must fail its file, not the import.
-    errors = (OSError, ValueError, RuntimeError, BadZipFile, PackageNotFoundError, KeyError, pymupdf.mupdf.FzErrorBase)
+    # Corvane 2026-12-02: MuPDF's FzErrorBase is not a RuntimeError, escaped a type list here and stopped the import.
+    # Any error from reading or OCRing one file now fails that file alone; the database writes are outside the try.
+    errors = Exception
     with db:
         db.execute("CREATE TABLE IF NOT EXISTS progressive_ocr (path TEXT PRIMARY KEY, "
                    "examined INTEGER NOT NULL, total INTEGER NOT NULL, attempted INTEGER NOT NULL)")
