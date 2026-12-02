@@ -1,5 +1,17 @@
 # Submission checkpoint
 
+## Benchmark ingest and Batch 2 retests on the Pi
+
+The installed benchmark adapter indexed the 2,942-page held-out finance pack to complete hybrid retrieval in 29.3 min, against crb's 55-minute deadline. It peaked at 743 MiB under a 2 GiB limit with no throttling. On the Pi, G15 cross-document agreement now takes the document route and cites both conflicting counts. The CSV Q4 total is 2,730 with exact rows. The candidate speaks file names as words. See [HANDOVER](HANDOVER.md#pi-ingest-time-for-a-class-sized-pack-passed-2026-12-02-pi-0).
+
+## Cold readiness on installed 1.3.6: valid
+
+The first no-seed run on the Pi used the production ingest scope with zero reused OCR or vectors. All three native answers were correct at about 3 minutes of processing, and all seven readiness answers at about 10 minutes, including the scan, chart, semantic and NASA plate questions. Questions were asked on the processing-time basis, so the upload-inclusive ten-minute checkpoint was missed by about two minutes. The full corpus was ready in 61.2 min. There was no OOM, no throttling and no failure. See [HANDOVER](HANDOVER.md#cold-marrowfen-readiness-on-installed-136-pi-valid-all-checkpoint-answers-correct).
+
+## Benchmark adapter: whole gold pages
+
+Gold mode now keeps up to 48k characters of supplied gold pages, while end-to-end mode stays at 24k. The 24k cut had dropped whole gold pages for 35% of held-out finance questions. Attaching gold page images to visual-content questions gave 3 against 3 correct on 12 questions and was not promoted. See BENCHMARK Round 12.
+
 ## Blind illustration screen closed
 
 Keep `a742abc`. The final Pi screen found no held-out target using document-diverse metadata or query-ranked neighboring pages. No providers were used. One checksummed code-only candidate was prepared locally against the deployed environment. Qualification and publication remain pending. See [HANDOVER](HANDOVER.md#final-blind-illustration-screen-and-release-preparation).

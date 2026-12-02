@@ -1,5 +1,92 @@
 # Handover: Swift ME4 after the first Pi live acceptance
 
+## Closeout checkpoint: cold readiness, benchmark gates and the 1.3.7 candidate (2026-12-02)
+
+### Cold Marrowfen readiness on installed 1.3.6 (Pi): valid, all checkpoint answers correct
+
+**Method.**
+- *Code:* installed release `2dcc543e5eb3`, with the production ingest command and scope properties (`MemoryHigh=1G`, `MemoryMax=1536M`, `CPUWeight=20`, `IOWeight=20`) through `systemd-run --user --scope`.
+- *Index:* isolated scratch index `scratch/cold-1.3.6`, with **no `--seed`**. The archive was the 1.3.5 upload's `archive.zip` (SHA-256 `52ae085a…`, 13 files, 393,265,194 bytes). Local intake took 1.55 s, with no HTTP transfer.
+- *Start:* 2026-12-02 02:38:17 UTC. The previous agent session lost its API connection right after the detached launch (`EAI_AGAIN`). The run itself was unaffected and was recovered from its own files, not repeated.
+- *Zero reuse:* `native_reused`, `vectors_reused`, `seed_ocr_files` and `seed_vectors` are all 0. This is the first valid cold measurement.
+
+**Timeline** (processing time; add 124 s for the historical laptop upload).
+
+| Processing time | Passages | Vectors | OCR files pending |
+| --- | --- | --- | --- |
+| 89.7 s | all 13 native files | | |
+| 180.9 s | 4,138 | 144 / 2,138 | 4 |
+| 480.5 s | 4,178 | 440 / 2,178 | 4 |
+| 602 s | 4,193 | 545 / 2,193 | 4 |
+| 909 s | 4,228 | 825 / 2,228 | 4 |
+
+**Checkpoint answers** (installed `agent.turn` on the cold index; ground truth from earlier frozen keys):
+- *At 186–193 s, 3 of 3 correct:* Iona Vale (board minutes line 3); 7,689 Texas rows and 1,746 direct injuries (CSV rows); 34 seats (West Operations slide 2).
+- *At 606–635 s, 7 of 7 correct:* the three above; 57 MWh (thermal chart page 1); R. Calder, 18 October 2026 (scan page 1); Venus 243 days (Astronomy page 340); "ice floating on water" (`NASA_Earth_2019.pdf` page 138, the facing-page path).
+- *Turn times:* 2.0–5.2 s, except the NOAA question at 10 minutes. It took the `agent` route (13.4 s) where the same question took `data` (4.1 s) at 3 minutes. Both were correct; this is router variance and a latency risk only.
+
+**Checkpoint timing — reported explicitly.** The runner asked its questions at processing time 170 s and 590 s, not at the upload-inclusive targets (176 s and 476 s with the 124 s transfer).
+- *Three-minute set:* completed at 191–195 s processing time, about 5 min 15 s including transfer, 15–19 s past the five-minute target. All its evidence had been present since 89.7 s.
+- *Ten-minute set:* completed at 609–635 s, about 12.2–12.7 min including transfer. **The upload-inclusive ten-minute checkpoint was missed:** at 480 s the index held 440 vectors with four OCR files pending, and no questions were asked then.
+
+**Full completion.** The runner's SIGINT at 909 s did not stop the process. Production cancels with SIGKILL (`corpus_upload.run_stage`), so this is a runner artifact, not a product defect. The ingest ran on to `ready` at 3,673 s (61.2 min).
+- *Final index:* 4,306 passages, 2,306/2,306 vectors, 1,344 OCR pages over 10 files, 0 failures.
+- *Stage seconds (interleaved):* native 62, OCR 1,372, BGE 2,220.
+- *Recomputed vectors:* 3,273 vectors were computed for the 2,306 kept. 967 (30%) were recomputed after OCR changed their passage text. That is a known inefficiency, left unchanged this close to submission.
+- *Resources* (57 samples to 909 s): peak scope memory 1,023 MiB (at `MemoryHigh`, no OOM), minimum available RAM 1,956 MiB, peak 63.4 °C, `throttled=0x0`. Dashboard and worker stayed active.
+- *Cost:* $0.005986 reported over 8 turns; two turns returned no usage.
+- *Against 1.3.4:* 1.3.4 had 608/2,135 vectors at its upload-inclusive ten-minute point, with five OCR files pending. Cold 1.3.6 had 440/2,178 at the matched point, with four pending. No vector-throughput gain is claimed; the gain is answer coverage (NASA plate, chart, scan and the semantic Venus question all answered).
+- *Raw evidence:* ignored `scratch/cold-1.3.6/pi/`.
+
+### Pi ingest time for a class-sized pack: passed (2026-12-02, Pi, $0)
+
+**Method.** The installed 1.3.6 benchmark adapter ran as transient unit `swift-bench-ingest` with `MemoryMax=2G`, as in BENCHMARK step 2, with no model or provider calls. It ingested the independent held-out ViDoRe finance pack (2,942 pages, 2,924 passages, 127 PNGs), the largest pack available, through `POST /ingest`.
+
+**Result.**
+
+| Measure | Value |
+| --- | --- |
+| Time to `complete: true, retrieval: hybrid` | 1,760.4 s (29.3 min), against the 3,300 s deadline |
+| Stage seconds | native 8.6, BGE 1,751.5 |
+| Vectors | 2,924/2,924 |
+| Re-ingest (resume) | 0.8 s |
+| Unit peak memory | 743 MiB |
+| Minimum available RAM | 2,334 MiB |
+| Peak temperature | 68.9 °C |
+| Throttling | `0x0` in all 117 samples |
+
+The unit was stopped afterwards and production services were untouched. The class HR and CS packs have not been fetched, so their duration is still a projection: at 1.66 pages/s they fit the deadline below about 5,400 pages. `/health` still reports `7e9329f60be0` on 1.3.6; `main` fixes this. Raw evidence is in ignored `scratch/pi-bench-ingest/pi/`.
+
+### Batch 2 retests on the Pi: G15 and the CSV regression passed (installed 1.3.6 and the candidate)
+
+**Method.** Typed `agent.turn` calls ran on the isolated Batch 2 index `scratch/g18`. Credentials came through systemd `EnvironmentFile=` and were never sourced into a shell.
+- *First run:* `pi-lan.env`'s `PYTHONPATH` overrode the candidate path, so it measured installed 1.3.6.
+- *Second run:* forced the candidate (`3c6d40fef45e`) and verified its module path.
+
+| Case | Installed 1.3.6 | Candidate |
+| --- | --- | --- |
+| G15: do the operations review and assurance note agree on active shuttles at the end of 2025? | **PASS:** `documents` route (Batch 2 took `agent`). No: 18 against 16, both as of 31 December 2025, each cited to page 1. 1 call, 2.8 s | **PASS:** the same, plus "a reconciled fleet count has not been approved". 2.1 s |
+| CSV: Mossgate completed trips in Q4 2025 | **PASS:** 2,730 = 840 + 910 + 980, citing the Q4 definition (notes line 5) and CSV rows 3, 6 and 9. 4.7 s | **PASS:** same, 4.4 s |
+| G21 speech | "That is from 01_operations_review.pdf, page 1 …" | "That is from operations review, page 1 and independent assurance, page 1." |
+
+Cost: $0.00425 over 4 turns. Not covered: audible playback, spoken-answer length, which is still a full sentence plus citation, and acknowledgement timing.
+
+### Gold-page budget in the benchmark adapter (on `main`, unreleased)
+
+`GOLD_CONTEXT_CHARS = 48_000` applies only to `/answer` gold mode, where crb supplies every gold page, highest relevance first. End-to-end mode keeps 24,000 characters, per the Round 11 decision.
+- *Coverage on the independent held-out packs:* gold contexts over the budget fall from 15 to 0 (pharma), 109 to 36 (finance), 28 to 8 (energy) and 1 to 0 (physics).
+- *Live evidence:* Round 11 measured +1 correct on the 6 affected questions at 48k.
+- *Cost:* the extra cost falls only on questions that were truncated before.
+- *Test:* `test_gold_context_keeps_whole_gold_pages_beyond_the_e2e_budget`.
+
+### Batch 2 G21: spoken citations (on `main`, unreleased)
+
+TTS read raw file names and full row lists aloud. In the cold run, the NOAA answer's locator listed 15 row ranges. `voice_server.spoken_name` now speaks a document's name as words: the leading number prefix, the extension and the underscores are dropped. `spoken_locator` replaces a row list of three or more ranges with "several matching rows". Only speech and `spoken_text` change; sources, citations and the dashboard's source panel stay exact. The acceptance checker matches the spoken name. Focused tests: 89 passed (voice, photo visual, tables, agent loop, research time, end to end, acceptance).
+
+### Page images in gold mode: screened, not promoted
+
+See BENCHMARK Round 12: 3 against 3 correct on 12 visual-content questions.
+
 ## Swift 1.3.6 installed; benchmark readiness (2026-12-02)
 
 **Installation.** The interrupted update had finished on disk: `pi-lan.env` already pointed at `2dcc543e5eb3`, and the backup `20261202-013436-before-2dcc543e5eb3` held units, configuration, databases and the active upload index. The Pi had rebooted and joined the other Wi-Fi network; ask the owner for its address. `swift update` reported 1.3.6 up to date without rebuilding. `swift doctor` passed every check: checksums, environment, models, and the OpenRouter, Deepgram, Tavily and GitHub keys. `swift start --mode disarmed` reached ready in 8.6 s (internal 3.4 s), with all three services active, unauthenticated HTTPS returning 401, and no throttling. The 1.3.6 CLI read the active Marrowfen upload (13 sources, 4,248 passages, 1,727 vectors, paused with the earlier "Resume" message), and the jobs and checkpoint databases are intact. Rollback target: release `566e485467e2` and that backup (`./swift rollback`; not exercised).
@@ -470,11 +557,11 @@ The totals count the nine top-level steps: step 2 is one partial ZIP workflow co
 | ID | Severity | Gap | Confirmed | Hypothesis, to reproduce offline first |
 | --- | --- | --- | --- | --- |
 | G18 | Pi-qualified on 1.3.6 with the 2026-12-02 chart fix (not yet released); see G18 qualification | Batch 2's confident wrong chart figure with an unsupported citation | Router chose `data`, escalated to `agent`; OCR text with ticks, values and years was cited without pixels | Chart-like questions with non-tabular visual evidence now preempt agent/data routes and require original-pixel support; ambiguous table entities no longer force this route. Pi readable-chart and independent-chart checks remain pending. |
-| G15 | Offline comparison path retained; Pi retest pending | Steps 3 and 4 both took the agent route | G18's visual gate and G15's comparison are covered by focused offline tests; the historical Pi run did not qualify them | Verify two-source attribution on Pi and separately verify chart correctness (see short retest). |
+| G15 | Pi-qualified 2026-12-02 on installed 1.3.6 and the candidate (`documents` route, both counts and citations); see Batch 2 retests | Steps 3 and 4 both took the agent route | G18's visual gate and G15's comparison are covered by focused offline tests; the historical Pi run did not qualify them | Verify two-source attribution on Pi and separately verify chart correctness (see short retest). |
 | G19 | Offline fix verified; audible Pi check pending | Timer was marked due 0.46 s after its deadline; session returned to wake 62.8 s after setting. Playback success and exact cue timing were not recorded. | Idle open sessions now permit a cue; speech and playback still defer it. The inferred ~42 s delay was not an audible measurement. |
 | G5 | Dispatch correction verified offline; live latency open | Batch 2 cited answers generally exceeded 4.5 s | Current public queries can skip the redundant route call; document agreement uses G15 when two local non-tabular sources are retrieved. External answer latency remains provider/voice dependent. |
 | G20 | Offline fix verified; Pi replay pending | The Pi records did not retain a raw transcript or wake event for the empty turn | Exact wakeword-only ASR results are discarded; a wakeword followed by a question stays on the normal path. Verify on Pi without claiming the old audio cause was proven. |
-| G21 | Medium | Spoken output too long and repetitive | Every document answer ends "That is from <file name>", reading raw names; 17.6-31.7 s for figures (2b, 3, 4) | None needed |
+| G21 | Medium; speech fix on `main` (2026-12-02), audible Pi check pending | Spoken output too long and repetitive | Every document answer ends "That is from <file name>", reading raw names; 17.6-31.7 s for figures (2b, 3, 4) | Speech now names files as words (`01_operations_review.pdf` → "operations review"); a row list of three or more ranges becomes "several matching rows". Displayed sources are unchanged. |
 | G22 | Medium | STT on corpus terms | "Lumen Ford", "Moss Gate come", "Fern market", "breaking" | Keyterms did not help (G14) |
 | G23 | Low | Dashboard Mute is speaker-only | Microphone stayed at 1.00; the owner expected otherwise | Label it, or add a microphone control |
 | G24 | Low | Records | Interrupted turns lack first-audio timing and store the full answer as spoken text; whole-table locator "rows 2-13" | None |

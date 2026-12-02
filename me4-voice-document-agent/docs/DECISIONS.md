@@ -1,5 +1,13 @@
 # Architecture decisions
 
+## Accept cold readiness on 1.3.6 and keep the ingest scheduling (2026-12-02)
+
+The no-seed Pi run replaces the rejected seeded 1.3.5 run as the cold-readiness evidence. Every checkpoint answer was correct, and the corpus completed in 61.2 min within the production scope. The upload-inclusive ten-minute point was not sampled with questions, which is recorded as a gap rather than repeated. About 30% of vectors were recomputed after OCR changed their text. Deferring them would change scheduling that the readiness evidence now covers, so it is left for after submission.
+
+## Send whole gold pages in benchmark gold mode; keep page images off (2026-12-02)
+
+Gold mode keeps up to 48k characters because crb supplies only relevant pages, and the 24k cut removed supplied evidence (BENCHMARK Round 12). End-to-end mode keeps 24k (Round 11). Attaching the first two gold page images to visual-content questions did not change correctness (3 against 3 of 12) and added 2.1 s at the median, so it stays off.
+
 ## Keep Gemini 3.1 Flash Lite and the current evidence depth (2026-12-02)
 
 Ranked passages that fill the context budget raise gold-page coverage substantially offline (synthesis 36% to 57%), but on matched questions they did not raise correctness. Gemini 3.8 Flash, Claude Haiku 5.5 and DeepSeek V4 Flash did not beat Flash Lite on gold pages, with or without verification (BENCHMARK Round 9). Neither change is made.
