@@ -22,7 +22,10 @@
 - *Stronger models:* Gemini 3.8 Flash, Claude Haiku 5.5 and DeepSeek V4 Flash did not beat Flash Lite, verified or unverified.
 - *Credit:* the OpenRouter account now has $15 of credit, $4.24 used.
 
-**Next highest-impact action:** a free analysis of why answers are partial, comparing omitted facts with the evidence the model saw (BENCHMARK Round 9).
+**Round 10 (partial answers).** See BENCHMARK Round 10. No promotion.
+- *Causes:* in 20 of 40 partial answers the model omitted facts that were in its evidence; 13 were mixed and 7 were retrieval failures.
+- *Length:* not binding. A complexity-adaptive style allowing up to 220 words gave identical labels on 10 questions with shorter answers.
+- *Wider evidence:* passages filling the context budget remain an unpromoted challenger.
 
 ## Swift 1.3.5 consolidated qualification
 

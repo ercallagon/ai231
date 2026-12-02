@@ -49,6 +49,15 @@ CLAIMS_PROMPT = (
     "no claims when the evidence does not answer the question.")
 
 
+# Round 10 challenger: complexity-adaptive complete synthesis, same verifier, one call (arm "thorough").
+THOROUGH = dict(grounded.STYLES["complete"], quotes="eight", limit=8, chars=1600, answer=(
+    "a complete, direct answer in plain sentences that covers every part of the question. First work out each part "
+    "the question asks about (for a comparison, each side and each point of comparison); then, for each part, give "
+    "every distinct relevant point the evidence states, not only the first one: mechanisms, conditions, effects, "
+    "examples and figures. Use about 60 words for a single-part question and up to 220 words for a multi-part one; "
+    "never pad. " + grounded.STYLES["complete"]["answer"].split("covering every part of the question. ", 1)[1]))
+
+
 def verify_claim(claim, evidence, question):
     """The production verifier applied to one claim: (ok, reason)."""
     if not isinstance(claim, dict) or not all(isinstance(claim.get(k), str) for k in ("text", "id", "quote")):
@@ -129,8 +138,11 @@ def main():
                     seen = (grounded.Evidence(evidence.passages.values()) if openrouter.MODEL.startswith("deepseek/")
                             else evidence)  # DeepSeek takes text only
                     try:
+                        if kind == "thorough":
+                            grounded.STYLES["thorough"] = THOROUGH
                         result = (claims_answer(q["question"], seen) if kind == "claims" else
-                                  grounded.answer(q["question"], seen, style="complete"))
+                                  grounded.answer(q["question"], seen, style="thorough" if kind == "thorough"
+                                                  else "complete", max_tokens=2000))
                     except (RuntimeError, ValueError) as error:
                         result = {"status": "error", "answer": "I don't know", "reason": str(error)[:200],
                                   "usage": [], "replies": []}

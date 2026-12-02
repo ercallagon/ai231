@@ -1,3 +1,45 @@
+# Round 10: why answers are partial (2026-12-02; laptop, held-out ViDoRe, no official data)
+
+Offline diagnosis of every recorded partial answer, then a 10-question screen of a longer answer style against recorded champion answers. Raw data is in ignored `scratch/bench-readiness/r10/`. Judge: crb ViDoRe prompt with gpt-5-mini; its explanations come from the judge caches.
+
+**Effective production policy.** In-depth document questions (`__main__.in_depth`) take 8 retrieved passages and one `grounded.answer` call in `complete` style:
+- an answer of at most 120 words;
+- a hard 900-character refusal limit;
+- six verbatim quotes;
+- `max_tokens` 1200, which counts reasoning;
+- at most two attempts.
+
+The same text is shown and spoken.
+
+**Diagnosis: 40 distinct partial answers (Flash Lite, `complete`, Rounds 7-9).** Each cause is measured as the share of the reference answer's content words missing from the answer that appear in the evidence shown.
+
+| Cause | Answers |
+| --- | --- |
+| Model omission: the missing facts were in the evidence (≥60%) | 20 |
+| Mixed: some missing facts absent from the evidence | 13 |
+| Retrieval: the reference facts were mostly absent from the evidence (≤40% present) | 7 |
+| Verification or length rejection | 0 (partial answers passed verification by definition) |
+
+- *Length:* answers had a median of 88 words against the references' 61. Only 8 of 40 reached 100 words.
+- *Length refusals:* across 460 recorded Flash Lite runs, at most 6 refusals were invalid model responses, a category that includes length.
+- *Judge explanations:* the answers name the main points but leave out further distinct items (another model, a second bank's figures, further guidance documents).
+
+**Challenger: complexity-adaptive complete synthesis** (`experiments/benchmark/experiment_h.py`, arm `thorough`). One call with identical gold pages, the same model and verifier.
+- Work out each part of the question.
+- Give every distinct supported point for each part.
+- Use about 60 words for a single part and up to 220 for several, with up to 8 quotes.
+
+| Style (10 questions, every third of Round 8's) | Correct | Partial | Missing | Words (median) | Tokens in / out | $ | p50 / max s |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `complete`, champion (recorded Round 8) | 5 | 4 | 1 | 72 | 35.1k / 6.2k | 0.018 | 2.0 / 4.5 |
+| `thorough` | 5 | 4 | 1 | 57 | 36.0k / 7.7k | 0.021 | 2.4 / 8.1 |
+
+- Every label was unchanged. The model wrote shorter answers despite the extra room.
+- The 120-word voice-oriented limit is not what makes answers partial. The model selects a subset of the supported points whatever its allowance.
+- Wider evidence is not retested; the condition, a synthesis gain, was not met. It stays an unpromoted challenger (Round 9: synthesis coverage 36% to 57% offline).
+
+**Outcome.** No promotion. Round 10 cost $0.03 per the provider (generation $0.021, judging $0.007).
+
 # Round 9: wider evidence and stronger generators (2026-12-02; laptop, held-out ViDoRe, no official data)
 
 Offline retrieval first, then 10-question screens against recorded champion answers, so no baseline was re-run. Raw data is in ignored `scratch/bench-readiness/r9/`. The judge was crb's ViDoRe prompt with gpt-5-mini, used only for answered replies (an abstention scores Missing at no cost).
