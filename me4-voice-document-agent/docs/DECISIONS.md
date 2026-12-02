@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Keep a vector when appended OCR cannot change its BGE input (2026-12-02)
+
+When a passage's embedding input already reaches BGE-small's 512-token limit, appended OCR text is truncated away, so recomputing that vector is redundant. Keep the vector in that case. The Astronomy A/B removed 158 computations, and the result was byte-identical even across a SIGKILL and resume. The broader option of deferring embeddings until OCR finishes stays rejected, because it would delay early semantic coverage.
+
 ## Accept cold readiness on 1.3.6 and keep the ingest scheduling (2026-12-02)
 
 The no-seed Pi run replaces the rejected seeded 1.3.5 run as the cold-readiness evidence. Every checkpoint answer was correct, and the corpus completed in 61.2 min within the production scope. The upload-inclusive ten-minute point was not sampled with questions, which is recorded as a gap rather than repeated. About 30% of vectors were recomputed after OCR changed their text. Deferring them would change scheduling that the readiness evidence now covers, so it is left for after submission.

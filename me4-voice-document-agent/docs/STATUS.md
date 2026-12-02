@@ -1,5 +1,9 @@
 # Submission checkpoint
 
+## Redundant vector computation removed
+
+OCR no longer forces recomputation of a vector whose 512-token BGE input is already full. On Marrowfen, 757 of 1,344 OCR pages were in that case. On the Astronomy book, computations fell from 1,477 to 1,319, and final vectors and rankings were byte-identical, including after a SIGKILL and resume. See [HANDOVER](HANDOVER.md#redundant-vector-computation-removed-on-main-in-137).
+
 ## Benchmark ingest and Batch 2 retests on the Pi
 
 The installed benchmark adapter indexed the 2,942-page held-out finance pack to complete hybrid retrieval in 29.3 min, against crb's 55-minute deadline. It peaked at 743 MiB under a 2 GiB limit with no throttling. On the Pi, G15 cross-document agreement now takes the document route and cites both conflicting counts. The CSV Q4 total is 2,730 with exact rows. The candidate speaks file names as words. See [HANDOVER](HANDOVER.md#pi-ingest-time-for-a-class-sized-pack-passed-2026-12-02-pi-0).

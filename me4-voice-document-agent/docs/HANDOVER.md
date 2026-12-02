@@ -2,6 +2,28 @@
 
 ## Closeout checkpoint: cold readiness, benchmark gates and the 1.3.7 candidate (2026-12-02)
 
+### Redundant vector computation removed (on `main`, in 1.3.7)
+
+**Cause.** OCR text is appended to a page's native passage, and that passage's vector was always deleted and recomputed. BGE-small truncates its input at 512 tokens, so when the native text already fills it, the recomputed vector is byte-identical.
+- *Offline Marrowfen census:* 757 of the 1,344 OCR pages had native passages of 512 tokens or more, about 23% of the cold run's 3,273 vector computations.
+- *Live embedding check:* 12 of 12 such pages gave identical vectors (maximum difference 0.0); short pages changed, as they should.
+
+**Change.** `progressive.input_limit` reads the model's own tokenizer. `enrich_ocr(..., input_full=)` keeps the vector when the existing embedding input is already full. Without a readable tokenizer, every OCR change still re-embeds.
+
+**A/B on the laptop** (Astronomy book, 1.3.7 baseline against the candidate, run concurrently, so timings are indicative):
+
+| | Baseline | Candidate |
+| --- | --- | --- |
+| Vector computations | 1,477 | 1,319 |
+| BGE seconds | 648.7 | 598.9 |
+| Total seconds | 838.6 | 808.1 |
+| Final passages / vectors | 1,149 / 1,149 | 1,149 / 1,149 |
+
+- *Retrieval:* all 1,149 final vectors and every passage text are byte-identical. Dense top-6 rankings are identical for 10 of 10 queries.
+- *Checkpoint recovery:* the candidate was killed with SIGKILL 150 s into its run. SQLite `quick_check` returned ok, the resume reused 326 vectors and finished `ready`, and the result is byte-identical to the uninterrupted baseline.
+- *Early answerability:* only redundant work is removed, so committed OCR and vectors can arrive only sooner.
+- *Tests:* the full suite gave 480 passed, 46 skipped and 0 failed. A new focused test covers both the kept and the re-embedded case and the tokenizer fallback.
+
 ### Cold Marrowfen readiness on installed 1.3.6 (Pi): valid, all checkpoint answers correct
 
 **Method.**
