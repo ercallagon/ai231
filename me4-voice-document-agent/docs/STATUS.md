@@ -1,5 +1,30 @@
 # Submission checkpoint
 
+## Swift 1.3.9 release candidate (local, not deployed)
+
+1.3.9 consolidates the accepted WSL iterations after the 1.3.8 Corvane qualification. It is built and tagged locally, but not pushed, published or installed. The Pi remains on 1.3.8 `a9b46fd66c9b`, and `swift rollback` returns it to 1.3.7 `e19a1439c463`. Tag `me4-capability-rc-83222dd53e44` (commit `83222dd`). Code-only bundle on `2dcc543e5eb3` (requirements unchanged): SHA-256 `b6e75b2c…4626`, identical across two local builds. Reproducibility from a fresh GitHub clone is to be checked after publication (a local `git clone` of this repository fails with a pack error). Full bundle SHA-256 `4fca2d55…d547` (140 wheels, 249.4 MiB compressed). One full WSL suite on `6ce8e63` (the release code before the version bump): 494 passed, 48 skipped, 0 failed, 226 subtests, 261.6 s, no non-loopback connections; `tests/test_pi_setup.py` passed again after the bump (24 passed, 2 skipped). Logs: `scratch/release-1.3.9/`.
+
+**Corvane on installed 1.3.8 (Pi, zero inherited state).** The upload took 15.1 s and the import completed at 779.7 s with 0 failed files. The 5-minute checkpoint answered 3 of 5; the 10-minute checkpoint showed the defects that the iterations below fix. Raw events are on the Pi under `scratch/corvane-1.3.8/`.
+
+**Accepted iterations (laptop replays on the Corvane 1.3.8 index, live provider unless noted)**
+
+| Commit | Change | Before → after |
+| --- | --- | --- |
+| `cc101bb` | OCR greyscale images as RGB | C6 permit scan: greyscale image OCR'd as RGB (focused test; not replayed live) |
+| `3942590` | The data route keeps a standalone question's own words | C4: router rewrite "FROM" refused → 1915 (live) |
+| `0ad34eb` | A question naming an uploaded file stays local unless it asks for outside sources | C5/C12 and paraphrases: 10/10 local ($0.0225) |
+| `e3f2679` | Min/max names the record(s) that hold it, with filters and ties | C5 + 2 checks: 3/3 against ground truth, 1.3–2.0 s |
+| `ed9b5f5` + `626e037` | Pictures answer numeric questions from pixels; cited locators and dates are context only | C2 2/3 → 3/3, C9 1/3 → 3/3 (51); Q2 2024 negative abstains |
+| `080b499` | Quotes from scans are verified despite one-letter OCR damage (never figures, negations or qualifiers) | C12 1/2 → 2/2, paraphrase 0/2 → 2/2; DNA negative abstains |
+| `a4fda56` | A question naming only a table file skips the router | table answers 2.5 → 1.9–2.1 s, 2 → 1 model calls |
+| `6ce8e63` | Experimental vLLM model switch removed from the release line | kept on `codex/experimental-vllm` |
+
+`626e037` closes the safety gap left by `ed9b5f5`, where "slide 2" or "1 April 2026" also supported unrelated figures such as "2 crews" or "up 1". The recorded OCR false-acceptance controls from `codex/verifier-false-rejections` are replayed as tests and stay refused, and the recorded C2 replies still pass offline.
+
+**Parked, not in the candidate.**
+- `codex/combined-parts` and `codex/combined-table-evidence` (combined document+web answering: the table+web case answered, but text+web did not, and the parts design breaks the one-search and credit-accounting contracts).
+- `codex/experimental-vllm` (HPC Qwen: structured output 0.42–0.48 s and streaming first token 205 ms, but grounded requests over about 1 KB stall on the WSL/OpenVPN path).
+
 ## Redundant vector computation removed
 
 OCR no longer forces recomputation of a vector whose 512-token BGE input is already full. On Marrowfen, 757 of 1,344 OCR pages were in that case. On the Astronomy book, computations fell from 1,477 to 1,319, and final vectors and rankings were byte-identical, including after a SIGKILL and resume. See [HANDOVER](HANDOVER.md#redundant-vector-computation-removed-on-main-in-137).

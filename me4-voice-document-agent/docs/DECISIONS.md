@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Consolidate the accepted WSL iterations as 1.3.9; park combined answering and vLLM (2026-12-02)
+
+Accept seven focused changes, each measured on the Corvane 1.3.8 index against its own baseline: greyscale OCR, the data route keeping the user's words, named-file local routing, min/max record retrieval, pixel answers for numeric questions about pictures, OCR-tolerant quote verification, and the named-table fast path. Cited locators and dates now excuse only the exact phrase in the cited passage, never a bare number, so no figure can be supported by a page, slide or date number. Combined document+web answering stays on the existing one-shot synthesis: the two-part design answered table+web but not text+web, and it changed the search-count and credit-accounting contracts. The HPC vLLM switch stays off the release line because the transport blocks grounded requests. Latency: the web route's freshness loop (7.4 s for a "latest" question) is deliberate and unchanged.
+
 ## Keep a vector when appended OCR cannot change its BGE input (2026-12-02)
 
 When a passage's embedding input already reaches BGE-small's 512-token limit, appended OCR text is truncated away, so recomputing that vector is redundant. Keep the vector in that case. The Astronomy A/B removed 158 computations, and the result was byte-identical even across a SIGKILL and resume. The broader option of deferring embeddings until OCR finishes stays rejected, because it would delay early semantic coverage.
