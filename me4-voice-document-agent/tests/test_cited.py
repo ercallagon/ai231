@@ -1,0 +1,57 @@
+"""Cited document answers (cited.py), offline: model calls are doubles."""
+
+import unittest
+from unittest.mock import patch
+
+from me4_voice import cited, grounded, openrouter
+
+EVIDENCE = grounded.Evidence([
+    {"id": "hr__p60", "label": "page hr__p60", "text": (
+        "For EU movers, the share of fixed-term contracts has declined from 19 % in 2018 to 14 % in 2023. Still, EU "
+        "movers have a higher share compared to nationals, who saw a decrease from 14 % to 11 % over the same period.\n"
+        "TCNs have the highest share of fixed-term contracts among the three groups (24 %).\n"
+        "| DK | 9 | 14 | 38 | 40 |\nFees may rise by up to 12% next year.")}])
+
+
+def text(reply):
+    return {"choices": [{"finish_reason": "stop", "message": {"content": reply}}], "usage": {"cost": 0.001}}
+
+
+def run(*replies, question="How do fixed-term contract shares differ?"):
+    calls = iter(replies)
+    with patch.object(openrouter, "request_text", side_effect=lambda *a, **k: (next(calls), 1.0)) as model:
+        return cited.answer(question, EVIDENCE), model
+
+
+class CitedAnswerTest(unittest.TestCase):
+    def test_units_are_numbered_and_quotes_are_rebuilt_from_them(self):
+        table, shown = cited.units(EVIDENCE)
+        self.assertIn("[1.3] TCNs have the highest share", shown)
+        self.assertEqual(table["1.4"][1], "| DK | 9 | 14 | 38 | 40 |")
+        result, _ = run(text("TCNs have the highest share of fixed-term contracts, at 24% [1.3]."))
+        self.assertEqual(result["answer"], "TCNs have the highest share of fixed-term contracts, at 24%.")
+        self.assertEqual(result["sources"][0]["quote"], table["1.3"][1])
+
+    def test_each_sentence_stands_on_its_own_citations_within_their_source_line(self):
+        reply = ("Nationals saw a decrease from 14% to 11% between 2018 and 2023 [1.2]. TCNs are highest at 24% [1.2]. "
+                 "Contracts are getting shorter. Denmark's share rose 2 points from 38% to 40% [1.4 | 40 - 38 = 2].")
+        result, _ = run(text(reply))
+        # 2018 and 2023 come from the cited sentence's own line (hr-124); 24% is not in unit 1.2's line; the uncited
+        # sentence is dropped; the checked calculation supports "2 points".
+        self.assertEqual(result["answer"], "Nationals saw a decrease from 14% to 11% between 2018 and 2023. "
+                                           "Denmark's share rose 2 points from 38% to 40%.")
+        reasons = {c["sentence"][:12]: c["reason"] for c in result["checked"]}
+        self.assertEqual((reasons["TCNs are hig"], reasons["Contracts ar"]), ("unsupported_figure", "uncited"))
+
+    def test_bounds_constants_and_unknown_units_are_refused(self):
+        result, _ = run(text("Fees will rise 12% next year [1.5]. Denmark rose 5 points [1.4 | 38 - 33]. X is 9 [7.1]."))
+        self.assertEqual(result["status"], "abstained")
+        self.assertEqual([c["reason"] for c in result["checked"]],
+                         ["dropped_qualifier", "unsupported_calculation", "unknown_unit"])
+
+    def test_abstention_and_one_retry_for_a_cut_off_reply(self):
+        result, model = run(text("NOT IN EVIDENCE"))
+        self.assertEqual((result["status"], result["reason"], model.call_count), ("abstained", "insufficient_evidence", 1))
+        cut = {"choices": [{"finish_reason": "length", "message": {"content": None}}], "usage": {}}
+        result, model = run(cut, text("TCNs are highest at 24% [1.3]."))
+        self.assertEqual((result["status"], model.call_count), ("answered", 2))

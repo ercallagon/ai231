@@ -28,7 +28,7 @@ import subprocess
 import threading
 import time
 
-from . import grounded, index, openrouter, progressive
+from . import cited as cited_answers, grounded, index, openrouter, progressive
 from .__main__ import VISUAL_QUESTION, retrieve_evidence
 
 NAME = "swift-me4"
@@ -353,7 +353,12 @@ class Adapter:
         if not self.ledger.allowed():
             return {"answer": "I don't know", "cited": [], "status": "abstained", "reason": "budget_reached"}
         try:
-            result = grounded.answer(question, evidence, context=context, premise=premise)
+            # Document questions: a complete answer written over numbered text units, released sentence by sentence
+            # only where its own citations support it. Web (CRAG) facts and visual questions keep the verified short
+            # phrase and its original-pixel path.
+            textual = mode != "web" and evidence.passages and not VISUAL_QUESTION.search(question)
+            result = (cited_answers.answer(question, evidence, context=context) if textual else
+                      grounded.answer(question, evidence, context=context, premise=premise))
         except (RuntimeError, ValueError) as error:
             self.ledger.record({"mode": mode, "error": str(error)[:200]})
             return {"answer": "I don't know", "cited": [], "status": "abstained", "reason": "provider_error"}

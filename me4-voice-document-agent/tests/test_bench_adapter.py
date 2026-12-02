@@ -29,6 +29,16 @@ def reply(answer="", quotes=(), images=(), calculation="", abstain=False, invali
             "calculation": calculation, "answer": answer}
 
 
+def cited_reply(text, unit="1.1"):
+    """A plain-text cited document answer (cited.py), as the gold and e2e modes now request."""
+    return completion_text(f"{text} [{unit}].")
+
+
+def completion_text(content):
+    return ({"choices": [{"finish_reason": "stop", "message": {"content": content}}],
+             "usage": {"prompt_tokens": 100, "completion_tokens": 10, "cost": 0.0001}}, 5.0)
+
+
 class GroundedCheckTest(unittest.TestCase):
     evidence = grounded.Evidence([
         {"id": "doc__p2", "text": "Finances. The harbor earned 12 million credits and spent 9 million credits."},
@@ -499,39 +509,39 @@ class AdapterHttpTest(unittest.TestCase):
         seen = []
 
         def model(prompt, content, *args, **kwargs):
-            seen.append(json.loads(content[0]["text"]))
-            return completion(reply("4,200 ships", [("h__p1", "The harbor handled 4,200 ships in 2023.")]))
+            seen.append(content[0]["text"])
+            return cited_reply("The harbor handled 4,200 ships", unit=next(
+                line.split("]")[0][1:] for line in content[0]["text"].splitlines() if "4,200 ships" in line))
 
         replies = Path(self.tmp.name) / "replies.jsonl"
         question = {"collection": "harbor", "mode": "e2e", "question": "How many ships did the harbor handle?"}
-        with patch.object(openrouter, "request_completion", side_effect=model):
+        with patch.object(openrouter, "request_text", side_effect=model):
             status, events = self.call("POST", "/answer", question)
             self.assertFalse(replies.exists())  # recording is opt-in
             with patch.dict(os.environ, {"ME4_BENCH_REPLIES": str(replies)}):
                 self.call("POST", "/answer", question)
         self.assertEqual(status, 200)
-        self.assertEqual(events[0], {"delta": "4,200 ships"})
+        self.assertEqual(events[0], {"delta": "The harbor handled 4,200 ships."})
         self.assertEqual((events[-1]["done"], events[-1]["cited"]), (True, ["h__p1"]))
-        self.assertIn("h__p1", [row["id"] for row in seen[0]["evidence"]])
+        self.assertIn("page h__p1", seen[0])
         usage = [json.loads(line) for line in (Path(self.tmp.name) / "state/usage.jsonl").read_text().splitlines()]
         self.assertEqual(usage[-1]["usage"][0]["cost"], 0.0001)
         recorded = json.loads(replies.read_text())
-        self.assertEqual((recorded["question"], recorded["status"], recorded["replies"][0]["answer"]),
-                         (question["question"], "answered", "4,200 ships"))
+        self.assertEqual((recorded["question"], recorded["status"]), (question["question"], "answered"))
+        self.assertIn("4,200 ships [", recorded["replies"][0])
         self.assertIn("h__p1", recorded["passages"])
 
     def test_gold_answer_reads_only_supplied_context(self):
         sent, prompts = [], []
         with patch.object(bench_adapter, "ranked_pages", side_effect=AssertionError("gold mode searched")), \
-                patch.object(openrouter, "request_completion", side_effect=lambda p, content, *a, **k: sent.append(
-                    content) or prompts.append(p) or completion(
-                    reply("Mira Okonkwo", [("g__p3", "harbor master is Mira Okonkwo")]))):
+                patch.object(openrouter, "request_text", side_effect=lambda p, content, *a, **k: sent.append(
+                    content) or prompts.append(p) or cited_reply("The harbor master is Mira Okonkwo")):
             status, events = self.call("POST", "/answer", {
                 "collection": "probe", "mode": "gold", "question": "Who is the harbor master?",
                 "context": [{"page_id": "g__p3", "markdown": "The harbor master is Mira Okonkwo.",
                              "image_path": None}]})
-        self.assertEqual((events[0]["delta"], events[-1]["cited"]), ("Mira Okonkwo", ["g__p3"]))
-        self.assertEqual([e["id"] for e in json.loads(sent[0][0]["text"])["evidence"]], ["g__p3"])
+        self.assertEqual((events[0]["delta"], events[-1]["cited"]), ("The harbor master is Mira Okonkwo.", ["g__p3"]))
+        self.assertIn("=== Evidence 1: page g__p3", sent[0][0]["text"])
         self.assertEqual(len(sent[0]), 1)  # no image: the probe sends image_path None
 
     def test_gold_context_keeps_whole_gold_pages_beyond_the_e2e_budget(self):

@@ -211,6 +211,16 @@ def request_completion(prompt, content, name, schema, max_tokens=1024, effort="l
                 timeout=30 if max_tokens <= 2048 else 120)
 
 
+def request_text(prompt, content, max_tokens=1024, effort="low", reasoning_tokens=None):
+    """A plain-text completion (no response schema) on the pinned route, for answers verified after the fact.
+    reasoning_tokens caps thinking: without a schema Gemini 3.1 Flash Lite reasoned for 1,000-2,500 tokens at "low"."""
+    body = completion_body(prompt, content, "text", {}, max_tokens, effort)
+    body.pop("response_format")
+    if reasoning_tokens:
+        body["reasoning"] = {"max_tokens": reasoning_tokens}
+    return post(body, timeout=30 if max_tokens <= 2048 else 120)
+
+
 def stream_completion(prompt, content, name, schema, on_content, max_tokens=1024, effort="low"):
     """request_completion's request streamed (server-sent events): on_content(text so far) runs as text arrives.
     Returns the same (completion, ms) shape, with the final usage (OpenRouter sends it, with cost, last)."""
