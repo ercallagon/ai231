@@ -209,7 +209,7 @@ def check(result, evidence, question, limit=4, *, quote_match=None):
         return {"status": "invalid_premise", "sources": []}, None, None
     if result["abstain"]:
         return None, "insufficient_evidence", None
-    sources, support = [], [question]
+    sources, support, unknown = [], [question], None
     for selection in result["quotes"][:limit]:
         if not isinstance(selection, dict) or not isinstance(selection.get("quote"), str):
             return None, "invalid_model_response", None
@@ -230,10 +230,15 @@ def check(result, evidence, question, limit=4, *, quote_match=None):
         if identity not in evidence.images and identity.removeprefix("image:") in evidence.passages:
             continue  # a text page listed as an image (3 of 16 live replies, 2026-11-28): no pixels, no source
         if identity not in evidence.images:
-            return None, "unknown_visual_evidence_id", {"id": identity[:80]}
+            # Corvane on the Pi 2026-12-02: a text-only reply that also listed an image id never attached (no images
+            # were offered) lost its verified slide-table answer twice. An unknown image grants no pixels and no
+            # source; the answer must still stand on its verified quotes, figures included.
+            unknown = unknown or identity
+            continue
         sources.append({"id": identity, "evidence_kind": "pixels"})
     if not sources:
-        return None, "unsupported_answer", None
+        return (None, "unknown_visual_evidence_id", {"id": unknown[:80]}) if unknown else (
+            None, "unsupported_answer", None)
     pixels = any(source["evidence_kind"] == "pixels" for source in sources)
     allowed = set().union(*(figures(text) for text in support))  # an answer figure needs quoted support
     allowed |= set().union(*(accounting_negatives(text) for text in support))

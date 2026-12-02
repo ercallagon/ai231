@@ -247,6 +247,17 @@ class GroundedCheckTest(unittest.TestCase):
         self.assertEqual(self.run_reply(reply("60", images=["image:other"]), reply(abstain=True))["rejections"][0]
                          ["reason"], "unknown_visual_evidence_id")
 
+    def test_an_unknown_image_beside_verified_quotes_is_ignored_and_grants_no_pixels(self):
+        quoted = [("doc__p2", "earned 12 million credits")]
+        verdict, reason, _ = grounded.check(reply("12 million credits", quoted, images=["image:other"]),
+                                            self.evidence, "q")
+        self.assertEqual((verdict["status"], reason), ("answered", None))
+        self.assertEqual([s["evidence_kind"] for s in verdict["sources"]], ["text"])
+        self.assertFalse(verdict["pixels"])
+        self.assertFalse(grounded.figures_supported("15 million credits", verdict))
+        result = self.run_reply(reply("15 million credits", quoted, images=["image:other"]), reply(abstain=True))
+        self.assertEqual(result["rejections"][0]["reason"], "unsupported_figure")  # a figure still needs a quote
+
     def test_answers_leave_room_for_long_reasoning(self):
         seen = []
         with patch.object(openrouter, "request_completion",
