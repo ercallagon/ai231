@@ -284,7 +284,7 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(done["usage"]["stt"]["request_id"], "stub-asr")
             self.assertEqual(done["usage"]["tts"]["request_id"], "stub-tts")
             self.assertEqual(self.captured, [self.pcm])
-            self.assertIn("Lumen handbook.md, Restart, line 3", self.spoken[0])
+            self.assertIn("That is from Lumen handbook, Restart, line 3", self.spoken[0])
             self.assertEqual(json.loads(log.read_text())["request_id"], ready["request_id"])
             self.assertGreaterEqual(done["timings"]["tts_first_byte_ms"], 0)
             print(f"MCP replay ({'Pi controls' if pi else 'browser PCM'}) {len(self.pcm)} PCM bytes, "

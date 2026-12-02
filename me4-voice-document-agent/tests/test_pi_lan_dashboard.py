@@ -164,7 +164,7 @@ class PiLanDashboardTest(unittest.IsolatedAsyncioTestCase):
         voice = received[2]["result"]
         self.assertEqual((voice["route"], voice["answer"], voice["sources"]),
                          (typed["route"], typed["answer"], typed["sources"]))
-        self.assertIn("Harbor handbook.pdf, page 2", received[2]["spoken_text"])
+        self.assertIn("That is from Harbor handbook, page 2", received[2]["spoken_text"])
         self.assertEqual(self.route.call_count, 2)
         payloads = [json.loads(call.args[1]) for call in self.route.call_args_list]
         self.assertEqual(payloads[0], payloads[1])
