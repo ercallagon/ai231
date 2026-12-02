@@ -53,8 +53,10 @@ PLAN_SCHEMA = {
         "group_by": {"type": "string"},
         "compare_column": {"type": "string"},
         "across": {"type": "array", "items": {"type": "string"}},
+        "return_columns": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["abstain", "table", "operation", "column", "filters", "group_by", "compare_column", "across", "with_row_count"],
+    "required": ["abstain", "table", "operation", "column", "filters", "group_by", "compare_column", "across",
+                 "with_row_count", "return_columns"],
     "additionalProperties": False,
 }
 PLAN_PROMPT = (
@@ -75,6 +77,9 @@ PLAN_PROMPT = (
     "empty aggregate cell. Otherwise set with_row_count=false. Use one shared set of filters. "
     "If the question requires independently filtered or compared calculations that the plan cannot represent, "
     "set abstain=true. A CSV with an indexed prefix may still support a full-file scalar aggregate. "
+    "For min or max without group_by, when the question also asks which record holds that value (which, where, "
+    "when, who, what name), put up to five exact column names describing that record in return_columns; "
+    "otherwise leave it empty. "
     "If the tables cannot answer it exactly, set abstain=true. Leave unused text fields empty."
 )
 
@@ -383,6 +388,11 @@ def validate(plan, tables):
     if not isinstance(plan.get("with_row_count"), bool) or (plan["with_row_count"] and (
             plan["operation"] not in CSV_SCALARS - {"count"} or plan["group_by"])):
         return None, "The count and calculation must use the same ungrouped rows."
+    if not isinstance(plan.get("return_columns"), list) or any(c not in columns for c in plan["return_columns"]):
+        return None, "The record fields named a column the table doesn't have."
+    if plan["operation"] not in {"min", "max"} or plan["group_by"]:
+        plan["return_columns"] = []
+    plan["return_columns"] = plan["return_columns"][:5]
     if plan["group_by"] and plan["group_by"] not in columns:
         return None, "The calculation grouped by a column the table doesn't have."
     for item in plan["filters"]:
@@ -655,6 +665,32 @@ def full_csv_aggregate(table, plan, question):
     return picked, results, row_count, need
 
 
+HOLDERS = 5
+
+
+def extreme_rows(table, plan, picked, value):
+    """The matching rows whose column equals the min or max: every tie, in row order."""
+    columns = [c["name"] for c in table["columns"]]
+    index = columns.index(plan["column"])
+    numeric = isinstance(value, Decimal)
+    return [(n, cells) for n, cells in picked if cells[index] is not None and (
+        number(cells[index]) == value if numeric else cells[index] == value)]
+
+
+def holder_sentence(table, plan, holders):
+    """Live Corvane 2026-12-02: "the strongest quake and where" came back as a maximum per place; the plan could not
+    name the record that holds the maximum. Each holder row is reported with the requested columns."""
+    index = {c["name"]: i for i, c in enumerate(table["columns"])}
+    shown = []
+    for n, cells in holders[:HOLDERS]:
+        fields = "; ".join(f"{name} {cells[index[name]] if cells[index[name]] is not None else '(empty)'}"
+                           for name in plan["return_columns"])
+        shown.append(f"row {n}: {fields}")
+    tie = (f"{len(holders)} rows share it" + (f"; the first {HOLDERS}" if len(holders) > HOLDERS else "") + ": "
+           if len(holders) > 1 else "It is in ")
+    return f"{tie}{' | '.join(shown)}."
+
+
 def describe(plan):
     parts = [f"{f['column']} {dict(eq='is', ne='is not', gt='>', ge='≥', lt='<', le='≤', contains='contains')[f['op']]} "
              f"{f['value']}" for f in plan["filters"]]
@@ -727,6 +763,7 @@ def answer(db, question):
             plan = None
         if isinstance(plan, dict):
             plan.setdefault("with_row_count", False)  # accept saved single-result plans during replay
+        plan.setdefault("return_columns", [])
         return completion, model_ms, plan if isinstance(plan, dict) and set(plan) == set(PLAN_SCHEMA["required"]) else None
 
     completion, model_ms, plan = planned()
@@ -750,7 +787,7 @@ def answer(db, question):
                            f"({named}).", "dropped_condition", usage=completion.get("usage"), timings=timings,
                            calculation={"plan": replan or plan, "dropped": dropped})
         plan = replan
-    full_csv = (table["truncated"] and Path(table["path"]).suffix.casefold() == ".csv"
+    full_csv = (table["truncated"] and not plan["return_columns"] and Path(table["path"]).suffix.casefold() == ".csv"
                 and plan["operation"] in CSV_SCALARS and not plan["group_by"]
                 and not any(c.get("section") for c in table["columns"]))
     total_rows = table["row_count"]
@@ -808,6 +845,10 @@ def answer(db, question):
                     "percent": show(item[5]) if item[5] is not None else None} for item in found]
     else:
         text = sentence(plan, results, group_count)
+        if plan["return_columns"] and not plan["group_by"] and results[0]["value"] is not None:
+            holders = extreme_rows(table, plan, picked, results[0]["value"])
+            text += " " + holder_sentence(table, plan, holders)
+            picked = [(n, None) for n, _ in holders]
     rows = [n for n, _ in picked]
     file_name = table["path"].rsplit("/", 1)[-1]
     locator = f"{where(table)}{'rows ' + ranges(rows) if rows else 'no matching rows'}" + (

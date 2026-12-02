@@ -62,6 +62,41 @@ class Corpus(unittest.TestCase):
         self.sent = json.loads(model.call_args[0][1]) if model.call_args else None
         return result
 
+    def test_min_and_max_name_the_records_that_hold_them_with_filters_and_ties(self):
+        import csv
+        import io
+
+        rows = list(csv.DictReader(io.StringIO(LEDGER)))  # independent ground truth from the raw CSV
+        ledger = self.table_id("ledger.csv")
+
+        def holders(op, column, keep=lambda row: True):
+            picked = [(n, row) for n, row in enumerate(rows, 2)
+                      if keep(row) and row[column].replace(".", "", 1).isdigit()]  # numeric cells only
+            best = (max if op == "max" else min)(float(row[column]) for _, row in picked)
+            return [(n, row) for n, row in picked if float(row[column]) == best]
+
+        top = holders("max", "units")
+        result = self.ask("Which record ordered the most units, and in which region?", table=ledger, operation="max",
+                          column="units", return_columns=["record", "region"])
+        n, row = top[0]
+        self.assertIn(f"It is in row {n}: record {row['record']}; region {row['region']}.", result["answer"])
+        self.assertIn(f"rows {n}", result["sources"][0]["locator"])
+        north = holders("min", "price", lambda row: row["region"] == "North")
+        result = self.ask("What is the cheapest North item and its category?", table=ledger, operation="min",
+                          column="price", filters=[{"column": "region", "op": "eq", "value": "North"}],
+                          return_columns=["category"])
+        self.assertTrue(all(f"row {n}: category {row['category']}" in result["answer"] for n, row in north))
+        tied = holders("max", "units", lambda row: row["category"] == "Foam")
+        result = self.ask("Which Foam records have the most units?", table=ledger, operation="max", column="units",
+                          filters=[{"column": "category", "op": "eq", "value": "Foam"}], return_columns=["record"])
+        self.assertTrue(all(f"row {n}: record {row['record']}" in result["answer"] for n, row in tied))
+        if len(tied) > 1:
+            self.assertIn(f"{len(tied)} rows share it", result["answer"])
+        self.assertEqual(self.ask("Biggest order?", table=ledger, operation="max", column="units",
+                                  return_columns=["nope"])["reason"], "plan_refused")
+        plain = self.ask("Most units?", table=ledger, operation="max", column="units")
+        self.assertNotIn("row", plain["answer"].split("(")[0])  # a value-only question stays value-only
+
     def test_a_plan_that_drops_a_stated_category_is_replanned_once_then_refused(self):
         # Corvane on the Pi 2026-12-02: "What budget was approved for the Esker Lane pilot?" summed the pilot's one
         # row, whose status is proposed, in 2 of 3 plans.
