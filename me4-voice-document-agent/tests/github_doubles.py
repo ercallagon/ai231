@@ -135,6 +135,9 @@ class FakeGitHub:
             full = f"{self.login}/{body['name']}"
             if full in self.repos:
                 return 422, {"message": "name already exists on this account"}
+            if re.search(r"[\x00-\x1f\x7f]", body.get("description") or ""):  # as GitHub (live 2026-12-02)
+                return 422, {"message": "Repository creation failed.",
+                             "errors": [{"message": "description control characters are not allowed"}]}
             tree = uuid.uuid4().hex
             self.trees[tree] = {"README.md": self.blob(f"# {body['name']}\n".encode())} if body.get("auto_init") else {}
             head = self.commit(tree, [], "Initial commit")

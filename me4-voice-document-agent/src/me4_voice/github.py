@@ -43,6 +43,12 @@ class GitHubError(RuntimeError):
         self.code, self.unknown, self.status, self.permanent = code, unknown, status, permanent
 
 
+def one_line(text, limit=350):
+    """GitHub rejects control characters in a repository description (live 2026-12-02: a site goal with a line break
+    failed "description control characters are not allowed" at repository creation)."""
+    return " ".join(str(text or "").split())[:limit]
+
+
 def permanent_failure(status, headers, message):
     """GitHub's documented semantics: 401, 403 and 422 do not change by repeating the request (a missing token
     permission, a refused action, invalid input), except rate limits, which GitHub marks with
@@ -265,6 +271,7 @@ class GitHub:
         return [r["name"] for r in found if isinstance(r, dict) and r.get("name")]
 
     def create_repository(self, name, *, private, description=""):
+        description = one_line(description)
         if self.backend("create_repository") == "mcp":
             self.mcp_call("create_repository", {"name": name, "description": description, "private": private,
                                                  "autoInit": True})
@@ -371,6 +378,8 @@ class GitHub:
 
     def update_repository(self, owner, repo, changes):
         """Rename, description, homepage or archive (the official server has no repository-settings tool)."""
+        if "description" in changes:
+            changes = changes | {"description": one_line(changes["description"])}
         return self.rest("PATCH", self.repo_path(owner, repo), changes)[1]
 
     def topics(self, owner, repo):

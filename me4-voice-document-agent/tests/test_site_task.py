@@ -153,6 +153,15 @@ class SiteTaskTests(unittest.TestCase):
         self.assertTrue(job["result"]["tests"]["evidence"]["passed"])
         self.assertNotIn("1 April", self.fake.blobs[self.fake.files_at("swift-test/tide-clock")["index.html"]].decode())
 
+    def test_a_multiline_goal_becomes_a_one_line_repository_description(self):
+        """Live 2026-12-02: GitHub refused a description with a line break, so the repository was never created."""
+        self.assertEqual(gh.one_line("Prices\nof the\tRaspberry Pi 5\r\n models"), "Prices of the Raspberry Pi 5 models")
+        handler = site_task.Handler(generator=Generator(), poll_s=0, polls=2)
+        job_id = self.submit(goal="A page listing\nRaspberry Pi 5 prices", authorized=True)
+        self.run_worker(handler)
+        self.assertEqual(jobs.get(self.db, job_id)["status"], "completed", jobs.get(self.db, job_id)["error"])
+        self.assertNotIn("\n", self.fake.repos["swift-test/tide-clock"].get("description", ""))
+
     def submit(self, **request):
         return jobs.submit_task(self.db, site_task.KIND, {"goal": "Make a tide clock page", "repository": "tide-clock",
                                                           "publish": True, "visibility": "public"} | request)
