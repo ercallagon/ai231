@@ -48,7 +48,7 @@ Evidence paths are relative to `docs/` unless noted. `B1-Cxx` refers to [pi-live
 | 12 | Web research with references | **LIVE-Pi** | B1-C06, B2-9: cited, publisher date | Latency: 13.9 s first audio against 4.5 s (G5, see 29). Candidate `8f4ffc7` saves 2.2–3.6 s on time-sensitive questions (LIVE-laptop) |
 | 13 | Coding and artifact generation (site task: generate, test, repair) | **LIVE-Pi** | 2026-12-02: Kestrel-64 task completed in 4.7 s with 2/2 Chromium checks ([STATUS](STATUS.md) 1.3.10). 1.3.5 artifact with 4 checks + audit | A water-saving task failed its own checks; the repair did not converge (recorded, not a defect of the mechanism) |
 | 14 | GitHub research (official MCP server reads) | **LIVE-Pi** (Baseline 2) + **LIVE-laptop** | Two unfamiliar repos compared; private repo read ([CAPABILITIES](CAPABILITIES.md)) | — |
-| 15 | GitHub publishing and management (15 operations) | **LIVE-laptop** + OFFLINE | Disposable repo: create, push, issue, rename, release, delete after approval (404 verified). 35 offline tests, 14 through the official binary | **GitHub Pages: FAIL live.** The `POST /repos/{o}/{r}/pages` call returned HTTP 403. The Pi's fine-grained token (expires 2027-01-30) can read Pages: `GET .../pages` returns 200, checked read-only 2026-12-02. It lacks *Pages: write*. Fork, PR merge and workflow trigger are offline only |
+| 15 | GitHub publishing and management (15 operations) | **LIVE-laptop** + OFFLINE | Disposable repo: create, push, issue, rename, release, delete after approval (404 verified). 35 offline tests, 14 through the official binary | **GitHub Pages: FAIL live, cause verified.** A no-op probe of the same `POST .../pages` call on 2026-12-02 returned 403 "Resource not accessible by personal access token" with `x-accepted-github-permissions: pages=write,administration=write`. The token reads Pages (`pages=read`) and already writes Administration (live rename and delete), so it lacks only *Pages: write*. ME3 used the same call successfully, so its token had that permission. Swift's own error kept only "HTTP 403" (see §4). Fork, PR merge and workflow trigger are offline only |
 | 16 | Durable background tasks, status, recovery | **LIVE-Pi** | SIGKILL mid-task resumed with no new spend; restart durability; 1.3.9: "continue" resumed an interrupted task | Status selection fix `8ff8dc2` in the candidate (OFFLINE + replay of the Pi jobs database), unreleased |
 | 17 | Approval-controlled actions | **LIVE-Pi** + LIVE-laptop | Reject path: job cancelled, GET 404 (Baseline 2). Deletion waited for one approval (laptop) | — |
 | 18 | General-purpose tool execution (agent over 8 tools + MCP) | **LIVE-laptop** | Frozen acceptance sets ([CAPABILITIES](CAPABILITIES.md)) | — |
@@ -93,17 +93,17 @@ Ordered by impact on the submission.
    - G20/G21;
    - barge-in timing on the Pipecat host;
    - first-audio latency on 1.3.10 (29).
-3. **Large-corpus scalability (31).** The only recorded large-file-count run failed and predates the ingest rework.
-   - Either re-run `site-360.zip` once on the Pi (about 40 min, $0 without captions);
-   - or record that scale is qualified up to the Marrowfen and finance sizes and list 1,500+ files as a known limit.
-4. **GitHub Pages (15).** Edit the existing fine-grained token on GitHub (Settings → Developer settings → Fine-grained tokens): set repository permission *Pages* to **Read and write** and change nothing else.
-   - The value does not change, so `var/config/credentials/github.env` on the Pi stays as it is.
-   - Then re-run one site-task publish to a disposable public repository (about $0.005).
-   - Pages on a private repository would also need a paid plan, so publish public only.
+3. **Large-corpus scalability (31): not mandatory.** Neither the class template nor the class benchmark sets an upload size; the benchmark needs each pack ingested within 60 min, and a 2,942-page pack took 29.3 min. The 668 MiB targets are our own Baseline 3 goals. Record the 2026-11-29 failure as historical and the qualified sizes as the claim ([FINAL-ACCEPTANCE](FINAL-ACCEPTANCE.md#large-upload-retest-668-mib-not-mandatory)).
+4. **GitHub Pages (15).** Add *Pages: Read and write* to the existing fine-grained token, as GitHub's own 403 reply asks; the token value does not change. Then run the research → artifact → publish demonstration ([FINAL-ACCEPTANCE](FINAL-ACCEPTANCE.md) step 2) on a disposable public repository. The laptop credential name mismatch (`ME4_GITHUB_API_KEY` vs `ME4_GITHUB_TOKEN`) was corrected on 2026-12-02 without exposing the value.
 5. **First-audio latency (29).** Release the candidate, then measure first audio in the voice session (2). The next largest delays are:
    - the router call on non-fast-path turns (0.9–2.0 s);
    - verified answers that are spoken only after verification ends.
-6. **Release the consolidated candidate** after the voice session, with `swift rollback` to 1.3.10 available.
+6. **Release the consolidated candidate** as 1.3.11 ([FINAL-ACCEPTANCE](FINAL-ACCEPTANCE.md) step 1), with `swift rollback` to 1.3.10 available.
+8. **ME3-parity gaps in autonomous task handling** (recorded 2026-11-29 live and 2026-12-02; the implementation is frozen, so these are listed, not fixed):
+   - **GitHub failures lose GitHub's reason.** `GitHubClient.rest` raises "GitHub returned HTTP 403 for POST …" without GitHub's message or `x-accepted-github-permissions`. A permission failure was also labelled `retryable: true`, although it cannot succeed until the owner acts. Minimum fix: carry the message and accepted permissions into the error, and classify 401/403 permission failures as not retryable.
+   - **Follow-up edit took three agent attempts.** "Also show Kelvin on that page" first tried to edit an unfinished site, then started a GitHub task that the scope check refused, then made a repository edit that waited for an approval the typed instruction should already have granted. The context part was fixed (`5e23e61`); the approval step for a typed, in-scope edit remains. Step 2c of the demonstration measures it.
+   - **Site repair did not converge** on one generated page (the water-saving tips task failed its own checks after one repair). Recorded, with no fix.
+   - Verified completion (readback after every write, anonymous fetch of the Pages URL) and recovery (resume after a worker kill, "continue" after an interruption) are at or above ME3 parity on existing evidence.
 7. **Accepted as N/A or known limitation (record only, no action):**
    - boot startup (23, owner decision);
    - physical LED and display (9, unless wired);

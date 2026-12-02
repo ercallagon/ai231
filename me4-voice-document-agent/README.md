@@ -107,7 +107,7 @@ More, with what each shows, plus a guide for testing an unfamiliar document set:
 | Document | Use it for |
 | --- | --- |
 | [AGENTS.md](AGENTS.md) | Entry point for coding agents: rules, commands, release workflow |
-| [docs/READINESS.md](docs/READINESS.md) | **Authoritative readiness matrix:** every ME3 and ME4 requirement, its evidence label and the remaining gaps |
+| [docs/READINESS.md](docs/READINESS.md), [docs/FINAL-ACCEPTANCE.md](docs/FINAL-ACCEPTANCE.md) | **Authoritative readiness matrix:** every ME3 and ME4 requirement, its evidence label and the remaining gaps |
 | [docs/HANDOVER.md](docs/HANDOVER.md) | The current release and the remaining acceptance gates, in order |
 | [docs/HISTORY.md](docs/HISTORY.md) | ME3 to ME4: every baseline, benchmark round and decision area, with commits and results |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/CAPABILITIES.md](docs/CAPABILITIES.md) | How it is built; what it can do, and the evidence for each capability |
@@ -138,7 +138,7 @@ The suite uses synthetic fixtures, local sockets and doubles. It makes no provid
   - the official class benchmark (packs fetched; needs the judge key and budget).
 - **Latency.** First audio misses the 2.5 s (direct) and 4.5 s (cited) targets on many turns. Web research is the slowest path: Tavily page-text searches take 2.6–5.6 s each. The candidate overlaps the second search of time-sensitive questions, which saves 2.2–3.6 s on those.
 - **Startup is manual** (`swift start`) by owner decision; boot start is off.
-- **Not verified live:** GitHub Pages publication (the token can read Pages but not write them, so enabling Pages returns HTTP 403; add *Pages: Read and write* to the fine-grained token), Home Assistant, Spotify, and the GPIO LED and display. Each is tested offline against doubles or the official server binary. GitHub creation, commits, issues, rename, release and deletion were verified live on a disposable repository (laptop).
+- **Not verified live:** GitHub Pages publication (GitHub answers 403 and asks for *Pages: write*, which the token lacks; see [FINAL-ACCEPTANCE.md](docs/FINAL-ACCEPTANCE.md)), Home Assistant, Spotify, and the GPIO LED and display. Each is tested offline against doubles or the official server binary. GitHub creation, commits, issues, rename, release and deletion were verified live on a disposable repository (laptop).
 - **Calls and SMS** are declined: they were never verified in ME3.
 - **Cross-document contradictions** and some chart questions can come back partial or missing (Round 5). A missed first "Hey Swift" in one room trial is still open.
 - **Licence:** none is granted yet. See [docs/LICENSING.md](docs/LICENSING.md) for the dependency and model review; PyMuPDF is AGPL.

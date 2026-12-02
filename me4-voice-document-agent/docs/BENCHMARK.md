@@ -877,7 +877,7 @@ crb run --smoke --no-judge
 
 # 4. Official run, only after approval. The official packs are already fetched on the Pi (see "Official dataset
 #    readiness" below); it needs only the class judge key and the approved budget
-export CRB_JUDGE_KEY=...      # from the teaching team
+set -a; . ~/.config/crb/judge.env; set +a   # key stored owner-only (FINAL-ACCEPTANCE step 0), never typed inline
 crb check && crb run          # default mode is --official; never --full
 ```
 
