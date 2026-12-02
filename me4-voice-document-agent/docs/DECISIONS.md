@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Evaluate smaller prompts and connected-capability tool exposure separately
+
+Consolidate the connected-capability tool exposure commit `70c9ee0`. Hold router compression `5fbe2d5`: matched live chat and contextual follow-up passed, but the independent document and IEA clauses entered the five-call agent path instead of the two-call combined path. Keep full saved web evidence because short projections lost late-page supporting spans. Preserve the durable task handoff because removing repeated goal facts saved only 50–52 estimated input tokens in two real task traces. [Comparison](PROMPT-CONTEXT-COMPARISON.md)
+
 ## Consolidate the accepted WSL iterations as 1.3.9; park combined answering and vLLM (2026-12-02)
 
 Accept seven focused changes, each measured on the Corvane 1.3.8 index against its own baseline: greyscale OCR, the data route keeping the user's words, named-file local routing, min/max record retrieval, pixel answers for numeric questions about pictures, OCR-tolerant quote verification, and the named-table fast path. Cited locators and dates now excuse only the exact phrase in the cited passage, never a bare number, so no figure can be supported by a page, slide or date number. Combined document+web answering stays on the existing one-shot synthesis: the two-part design answered table+web but not text+web, and it changed the search-count and credit-accounting contracts. The HPC vLLM switch stays off the release line because the transport blocks grounded requests. Latency: the web route's freshness loop (7.4 s for a "latest" question) is deliberate and unchanged.

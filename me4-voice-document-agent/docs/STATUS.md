@@ -1,10 +1,44 @@
 # Submission checkpoint
 
+## Consolidated candidate after 1.3.10 (local, not released)
+
+Main carries five changes on top of the installed 1.3.10. None is deployed; 1.3.10 stays the fallback.
+- `8ff8dc2`: task status names the newest task.
+- `0492569` and `771f4c7`: acceptance ledger and [readiness matrix](READINESS.md).
+- `31f5781`: Codex's `70c9ee0`, built-in tools offered only for connected capabilities.
+- `8f4ffc7`: overlapped web fallback search.
+
+Router compression `5fbe2d5` is not promoted; its findings are kept below and in [PROMPT-CONTEXT-COMPARISON](PROMPT-CONTEXT-COMPARISON.md).
+
+**Voice latency investigation (2026-12-02).** Stage times from 53 recorded Pi voice turns:
+
+| Stage | Time |
+| --- | --- |
+| ASR finalization (Deepgram + MCP finish) | 0.33–0.67 s |
+| TTS first byte | 0.55–0.91 s |
+| Router call, when not on a fast path | 0.9–2.0 s |
+| Document answer model | 1.2–3.3 s, retrieval under 0.3 s |
+| Web research | 3.9–18.4 s |
+| Agent loop | 2.6–16.9 s |
+
+Web research was the largest substantive delay. The live WSL trace split it:
+- Tavily searches (with page text) took 2.6–5.6 s each, and selection 0.9–2.0 s.
+- Time-sensitive questions ran a second search only after the first selection.
+
+`8f4ffc7` starts that first fallback search alongside the first. On four fresh "latest" questions every overlapped search was used, and each answer arrived 2.2–3.6 s sooner: 3.6–7.6 s total against 5.9–10.4 s sequential. Two side effects:
+- A time-sensitive question that the first search answers now spends one more Tavily credit.
+- Scoped (authority) and non-recent questions are unchanged.
+
+Focused tests passed: 103, plus 99 subtests. A repeated-question comparison was discarded because Tavily cached the repeats (searches about 0.5 s). Evidence: `scratch/voice-latency-20261202/`.
+
 ## Swift 1.3.10 accepted as the baseline
 
 The owner accepted 1.3.10 (`2c05df97385f`, installed on the Pi; `swift rollback` returns to 1.3.9). On the Pi, a new upload of the same five small files completed in 3.2 s, OCR'd exactly the greyscale permit, and answered all five questions (permit: Inspector R. Okafor, 3 June 2026; chair, 1915 total, sign 7, 1,197 inspections) for $0.0035. A reused site-task request, "Build a simple one-page website about the Kestrel-64 relay.", completed in 4.7 s with 2 of 2 browser checks passed. Startup stays manual by owner decision (`swift start`; boot start off). The official benchmark packs are already on the Pi and verified (BENCHMARK, "Official dataset readiness"). Pending: the short physical voice session and the official run.
 
 **Local, not released:** `8ff8dc2` answers "How is my website task going?" with the newest task when nothing is running; the Pi answered with an older failed task instead. A replay on a snapshot of the Pi's jobs database now opens with the completed Kestrel-64 task.
+## Prompt and context experiment
+
+The isolated paired live run accepts capability-based tool filtering `70c9ee0` for consolidation and holds router compression `5fbe2d5`. The compressed router used 10.4% fewer input tokens, but routed the mixed question through the general agent (2 → 5 calls, 2.47 → 7.23 s). All six answers were supported. Web excerpt reductions dropped three independent late-page evidence spans, and removing duplicated artifact facts saved only 50–52 proxy tokens per generation request. Keep the existing evidence payloads. [Comparison](PROMPT-CONTEXT-COMPARISON.md)
 
 ## Swift 1.3.10: empty OCR results are never reused
 
