@@ -214,8 +214,8 @@ def request_completion(prompt, content, name, schema, max_tokens=1024, effort="l
 def stream_completion(prompt, content, name, schema, on_content, max_tokens=1024, effort="low"):
     """request_completion's request streamed (server-sent events): on_content(text so far) runs as text arrives.
     Returns the same (completion, ms) shape, with the final usage (OpenRouter sends it, with cost, last)."""
-    request = Request(endpoint(), json.dumps(experimental(completion_body(prompt, content, name, schema, max_tokens,
-                                                                          effort)) | {"stream": True}).encode(), {"Authorization": f"Bearer {api_key()}", "Content-Type": "application/json",
+    request = Request(endpoint(), json.dumps(completion_body(prompt, content, name, schema, max_tokens, effort) | {
+        "stream": True}).encode(), {"Authorization": f"Bearer {api_key()}", "Content-Type": "application/json",
                                     "Accept": "text/event-stream"})
     started, text, finish, usage, first, served = perf_counter(), "", None, None, None, None
     try:
@@ -256,18 +256,7 @@ def request_tools(messages, tools, max_tokens=1024):
     }, timeout=45)
 
 
-def experimental(body):
-    """ME4_EXPERIMENTAL_MODEL (unset in production): send every call to that model on an OpenAI-compatible server
-    such as vLLM at ME4_OPENROUTER_BASE. OpenRouter's provider and reasoning fields are dropped, and Qwen3 thinking
-    is turned off through the chat template. Iteration 1, 2026-12-02: HPC Qwen compatibility screen."""
-    if not (model := os.getenv("ME4_EXPERIMENTAL_MODEL", "").strip()):
-        return body
-    body = {key: value for key, value in body.items() if key not in {"provider", "reasoning"}}
-    return body | {"model": model, "chat_template_kwargs": {"enable_thinking": False}}
-
-
 def post(body, timeout):
-    body = experimental(body)
     request = Request(
         endpoint(), json.dumps(body).encode(),
         {"Authorization": f"Bearer {api_key()}", "Content-Type": "application/json",
