@@ -897,7 +897,10 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             # A standalone request needs no rewrite. Keep explicit document names and qualifiers intact.
             result = ask_sync(db_path, doc if history else question, bge_model)
         elif route == "data":
-            result = fast if tried == "data" and same_question(doc, question) else data_answer(db_path, doc)
+            # Corvane on the Pi 2026-12-02: the router's rewrite of a standalone budget question carried "FROM", and
+            # the subject check refused the plan. As on the documents route, a standalone request keeps its own words.
+            result = (fast if tried == "data" and same_question(doc, question)
+                      else data_answer(db_path, doc if history else question))
             if result["status"] != "answered" and result["reason"] in {"no_matching_table",
                                                                        "subject_not_in_table"} and probe:
                 result = fallback(result["reason"]) or result

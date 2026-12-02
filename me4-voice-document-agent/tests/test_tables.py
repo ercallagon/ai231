@@ -353,6 +353,27 @@ class AnswerTests(Corpus):
                 answers = set(pool.map(one, range(32)))
         self.assertEqual(answers, {"The total of units where category is Foam is 332 (3 matching rows)."})
 
+    def test_a_standalone_data_question_keeps_its_own_words_not_the_router_rewrite(self):
+        # Corvane on the Pi 2026-12-02: the rewrite carried "FROM" and the subject check refused the plan.
+        ledger = self.table_id("ledger.csv")
+        planned = []
+
+        def provider(prompt, content, name, schema, max_tokens=1024, **_):
+            if name == "swift_route":
+                planned.append("routed")
+                return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps({
+                    "route": "data", "answer": "", "document_query": "SELECT SUM(units) FROM ledger WHERE region = North",
+                    "web_clause": 0, "task_goal": "", "task_publish": False, "task_edit": False})}}]}, 4.0
+            planned.append(json.loads(content)["question"])
+            return plan(table=ledger, column="units", filters=[{"column": "region", "op": "eq", "value": "North"}])
+
+        question = "Tell me how many units the North region ordered in total."  # goes through the router
+        with patch.object(agent.openrouter, "request_completion", side_effect=provider), \
+                patch.object(agent, "web_available", return_value=False):
+            result = agent.turn(self.db_path, question)
+        self.assertEqual((result["route"], result["status"]), ("data", "answered"))
+        self.assertEqual(planned, ["routed", question])
+
     def test_agent_routes_calculations_to_tables_without_sending_cell_values(self):
         ledger = self.table_id("ledger.csv")
         routed = []
