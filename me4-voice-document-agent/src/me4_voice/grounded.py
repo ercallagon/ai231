@@ -11,6 +11,7 @@ One correction is allowed, as in research quote selection. Otherwise Swift absta
 Nothing is released before it is verified: a caller streams the answer only after answer() returns it.
 """
 
+import ast
 from base64 import b64encode
 from decimal import Decimal, InvalidOperation
 import json
@@ -203,7 +204,21 @@ def source_lines(text):
     return out
 
 
+GLUED_FOOTNOTE = re.compile(r"(?<=[a-z]{3})\d{1,3}(?=[\s.,;:)]|$)")  # "transition effects12 Several"
+
+
 def quoted(quote, text):
+    """quoted_text(), or the same check against the source with footnote numbers glued to a word removed. The
+    1.3.11 diagnostic (hr-24, 2026-12-02) refused "...to mitigate any transition effects" twice because the page reads
+    "effects12". The model's words are still matched whole and in order; a figure in the answer still needs its own
+    support, and the removed marker supports nothing."""
+    found = quoted_text(quote, text)
+    if found is None and (plain := GLUED_FOOTNOTE.sub("", text)) != text:
+        found = quoted_text(quote, plain)
+    return found
+
+
+def quoted_text(quote, text):
     """The quote in comparable form when the text supports it, else None. A plain quote must occur whole-word in the
     text. A quote that marks skipped words or cells with "..." must have every piece, in order, on one line of the
     source (one sentence, paragraph or table row, so a cell never pairs with another row's label), with no skip hiding a
@@ -307,9 +322,11 @@ def check(result, evidence, question, limit=4, *, quote_match=None):
             context |= {normalized(m.group()).casefold() for m in CONTEXT_DATE.finditer(row["text"])}
     allowed |= set().union(*(accounting_negatives(text) for text in support))
     calculated = None
-    if expression := result["calculation"].strip():
+    if expression := stated_expression(result["calculation"]):
         operands = figures(expression)
         if not operands <= allowed | UNIT_CONSTANTS and not pixels:  # unit factors may be operands
+            return None, "unsupported_calculation", None
+        if not pixels and not constants_only_scale(expression, allowed):
             return None, "unsupported_calculation", None
         try:
             calculated = Decimal(arithmetic(expression.replace(",", "")))  # arithmetic returns exact text
@@ -317,6 +334,53 @@ def check(result, evidence, question, limit=4, *, quote_match=None):
             return None, "invalid_calculation", None
     return {"status": "answered", "sources": sources, "allowed": allowed, "context": context, "calculated": calculated,
             "pixels": pixels}, None, None
+
+
+def constants_only_scale(expression, allowed):
+    """An operand supported only as a unit constant (12 months, 100 percent, 1000) may multiply or divide, never add
+    or subtract: "38 + 5" or "12 - 7" would otherwise authorize an invented figure. Unparseable input is left to
+    arithmetic(), which refuses it."""
+    try:
+        tree = ast.parse(expression.replace(",", "").replace("\u00d7", "*").replace("\u00f7", "/"), mode="eval")
+    except SyntaxError:
+        return True
+    for node in ast.walk(tree):
+        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub)):
+            for side in (node.left, node.right):
+                side = side.operand if isinstance(side, ast.UnaryOp) else side
+                if isinstance(side, ast.Constant) and type(side.value) in (int, float):
+                    try:
+                        figure = format(Decimal(str(side.value)).normalize(), "f")
+                    except InvalidOperation:
+                        return False
+                    if figure not in allowed:
+                        return False
+    return True
+
+
+NO_CALCULATION = re.compile(r"(?:n/?a|none|null|-)?", re.I)
+
+
+def stated_expression(calculation):
+    """The expression to evaluate: '' for none, and the left side of "expression = result". Across retained replies
+    (Rounds 7-11 and the 1.3.11 replay, 2026-12-02), 18 of 72 non-empty calculations were written "40 - 38 = 2" and
+    7 were "N/A" or "None"; each refused a supported answer. The stated result is never trusted: every answer figure
+    must still equal the evaluated expression at its own precision (figures_supported)."""
+    expression = calculation.strip()
+    if NO_CALCULATION.fullmatch(expression):
+        return ""
+    left, equals, stated = expression.partition("=")
+    if equals:
+        stated = stated.strip().removesuffix("%").strip()
+        try:  # a stated result that is a plain number must be the expression's own value at its precision
+            value, result = Decimal(stated.replace(",", "")), Decimal(arithmetic(left.replace(",", "")))
+        except (InvalidOperation, ValueError, ArithmeticError, SyntaxError):
+            return expression  # not "expression = number": evaluated as written, and refused if invalid
+        exponent = value.as_tuple().exponent
+        places = -exponent if isinstance(exponent, int) and exponent < 0 else 0
+        if abs(result.quantize(Decimal(1).scaleb(-places)) - value) > Decimal(1).scaleb(-places) / 2:
+            return expression
+    return left.strip()
 
 
 def figures_supported(answer, verdict):

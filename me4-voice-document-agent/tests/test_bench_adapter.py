@@ -233,6 +233,37 @@ class GroundedCheckTest(unittest.TestCase):
         self.assertEqual((result["status"], result["reason"], model.call_count), ("abstained", "unaligned_series", 2))
         self.assertIn("never pair them", model.call_args[0][0])
 
+    def test_a_footnote_number_glued_to_a_word_neither_blocks_a_quote_nor_supports_a_figure(self):
+        text = ("PES have a role in smoothing the transition, sup- porting jobseekers and to mitigate any transition "
+                "effects12 Several have introduced steps. GDP grew 3% in 2023.")
+        self.assertIsNotNone(grounded.quoted("to mitigate any transition effects", text))  # hr-24, 2026-12-02
+        self.assertIsNotNone(grounded.quoted("transition effects12 Several have introduced", text))  # as printed
+        self.assertIsNotNone(grounded.quoted("transition effects Several have introduced", text))
+        for wrong in ("to mitigate any transition effect", "transition effects 12 Several", "effects1 Several"):
+            self.assertIsNone(grounded.quoted(wrong, text), wrong)
+        evidence = grounded.Evidence([{"id": "p", "text": text}])
+        verdict, reason, _ = grounded.check(reply("12 effects", [("p", "mitigate any transition effects")]),
+                                            evidence, "q")
+        self.assertFalse(grounded.figures_supported("12 effects", verdict))  # the dropped marker supports nothing
+
+    def test_a_calculation_may_state_its_result_or_none_but_the_result_is_never_trusted(self):
+        quoted = [("doc__p2", "earned 12 million credits and spent 9 million credits")]
+        for calculation, answer, expected in (("12 - 9 = 3", "3 million credits", ("answered", None)),  # hr-173
+                                              ("N/A", "12 million credits", ("answered", None)),
+                                              ("None", "12 million credits", ("answered", None)),
+                                              ("12 - 9 = 4", "4 million credits", ("abstained", "invalid_calculation")),
+                                              ("12 - 9 = 3", "4 million credits", ("abstained", "unsupported_figure")),
+                                              ("13 - 9 = 4", "4 million credits", ("abstained", "unsupported_calculation")),
+                                              ("12 - 9 == 3", "3 million credits", ("abstained", "invalid_calculation")),
+                                              # a unit constant scales; it never adds an unquoted figure
+                                              ("12 + 5 = 17", "17 million credits", ("abstained", "unsupported_calculation")),
+                                              ("9 - 2", "7 million credits", ("abstained", "unsupported_calculation")),
+                                              ("12 * 12", "144 million credits", ("answered", None)),
+                                              ("(12 - 9) / 12 * 100", "25%", ("answered", None))):
+            result = self.run_reply(reply(answer, quoted, calculation=calculation), reply(abstain=True))
+            first = result["rejections"][0]["reason"] if result["status"] == "abstained" else None
+            self.assertEqual((result["status"], first), expected, calculation)
+
     def test_a_text_page_listed_as_an_image_is_ignored_and_grants_no_pixels(self):
         quoted = [("doc__p2", "earned 12 million credits")]
         for images in (["doc__p2"], ["image:doc__p2"]):
@@ -490,10 +521,11 @@ class AdapterHttpTest(unittest.TestCase):
         self.assertIn("h__p1", recorded["passages"])
 
     def test_gold_answer_reads_only_supplied_context(self):
-        sent = []
+        sent, prompts = [], []
         with patch.object(bench_adapter, "ranked_pages", side_effect=AssertionError("gold mode searched")), \
                 patch.object(openrouter, "request_completion", side_effect=lambda p, content, *a, **k: sent.append(
-                    content) or completion(reply("Mira Okonkwo", [("g__p3", "harbor master is Mira Okonkwo")]))):
+                    content) or prompts.append(p) or completion(
+                    reply("Mira Okonkwo", [("g__p3", "harbor master is Mira Okonkwo")]))):
             status, events = self.call("POST", "/answer", {
                 "collection": "probe", "mode": "gold", "question": "Who is the harbor master?",
                 "context": [{"page_id": "g__p3", "markdown": "The harbor master is Mira Okonkwo.",
@@ -528,6 +560,7 @@ class AdapterHttpTest(unittest.TestCase):
         self.assertEqual((events[0]["delta"], events[-1]["cited"]), ("widgets", []))
         prompt, content = sent[0]
         self.assertIn("invalid_premise=true", prompt)
+        self.assertIn("as few words as possible", prompt)  # web facts stay a short phrase
         self.assertIn("03/01/2024, 12:00:00 PT", content["context"])
         self.assertNotIn("99", content["evidence"][0]["text"])  # script text is never evidence
         self.assertIn("row | 10", content["evidence"][0]["text"])
