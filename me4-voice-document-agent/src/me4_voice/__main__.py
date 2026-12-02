@@ -307,6 +307,15 @@ def written(question, evidence, *, compare_sources=False):
             "usage": usage, "model_requests": result["model_requests"]}
 
 
+NUMERIC_QUESTION = re.compile(r"\b(?:how (?:many|much)|what (?:number|value|level|share|percent(?:age)?|total|count)|"
+                              r"which (?:number|value))\b", re.I)
+
+
+def raster_ocr(row):
+    """OCR of a picture: a standalone photo or scan, or a titled slide whose content is one raster picture."""
+    return visual.is_photo(row) or (Path(row["path"]).suffix.lower() == ".pptx" and visual.title_raster_slide(row))
+
+
 def label_provenance(result, evidence):
     """Text answers from photos and scans are OCR: say so, so they are never mistaken for a visual reading."""
     photos = {row["id"] for row in evidence if visual.is_photo(row)}
@@ -351,6 +360,12 @@ def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False
                     elapsed = round((perf_counter() - started) * 1_000, 3)
                     return abstain("source_changed_reingest") | {"timings": {
                         "retrieval_ms": elapsed, "model_ms": None, "answer_ms": elapsed}}
+    if (visual_answers and not agreement and not visual_rows and targeted is None and evidence
+            and NUMERIC_QUESTION.search(question) and raster_ocr(evidence[0])):
+        # Corvane 2026-12-02: a slide's raster bar chart OCRs to "60 51 50 47 40 38 ... Q1 Q2 Q3 Q4", which ties no
+        # value to its quarter; text answers gave 47, 51 and an abstention for Q2. A numeric question whose best
+        # evidence is OCR of a picture is read from the original pixels by the same verified visual path.
+        visual_rows = [evidence[0]]
     retrieval_ms = (perf_counter() - started) * 1_000
     model_ms = pixel_prepare_ms = None
     metadata = {}

@@ -258,6 +258,15 @@ class GroundedCheckTest(unittest.TestCase):
         result = self.run_reply(reply("15 million credits", quoted, images=["image:other"]), reply(abstain=True))
         self.assertEqual(result["rejections"][0]["reason"], "unsupported_figure")  # a figure still needs a quote
 
+    def test_a_cited_passages_label_and_dates_are_context_but_other_figures_still_need_quotes(self):
+        evidence = grounded.Evidence([{"id": "slide__2", "label": "briefing.pptx, slide 2",
+                                       "text": "Crew allocation from 1 April 2026\nNorth | 12\nSouth | 9"}])
+        verdict, reason, _ = grounded.check(reply("12", [("slide__2", "North | 12")]), evidence, "q")
+        self.assertEqual(reason, None)
+        self.assertTrue(grounded.figures_supported("12 crews (slide 2) as of 1 April 2026", verdict))
+        self.assertFalse(grounded.figures_supported("9 crews in the North", verdict), "an unquoted value is refused")
+        self.assertFalse(grounded.figures_supported("12 crews from 3 April 2026", verdict))  # a date not in the passage
+
     def test_answers_leave_room_for_long_reasoning(self):
         seen = []
         with patch.object(openrouter, "request_completion",

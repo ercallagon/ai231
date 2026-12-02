@@ -197,6 +197,11 @@ def accounting_negatives(text):
     return {"-" + format(Decimal(match.replace(",", "")).normalize(), "f") for match in ACCOUNTING_NEGATIVE.findall(text)}
 
 
+MONTH_NAMES = (r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|"
+               r"Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)")
+CONTEXT_DATE = re.compile(rf"\b(?:\d{{1,2}} {MONTH_NAMES},? \d{{4}}|{MONTH_NAMES} \d{{1,2}},? \d{{4}}|\d{{4}}-\d{{2}}-\d{{2}})\b")
+
+
 def check(result, evidence, question, limit=4, *, quote_match=None):
     """(verified answer dict, None, None) or (None, reason, detail) for a parsed reply."""
     if not isinstance(result, dict) or any(key not in result for key in FIELDS[:-1]):
@@ -241,6 +246,12 @@ def check(result, evidence, question, limit=4, *, quote_match=None):
             None, "unsupported_answer", None)
     pixels = any(source["evidence_kind"] == "pixels" for source in sources)
     allowed = set().union(*(figures(text) for text in support))  # an answer figure needs quoted support
+    # Corvane 2026-12-02: "12 crews ... (slide 2) ... as of 1 April 2026" quoted only "North | 12" and was refused
+    # twice. A cited passage's own label and its complete dates are context, not values; every other figure is quoted.
+    for source in sources:
+        if source["evidence_kind"] == "text" and (row := evidence.passages.get(source["id"])):
+            allowed |= figures(str(row.get("label") or "")) | set().union(
+                *(figures(match.group()) for match in CONTEXT_DATE.finditer(row["text"])))
     allowed |= set().union(*(accounting_negatives(text) for text in support))
     calculated = None
     if expression := result["calculation"].strip():
