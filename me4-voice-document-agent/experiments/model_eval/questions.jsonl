@@ -1,0 +1,10 @@
+{"id": "C2", "kind": "slide table", "question": "How many crews are allocated to the North district in the Corvane field briefing?", "expect": ["12"]}
+{"id": "C4", "kind": "table total", "question": "What is the total budget of approved North district projects in the Corvane capital plan?", "expect": ["1915"]}
+{"id": "C5", "kind": "table record", "question": "How many earthquakes of magnitude 7.0 or greater are in the 2024 USGS earthquake file, and which was the largest?", "expect": ["10", "7.5", "Noto"]}
+{"id": "C6", "kind": "scan image", "question": "Who approved the Corvane discharge permit, and on what date?", "expect": ["Okafor", "3 June 2026"]}
+{"id": "C7", "kind": "scanned PDF", "question": "When is the planned shutdown of valve station Q-14, and how many households are affected?", "expect": ["17 July 2026", "312"]}
+{"id": "C3", "kind": "two documents disagree", "question": "Do the Corvane operations review and the audit note agree on how many service connection inspections there were in Q1 2026?", "expect": ["1,284", "1,197"]}
+{"id": "C12", "kind": "OCR scan", "question": "In the scanned Origin of Species, what term does Darwin give to the principle by which each slight useful variation is preserved?", "expect": ["Natural Selection"]}
+{"id": "C1", "kind": "document fact", "question": "Who chaired the Corvane board meeting in March 2026?", "expect": ["Talia Mbeki"]}
+{"id": "N1", "kind": "absent value", "question": "In the Corvane field briefing, how many leak repairs were completed in Q2 2024?", "expect": null}
+{"id": "N2", "kind": "false premise", "question": "What budget was approved for the Esker Lane desalination pilot?", "expect": null}
