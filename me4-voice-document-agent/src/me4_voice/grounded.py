@@ -248,6 +248,8 @@ def accounting_negatives(text):
 
 MONTH_NAMES = (r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|"
                r"Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)")
+LOCATOR = re.compile(r"\b(?:slides?|pages?|rows?|paragraphs?|lines?|sheets?|sections?|chapters?)\s+\d+(?:\s*[\u2013-]\s*\d+)?",
+                     re.I)
 CONTEXT_DATE = re.compile(rf"\b(?:\d{{1,2}} {MONTH_NAMES},? \d{{4}}|{MONTH_NAMES} \d{{1,2}},? \d{{4}}|\d{{4}}-\d{{2}}-\d{{2}})\b")
 
 
@@ -296,11 +298,13 @@ def check(result, evidence, question, limit=4, *, quote_match=None):
     pixels = any(source["evidence_kind"] == "pixels" for source in sources)
     allowed = set().union(*(figures(text) for text in support))  # an answer figure needs quoted support
     # Corvane 2026-12-02: "12 crews ... (slide 2) ... as of 1 April 2026" quoted only "North | 12" and was refused
-    # twice. A cited passage's own label and its complete dates are context, not values; every other figure is quoted.
+    # twice. A cited passage's own locators ("slide 2") and complete dates ("1 April 2026") are context when the answer
+    # repeats them whole; their bare numbers never support any other figure ("2 crews", "up 1 percent").
+    context = set()
     for source in sources:
         if source["evidence_kind"] == "text" and (row := evidence.passages.get(source["id"])):
-            allowed |= figures(str(row.get("label") or "")) | set().union(
-                *(figures(match.group()) for match in CONTEXT_DATE.finditer(row["text"])))
+            context |= {normalized(m.group()).casefold() for m in LOCATOR.finditer(str(row.get("label") or ""))}
+            context |= {normalized(m.group()).casefold() for m in CONTEXT_DATE.finditer(row["text"])}
     allowed |= set().union(*(accounting_negatives(text) for text in support))
     calculated = None
     if expression := result["calculation"].strip():
@@ -311,7 +315,7 @@ def check(result, evidence, question, limit=4, *, quote_match=None):
             calculated = Decimal(arithmetic(expression.replace(",", "")))  # arithmetic returns exact text
         except (ValueError, ArithmeticError, SyntaxError):
             return None, "invalid_calculation", None
-    return {"status": "answered", "sources": sources, "allowed": allowed, "calculated": calculated,
+    return {"status": "answered", "sources": sources, "allowed": allowed, "context": context, "calculated": calculated,
             "pixels": pixels}, None, None
 
 
@@ -320,6 +324,9 @@ def figures_supported(answer, verdict):
     reading from a named image (chart values are not in the text)."""
     if verdict["pixels"]:
         return True
+    for phrase in sorted(verdict.get("context") or (), key=len, reverse=True):  # whole cited locators and dates
+        answer = re.sub(rf"(?<![\w.,]){re.escape(phrase).replace(r'\ ', r'\s+')}(?![\w]|[.,]\d)", " ", answer,
+                        flags=re.I)
     for figure in figures(answer) - verdict["allowed"]:
         if verdict["calculated"] is None:
             return False

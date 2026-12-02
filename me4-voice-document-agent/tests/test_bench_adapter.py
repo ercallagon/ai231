@@ -266,6 +266,34 @@ class GroundedCheckTest(unittest.TestCase):
         self.assertTrue(grounded.figures_supported("12 crews (slide 2) as of 1 April 2026", verdict))
         self.assertFalse(grounded.figures_supported("9 crews in the North", verdict), "an unquoted value is refused")
         self.assertFalse(grounded.figures_supported("12 crews from 3 April 2026", verdict))  # a date not in the passage
+        for unrelated in ("2 crews in the North", "12 crews, up 1 from March", "12 crews and 2026 more planned",
+                          "12 crews on 4 April 2026"):  # a locator's or date's bare number supports nothing else
+            self.assertFalse(grounded.figures_supported(unrelated, verdict), unrelated)
+
+    def test_recorded_ocr_false_acceptance_controls_stay_refused(self):
+        """Controls from codex/verifier-false-rejections (2026-12-02), replayed on the promoted OCR repair."""
+        scan = grounded.Evidence([{"id": "s__p1", "label": "report.pdf, page 7", "text": (
+            "Our liquidity could be affected by the withdrawa of or failure to attract client deposits or invested "
+            "funds. Loans were not managec centrally.\nAs of December 31, 2024 total loans were 1,095,835 million.")}])
+
+        def verdict(answer, quote):
+            v, reason, _ = grounded.check(reply(answer, [("s__p1", quote)]), scan, "q")
+            return grounded.figures_supported(answer, v) if v is not None else reason
+
+        self.assertIs(verdict("Withdrawal of client deposits.", "the withdrawal of or failure to attract client "
+                                                                 "deposits or invested funds"), True)
+        self.assertEqual(verdict("Loans were managed centrally.", "Loans were now managec centrally"),
+                         "unsupported_quote")  # a negation is never repaired
+        self.assertEqual(verdict("Deposits of 7 million.", "the withdrawa of or failure to attract client "
+                                                          "deposits or invested 7 funds"), "unsupported_quote")
+        self.assertIs(verdict("As of December 31, 2024, total loans were $1,095,835 million (page 7).",
+                              "total loans were 1,095,835 million"), True)
+        self.assertIs(verdict("In 2023, total loans were $1,095,835 million.",
+                              "total loans were 1,095,835 million"), False)  # a year not on the cited page
+        self.assertIs(verdict("Total loans were $1,095,835 million, up 31 million.",
+                              "total loans were 1,095,835 million"), False)  # an amount never comes from a date
+        self.assertIs(verdict("Total loans were $1,095,835 million, up 7 million.",
+                              "total loans were 1,095,835 million"), False)  # nor from the page number
 
     def test_ocr_damaged_scan_words_are_repaired_to_the_source_but_never_change_meaning(self):
         page = ("I have called this principle,\nby which each slight variation,\nif viseful,\nis preserved, by the\nterm\n"
