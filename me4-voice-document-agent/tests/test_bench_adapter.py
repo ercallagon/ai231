@@ -267,6 +267,19 @@ class GroundedCheckTest(unittest.TestCase):
         self.assertFalse(grounded.figures_supported("9 crews in the North", verdict), "an unquoted value is refused")
         self.assertFalse(grounded.figures_supported("12 crews from 3 April 2026", verdict))  # a date not in the passage
 
+    def test_ocr_damaged_scan_words_are_repaired_to_the_source_but_never_change_meaning(self):
+        page = ("I have called this principle,\nby which each slight variation,\nif viseful,\nis preserved, by the\nterm\n"
+                "Natural\nSelection. This preservation of favour-\nable individual differences and variations, and the\n"
+                "destruction of those which are injurious, I have called Natural Selection.")
+        quote = "I have called this principle, by which each slight variation, if useful, is preserved, by the term Natural Selection"
+        self.assertEqual(grounded.quoted(quote, page), "I have called this principle by which each slight variation if "
+                         "viseful is preserved by the term Natural Selection", "the source's own words are kept")
+        self.assertIsNotNone(grounded.quoted("This preservation of favourable individual differences and variations, "
+                                             "and the destruction of those which are injurious", page))
+        for changed in (quote.replace("useful", "harmful"), quote.replace("I have called", "I have not called"),
+                        "if useful is preserved"):  # a different word, a negation, too short to repair
+            self.assertIsNone(grounded.quoted(changed, page))
+
     def test_answers_leave_room_for_long_reasoning(self):
         seen = []
         with patch.object(openrouter, "request_completion",

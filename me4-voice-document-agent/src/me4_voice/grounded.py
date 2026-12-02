@@ -98,6 +98,7 @@ MARKUP = str.maketrans({"|": " ", "*": " ", "#": " ", "`": " ", "\u2018": "'", "
 
 
 BOUNDARY_PUNCTUATION = re.compile(r"[.,;:!?](?=\s|$)")  # "sanctions." / "sanctions," ; never "4,104.9"
+SPLIT_HYPHEN = re.compile(r"([A-Za-z])-\s+([a-z])")  # a hyphenated word broken at a line end: "favour- able"
 
 
 def comparable(text):
@@ -105,7 +106,7 @@ def comparable(text):
     ends made plain, whitespace collapsed. A quote copied from a table row ("Repurchase (91.7)") drops the cell pipes,
     and extracted text often has a stray period for a comma, but the words and figures must still match exactly.
     Held-out finance pages (2026-11-28) are mostly '| cell | cell |' tables, so pipes made 3 of 12 quotes unverifiable."""
-    return normalized(BOUNDARY_PUNCTUATION.sub("", text.translate(MARKUP)))
+    return normalized(SPLIT_HYPHEN.sub(r"\1-\2", BOUNDARY_PUNCTUATION.sub("", text.translate(MARKUP))))
 
 
 ELISION = re.compile(r"\s*(?:\[\s*(?:\.{3}|\u2026)\s*\]|\.{2,}|\u2026)\s*")  # "...", "..", "…", "[...]"
@@ -118,6 +119,52 @@ QUALIFIER = re.compile(  # hedges, modals, bounds and conditions that change wha
 MAX_PIECES = 4
 MAX_LINES = 8  # whole source lines one quote may join with "..."
 LIST_MARK = re.compile(r"^(?:[-\u2022\u25aa\u25e6\u25cf\u25cb\u25a0\u25a1\u27a2\u25ba\u00b7>]|\d{1,2}[.)])\s+")
+OCR_MISSES = 8  # at most one OCR-repaired word per this many quoted words
+
+
+def ocr_like(word, source):
+    """A quoted word that differs from its source word only as OCR damage: letters only, never a negation or
+    qualifier, one edit (two for words of seven or more letters), or a line-end hyphen the reader rejoined.
+    Held-out scans (2026-12-02) read "withdrawa", "managec" and "shoul"; Corvane's Darwin scan reads "if viseful" and
+    "favour- able". The model quoted the real words and every answer was refused (branch
+    codex/verifier-false-rejections, ported for scans)."""
+    if word.casefold() == source.casefold() or word.replace("-", "").casefold() == source.replace("-", "").casefold():
+        return True
+    if not (word.isalpha() and source.isalpha()) or any(
+            pattern.fullmatch(w) for pattern in (NEGATION, QUALIFIER) for w in (word, source)):
+        return False
+    longer = max(len(word), len(source))
+    limit = 2 if longer >= 7 else 1 if longer >= 3 else 0
+    if abs(len(word) - len(source)) > limit:
+        return False
+    previous = list(range(len(source) + 1))
+    for i, a in enumerate(word.casefold(), 1):
+        current = [i]
+        for j, b in enumerate(source.casefold(), 1):
+            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (a != b)))
+        previous = current
+    return previous[-1] <= limit
+
+
+def repaired(piece, text):
+    """The source's own words for a quoted piece that matches them except for OCR damage, else None. Figures and
+    word order must match exactly, and the source's text (never the model's) becomes the verified quote."""
+    words, source = piece.split(), text.split()
+    allowed = len(words) // OCR_MISSES
+    if not allowed:
+        return None
+    for start in range(len(source) - len(words) + 1):
+        window, misses = source[start:start + len(words)], 0
+        for word, original in zip(words, window):
+            if word != original:
+                misses += 1
+                if misses > allowed or not ocr_like(word, original):
+                    break
+        else:
+            return " ".join(window)
+    return None
+
+
 MAX_ELIDED = 400  # comparable characters one "..." may stand for
 
 
@@ -167,11 +214,13 @@ def quoted(quote, text):
     same support as quoting each line separately, and no skip falls inside a line. Experiment C (2026-11-28): slide
     lists quoted as "item ... item ... item" were refused in 4 of 28 replies, 2 of them final abstentions."""
     pieces = [piece for piece in (comparable(part) for part in ELISION.split(quote)) if piece]
+    flat = comparable(text)
+    pieces = [piece if whole(piece).search(flat) else repaired(piece, flat) or piece for piece in pieces]
     joined = " ... ".join(pieces)
     if not pieces or len(pieces) > MAX_LINES or len(joined) > 400:
         return None
     if len(pieces) == 1:
-        return joined if whole(joined).search(comparable(text)) else None
+        return joined if whole(joined).search(flat) else None
     lines = [comparable(line) for line in source_lines(text)]
     if len(pieces) <= MAX_PIECES and any(in_order(pieces, line) for line in lines):
         return joined
