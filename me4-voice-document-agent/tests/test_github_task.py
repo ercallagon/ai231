@@ -374,6 +374,42 @@ class GitHubTaskApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(jobs.get(self.jobs_db, result["task"]["id"])["request"]["source_repository"], "notes-site")
 
 
+class TypedFollowUpAuthorizationTests(unittest.TestCase):
+    """Live 2026-11-29: a typed "also show Kelvin on that page" after an authorized, published build rebuilt only
+    locally, then needed two more attempts and an approval. The authorization is scoped, never blanket."""
+
+    def setUp(self):
+        self.db = str(Path(self.enterContext(tempfile.TemporaryDirectory())) / "jobs.sqlite")
+        jobs.initialize(self.db)
+
+    def base(self, **request):
+        job_id = jobs.submit_task(self.db, "site_task", {"goal": "Temperature converter", "repository": "temp-x",
+                                                         "visibility": "public", "publish": True,
+                                                         "conversation_id": "c", **request})
+        with jobs.connect(self.db) as db:
+            jobs.update(db, job_id, status="completed")
+        return job_id
+
+    def follow(self, instruction, origin="typed", conversation="c"):
+        task = {"goal": "Also show Kelvin", "publish": False, "edit": True, "instruction": instruction}
+        return voice_server.submit_site_task(self.db, conversation, task, origin)["request"]
+
+    def test_a_typed_change_to_the_conversations_authorized_site_keeps_publishing_it(self):
+        base = self.base(authorized=True)
+        request = self.follow("Also show Kelvin on that page")
+        self.assertEqual((request["base_task"], request["repository"]), (base, "temp-x"))
+        self.assertTrue(request["publish"] and request.get("authorized"))
+
+    def test_spoken_local_unauthorized_or_other_conversation_changes_still_wait(self):
+        self.base(authorized=True)
+        self.assertNotIn("authorized", self.follow("Also show Kelvin on that page", origin="voice"))
+        self.assertNotIn("authorized", self.follow("Also show Kelvin, but keep it local"))
+        with self.assertRaises(ValueError):
+            self.follow("Also show Kelvin on that page", conversation="other")
+        self.base()  # a newer build of this conversation that was approved, not authorized by typed words
+        self.assertNotIn("authorized", self.follow("Also show Kelvin on that page"))
+
+
 class LateFailureFollowUpTests(unittest.TestCase):
     def test_a_site_that_failed_after_its_repository_step_is_still_the_conversations_repository(self):
         # Live 2026-11-29: Pages answered 403 after the push, so "change that page" found no site to change.

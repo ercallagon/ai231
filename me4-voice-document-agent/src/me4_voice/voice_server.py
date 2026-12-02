@@ -891,7 +891,7 @@ def submit_task(jobs_db, conversation, task, origin="voice"):
 
 def submit_site_task(jobs_db, conversation, task, origin="voice"):
     """Start a site task for the agent. An edit continues the latest finished site of this conversation."""
-    request = {"goal": task["goal"], "publish": task["publish"]}
+    request, base = {"goal": task["goal"], "publish": task["publish"]}, None
     if task.get("evidence"):
         request["evidence"] = task["evidence"]
     if conversation:
@@ -918,6 +918,14 @@ def submit_site_task(jobs_db, conversation, task, origin="voice"):
             r"\bpublic\s+(?:GitHub\s+)?(?:repo(?:sitory)?|website|site)\b",
             task.get("instruction") or "", re.I):
         request["visibility"] = "public"
+    # A typed change to this conversation's own site, whose build the user's typed instruction already authorized
+    # to publish, keeps that site published in the same repository. Live 2026-11-29: "also show Kelvin on that
+    # page" rebuilt only locally, then took two more attempts and an approval. Spoken requests, other repositories,
+    # source repositories and "keep it local" still follow the rules below.
+    if (origin == "typed" and base is not None and base[1].get("authorized") is True and base[1].get("publish")
+            and request.get("repository") == base[1].get("repository")
+            and not site_task.LOCAL_ONLY.search(task.get("instruction") or "")):
+        request |= {"publish": True, "authorized": True}
     # A typed dashboard instruction that itself asks to publish (or names the repository to change) authorizes the
     # publish steps; Swift's model-set flag alone never does, and spoken requests still wait for approval.
     if origin == "typed" and (task.get("repository") or task["publish"]) and site_task.ASKS_TO_PUBLISH.search(
