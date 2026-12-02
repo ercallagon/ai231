@@ -1,5 +1,20 @@
 # Submission checkpoint
 
+## Document-intelligence challenger: cited answers (2026-12-02, laptop, not released)
+
+Champion stays 1.3.11 `f7453eaa7b17`. Challenger branch `claude/me4-cited-answers` (`c9b9b1c`): verifier fixes `22b689a` plus `cited.py`. Gold and end-to-end text questions are answered in plain sentences over numbered evidence units. Each sentence must cite units, quotes are rebuilt from the cited source text, and each sentence must pass grounded's figure, calculation, bound and series checks against only its own cited lines. Uncited or unsupported sentences are dropped, never released. Web (CRAG) and visual questions keep the short verified path.
+
+**Fresh independent matched sample** (seeds 131151–3, 1,370 earlier and official IDs excluded; graded offline against references, no judge spend):
+
+| Gold, n=16 (8 HR, 8 CS) | Correct | Partial | Missing | Wrong | $ | p50 / max s | Median words |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Champion 1.3.11 | 8–9 | 5–6 | 2 | 1 (hr-1, off-key drivers) | 0.0272 | 2.74 / 5.21 | 15 |
+| Challenger `c9b9b1c` | 11–12 | 4 | 0 | 0 | 0.0381 | 2.02 / 9.32 | 80 |
+
+CRAG, n=12: champion truthfulness (2 − 1)/12. The challenger's web path is identical (byte-identical replay verdicts). Facts are on the saved pages for 9 of 12 and in the selected chunks for about 6, so CRAG losses on this sample are mostly recoverable. Cited fallback on the 9 abstentions: +1 (rhino), with 1 incomplete set (Red Sox 5 of 9 years, likely −1), for $0.019. Not adopted.
+
+**Open:** release gate and broad regression for `c9b9b1c`, a length policy for spoken answers, and CRAG evidence selection.
+
 ## 1.3.11 release (2026-12-02, installed on Pi)
 
 `f7453eaa7b17` passed the laptop affected-path gate (175 passed, 7 skipped) and the Pi updater's verified code-only install and ARM64 preflight. Service health, the unchanged Corvane index and original citation, and durable task readback passed. Boot start remains off, and the 1.3.10 rollback backup is present. [Exact release, measurements and next session](HANDOVER.md#swift-1311-published-and-installed-2026-12-02).
