@@ -471,3 +471,35 @@ def test_ocr_keeps_a_vector_whose_bge_input_was_already_full(tmp_path):
     if assets and (Path(assets) / "bge-small/tokenizer.json").is_file():
         full = progressive.input_limit(Path(assets) / "bge-small")
         assert full(" ".join(["astronomy"] * 600)) and not full("A short caption about Saturn.")
+
+
+def test_a_transparent_slide_picture_is_ocr_ready_and_a_mupdf_error_fails_only_its_file(tmp_path):
+    from io import BytesIO
+    import pymupdf
+    from PIL import Image
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    root = tmp_path / "originals"
+    root.mkdir()
+    picture = BytesIO()
+    Image.new("RGBA", (400, 300), (200, 40, 40, 128)).save(picture, "PNG")  # matplotlib-style transparent chart
+    deck = Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[6])
+    slide.shapes.add_picture(BytesIO(picture.getvalue()), 0, 0, width=deck.slide_width, height=deck.slide_height)
+    deck.save(root / "briefing.pptx")
+    (root / "notes.txt").write_text("Corvane notes stay searchable.")
+    [(locator, pixmap)] = list(progressive.visual_pages(root / "briefing.pptx", (root / "briefing.pptx").read_bytes()))
+    assert (locator, pixmap.alpha, pixmap.n) == ("slide 1", 0, 3)
+
+    def broken(*args, **kwargs):
+        raise pymupdf.mupdf.FzErrorArgument("PDFOCR cannot write alpha channel")
+
+    with closing(sqlite3.connect(tmp_path / "index.sqlite")) as db, \
+            patch.object(pymupdf.Pixmap, "pdfocr_tobytes", broken):
+        db.row_factory = sqlite3.Row
+        publish_native(db, root, {"root": str(root)})
+        progressive.enrich_ocr(db, root, tmp_path)  # must not raise
+        errors = dict(db.execute("SELECT path, ocr_error FROM progressive_sources"))
+    assert errors[str(root / "briefing.pptx")] == "FzErrorArgument"
+    assert errors[str(root / "notes.txt")] is None

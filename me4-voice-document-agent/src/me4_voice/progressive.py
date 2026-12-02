@@ -241,17 +241,26 @@ def slide_picture(slide, area):
                key=lambda shape: shape.width * shape.height, default=None)
 
 
+def ocr_pixmap(data):
+    """Image bytes -> a pixmap MuPDF's OCR writer accepts: no alpha channel, grey or RGB.
+    Corvane 2026-12-02: a slide's transparent PNG chart raised "PDFOCR cannot write alpha channel" and stopped the import."""
+    import pymupdf
+
+    pixmap = pymupdf.Pixmap(data)
+    if pixmap.alpha:
+        pixmap = pymupdf.Pixmap(pixmap, 0)
+    if pixmap.colorspace is None or pixmap.colorspace.n not in {1, 3}:
+        pixmap = pymupdf.Pixmap(pymupdf.csRGB, pixmap)
+    return pixmap
+
+
 def visual_pages(path, data):
     import pymupdf
     from pptx import Presentation
 
     if path.suffix.lower() in IMAGE_SUFFIXES:
         width, height = image_size(data)
-        pixmap = pymupdf.Pixmap(data)
-        if pixmap.alpha:
-            pixmap = pymupdf.Pixmap(pixmap, 0)
-        if pixmap.colorspace is None or pixmap.colorspace.n not in {1, 3}:
-            pixmap = pymupdf.Pixmap(pymupdf.csRGB, pixmap)
+        pixmap = ocr_pixmap(data)
         steps = 0
         while max(width, height) >> steps > OCR_LONG_SIDE:
             steps += 1
@@ -266,7 +275,7 @@ def visual_pages(path, data):
         area = deck.slide_width * deck.slide_height
         for number, slide in enumerate(deck.slides, 1):
             if picture := slide_picture(slide, area):
-                yield f"slide {number}", pymupdf.Pixmap(picture.image.blob)
+                yield f"slide {number}", ocr_pixmap(picture.image.blob)
 
 
 def mask_native_words(image, words, matrix, dpi):
@@ -320,7 +329,8 @@ def enrich_ocr(db, root, tessdata, *, priority=False, after_checkpoint=None, inp
     import pymupdf
     from pptx.exc import PackageNotFoundError
 
-    errors = (OSError, ValueError, RuntimeError, BadZipFile, PackageNotFoundError, KeyError)
+    # MuPDF's own errors do not derive from RuntimeError; one unreadable image must fail its file, not the import.
+    errors = (OSError, ValueError, RuntimeError, BadZipFile, PackageNotFoundError, KeyError, pymupdf.mupdf.FzErrorBase)
     with db:
         db.execute("CREATE TABLE IF NOT EXISTS progressive_ocr (path TEXT PRIMARY KEY, "
                    "examined INTEGER NOT NULL, total INTEGER NOT NULL, attempted INTEGER NOT NULL)")
