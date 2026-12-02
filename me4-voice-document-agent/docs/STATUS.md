@@ -1,5 +1,11 @@
 # Submission checkpoint
 
+## Swift 1.3.10: empty OCR results are never reused
+
+Pi acceptance of 1.3.9 found that a fresh upload reused the 1.3.8 index's "OCR done, no text" state for the greyscale permit scan by file digest, so the 1.3.9 greyscale OCR never ran (`ocr examined 0`; the permit abstained while the docx, xlsx, txt and photo answered). `338c886` ignores an empty seed OCR result; its focused test fails without the fix. Tag `me4-capability-rc-2c05df97385f`; code-only on `2dcc543e5eb3` SHA-256 `8c37861d…c574` (two identical builds), full `3ecee797…5e91`. No full suite was run for this one-line change (owner decision); `test_seed_reuse.py` and `test_pi_setup.py` pass (35 passed, 2 skipped).
+
+The 1.3.9 Pi acceptance on the existing Corvane index answered 9 of 11 (C6 was this defect; N2 was correct but phrased as a table result). A timer survived a dashboard restart and fired 0.32 s late; a site task interrupted by a jobs-worker restart resumed with "continue" and reused its finished step. The $0 crb mock smoke on 1.3.9 gave 10/10 checks and 30/30 answers. The dashboard token was rotated. Evidence: ignored `scratch/release-1.3.9/` and `scratch/acceptance-1.3.9-*`.
+
 ## Swift 1.3.9 release candidate (local, not deployed)
 
 1.3.9 consolidates the accepted WSL iterations after the 1.3.8 Corvane qualification. It is built and tagged locally, but not pushed, published or installed. The Pi remains on 1.3.8 `a9b46fd66c9b`, and `swift rollback` returns it to 1.3.7 `e19a1439c463`. Tag `me4-capability-rc-83222dd53e44` (commit `83222dd`). Code-only bundle on `2dcc543e5eb3` (requirements unchanged): SHA-256 `b6e75b2c…4626`, identical across two local builds. Reproducibility from a fresh GitHub clone is to be checked after publication (a local `git clone` of this repository fails with a pack error). Full bundle SHA-256 `4fca2d55…d547` (140 wheels, 249.4 MiB compressed). One full WSL suite on `6ce8e63` (the release code before the version bump): 494 passed, 48 skipped, 0 failed, 226 subtests, 261.6 s, no non-loopback connections; `tests/test_pi_setup.py` passed again after the bump (24 passed, 2 skipped). Logs: `scratch/release-1.3.9/`.
