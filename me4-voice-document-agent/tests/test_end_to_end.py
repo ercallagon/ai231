@@ -239,7 +239,7 @@ class EndToEndTests(unittest.IsolatedAsyncioTestCase):
         average = await self.turn(client, "What is the average yield of the Harbour trials?")
         self.assertEqual(average["route"], "data")
         self.assertIn("65.75", average["answer"])
-        self.assertIn("trials.xlsx", voice_server.spoken(average))
+        self.assertIn("That is from trials", voice_server.spoken(average))
 
         build = await self.turn(client, "Build a one-page site showing that average and publish it")
         self.assertEqual(build["route"], "task")

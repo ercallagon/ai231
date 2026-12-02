@@ -16,9 +16,16 @@ class VoiceTextTest(unittest.TestCase):
     def test_spoken_answer_names_original_location(self):
         result = {"status": "answered", "answer": "The Juniper pump waits 45 seconds.",
                   "sources": [{"path": "/docs/03-runbook.md", "locator": "Commissioning / Restart (lines 9–9)"}]}
-        self.assertEqual(spoken(result), "The Juniper pump waits 45 seconds. That is from 03-runbook.md, "
+        self.assertEqual(spoken(result), "The Juniper pump waits 45 seconds. That is from runbook, "
                                          "Commissioning, Restart, line 9.")
         self.assertEqual(spoken_locator("lines 3–5"), "lines 3 to 5")
+        self.assertEqual(spoken_locator("rows 137–139, 370–371, 373–377, …, column INJURIES_DIRECT"),
+                         "several matching rows, column INJURIES_DIRECT")
+        self.assertEqual(spoken_locator("rows 2–3, 6–7, column units"), "rows 2–3, 6–7, column units")
+        from me4_voice.voice_server import spoken_name
+        self.assertEqual([spoken_name(p) for p in ("/d/01_operations_review.pdf", "Marrowfen_board_minutes.md",
+                                                   "NASA_Earth_2019.pdf", "2023.csv", "x/.env")],
+                         ["operations review", "Marrowfen board minutes", "NASA Earth 2019", "2023", ".env"])
         self.assertEqual(spoken_locator("slide 2"), "slide 2")
 
     def test_abstention_is_spoken_without_citation(self):

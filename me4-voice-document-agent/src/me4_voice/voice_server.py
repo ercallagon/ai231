@@ -211,8 +211,19 @@ def guard(token, pi_voice=False):
     return middleware
 
 
+def spoken_name(path):
+    """'01_operations_review.pdf' -> 'operations review' for speech only (Batch 2 G21: TTS read raw file names)."""
+    stem = re.sub(r"^\d{1,3}[_\-. ]+(?=[A-Za-z])", "", Path(path).stem)
+    return re.sub(r"\s{2,}", " ", re.sub(r"[_-]+", " ", stem)).strip() or Path(path).name
+
+
+ROW_LIST = re.compile(r"\brows ((?:\d+(?:–\d+)?|…)(?:, (?:\d+(?:–\d+)?|…))*)")
+
+
 def spoken_locator(locator):
     """'Commissioning / Restart (lines 9–9)' -> 'Commissioning, Restart, line 9' for speech only."""
+    locator = ROW_LIST.sub(lambda m: m.group(0) if m.group(1).count(",") < 2 and "…" not in m.group(1)
+                           else "several matching rows", locator)  # a long row list is unlistenable (G21)
     locator = re.sub(r"lines (\d+)–\1\b", r"line \1", locator)
     locator = re.sub(r"lines (\d+)–(\d+)", r"lines \1 to \2", locator)
     return re.sub(r"\s*\((line[^)]*)\)", r", \1", locator).replace(" / ", ", ")
@@ -253,11 +264,11 @@ def spoken(result):
             when = f" ({basis} {web_research.spoken_date(source['date'])})" if source.get("date") else ""
             citations.append(spoken_host(source["url"]) + when)
         elif source.get("evidence_kind") == "pixels" and Path(source["path"]).suffix.lower() in {".png", ".jpg", ".jpeg"}:
-            citations.append(f"my reading of the image {Path(source['path']).name} itself, not its text")
+            citations.append(f"my reading of the image {spoken_name(source['path'])} itself, not its text")
         elif source.get("evidence_kind") == "ocr":
-            citations.append(f"{Path(source['path']).name}, text read from the image")
+            citations.append(f"{spoken_name(source['path'])}, text read from the image")
         else:
-            citations.append(f"{Path(source['path']).name}, {spoken_locator(source['locator'])}")
+            citations.append(f"{spoken_name(source['path'])}, {spoken_locator(source['locator'])}")
     citations = list(dict.fromkeys(citations))  # two quotes from one page are one source when spoken
     # Only cited answers (verbatim quotes, never streamed): a direct answer's text must match what already streamed.
     answer = speakable_quote(result["answer"]) if result.get("sources") else result["answer"]

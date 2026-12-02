@@ -355,7 +355,7 @@ class AnswerTests(Corpus):
         self.assertEqual(summary["ledger.csv"]["columns"], ["record", "region", "category", "approval", "units", "price"])
         self.assertNotIn("Foam", json.dumps(routed[0]["indexed_tables"]))
         from me4_voice.voice_server import spoken
-        self.assertTrue(spoken(result).endswith("That is from ledger.csv, rows 2–3, 6–7, column units."))
+        self.assertTrue(spoken(result).endswith("That is from ledger, rows 2–3, 6–7, column units."))
 
 
 class RobustnessTests(unittest.TestCase):

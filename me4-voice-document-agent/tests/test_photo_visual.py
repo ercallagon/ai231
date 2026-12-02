@@ -152,9 +152,9 @@ class SpokenProvenanceTests(unittest.TestCase):
                   "sources": [{"path": "/x/sales-chart.png", "locator": "image", "evidence_kind": "pixels"}]}
         ocr = {"status": "answered", "answer": "Q1 to Q3.",
                "sources": [{"path": "/x/sales-chart.png", "locator": "image", "evidence_kind": "ocr", "quote": "Q1"}]}
-        self.assertEqual(spoken(pixels), "The red middle bar. That is from my reading of the image sales-chart.png "
+        self.assertEqual(spoken(pixels), "The red middle bar. That is from my reading of the image sales chart "
                                          "itself, not its text.")
-        self.assertEqual(spoken(ocr), "Q1 to Q3. That is from sales-chart.png, text read from the image.")
+        self.assertEqual(spoken(ocr), "Q1 to Q3. That is from sales chart, text read from the image.")
 
 
 if __name__ == "__main__":

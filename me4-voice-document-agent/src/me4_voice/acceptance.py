@@ -186,7 +186,8 @@ def judge(case, result, router_reply, clauses, jobs_db, before, evidence=None):
             problems.append(f"answer lacks {text!r}")
     spoken = voice_server.spoken(result)
     for source in sources[:2]:
-        name = re.sub(r"^www\.", "", source["url"].split("/")[2]) if "url" in source else Path(source["path"]).name
+        name = (re.sub(r"^www\.", "", source["url"].split("/")[2]) if "url" in source
+                else voice_server.spoken_name(source["path"]))
         if name not in spoken:
             problems.append(f"spoken answer does not cite {name}")
     reply = router_reply or {}
