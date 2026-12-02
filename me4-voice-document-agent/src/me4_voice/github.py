@@ -38,9 +38,20 @@ TOKEN_SHAPES = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-
 class GitHubError(RuntimeError):
     """A failed GitHub operation. ``unknown`` means the write may have happened (read back first)."""
 
-    def __init__(self, code, message, *, unknown=False, status=None):
+    def __init__(self, code, message, *, unknown=False, status=None, permanent=False):
         super().__init__(message)
-        self.code, self.unknown, self.status = code, unknown, status
+        self.code, self.unknown, self.status, self.permanent = code, unknown, status, permanent
+
+
+def permanent_failure(status, headers, message):
+    """GitHub's documented semantics: 401, 403 and 422 do not change by repeating the request (a missing token
+    permission, a refused action, invalid input), except rate limits, which GitHub marks with
+    x-ratelimit-remaining: 0, retry-after or a rate-limit message."""
+    if status not in (401, 403, 422):
+        return False
+    lowered = {k.lower(): v for k, v in (headers or {}).items()}
+    return not (lowered.get("x-ratelimit-remaining") == "0" or "retry-after" in lowered
+                or "rate limit" in (message or "").casefold())
 
 
 def read_token(environ=None, path=None):
@@ -110,20 +121,30 @@ class GitHub:
             "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "swift-me4",
             **({"Content-Type": "application/json"} if data else {})})
         self.calls.append(("rest", f"{method} {re.sub(r'/contents/.*', '/contents/…', path)}"))
+        headers = {}
         try:
             with build_opener(NoRedirect()).open(request, timeout=self.timeout) as response:
                 status, raw = response.status, response.read()
         except HTTPError as error:
-            status, raw = error.code, error.read()
+            status, raw, headers = error.code, error.read(), dict(error.headers or {})
         except (URLError, TimeoutError, OSError) as error:
             raise GitHubError("github_unreachable", self.redact(f"GitHub request failed ({type(error).__name__})."),
                               unknown=method != "GET") from None
         if status == 404 and missing_ok:
             return status, None
         if status not in ok:
-            raise GitHubError(f"github_http_{status}", f"GitHub returned HTTP {status} for {method} "
-                              f"{self.redact(path.split('/contents/')[0])}.", unknown=status >= 500 and method != "GET",
-                              status=status)
+            # Live 2026-11-29: "HTTP 403 for POST .../pages" was all Swift kept, and it was marked retryable. GitHub's
+            # own reason and the permission it asks for are what the owner needs to fix it.
+            try:
+                reason = str((json.loads(raw) or {}).get("message") or "")[:160] if raw else ""
+            except (ValueError, AttributeError):
+                reason = ""
+            needs = {k.lower(): v for k, v in headers.items()}.get("x-accepted-github-permissions", "")
+            detail = "".join([f": {reason}" if reason else "", f" (needs {needs})" if needs else ""])
+            raise GitHubError(f"github_http_{status}", self.redact(
+                f"GitHub returned HTTP {status} for {method} {path.split('/contents/')[0]}{detail}."),
+                unknown=status >= 500 and method != "GET", status=status,
+                permanent=permanent_failure(status, headers, reason))
         try:
             return status, json.loads(raw) if raw else None
         except ValueError:
@@ -189,8 +210,9 @@ class GitHub:
         if failed:
             # The server reports GitHub's error, but a write may still have been applied (e.g. a 502 after
             # the change): the caller reads back before any retry.
+            status = next((int(code) for code in re.findall(r"\b(401|403|422)\b", text or "")), None)
             raise GitHubError("github_mcp_tool_error", self.redact(f"GitHub MCP {name} reported: {text[:200]}"),
-                              unknown=True)
+                              unknown=True, status=status, permanent=permanent_failure(status, {}, text))
         return text
 
     # ---------- Operations ----------

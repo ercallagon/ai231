@@ -171,6 +171,27 @@ class SiteTaskTests(unittest.TestCase):
         self.assertIn("approval_used", [e["event"] for e in job["events"]])
         self.assert_secret_free()
 
+    def test_a_missing_token_permission_is_permanent_and_names_the_permission(self):
+        """Live 2026-11-29: Pages answered 403 and Swift kept only "HTTP 403", marked retryable. GitHub's reply
+        (verified by a no-op probe 2026-12-02) names the permission, and repeating the call cannot succeed."""
+        self.fake.refusals[("POST", r"/repos/swift-test/tide-clock/pages")] = (
+            403, "Resource not accessible by personal access token", "pages=write,administration=write")
+        handler = site_task.Handler(generator=Generator(), poll_s=0, polls=2)
+        job_id = self.submit(authorized=True)
+        self.run_worker(handler)
+        job = jobs.get(self.db, job_id)
+        self.assertEqual((job["status"], job["error"]["code"], job["error"]["step"]), ("failed", "github_http_403", "pages"))
+        self.assertFalse(job["error"]["retryable"])
+        self.assertIn("Resource not accessible by personal access token", job["error"]["message"])
+        self.assertIn("needs pages=write", job["error"]["message"])
+        self.assertIn("swift-test/tide-clock", self.fake.repos, "the steps before Pages stay done and verified")
+        # A rate limit with the same status stays retryable.
+        self.assertFalse(gh.permanent_failure(403, {"X-RateLimit-Remaining": "0"}, "API rate limit exceeded"))
+        self.assertFalse(gh.permanent_failure(403, {"Retry-After": "60"}, "secondary rate limit"))
+        self.assertTrue(gh.permanent_failure(422, {}, "Validation Failed"))
+        self.assertFalse(gh.permanent_failure(502, {}, "bad gateway"))
+        self.assert_secret_free()
+
     def test_rest_fallback_retries_read_back_instead_of_repeating_writes(self):
         handler = site_task.Handler(generator=Generator(), poll_s=0, polls=2)
         self.fake.faults = {("POST", "/user/repos"): 1, ("PATCH", r"/repos/.*/git/refs/heads/main"): 1}

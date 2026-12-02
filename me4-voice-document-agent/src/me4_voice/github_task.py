@@ -585,7 +585,7 @@ class Handler:
                 receipts.append({"op": operation["op"], "repository": operation["repository"],
                                  "action": describe(operation), **receipt})
         except GitHubError as error:
-            raise jobs.TaskError(error.code, github.redact(error), retryable=error.code not in {
+            raise jobs.TaskError(error.code, github.redact(error), retryable=not error.permanent and error.code not in {
                 "repository_visibility_mismatch", "name_taken", "pull_closed", "pull_missing", "issue_missing",
                 "repository_missing"}) from None
         links = [r["url"] for r in receipts if r.get("url")]

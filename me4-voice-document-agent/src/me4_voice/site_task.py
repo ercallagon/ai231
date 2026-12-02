@@ -413,7 +413,7 @@ class Handler:
                                   f"({MAX_FILES} files, {MAX_BYTES // 1000} KB).")
             files = github.read_files(me, name, commit, editable)
         except GitHubError as error:
-            raise jobs.TaskError(error.code, github.redact(error), retryable=error.code in {
+            raise jobs.TaskError(error.code, github.redact(error), retryable=not error.permanent and error.code in {
                 "github_unreachable", "github_mcp_unavailable", "read_unverified"}) from None
         return {"repository": f"{me}/{name}", "private": bool(repo["private"]), "branch": branch, "commit": commit,
                 "files": files, "kept": [e["path"] for e in entries if e not in editable],
@@ -477,7 +477,7 @@ class Handler:
         try:
             return result | self.publish(steps, request, built["files"], github)
         except GitHubError as error:
-            raise jobs.TaskError(error.code, github.redact(error), retryable=error.code not in {
+            raise jobs.TaskError(error.code, github.redact(error), retryable=not error.permanent and error.code not in {
                 "pages_source_conflict", "repository_visibility_mismatch", "repository_not_owned",
                 "repository_changed"}) from None
 

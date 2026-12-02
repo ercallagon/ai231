@@ -22,6 +22,7 @@ class FakeGitHub:
         self.repos, self.pages = {}, {}
         self.log = []            # (method, path, authorized)
         self.faults = {}         # (method, path regex) -> remaining count: apply, then answer 502
+        self.refusals = {}       # (method, path regex) -> (status, message, x-accepted-github-permissions or None)
         self.pending_builds = 0  # builds reported as "building" before "built"
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self.handler())
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
@@ -56,9 +57,11 @@ class FakeGitHub:
             def log_message(self, *args):
                 pass
 
-            def reply(self, status, value=None, raw=None):
+            def reply(self, status, value=None, raw=None, headers=()):
                 body = raw if raw is not None else (b"" if value is None else json.dumps(value).encode())
                 self.send_response(status)
+                for name, header in headers:
+                    self.send_header(name, header)
                 self.send_header("Content-Type", "text/html" if raw is not None else "application/json")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
@@ -89,6 +92,10 @@ class FakeGitHub:
                     if not authorized:
                         return self.reply(401, {"message": "Bad credentials"})
                     body = self.body() if method in {"POST", "PATCH", "PUT"} else None
+                    for (fm, pattern), (code, message, needs) in fake.refusals.items():
+                        if fm == method and re.fullmatch(pattern, path):  # refused before anything is applied
+                            return self.reply(code, {"message": message},
+                                              headers=[("X-Accepted-GitHub-Permissions", needs)] if needs else ())
                     status, value = fake.route(method, path, query, body)
                     for (fm, pattern), count in list(fake.faults.items()):
                         if count and fm == method and re.fullmatch(pattern, path):
