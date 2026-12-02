@@ -1,5 +1,30 @@
 # Submission checkpoint
 
+## 1.3.11 candidate: task reliability and live GitHub workflow (2026-12-02, laptop, not released)
+
+**Changes on top of the consolidated candidate:**
+- `940a903`: Sol's explicit-domain web fast path.
+- `cff5014`: GitHub errors keep GitHub's reason and required permissions; 401/403/422 that are not rate limits are permanent, not retryable.
+- `dca3b51`: a typed follow-up to the conversation's own authorized site keeps publishing it, with no second approval. Spoken requests, keep-it-local requests and other conversations still wait.
+- `ff30a20`: an unsupported site claim gets one revision, judged by the original checks and a fresh review.
+- `30d0fea`: repository descriptions are sent as one line.
+
+**Tests:** focused GitHub and site suites pass, including the official MCP binary variant (69 passed, 7 skipped).
+
+**Live disposable-repository run** (`scratch/live-1311-*`, about $0.07 OpenRouter in total):
+
+| Step | Result |
+| --- | --- |
+| Research → site → Pages | **Passed** with 0 approvals in 99 s: 2/2 Chromium checks, audit passed, anonymous Pages 200 with prices and the official source link. |
+| Status | Correct, with the URL. |
+| Typed follow-up | Authorized without approval. The requested "checked today" line was refused by the auditor as unsupported, and nothing was published. |
+| Deletion | One approval; GitHub 404 afterwards. |
+
+**Open (next session):**
+1. **"In that repository, open an issue … and publish release v1.0.0" failed.** `start_github_task` was refused twice by `agent_loop.unverified` (`agent_loop.py:199`). The model's goal named the conversation's repository (`swift-me4-demo-1202-144c`), whose digits came from no tool this turn. Fix: count the names of this conversation's own repositories (`jobs.conversation_repositories`) as known text. Then rerun `scratch/live-1311-*/run.py` in a new folder.
+2. **Deletion plan scope creep.** The delete plan also re-added the issue and release from the earlier failed turn; the approval showed it. `github_task` should plan only the current instruction's operations.
+3. **Release 1.3.11** per [FINAL-ACCEPTANCE](FINAL-ACCEPTANCE.md) step 1, after items 1–2 and one passing live rerun. 1.3.10 stays installed.
+
 ## Isolated explicit-domain voice routing pilot
 
 Two matched laptop web turns with explicit domains each used one fewer model call and saved 1.67–1.80 s at matched exact quotes and domains. The narrow bypass remains on its own branch. Existing voice latency gates and the consolidated candidate remain separate. [Checkpoint](VOICE-ROUTING-CHECKPOINT.md)
