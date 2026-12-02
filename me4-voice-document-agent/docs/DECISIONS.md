@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Keep Gemini 3.1 Flash Lite and the current evidence depth (2026-12-02)
+
+Ranked passages that fill the context budget raise gold-page coverage substantially offline (synthesis 36% to 57%), but on matched questions they did not raise correctness. Gemini 3.8 Flash, Claude Haiku 5.5 and DeepSeek V4 Flash did not beat Flash Lite on gold pages, with or without verification (BENCHMARK Round 9). Neither change is made.
+
 ## Keep the quote-verified written answer for synthesis (2026-12-02)
 
 Claim-level verification (ALCE/VeriCite pattern) and query decomposition were tested on fresh held-out synthesis questions (BENCHMARK Round 8). Neither improved correctness or gold-page recall. The champion matched the unverified ceiling with fewer incorrect answers, so no change is made.

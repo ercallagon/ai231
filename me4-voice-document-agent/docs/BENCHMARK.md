@@ -1,3 +1,52 @@
+# Round 9: wider evidence and stronger generators (2026-12-02; laptop, held-out ViDoRe, no official data)
+
+Offline retrieval first, then 10-question screens against recorded champion answers, so no baseline was re-run. Raw data is in ignored `scratch/bench-readiness/r9/`. The judge was crb's ViDoRe prompt with gpt-5-mini, used only for answered replies (an abstention scores Missing at no cost).
+
+**Evidence selection (offline, deterministic, 240 held-out questions, one retrieval each).** Each cell gives gold-page coverage / gold-answer token recall, then the mean characters sent.
+
+| Policy | Synthesis (113) | Other types (127) |
+| --- | --- | --- |
+| Benchmark adapter: top 5 pages, 24k budget | 35.8% / 56.0%, 10.9k | 52.8% / 69.6%, 14.3k |
+| Production in-depth: top 8 passages | 44.1% / 60.7%, 13.1k | n/a |
+| Top 16 passages | 53.5% / 70.9%, 26.4k | n/a |
+| Ranked passages filling 24k | 56.9% / 72.3%, 24.0k | 67.5% / 74.5%, 24.0k |
+| Ranked passages filling 48k | 63.9% / 78.3%, 45.6k | 77.2% / 80.4%, 45.8k |
+
+Short pages leave the 5-page adapter using under half its budget.
+
+**Wider evidence (10 of Round 7's fresh end-to-end questions; Gemini 3.1 Flash Lite; production `complete` style).** The champion answers are the recorded Round 7 ones.
+
+| Evidence | Gold coverage | Correct | Partial | Missing | Incorrect | Tokens in / out | $ | p50 s |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Champion: top 5 pages (recorded) | 59% | 3 | 3 | 3 | 1 | 57.7k / 6.0k | 0.023 | 2.9 |
+| Passages filling 24k | 81% | 3 | 3 | 4 | 0 | 105.0k / 7.1k | 0.037 | 3.0 |
+
+- No correctness gain for +58% cost, so the change is not expanded or promoted.
+- The new refusals were verifier refusals, not missing evidence.
+
+**Stronger generators (10 of Round 8's gold-page synthesis questions, every third; production `complete` style and verifier).** The champion is Round 8's recorded run.
+
+| Model ($/M in, out) | Verified correct | Unverified draft correct | Tokens in / out | $ | p50 / max s |
+| --- | --- | --- | --- | --- | --- |
+| **Gemini 3.1 Flash Lite (0.25, 1.50), champion** | **5** (1 missing) | 6 (Round 8 unfiltered) | 35.1k / 6.2k | 0.018 | 2.0 / 4.5 |
+| Gemini 3.8 Flash (0.825, 4.125) | 4 (5 missing) | 6 | 40.4k / 6.0k | 0.053 | 6.4 / 10.7 |
+| Claude Haiku 5.5 (0.10, 0.50) | 2 (5 missing) | 4 | 64.5k / 8.0k | 0.011 | 4.2 / 12.4 |
+| DeepSeek V4 Flash via DeepInfra (0.09, 0.18; text only) | 2 (7 missing) | 4 | 48.9k / 17.4k | 0.008 | 22.9 / 32.4 |
+
+- No stronger model beats the champion, verified or unverified, so the screen is not expanded.
+- DeepSeek has no first-party endpoint on OpenRouter.
+
+**Verifier finding (offline, free).** Correct drafts from the stronger models were refused as `unsupported_figure` for:
+- list markers "(1)…(5)";
+- label numbers: "Phase 3", "Level 3", "section 351(k)(4)";
+- date parts.
+
+Round 7's branch covers only the dates. These refusals hit verbose models, and the champion's model gains nothing from them, so this is recorded as a candidate, not built.
+
+**Outcome.** No promotion; production is unchanged. Round 9 cost $0.125 per the provider (generation $0.106, judging $0.022 per the ledger). A DeepSeek route error was refused at no cost.
+
+**Next highest-impact action: answer completeness against long reference answers.** Across Rounds 8 and 9, verification, evidence width and model strength each left correct answers unchanged on matched questions. Partial answers are the largest remaining loss. A free first step: measure gold-answer token recall of the recorded partial answers against their evidence. That shows whether the omitted facts were in front of the model (a synthesis, length or format limit, such as `complete` style's 120 words) or absent (retrieval).
+
 # Round 8: synthesis review and matched challengers (2026-12-02; laptop, held-out ViDoRe, no official data)
 
 A focused review of mature approaches to Round 7's synthesis weakness, then the cheapest decisive tests. Raw data is in ignored `scratch/bench-readiness/r8/`. The judge was crb's ViDoRe prompt with gpt-5-mini. Fresh picks were compare-contrast and open-ended questions at indices 4, 9, 14, ... (15 per pack, none used before). Generator: Gemini 3.1 Flash Lite.

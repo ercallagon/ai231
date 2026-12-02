@@ -17,7 +17,12 @@
 - *Verification:* not the binding constraint. The champion matched the no-verification ceiling with fewer incorrect answers.
 - *Round 7 correction:* "0/30 compare-contrast" covered about 8 questions; fresh gold-page compare-contrast is 5 of 14.
 
-**Next highest-impact action:** a matched test of a stronger generator for in-depth questions only, after topping up OpenRouter credit (about $0.88 left).
+**Round 9 (wider evidence, stronger generators).** See BENCHMARK Round 9. No promotion.
+- *Wider evidence:* raised gold coverage from 59% to 81% but not correctness (3 to 3 of 10).
+- *Stronger models:* Gemini 3.8 Flash, Claude Haiku 5.5 and DeepSeek V4 Flash did not beat Flash Lite, verified or unverified.
+- *Credit:* the OpenRouter account now has $15 of credit, $4.24 used.
+
+**Next highest-impact action:** a free analysis of why answers are partial, comparing omitted facts with the evidence the model saw (BENCHMARK Round 9).
 
 ## Swift 1.3.5 consolidated qualification
 

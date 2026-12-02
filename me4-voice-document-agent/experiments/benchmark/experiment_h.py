@@ -21,6 +21,8 @@ from me4_voice import bench_adapter, grounded, openrouter
 PACKS = ("ho_pharma", "ho_finance")
 MODEL = "google/gemini-3.1-flash-lite"
 MAX_CLAIMS = 10
+# Provider route per model family (openrouter.ROUTES pins Google for the default model).
+ROUTES = {"google/": ("google-ai-studio", "google-vertex"), "anthropic/": ("anthropic",), "deepseek/": ("deepinfra",)}
 CLAIMS_SCHEMA = {
     "type": "object",
     "properties": {
@@ -106,6 +108,9 @@ def main():
             questions = [json.loads(line) for line in (root / "questions.jsonl").open()]
             picks = [q for i, q in enumerate(questions)
                      if i % 5 == 4 and q["qtype"] in ("compare-contrast", "open-ended")][:15]
+            if os.getenv("ME4_H_EVERY"):  # a screening subset: every Nth pick across both packs, fixed in advance
+                every = int(os.environ["ME4_H_EVERY"])
+                picks = [q for n, q in enumerate(picks, PACKS.index(pack) * 15) if n % every == 0]
             for q in picks:
                 pages = [(p, (root / "pages" / f"{p}.md").read_text(errors="replace")
                           if (root / "pages" / f"{p}.md").is_file() else "", root / "pages" / f"{p}.png")
@@ -119,10 +124,13 @@ def main():
                         return
                     kind, _, model = arm.partition(":")
                     openrouter.MODEL = model or MODEL
+                    openrouter.ROUTES = next(r for prefix, r in ROUTES.items() if openrouter.MODEL.startswith(prefix))
                     started = time.perf_counter()
+                    seen = (grounded.Evidence(evidence.passages.values()) if openrouter.MODEL.startswith("deepseek/")
+                            else evidence)  # DeepSeek takes text only
                     try:
-                        result = (claims_answer(q["question"], evidence) if kind == "claims" else
-                                  grounded.answer(q["question"], evidence, style="complete"))
+                        result = (claims_answer(q["question"], seen) if kind == "claims" else
+                                  grounded.answer(q["question"], seen, style="complete"))
                     except (RuntimeError, ValueError) as error:
                         result = {"status": "error", "answer": "I don't know", "reason": str(error)[:200],
                                   "usage": [], "replies": []}
