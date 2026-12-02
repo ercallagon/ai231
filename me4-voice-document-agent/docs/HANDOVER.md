@@ -27,6 +27,14 @@
 - *Length:* not binding. A complexity-adaptive style allowing up to 220 words gave identical labels on 10 questions with shorter answers.
 - *Wider evidence:* passages filling the context budget remain an unpromoted challenger.
 
+**Round 11 (extract-then-synthesize, complete evidence).** See BENCHMARK Round 11.
+- *Extract-then-synthesize:* rejected (4 to 4 correct of 8, 2.7x cost).
+- *Complete gold evidence:* +1 correct of 6.
+- *Combined wider evidence on a fresh holdout:* 1 to 2 of 16 at 2.5x cost. Not promoted.
+- *Paused:* the synthesis workstream.
+
+**Next highest-value task:** G18 Pi retest plus the independent readable-chart qualification (the release-blocking visual gap; plan under "Material gaps from batch 2").
+
 ## Swift 1.3.5 consolidated qualification
 
 Release preparation retained the three-thread BGE champion. The initial laptop gate exposed three regressions. Year grounding now recognizes a textual dateline whose year and clock were joined during extraction, without treating arbitrary digit strings as years. Host detection no longer mistakes a named `.csv` or other supported local file for a bare public domain. Mixed synthesis passes its token budget through the existing metered completion interface. Release fixtures now exercise the structured mixed answer, independently audited artifacts and current-turn authorization for publication.

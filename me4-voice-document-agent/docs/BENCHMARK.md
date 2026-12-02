@@ -1,3 +1,62 @@
+# Round 11: extract-then-synthesize and complete evidence (2026-12-02; laptop, held-out ViDoRe, no official data)
+
+This ends the synthesis workstream for now. Raw data is in ignored `scratch/bench-readiness/r11/`. Judge: crb ViDoRe prompt with gpt-5-mini.
+
+**Judge-explanation audit (offline; about 45 questions with partial labels).**
+
+| What the "partial" label reflects | Questions |
+| --- | --- |
+| A whole side, entity or part the question asks for is missing (for example finance-89's Bank of America figures, finance-84's Citigroup) | about 8 |
+| Items of a requested list are missing (GDUFA II elements, REMS guidance, default conditions) | about 17 |
+| A reference-specific detail or wording preference ("stochastic recovery correlation model", "unit-of-use", network size) | about 19 |
+| Factual error (wrong dates, misattributed series) | about 4 |
+
+About half are genuinely missing required content.
+
+**Extract-then-synthesize** (map-reduce in two calls, as in LangChain map-reduce, LlamaIndex tree-summarize and quote-first extraction; `experiment_h.py` arm `extract`).
+1. Call 1 lists the question's parts and every relevant fact per part, each with an evidence ID and a verbatim quote.
+2. Call 2 is production `grounded.answer`, guided by that fact sheet, over the same evidence with the same verifier.
+
+| 8 recorded gold-page questions (Round 8) | Correct | Partial | Missing | Reference-token recall | Calls | Tokens in / out | $ | p50 / max s |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Champion (recorded) | 4 | 4 | 0 | 0.54 | 9 | 31.9k / 4.6k | 0.015 | 2.0 / 4.3 |
+| Extract then synthesize | 4 | 3 | 1 | 0.43 | 19 | 67.6k / 15.7k | 0.040 | 7.1 / 10.5 |
+
+- **Rejected.** One gain, one loss, one refusal; lower coverage at 2.7x cost and 3.5x latency.
+- For finance-89 the extraction missed Bank of America's figures because those pages never reached the model.
+
+**Complete gold evidence** (same champion, 48k-character budget; the 6 Round 8 questions that lost gold pages at 24k).
+
+| Budget | Correct | Partial | Missing | Incorrect | Tokens in | $ |
+| --- | --- | --- | --- | --- | --- | --- |
+| 24k (recorded) | 1 | 2 | 2 | 1 | 63.1k | 0.024 |
+| 48k | 2 | 2 | 1 | 1 | 86.5k | 0.031 |
+
+- finance-89 and finance-259 went from partial to correct once their dropped pages were visible.
+- finance-274 went from correct to missing on a quote refusal.
+
+**Combined with wider evidence: fresh end-to-end holdout.** 16 compare-contrast and open-ended questions at indices 2, 7, 12, ..., never used before. Ranked passages filling 48k against the champion's top 5 pages within 24k, same model, style and verifier.
+
+| Arm (n=16) | Correct | Partial | Missing | Incorrect | Gold-page coverage | Calls | Tokens in / out | $ | p50 / max s |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Champion | 1 | 5 | 7 | 3 | 46% | 23 | 94.0k / 12.9k | 0.043 | 2.9 / 7.0 |
+| Passages filling 48k | 2 | 3 | 8 | 3 | 66% | 26 | 326.3k / 17.4k | 0.108 | 5.2 / 8.2 |
+
+- **Not promoted.** +1 correct out of 16, with fewer partial and more missing, at 2.5x cost, 3.5x input tokens and +2.3 s median latency.
+- Unsupported claims were unchanged (3 incorrect in each arm).
+
+**Outcome and stop.** Across Rounds 8-11, these left fully correct synthesis answers within noise on matched questions:
+- verification policy;
+- claim-level checking;
+- decomposition;
+- wider evidence;
+- stronger models;
+- answer length;
+- extract-then-synthesize;
+- complete evidence.
+
+The synthesis workstream is paused, with wider evidence still an unpromoted challenger. Round 11 cost $0.24 per the provider (generation $0.22, judging $0.02).
+
 # Round 10: why answers are partial (2026-12-02; laptop, held-out ViDoRe, no official data)
 
 Offline diagnosis of every recorded partial answer, then a 10-question screen of a longer answer style against recorded champion answers. Raw data is in ignored `scratch/bench-readiness/r10/`. Judge: crb ViDoRe prompt with gpt-5-mini; its explanations come from the judge caches.
@@ -19,6 +78,7 @@ The same text is shown and spoken.
 | Mixed: some missing facts absent from the evidence | 13 |
 | Retrieval: the reference facts were mostly absent from the evidence (≤40% present) | 7 |
 | Verification or length rejection | 0 (partial answers passed verification by definition) |
+| Context construction | *Corrected in Round 11:* not 0. This diagnosis measured pages without the adapter's 24k budget, which drops whole gold pages for 13 of 60 recorded gold-page questions. |
 
 - *Length:* answers had a median of 88 words against the references' 61. Only 8 of 40 reached 100 words.
 - *Length refusals:* across 460 recorded Flash Lite runs, at most 6 refusals were invalid model responses, a category that includes length.
