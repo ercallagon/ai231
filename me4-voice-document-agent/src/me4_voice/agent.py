@@ -578,6 +578,13 @@ def fast_documents(db_path, question, history):
     if (not FAST_FORM.search(question) or FAST_EXCLUDE.search(question) or research.requires_authority(question)
             or continues(question)):
         return None
+    # A question that names only indexed tables by their file names is a table question: keyword retrieval ranks
+    # prose above a sheet's short summary, so it otherwise waited for the router. Corvane 2026-12-02: the budget
+    # and earthquake questions spent 1.1 s routing before the same table plan.
+    if not history and not EXTERNAL_REQUEST.search(question) and (named_files := named_sources(db_path, question)) \
+            and all(Path(name).suffix.casefold() in TABULAR for name in named_files):
+        return {"kind": "data", "file": Path(named_files[0]).name, "locator": "named file", "matched": [],
+                "coverage": 1.0}
     tokens = re.findall(r"[^\W_]+", question)
     words = {t.casefold() for t in tokens if (len(t) >= 3 or t.isdigit()) and t.casefold() not in FAST_FUNCTION_WORDS}
     # Names, acronyms and figures the user gives must all be in the passage (an outside entity means the router).

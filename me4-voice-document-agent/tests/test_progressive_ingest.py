@@ -608,3 +608,23 @@ def test_a_question_naming_an_uploaded_file_stays_local_unless_it_asks_for_outsi
         assert compose.call_args[0][4] is False, "the agent gets no web tool for a named local source"
         agent.turn(db_path, "Search online for what Darwin's Origin of Species scan is famous for.", web=True)
         assert compose.call_args[0][4] is True, "an explicit outside request keeps web research"
+
+
+def test_a_question_naming_only_a_table_file_skips_the_router(tmp_path):
+    from me4_voice import agent
+
+    root = tmp_path / "originals"
+    root.mkdir()
+    (root / "Harbor_capital_plan.csv").write_text("project,district,budget\nPier,North,420\nDock,South,690\n")
+    (root / "Harbor_board_minutes.txt").write_text("The harbor board approved the pier project.")
+    db_path = tmp_path / "index.sqlite"
+    with closing(sqlite3.connect(db_path)) as db:
+        db.row_factory = sqlite3.Row
+        publish_native(db, root, {"root": str(root)})
+    assert agent.fast_documents(db_path, "What is the total North budget in the Harbor capital plan?", [])["kind"] == "data"
+    for question in ("What did the Harbor board minutes approve?",  # names prose
+                     "Compare the Harbor capital plan with the latest news on harbor funding.",  # outside request
+                     "Compare the Harbor capital plan with the Harbor board minutes."):  # names prose too
+        assert (agent.fast_documents(db_path, question, []) or {}).get("kind") != "data", question
+    assert agent.fast_documents(db_path, "And the South budget in the Harbor capital plan?",
+                                [{"user": "x", "swift": "y"}]) is None  # a follow-up keeps the router path
