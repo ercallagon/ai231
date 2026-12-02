@@ -239,14 +239,15 @@ def slide_picture(slide, area):
 
 
 def ocr_pixmap(data):
-    """Image bytes -> a pixmap MuPDF's OCR writer accepts: no alpha channel, grey or RGB.
-    Corvane 2026-12-02: a slide's transparent PNG chart raised "PDFOCR cannot write alpha channel" and stopped the import."""
+    """Image bytes -> an RGB pixmap without alpha, which MuPDF's OCR writer reads.
+    Corvane 2026-12-02: a slide's transparent PNG chart raised "PDFOCR cannot write alpha channel" and stopped the
+    import, and a greyscale permit scan OCRed to empty text (the same pixels as RGB read every line)."""
     import pymupdf
 
     pixmap = pymupdf.Pixmap(data)
     if pixmap.alpha:
         pixmap = pymupdf.Pixmap(pixmap, 0)
-    if pixmap.colorspace is None or pixmap.colorspace.n not in {1, 3}:
+    if pixmap.colorspace is None or pixmap.colorspace.n != 3:
         pixmap = pymupdf.Pixmap(pymupdf.csRGB, pixmap)
     return pixmap
 

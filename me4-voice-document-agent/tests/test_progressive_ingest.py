@@ -544,3 +544,26 @@ def test_any_parser_or_ocr_error_fails_only_its_file_is_reported_and_resume_cont
     assert failures == {"broken.docx": ("SyntaxError", None), "scan.png": (None, "error"),
                         "photo.png": (None, "error")}
     assert {"notes.txt", "later.txt"} <= searchable
+
+
+def test_a_greyscale_scan_is_ocred_as_rgb(tmp_path):
+    """Corvane 2026-12-02: MuPDF's OCR writer returned empty text for a greyscale PNG scan; RGB read every line."""
+    import os
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    image = Image.new("L", (1200, 400), 246)
+    try:
+        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 48)
+    except OSError:
+        font = ImageFont.load_default(48)
+    ImageDraw.Draw(image).text((60, 150), "Approved by Inspector Okafor", fill=25, font=font)
+    path = tmp_path / "permit.png"
+    image.save(path)
+    [(locator, pixmap)] = list(progressive.visual_pages(path, path.read_bytes()))
+    assert (locator, pixmap.n, pixmap.alpha) == ("image", 3, 0)
+    if assets := os.environ.get("ME4_TEST_PI_ASSETS"):
+        import pymupdf
+
+        with pymupdf.open("pdf", pixmap.pdfocr_tobytes(language="eng", tessdata=str(Path(assets) / "tessdata"))) as d:
+            assert "Okafor" in d[0].get_text()
