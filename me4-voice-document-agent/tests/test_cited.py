@@ -108,3 +108,18 @@ class SpokenContinuationTest(unittest.TestCase):
             self.assertTrue(cited.CONTINUE.match(phrase), phrase)
         for phrase in ("tell me more about the pump", "continue the restart", "what else does it need?"):
             self.assertFalse(cited.CONTINUE.match(phrase), phrase)
+
+
+class DecimalCommaTest(unittest.TestCase):
+    def test_a_decimal_comma_supports_the_same_value_and_thousands_stay_whole(self):
+        from me4_voice.agent_loop import figures
+        self.assertIn("9.6", figures("soit en moyenne 9,6 kgCO2eq par m²"))
+        self.assertEqual(figures("1,234 homes"), {"1234"})
+        evidence = grounded.Evidence([{"id": "p1", "text": "| 150 m² ou plus | 0,7 | 400 892 | 9,6 | 34 |\n"
+                                                          "| Moins de 70 m² | 0,1 | 128 391 | 7,7 | 3 |"}])
+        table, _ = cited.units(evidence)
+        ok = cited.verify("Houses of 150 m² or more save 9.6 kgCO2eq per m², against 7.7 for houses under 70 m².",
+                          ["1.1", "1.2"], "", table, "CO2 reduction by house size")
+        self.assertEqual(ok[1], None)
+        wrong = cited.verify("Houses of 150 m² or more save 9.7 kgCO2eq per m².", ["1.1"], "", table, "q")
+        self.assertEqual(wrong[1], "unsupported_figure")

@@ -30,6 +30,9 @@ EVIDENCE_TOOLS = {"search_documents", "table_calculation", "web_research"}
 WORD = re.compile(r"[^\W_]+(?:[.,'-][^\W_]+)*")
 STOP = agent.STOP_WORDS | {"this", "these", "those", "there", "our", "your", "their", "all", "each", "if", "not"}
 NUMBER = re.compile(r"(?<![\w.])-?\d+(?:,\d{3})*(?:\.\d+)?(?![\w])")
+# A comma followed by one or two digits is a decimal comma (French, German, Spanish reports: "9,6 kgCO2eq"); a
+# thousands separator is always followed by three. Held-out energy 2026-12-02: "9.6" was refused against "9,6".
+DECIMAL_COMMA = re.compile(r"(?<![\w.,])-?\d+,\d{1,2}(?![\w,.])")
 ORDERED_LIST_MARK = re.compile(r"(?m)(^|(?<=[.!?:;])\s+)[1-9][.)]\s+(?=[^\W\d_])")
 # Exact unit factors a calculation may use without a source (counts, hours, minutes, percent, kilo, days).
 UNIT_CONSTANTS = {str(n) for n in range(13)} | {"24", "60", "100", "1000", "365", "366"}
@@ -134,7 +137,7 @@ def arithmetic(expression):
 
 def figures(text):
     """Normalized numbers in text ('1,200.50' -> '1200.5'), plus each part of an ISO date and time
-    ('2026-11-24T12:34:56Z' -> 2026, 11, 24, 12, 34, 56)."""
+    ('2026-11-24T12:34:56Z' -> 2026, 11, 24, 12, 34, 56) and a decimal comma's value ('9,6' -> 9.6, besides 9 and 6)."""
     out = set()
     for match in NUMBER.findall(text or ""):
         try:
@@ -145,6 +148,8 @@ def figures(text):
     # so an answer naming the commit's date was refused as unverified.
     for match in ISO_DATETIME.finditer(text or ""):
         out |= {str(int(part)) for part in match.groups() if part}
+    for match in DECIMAL_COMMA.findall(text or ""):
+        out.add(format(Decimal(match.replace(",", ".")).normalize(), "f"))
     return out
 
 
