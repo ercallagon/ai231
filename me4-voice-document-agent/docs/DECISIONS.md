@@ -387,3 +387,17 @@ A single bounded live run against the real account found three defects. Each was
 **Why.** On omitted-fact cases, unconstrained Gemini covered 16 of 23 reference facets against 7 for the champion. Copying exact quotes is what costs coverage. Point-by-point JSON with per-point quotes and repair fell to 4 of 23 and was stopped. Cited sentences covered 8 of 23 on the same hard cases, but on a fresh matched sample they moved fully correct gold answers from 8–9 to 11–12 of 16 and abstentions from 2 to 0, with 0 wrong. This differs from the rejected Round 8 claim verification (inexact quotes caused the drops: here quotes cannot be inexact) and Round 11 extract-then-synthesize (one call, not two). Higher Gemini effort gave no gain (Round 2). Claude Sonnet 5.5 recovered 9 of 9 facets on cs-29 against 3 for Gemini, but at $0.022 and 11 s per question (about 7× cost). It is a candidate for selective escalation of explain/list questions only, and is not measured beyond one case.
 
 **Risks.** Median answer length is 80 words (hr-30 is 446), which is long for speech. Citation validity for non-numeric claims is asserted by the model, as in grounded. An offline overlap audit of 75 released sentences found 11 with less than 60% word overlap with their cited lines; all are faithful paraphrases or hyphenation splits.
+
+## Spoken continuation and decimal commas (2026-12-02, 1.3.12 candidate)
+
+**Decision.**
+- A long cited answer ends its spoken lead with "There is more; say continue to hear it."
+- "continue", "go on" or "tell me the rest", alone, after a written document answer, reads the next verified sentences (about 70 words) from the stored conversation answer, with no model call. It repeats nothing and ends with "That is the whole answer."
+- The lead and continuations split the stored answer the same way, so every sentence is heard once (tested through `agent.turn` and the conversation store).
+- Figures read a decimal comma followed by one or two digits as its value ("9,6" → 9.6) in addition to its parts. A thousands separator always has three digits.
+
+**Why.**
+- A listener without a screen must be able to hear the whole answer. Re-asking would cost a model call and could change the answer.
+- The held-out French energy table refused a correct "9.6 vs 7.7" answer. A replay of 752 retained reply sets showed 0 verdict changes.
+
+**Residual (numerical scope).** ho_finance-66: the candidate releases "$7,738 million = 7,353 + 84 + 301", naming each component; the champion refused it only because of how the calculation was written. The reference uses $7.353B alone. This is an attributed, arithmetically verified total, not an unsupported claim; the verifier cannot judge which table columns the question intends.

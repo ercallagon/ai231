@@ -1,19 +1,40 @@
 # Submission checkpoint
 
-## Document-intelligence challenger: cited answers (2026-12-02, laptop, not released)
+## 1.3.12 release candidate: cited document answers (2026-12-02, laptop, not released)
 
-Champion stays 1.3.11 `f7453eaa7b17`. Challenger branch `claude/me4-cited-answers` (`c9b9b1c`): verifier fixes `22b689a` plus `cited.py`. Gold and end-to-end text questions are answered in plain sentences over numbered evidence units. Each sentence must cite units, quotes are rebuilt from the cited source text, and each sentence must pass grounded's figure, calculation, bound and series checks against only its own cited lines. Uncited or unsupported sentences are dropped, never released. Web (CRAG) and visual questions keep the short verified path.
+Branch `claude/me4-1312-rc` (local). Champion remains 1.3.11 `f7453eaa7b17`.
 
-**Fresh independent matched sample** (seeds 131151–3, 1,370 earlier and official IDs excluded; graded offline against references, no judge spend):
+**Contents:**
+- Verifier fixes (`22b689a`).
+- Cited answers (`c9b9b1c`) for benchmark gold and e2e, and for the product's in-depth document answers. Each sentence is checked on its own citations.
+- A spoken lead (45 words or fewer) plus any "The evidence does not …" disclosure, then "There is more; say continue to hear it."
+- A bare "continue" reads the next verified sentences from the conversation, with no model call.
+- Decimal-comma figures ("9,6").
+- Updated search-count expectations from 1.3.11's overlapped fallback search.
 
-| Gold, n=16 (8 HR, 8 CS) | Correct | Partial | Missing | Wrong | $ | p50 / max s | Median words |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Champion 1.3.11 | 8–9 | 5–6 | 2 | 1 (hr-1, off-key drivers) | 0.0272 | 2.74 / 5.21 | 15 |
-| Challenger `c9b9b1c` | 11–12 | 4 | 0 | 0 | 0.0381 | 2.02 / 9.32 | 80 |
+The CRAG experiments (page-lead web evidence, web-only quote salvage, number-word operands, chunk merging) are excluded and preserved on `claude/me4-crag-experiments`: they doubled CRAG cost with no fresh gain.
 
-CRAG, n=12: champion truthfulness (2 − 1)/12. The challenger's web path is identical (byte-identical replay verdicts). Facts are on the saved pages for 9 of 12 and in the selected chunks for about 6, so CRAG losses on this sample are mostly recoverable. Cited fallback on the 9 abstentions: +1 (rhino), with 1 incomplete set (Red Sox 5 of 9 years, likely −1), for $0.019. Not adopted.
+**Measured, graded offline against references (no judge):**
 
-**Open:** release gate and broad regression for `c9b9b1c`, a length policy for spoken answers, and CRAG evidence selection.
+| | Champion 1.3.11 | Candidate |
+| --- | --- | --- |
+| Gold, fresh, n=28 (two samples) | 12–14 correct (about 46%) | 21–22 correct (75–79%), 0 wrong |
+| E2E held-out, real retrieval, n=6 | 2 C, 3 P, 1 M | 3 C, 2 P, 1 M (the M recovers on replay after the decimal-comma fix) |
+| E2E cost per question / p50 / max | $0.0018 / 4.2 s / 5.8 s | $0.0012 / 3.0 s / 3.3 s |
+| CRAG fresh, n=10 | 4 accurate, 3 hallucinated | unchanged path |
+
+**Held-out page recall@5:**
+- All gold pages retrieved: energy 16%, finance 29%, pharma 35%.
+- Any gold page retrieved: energy 43%, finance 83%, pharma 85%.
+
+Retrieval is unchanged and is now the main limit on end-to-end gains.
+
+**Gate:** full offline suite 526 passed, 52 skipped, 0 failed (5 min 15 s). The three failures in the 1.3.11 suite were not date-dependent. They came from `8f4ffc7` (in 1.3.11), which deliberately starts one fallback search alongside the first for time-sensitive questions; two test files kept the old search counts. The exact counts are now updated. Bisected: the tests pass at `8f4ffc7^`, and a frozen clock changes nothing.
+
+**Open before release:**
+- Authorization for the Pi smoke test and release.
+- Retrieval recall.
+- CRAG temporal, entity and premise scope (analysis in the ledger).
 
 ## 1.3.11 release (2026-12-02, installed on Pi)
 
