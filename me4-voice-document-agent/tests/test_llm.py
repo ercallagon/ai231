@@ -64,6 +64,16 @@ class PinnedRouteTests(unittest.TestCase):
                                  [name for name in names])
                 self.assertIn("search_documents", names)
 
+    def test_tool_exposure_follows_this_turns_connected_capabilities(self):
+        from me4_voice import agent, agent_loop, harness
+
+        names = lambda state: {tool.name for tool in harness.tools(state, "Compare two sources.")}
+        with patch.object(agent, "web_available", side_effect=AssertionError("Use the turn's web decision.")):
+            offline = agent_loop.Loop("fixture.sqlite", web=False)
+            self.assertEqual(names(offline), {"search_documents", "table_calculation", "calculate"})
+            full = agent_loop.Loop("fixture.sqlite", web=True, devices=object(), desk=object(), submit=lambda _: None)
+            self.assertEqual(names(full), set(agent_loop.TOOLS))
+
     def test_a_server_error_is_exactly_one_request(self):
         from me4_voice import llm, openrouter
 

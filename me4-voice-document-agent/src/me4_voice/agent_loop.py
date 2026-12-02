@@ -85,10 +85,19 @@ TOOLS = {
 }
 
 
-def offered():
-    """Swift's own tools that can run now. Live 2026-11-29: offered web_research without a search key, the agent
-    spent its rounds on it for a named GitHub repository and abstained instead of reading the repository."""
-    return {name: spec for name, spec in TOOLS.items() if name != "web_research" or agent.web_available()}
+def offered(state=None):
+    """Expose tools for the capabilities connected to this turn."""
+    unavailable = set()
+    if not (agent.web_available() if state is None else state.web):
+        unavailable.add("web_research")
+    if state is not None:
+        if state.submit is None:
+            unavailable.update(("start_site_task", "start_github_task"))
+        if state.devices is None:
+            unavailable.add("device_action")
+        if state.desk is None:
+            unavailable.add("task_status")
+    return {name: spec for name, spec in TOOLS.items() if name not in unavailable}
 
 
 def tool_schemas():

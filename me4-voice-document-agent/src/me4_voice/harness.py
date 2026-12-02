@@ -94,7 +94,7 @@ def tools(state, question):
                                 state.use(__name, args, question), ensure_ascii=False))
              for spec in (state.reads.schemas(question) if getattr(state, "reads", None) else [])
              + (state.services.schemas(question) if getattr(state, "services", None) else [])]
-    return [tool(name, *spec) for name, spec in agent_loop.offered().items()] + reads
+    return [tool(name, *spec) for name, spec in agent_loop.offered(state).items()] + reads
 
 
 def run(state: agent_loop.Loop, question):
