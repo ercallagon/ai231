@@ -82,10 +82,10 @@ class SiteTaskTests(unittest.TestCase):
                 "was conducted" in content) else []
             return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps({"issues": issues})}}]}, 1
 
-        def builder(sentence):
-            return Generator([{"path": "index.html", "content": (
+        def builder(*sentences):
+            return Generator(*[[{"path": "index.html", "content": (
                 "<!doctype html><html><head><title>Fact sheet</title></head>"
-                f"<body><main>{sentence} The IEA was founded in 1974.</main></body></html>")}],
+                f"<body><main>{sentence} The IEA was founded in 1974.</main></body></html>")}] for sentence in sentences],
                 checks=[{"click": "", "expect": "main", "contains": "16 November 2026"}])
 
         def handler(generator):
@@ -94,10 +94,12 @@ class SiteTaskTests(unittest.TestCase):
 
         with patch.object(site_task.openrouter, "request_completion", side_effect=independent):
             bad_id = self.submit(evidence=evidence)
-            bad = builder("The inspection was conducted on 16 November 2026.")
+            # A generator that keeps the unsupported claim after its one revision still fails, and writes nothing.
+            bad = builder(*["The inspection was conducted on 16 November 2026."] * 2)
             self.run_worker(handler(bad))
             failed = jobs.get(self.db, bad_id)
             self.assertEqual((failed["status"], failed["error"]["code"]), ("failed", "artifact_evidence_unsupported"))
+            self.assertIn("only approve the inspection", bad.calls[1]["failures"][0], "the revision saw the finding")
             self.assertIsNone(jobs.stored_files(self.db, bad_id))
             self.assertFalse(self.fake.writes())
             good_id = self.submit(evidence=evidence)
@@ -112,12 +114,44 @@ class SiteTaskTests(unittest.TestCase):
         done = jobs.get(self.db, good_id)
         self.assertEqual(done["status"], "completed", done["error"])
         self.assertTrue(done["result"]["tests"]["evidence"]["passed"])
-        self.assertEqual(len(checked), 2, "the restarted worker reused the successful audit")
+        self.assertEqual(len(checked), 3, "two reviews of the bad page (before and after its revision), one of the "
+                                          "good page: the restarted worker reused the successful audit")
         self.assertEqual(len(good.calls), 1, "generation also resumes from its checkpoint")
         [page] = jobs.stored_files(self.db, good_id)["files"]
         self.assertIn('href="' + exact_url.replace("&", "&amp;") + '"', page["content"])
         self.assertIn("minutes.md · lines 3–3", page["content"])
         self.assertNotIn("/local/originals/", page["content"])
+
+    def test_an_unsupported_claim_gets_one_revision_judged_by_the_original_checks_and_a_new_review(self):
+        """Live 2026-12-02: the page added a date and a price scope its sources did not state, and the task ended."""
+        evidence = [{"id": "W1", "url": "https://example.org/prices", "quote": "The 2GB Raspberry Pi 5 costs $50."}]
+        reviews = []
+
+        def independent(_, payload, name, schema, **kwargs):
+            content = json.loads(payload)["artifact_files"][0]["content"]
+            reviews.append(content)
+            issues = ["'current as of 1 April 2026' is not in the source."] if "1 April" in content else []
+            return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps({"issues": issues})}}]}, 1
+
+        def page(text):
+            return [{"path": "index.html", "content": f"<!doctype html><html><head><title>Prices</title></head>"
+                                                      f"<body><main>{text}</main></body></html>"}]
+        generator = Generator(page("The 2GB Raspberry Pi 5 costs $50, current as of 1 April 2026."),
+                              page("The 2GB Raspberry Pi 5 costs $50."),
+                              checks=[{"click": "", "expect": "main", "contains": "$50"}])
+        handler = site_task.Handler(generator=generator, chromium=str(CHROME) if CHROME.exists() else None,
+                                    poll_s=0, polls=2)
+        with patch.object(site_task.openrouter, "request_completion", side_effect=independent):
+            job_id = self.submit(evidence=evidence, authorized=True)
+            self.run_worker(handler)
+        job = jobs.get(self.db, job_id)
+        self.assertEqual(job["status"], "completed", job["error"])
+        self.assertEqual([s["step"] for s in job["steps"]][:6], ["generate", "test", "audit_evidence", "revise_evidence",
+                                                                 "retest_evidence", "reaudit_evidence"])
+        self.assertIn("1 April 2026", generator.calls[1]["failures"][0])
+        self.assertEqual(len(reviews), 2)
+        self.assertTrue(job["result"]["tests"]["evidence"]["passed"])
+        self.assertNotIn("1 April", self.fake.blobs[self.fake.files_at("swift-test/tide-clock")["index.html"]].decode())
 
     def submit(self, **request):
         return jobs.submit_task(self.db, site_task.KIND, {"goal": "Make a tide clock page", "repository": "tide-clock",

@@ -456,10 +456,31 @@ class Handler:
             if not report["passed"]:
                 raise jobs.TaskError("artifact_test_failed", "; ".join(report["failures"][:3]), retryable=True)
         if evidence:
-            report = report | {"evidence": steps.run("audit_evidence",
-                                                     lambda: site_evidence.audit(
-                                                         site_evidence.without_sources(built["files"]), evidence),
-                                                     done_event="artifact_facts_verified")}
+            def verdict():  # a recorded verdict, so a resumed job reuses it instead of auditing again
+                try:
+                    return site_evidence.audit(site_evidence.without_sources(built["files"]), evidence)
+                except jobs.TaskError as error:
+                    if error.code != "artifact_evidence_unsupported":
+                        raise
+                    return {"passed": False, "issues": str(error)}
+            audit = steps.run("audit_evidence", verdict, done_event="artifact_facts_reviewed")
+            if not audit["passed"]:
+                # Live 2026-12-02: the page added a date and a price scope its sources did not state, and the task
+                # ended there. As with failed checks, one bounded revision with the reviewer's findings, judged by the
+                # original behaviour checks and a fresh independent review.
+                checks = built.get("checks")
+                built = steps.run("revise_evidence", lambda: self.generator(
+                    goal, site_evidence.without_sources(built["files"]),
+                    ["The independent factual review found claims the sources do not support. Remove or correct "
+                     "exactly these, and state nothing the excerpts do not: " + audit["issues"]]))
+                built = built | {"files": checked_files(site_evidence.add_sources(built["files"], evidence))}
+                report = steps.run("retest_evidence", lambda: run_tests(steps.job_id, built["files"], self.chromium,
+                                                                        checks, present))
+                if not report["passed"]:
+                    raise jobs.TaskError("artifact_test_failed", "; ".join(report["failures"][:3]), retryable=True)
+                audit = steps.run("reaudit_evidence", lambda: site_evidence.audit(
+                    site_evidence.without_sources(built["files"]), evidence), done_event="artifact_facts_verified")
+            report = report | {"evidence": audit}
         materialize(steps.job_id, built["files"])
         result = {"status": "answered", "summary": built["summary"], "files": built["files"],
                   "manifest": manifest(built["files"]), "tests": report,
