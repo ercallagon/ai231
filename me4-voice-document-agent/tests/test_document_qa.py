@@ -68,7 +68,7 @@ class WrittenAnswerTest(unittest.TestCase):
             lead = retrieve(db, "authorized access modules")[0]
             self.assertEqual(lead["path"], str(current))
 
-            def answer(prompt, content, *args):
+            def answer(prompt, content, *args, **options):
                 rows = json.loads(content[0]["text"])["evidence"]
                 self.assertEqual(len(rows), 2)
                 self.assertIn("Attribute each finding", prompt)

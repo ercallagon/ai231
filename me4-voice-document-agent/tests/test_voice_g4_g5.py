@@ -45,7 +45,7 @@ class ContextualRoutingReplayTests(TestCase):
                 self.assertEqual(router.call_count, 1)
                 if expected:
                     self.assertEqual(result["route"], "web")
-                    web.assert_called_once_with(expected)
+                    self.assertEqual((web.call_count, web.call_args.args), (1, (expected,)))  # subject= is optional context
                 else:
                     self.assertEqual(result["route"], "clarify")
                     web.assert_not_called()

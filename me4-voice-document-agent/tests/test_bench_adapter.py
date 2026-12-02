@@ -250,7 +250,8 @@ class GroundedCheckTest(unittest.TestCase):
     def test_answers_leave_room_for_long_reasoning(self):
         seen = []
         with patch.object(openrouter, "request_completion",
-                          side_effect=lambda *a, **k: seen.append(a[4]) or completion(reply(abstain=True))):
+                          side_effect=lambda *a, **k: seen.append(k.get("max_tokens", a[4] if len(a) > 4 else 0))
+                          or completion(reply(abstain=True))):
             grounded.answer("q", self.evidence)
         self.assertGreaterEqual(seen[0], 1200)  # reasoning tokens count against the cap
 

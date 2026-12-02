@@ -1,5 +1,24 @@
 # Architecture decisions
 
+## General verification before benchmark scoring (2026-12-02)
+
+**Benchmark-only policy (`b32ef27`), kept as evidence on branch `codex/bench-answer-policy-experiment` and never released.** Returning drafts that only verification refused raised ViDoRe end-to-end correct from 17% to 47% on 30 held-out questions. It would make the adapter less strict than Swift's own answers. The owner directed that no benchmark-only relaxation be published, and me4-rag-bench stays an independent final evaluator.
+
+**General verifier corrections, on branch `codex/verifier-false-rejections`, not promoted.**
+- *Quote length.* An exact quote may run up to 1,200 characters.
+- *OCR damage.* A quoted word may differ from its source by OCR damage: one or two letters, never a figure, a negation or a qualifier, and at most one word in eight. The source's text then becomes the verified quote.
+- *Line-broken hyphens.* These match their joined form.
+- *Dates.* A day or year written as a date may come from the cited page.
+
+Offline replay of 60 recorded held-out questions recovered 11 refused answers, each supported on inspection, and dropped no accepted answer. The matched live run on 60 fresh questions (production written style) did not confirm a correctness gain:
+
+| Verifier | Correct | Partial | Missing | Incorrect |
+| --- | --- | --- | --- | --- |
+| Committed | 18 | 15 | 25 | 2 |
+| Corrected | 17 | 15 | 22 | 6 |
+
+The new rules accounted for only 4 answers: 1 correct, 2 partial and 1 incorrect, wrong on its comparison and not on an admitted figure. The extra incorrect answers otherwise came from run-to-run variation. Promotion requires a substantial measured gain, so `main` keeps the committed verifier.
+
 ## Close the blind illustration screen for this release
 
 Retain `a742abc`. Document-diverse front-matter metadata and retrieval-ranked neighboring pages, alone and combined, found zero of four new textless targets at eight proposals and missed both Wood controls. Reject these proposal paths even though their metadata overhead is small. Keep prior selective captions as an opt-in retrieval aid and retain exact original-pixel citation verification. Proceed with the local code-only candidate and carry blind visual coverage as a release limitation. See [HANDOVER](HANDOVER.md#final-blind-illustration-screen-and-release-preparation).

@@ -1,3 +1,73 @@
+# Round 7: general verification and answer quality (2026-12-02; laptop, held-out ViDoRe, no official data)
+
+At the owner's direction, benchmark-oriented experimentation stopped and the findings were applied to Swift's own verifier and written-answer path, `grounded.answer` in `complete` style, which the dashboard and voice document answers use. Raw data is in ignored `scratch/bench-readiness/r7/`. The judge was crb's ViDoRe prompt with gpt-5-mini; labels are approximate.
+
+**Diagnosis.** Production's written style was re-run on the 60 round-6 questions with full replies recorded, then replayed offline against the page text.
+- *Gold pages:* 14 of 30 refused.
+- *End to end:* 17 of 30 refused.
+- *False refusals:*
+  - a day or year of a date restated from the cited page but not quoted (about 14 of 22 figure refusals);
+  - OCR-damaged source words that the model quoted correctly ("withdrawa", "managec");
+  - exact quotes over the 400-character limit (402-538 characters).
+- *Correct refusals:* a table row paired with values not on the page, scans too damaged to repair, and an OCR "$" read as "5" next to a figure.
+
+**Corrections and result.** See DECISIONS, "General verification before benchmark scoring".
+- *Offline replay:* 11 refused answers recovered; 0 accepted answers lost.
+- *Matched live run on 60 fresh questions:* correct 18 → 17, missing 25 → 22, incorrect 2 → 6. The new rules admitted 4 answers (1 correct, 2 partial, 1 incorrect, the last for its comparison, not an admitted figure).
+- *Outcome:* safe but not a substantial gain, so the corrections are kept on branch `codex/verifier-false-rejections` and not promoted.
+
+**Failure origin on the 120 fresh judgments (both verifiers).**
+
+| Source of loss | Evidence |
+| --- | --- |
+| Retrieval | A gold page was in the top 5 for 27 of 30 end-to-end questions, but only 52% of each question's gold pages were retrieved. All correct end-to-end answers had a gold page. |
+| Synthesis | Compare-contrast **0/30** correct; open-ended 8/36; enumerative 3/10. Extractive 11/22, numerical 5/8, boolean 5/8. |
+| Visual content | Chart 9/20, image 4/16, infographic 4/24 against text 35/118 correct. The ViDoRe markdown already transcribes these, so captions and page images are not the next lever on this data. No caption or vision spend. |
+| Generator | Round 6: Gemini 3.5 Flash Lite and 3.8 Flash abstained more under strict verification (3.8 Flash 30% gold at 2.3x cost). |
+| Judged incorrect | 5 of 6 were accepted by the committed verifier too: grounded quotes that answer a narrower question than the gold, or a gold figure absent from its page (finance-11, $545M). |
+
+**Next highest-impact weakness: multi-part synthesis** (compare-contrast and open-ended, 55% of questions, 8 of 66 correct). The `complete` style must quote every claim within six quotes. Multi-page answers draw on several pages that are only half retrieved. A bounded next experiment:
+1. Plan the parts the question asks for.
+2. Retrieve per part (both sides of a comparison).
+3. Answer each part with its own verified quotes.
+4. Compose.
+
+Measure it on fresh compare-contrast and open-ended questions against the committed path, with the unsupported-claim count tracked.
+
+**Spend.** Round 7 used $0.38 of OpenRouter per the provider, plus about $0.15 of judging. The account balance is about $1.1 of $5.00.
+
+# Round 6: 1.3.6 readiness and answer policy (2026-12-02)
+
+**Contract.** me4-rag-bench is unchanged since `eef79dd`. ViDoRe gold and end-to-end accuracy count only `Correct`. CRAG truthfulness is +1 accurate, 0 missing and -1 hallucinated (METHOD.md). Published rows: gold 70.4-86.5% correct and end to end 55.7-86.5% (Gemini 3 Pro, GPT-5.2 and others).
+
+**Experiment G** (`experiments/benchmark/experiment_g.py`; raw data in ignored `scratch/bench-readiness/r6/`). Picks were fixed before any answer was seen and were never used in an earlier round: ho_pharma and ho_finance indices 3, 13, ... for gold and 8, 18, ... for end to end, 15 of each per pack. The judge was crb's own ViDoRe prompt with `openai/gpt-5-mini`, a cheaper stand-in for the official gpt-5.2, so the result is labelled approximate. Judge variance was about ±2 questions per arm.
+
+| Gold pages (n=30) | Correct | Partial | Missing | Incorrect | $/answer | p50 / p90 s |
+| --- | --- | --- | --- | --- | --- | --- |
+| Champion: short, verified, 3.1 Flash Lite | 37-40% | 5-6 | 10 | 3 | 0.0015 | 1.3 / 3.7 |
+| Complete, verified | 43% | 5-7 | 9 | 1-3 | 0.0022 | 2.2 / 5.0 |
+| Complete, best-effort | 50% | 9 | 1 | 5 | same calls | same |
+| **Complete, guided, best-effort (adopted)** | **53%** | 8 | 2 | 4 | 0.0023 | 2.5 / 6.9 |
+| 3.5 Flash Lite, complete: verified / best-effort | 40% / 47% | | 13 / 8 | | 0.0019 | 1.2 / 3.2 |
+| 3.8 Flash, complete: verified / best-effort | 30% / 47% | | 15 / 7 | | 0.0052 | 4.5 / 11.0 |
+
+| End to end (n=30; Swift's hybrid ranking, top 5; a gold page was in the top 5 for 20 of 30) | Correct | Missing | $/answer | p50 / p90 s |
+| --- | --- | --- | --- | --- |
+| Champion: short, verified | **17%** | 15 | 0.0020 | 1.6 / 4.0 |
+| **Complete, best-effort (adopted)** | **47%** | 5 | 0.0025 | 1.9 / 4.9 |
+
+**Outcome.** The score-aware policy is evidence only: it stays on branch `codex/bench-answer-policy-experiment` and is not released (DECISIONS). A larger generator does not help while strict verification binds.
+
+**Other readiness checks**
+
+- **Installed 1.3.6 on the Pi** (`2dcc543e5eb3`, Pi 5, 4 GB). crb `eef79dd` and the dev packs were installed in `~/benchmarks` (174 MB). The installed adapter ran under a 2 GB transient unit against a loopback mock model at $0. `crb check --smoke --no-judge`: 10/10 checks. `crb run --smoke --no-judge`: 30/30, 0 errors, hybrid retrieval, adapter peak 315 MiB, 52.9 °C, not throttled. This is protocol evidence only.
+- **Defect fixed on `main`:** `/health` reported the version of the Git checkout around the release (`7e9329f60be0`). It now reads the release's `RELEASE` file.
+- **Page ids, original images, CRAG isolation, streaming and the proxy** are unchanged from round 5.
+- **Captions:** still off. ViDoRe pages all have markdown. The held-out packs have almost no PNGs (122 of 2,313 pharma pages), so a caption or page-image challenger cannot be tested locally without fetching images. Published page-image rows gain on CS (gold 86.5 against 80.9) but not on HR (71.1 against 72.3). This is the next accuracy candidate after the policy.
+- **Not verified:** Pi ingest time for the full HR and CS packs (estimated 23-32 minutes against 60), real-model answers on the Pi, and the official judge.
+
+**Spend and projection.** Round 6 used $0.735 of OpenRouter, as reported by the provider. The account holds $5.00 of credits, of which $3.33 is used, leaving **$1.67**. The key's own $100 limit does not apply first. Projection for the adopted configuration: 400 ViDoRe answers × $0.0024 plus 400 CRAG answers × $0.0014 ≈ **$1.5 for the system (range $1.3-2.0)**. Judges cost about $1.9 on the class judge key (`CRB_JUDGE_KEY`, not present here), or about $3.4 in total on one account. Retrieval and captions cost $0. A top-up is needed before the official run.
+
 # Class RAG benchmark readiness (2026-11-28; laptop only, Pi offline, nothing deployed)
 
 Swift runs the class benchmark [me4-rag-bench](https://github.com/airimonda/me4-rag-bench) through a thin HTTP adapter, `src/me4_voice/bench_adapter.py`. It reuses Swift's own components and adds no separate RAG engine. All evidence below is from the laptop (x86_64 WSL2). Every Pi number is an estimate until the Pi gates pass.
@@ -563,12 +633,13 @@ git clone https://github.com/airimonda/me4-rag-bench ~/me4-rag-bench && cd ~/me4
 bash scripts/install_pi.sh && . .venv/bin/activate && crb fetch --dev
 
 # 2. Start the adapter as a transient user unit: secrets come from the env file, never through a shell
-PY=$(sed -n 's/^ME4_PYTHON=//p' ~/.config/me4-voice/pi-lan.env)
-BGE=$(sed -n 's/^ME4_BGE_MODEL=//p' ~/.config/me4-voice/pi-lan.env)
-TESS=$(sed -n 's/^ME4_TESSDATA=//p' ~/.config/me4-voice/pi-lan.env)
-REL=~/swift-me4/releases/<rev>
-systemd-run --user --unit swift-bench -p MemoryMax=2G -p EnvironmentFile=%h/.config/me4-voice/pi-lan.env \
-  -E PYTHONPATH=$REL/src -E ME4_OPENROUTER_BASE=http://127.0.0.1:8790/v1 -E ME4_BENCH_BUDGET_USD=<approved> \
+E=~/ai231/me4-voice-document-agent/var/config/pi-lan.env  # 1.3.x layout
+PY=$(sed -n 's/^ME4_PYTHON=//p' $E)
+BGE=$(sed -n 's/^ME4_BGE_MODEL=//p' $E)
+TESS=$(sed -n 's/^ME4_TESSDATA=//p' $E)
+SRC=$(sed -n 's/^PYTHONPATH=//p' $E)  # the installed release's src
+systemd-run --user --unit swift-bench -p MemoryMax=2G -p EnvironmentFile=$E -p EnvironmentFile=$(dirname $E)/credentials/openrouter.env \
+  -E PYTHONPATH=$SRC -E ME4_OPENROUTER_BASE=http://127.0.0.1:8790/v1 -E ME4_BENCH_BUDGET_USD=<approved> \
   -E ME4_BENCH_LEDGER=%h/bench-state/openrouter-ledger.jsonl \
   $PY -m me4_voice.bench_adapter --state %h/bench-state --tessdata $TESS --bge-model $BGE
 curl -s http://127.0.0.1:8000/health

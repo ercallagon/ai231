@@ -47,6 +47,9 @@ PRICE_GUARD = "ME4_BENCH_BUDGET_USD"  # optional ceiling on this adapter's summe
 
 
 def version():
+    release = Path(__file__).resolve().parents[2] / "RELEASE"  # an installed Pi release has no .git
+    if release.is_file():
+        return release.read_text().strip()[:12] or "unknown"
     try:
         return subprocess.run(["git", "rev-parse", "--short=12", "HEAD"], cwd=Path(__file__).parent,
                               capture_output=True, text=True, timeout=5).stdout.strip() or "unknown"

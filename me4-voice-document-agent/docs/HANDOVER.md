@@ -1,5 +1,18 @@
 # Handover: Swift ME4 after the first Pi live acceptance
 
+## Swift 1.3.6 installed; benchmark readiness (2026-12-02)
+
+**Installation.** The interrupted update had finished on disk: `pi-lan.env` already pointed at `2dcc543e5eb3`, and the backup `20261202-013436-before-2dcc543e5eb3` held units, configuration, databases and the active upload index. The Pi had rebooted and joined the other Wi-Fi network; ask the owner for its address. `swift update` reported 1.3.6 up to date without rebuilding. `swift doctor` passed every check: checksums, environment, models, and the OpenRouter, Deepgram, Tavily and GitHub keys. `swift start --mode disarmed` reached ready in 8.6 s (internal 3.4 s), with all three services active, unauthenticated HTTPS returning 401, and no throttling. The 1.3.6 CLI read the active Marrowfen upload (13 sources, 4,248 passages, 1,727 vectors, paused with the earlier "Resume" message), and the jobs and checkpoint databases are intact. Rollback target: release `566e485467e2` and that backup (`./swift rollback`; not exercised).
+
+**Benchmark and document intelligence.** See BENCHMARK, Rounds 6 and 7, and DECISIONS.
+- *Benchmark-only policy:* the score-aware policy is evidence only, on branch `codex/bench-answer-policy-experiment`, never released.
+- *Verifier corrections:* general corrections for long quotes, OCR damage and dates are safe but did not raise correctness on fresh questions. They are on branch `codex/verifier-false-rejections`, not promoted.
+- *On `main`:* the adapter's `/health` release version, three stale test doubles, and `experiments/benchmark/experiment_g.py`.
+- *Pi:* crb `eef79dd` and the dev packs are on the Pi, and a $0 mock smoke run passed 30/30.
+- *Credit:* about $1.1 of OpenRouter credit is left. Top up before any further live work or the official run.
+
+**Next highest-impact weakness:** multi-part synthesis. Compare-contrast questions were 0/30 correct and open-ended ones 8/36. BENCHMARK Round 7 gives a bounded experiment.
+
 ## Swift 1.3.5 consolidated qualification
 
 Release preparation retained the three-thread BGE champion. The initial laptop gate exposed three regressions. Year grounding now recognizes a textual dateline whose year and clock were joined during extraction, without treating arbitrary digit strings as years. Host detection no longer mistakes a named `.csv` or other supported local file for a bare public domain. Mixed synthesis passes its token budget through the existing metered completion interface. Release fixtures now exercise the structured mixed answer, independently audited artifacts and current-turn authorization for publication.
