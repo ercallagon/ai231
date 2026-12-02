@@ -1,5 +1,14 @@
 # Handover: Swift ME4 after the first Pi live acceptance
 
+## Swift 1.3.11 published and installed (2026-12-02)
+
+- Release `f7453eaa7b17`, tag `me4-capability-rc-f7453eaa7b17`, updater manifest commit `7c16db0`. Two local code-only builds and a fresh GitHub clone build matched byte for byte. The 140-wheel ARM64 fallback passed the offline hash-locked install dry run. Both digests are in [release.json](../deploy/pi/release.json). The push range and code-only archive passed restricted-path and credential-signature scans.
+- Laptop affected-path qualification: 175 passed, 7 skipped, 127 subtests passed in 105.47 s. On the Pi, `swift update` verified the bundle, reused the existing aarch64 Python 3.13.5 environment and passed preflight. Dashboard, worker and echo cancellation services were active, readiness took 1.6 s, and the unauthenticated HTTPS dashboard returned 401 as expected. The updater restored the already-running session. Boot start remains off.
+- Existing Corvane index: same active import, 5 files and 10 passages, dense index ready. The permit query retrieved Inspector R. Okafor's evidence with a matching original digest at `Corvane_permit_scan.png` · image. The worker heartbeat was current and the task snapshot matched before and after (3 completed, 2 historical failures). This smoke exercised local retrieval and durable status, with no provider calls or corpus ingestion. Logs are under ignored `scratch/release-1.3.11/`.
+- Rollback: `swift rollback` restores 1.3.10 from `var/runtime/backups/20261202-175701-before-f7453eaa7b17`. The previous release, configuration, databases, task checkpoints and upload state are retained. Start manually after a rollback if needed.
+
+**Next session:** Run [FINAL-ACCEPTANCE §3](FINAL-ACCEPTANCE.md#3-physical-voice-session-one-sitting-about-15-minutes) in one sitting after the owner is present and authorizes live speech usage. Use the installed Corvane set. Start the voice-log capture and a room recording before the first wake. Then run A1–A7 and the five class latency prompts three times each. Record audible wake, timer and barge-in, plus acknowledgement and substantive first audio separately. The prior GitHub demonstrations are accepted. The official class benchmark is a separate gate with its own judge key and budget approval.
+
 ## 1.3.11 GitHub reliability closeout (2026-12-02)
 
 Both recorded blockers are closed on the laptop. Only exact repository identifiers from this conversation's verified task receipts are exempt from the GitHub goal figure check. Their digits cannot justify a factual claim. The GitHub worker plans from the current user instruction and verified repository state. An earlier instruction cannot authorize a new issue or release, quoted text does not authorize an action, and continuing a durable job requires a current, explicit request.
@@ -12,7 +21,7 @@ Both recorded blockers are closed on the laptop. Only exact repository identifie
 
 The first live turn revealed two submissions of the same GitHub job. Readback prevented duplicate remote writes. The per-turn queue guard passed focused offline replay, and live continuation reused the existing remote writes. Evidence is under ignored `scratch/live-1311-reliability/` (`results.jsonl` and `openrouter-ledger.jsonl`). The run used 14 billed OpenRouter calls totaling $0.01450, zero Tavily and zero Deepgram. Offline tests: 71 passed, 15 optional MCP-binary variants skipped, 46 subtests passed. The final queue-guard change passed the three blocker tests and six subtests.
 
-The two application blockers no longer prevent preparing 1.3.11. Normal release qualification and publication remain pending. The installed 1.3.10 and the earlier research-to-site evidence were preserved.
+The two application blockers were cleared before the 1.3.11 release. The earlier research-to-site evidence was preserved.
 
 ## Closeout checkpoint: cold readiness, benchmark gates and the 1.3.7 candidate (2026-12-02)
 

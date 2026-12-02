@@ -1,6 +1,10 @@
 # Submission checkpoint
 
-## 1.3.11 candidate: task reliability and live GitHub workflow (2026-12-02, laptop, not released)
+## 1.3.11 release (2026-12-02, installed on Pi)
+
+`f7453eaa7b17` passed the laptop affected-path gate (175 passed, 7 skipped) and the Pi updater's verified code-only install and ARM64 preflight. Service health, the unchanged Corvane index and original citation, and durable task readback passed. Boot start remains off, and the 1.3.10 rollback backup is present. [Exact release, measurements and next session](HANDOVER.md#swift-1311-published-and-installed-2026-12-02).
+
+## 1.3.11 candidate: task reliability and live GitHub workflow (2026-12-02, laptop)
 
 **Changes on top of the consolidated candidate:**
 - `940a903`: Sol's explicit-domain web fast path.
@@ -22,7 +26,7 @@
 
 **Blocker retest:** Issue creation, release creation, status and deletion-only approval passed through the authenticated laptop runtime. Both disposable repositories returned HTTP 404 on the final authenticated readback. A duplicate job submission found during the test now has an offline-verified per-turn guard. [Exact measurements and evidence](HANDOVER.md#1311-github-reliability-closeout-2026-12-02).
 
-**Open:** Complete normal 1.3.11 release qualification and publication under [FINAL-ACCEPTANCE](FINAL-ACCEPTANCE.md). 1.3.10 stays installed.
+**Open:** The consolidated physical voice and class latency session, then the separately authorized official benchmark. The disposable-repository workflow already has accepted evidence.
 
 ## Isolated explicit-domain voice routing pilot
 

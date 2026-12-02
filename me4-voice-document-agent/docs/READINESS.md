@@ -5,7 +5,7 @@ This is the authoritative readiness record against the original requirements:
 - the original ME4 objectives (`Swift_ME4_Baseline_3_Autonomous_Prompt.md`, section 2);
 - the final capability brief (`Swift_ME4_Final_Capability_Completion.md`, sections 2–9).
 
-**Baseline.** Swift 1.3.10 (`2c05df97385f`) is installed on the Pi and remains the fallback; `swift rollback` returns to 1.3.9. The consolidated candidate on `main` is not released. It adds:
+**Baseline.** Swift 1.3.11 (`f7453eaa7b17`) is installed and healthy on the Pi. `swift rollback` returns to 1.3.10 (`2c05df97385f`). The update preserved the Corvane index and original source, task records and boot-start-off policy. [Release qualification](HANDOVER.md#swift-1311-published-and-installed-2026-12-02). The consolidated release includes:
 - `8ff8dc2`: task status names the newest task;
 - `31f5781`: Codex's `70c9ee0`, connected-capability tool filtering;
 - `8f4ffc7`: overlapped web fallback search;
@@ -15,7 +15,7 @@ Router compression `5fbe2d5` was held, not promoted ([PROMPT-CONTEXT-COMPARISON]
 
 **Out of scope here.** Prompt and context engineering, history management and citation preservation belong to Codex's parallel work and are not reassessed.
 
-**Method.** Everything below comes from existing records. Nothing was re-run.
+**Method.** Existing live capabilities retain their original evidence. The 1.3.11 release gate added affected-path checks, ARM64 preflight and a minimal Pi index and durable task smoke.
 
 **Labels**
 
@@ -88,17 +88,17 @@ Evidence paths are relative to `docs/` unless noted. `B1-Cxx` refers to [pi-live
 Ordered by impact on the submission.
 
 1. **Official benchmark not run (38).** Set the judge key as instructed (owner-only file), approve the budget, then run one `crb run`. About 2–2.5 h, ~$3.4.
-2. **Physical voice items (2, 4, 6, 8; G19–G21).** Run the 5-minute session already prepared (wake word, follow-up, barge-in, repeated wake, document answer, 20 s timer) with the log capture on. It closes:
+2. **Physical voice items (2, 4, 6, 8; G19–G21).** Run the prepared 15-minute [functional and class latency session](FINAL-ACCEPTANCE.md#3-physical-voice-session-one-sitting-about-15-minutes) with voice-log capture and a room recording. It covers:
    - the audible timer;
    - G20/G21;
    - barge-in timing on the Pipecat host;
-   - first-audio latency on 1.3.10 (29).
+   - acknowledgement and substantive first-audio latency on 1.3.11 (29).
 3. **Large-corpus scalability (31): not mandatory.** Neither the class template nor the class benchmark sets an upload size; the benchmark needs each pack ingested within 60 min, and a 2,942-page pack took 29.3 min. The 668 MiB targets are our own Baseline 3 goals. Record the 2026-11-29 failure as historical and the qualified sizes as the claim ([FINAL-ACCEPTANCE](FINAL-ACCEPTANCE.md#large-upload-retest-668-mib-not-mandatory)).
-4. **GitHub Pages (15).** Add *Pages: Read and write* to the existing fine-grained token, as GitHub's own 403 reply asks; the token value does not change. Then run the research → artifact → publish demonstration ([FINAL-ACCEPTANCE](FINAL-ACCEPTANCE.md) step 2) on a disposable public repository. The laptop credential name mismatch (`ME4_GITHUB_API_KEY` vs `ME4_GITHUB_TOKEN`) was corrected on 2026-12-02 without exposing the value.
-5. **First-audio latency (29).** Release the candidate, then measure first audio in the voice session (2). The next largest delays are:
+4. **GitHub workflow (15) qualified on laptop.** The existing research-to-Pages run returned anonymous HTTP 200. The follow-up issue, release, status and scoped deletion passed the separate disposable-repository run. [Live evidence](STATUS.md#1311-candidate-task-reliability-and-live-github-workflow-2026-12-02-laptop).
+5. **First-audio latency (29).** Measure substantive first audio in the voice session (2). The next largest delays are:
    - the router call on non-fast-path turns (0.9–2.0 s);
    - verified answers that are spoken only after verification ends.
-6. **Release the consolidated candidate** as 1.3.11 ([FINAL-ACCEPTANCE](FINAL-ACCEPTANCE.md) step 1), with `swift rollback` to 1.3.10 available.
+6. **Release gate passed.** 1.3.11 is installed and qualified for the next session. `swift rollback` to 1.3.10 is available.
 8. **ME3-parity gaps in autonomous task handling** (recorded 2026-11-29 live and 2026-12-02; the implementation is frozen, so these are listed, not fixed):
    - **GitHub failures lose GitHub's reason.** `GitHubClient.rest` raises "GitHub returned HTTP 403 for POST …" without GitHub's message or `x-accepted-github-permissions`. A permission failure was also labelled `retryable: true`, although it cannot succeed until the owner acts. Minimum fix: carry the message and accepted permissions into the error, and classify 401/403 permission failures as not retryable.
    - **Follow-up edit took three agent attempts.** "Also show Kelvin on that page" first tried to edit an unfinished site, then started a GitHub task that the scope check refused, then made a repository edit that waited for an approval the typed instruction should already have granted. The context part was fixed (`5e23e61`); the approval step for a typed, in-scope edit remains. Step 2c of the demonstration measures it.
