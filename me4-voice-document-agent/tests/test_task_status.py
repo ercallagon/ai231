@@ -79,6 +79,26 @@ class TaskStatusTests(Corpus):
         website = self.ask("How's the website going?")
         self.assertEqual([t["id"] for t in website["tasks"]], [self.tide, self.recipe])
 
+    def test_the_newest_completed_task_leads_over_older_unfinished_ones(self):
+        """Pi 1.3.10: a site task failed its checks, a newer one completed, and "How's the website going?" answered
+        only about the failed one. With nothing running, the newest task leads (as ME3 lists newest first)."""
+        db = str(self.tmp / "newest.sqlite")
+        jobs.initialize(db)
+        make(db, "site_task", {"goal": "Water-saving tips page", "conversation_id": "c"}, "failed",
+             error=json.dumps({"step": "retest", "message": "Check 3 failed"}))
+        result = {"answer": "Built", "manifest": [{"path": "index.html"}],
+                  "tests": {"passed": True, "checks_run": 2, "checks_passed": 2}}
+        make(db, "site_task", {"goal": "Kestrel-64 relay page", "conversation_id": "c"}, "completed",
+             result=json.dumps(result))
+        reply = self.ask("How's the website going?", task_status.Desk(db, "c"))
+        self.assertTrue(reply["answer"].startswith(task_status.describe(next(
+            job for job in jobs.overview(db) if job["status"] == "completed"))), reply["answer"])
+        self.assertIn("Kestrel", reply["answer"])
+        self.assertIn("Water", reply["answer"], "the older failure is still reported, after it")
+        self.assertEqual([t["status"] for t in reply["tasks"]], ["completed", "failed"])
+        running = self.ask("How's the website going?")  # the shared corpus: live work still leads
+        self.assertNotIn("Moon", running["answer"].split(".")[0])
+
     def test_finished_lists_only_completed_work_and_names_the_rest(self):
         answer = self.ask("What did you finish?")["answer"]
         self.assertTrue(answer.startswith("The site task “Moon phase page” is finished: 2 files built and tested, "

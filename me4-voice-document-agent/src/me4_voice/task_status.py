@@ -161,6 +161,14 @@ class Desk:
     def status(self, found):
         live = [job for job in found if job["status"] in ("queued", "running", "awaiting_approval")]
         attention = [job for job in found if job["status"] in ("interrupted", "failed")]
+        newest = max(found, key=lambda job: job["created_at"], default=None)
+        if not live and newest is not None and newest["status"] == "completed" and attention:
+            # Pi 1.3.10 (2026-12-02): "How is my website task going?" right after a site task completed answered
+            # with an older failed one and never the new result. As in ME3 (newest task first), the latest task leads
+            # and older unfinished ones follow.
+            older = [job for job in attention if job is not newest][:2]
+            return self.answer(describe(newest) + " Older and not finished: " + " ".join(describe(job) for job in older),
+                               None, [newest, *older])
         shown = (live + attention)[:4]
         if not shown:
             last = next((job for job in found if job["status"] == "completed"), None)
