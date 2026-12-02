@@ -7,6 +7,8 @@ answer from old pages, failed retrievals, unsupported claims and unbounded fallb
 from datetime import date
 import json
 import re
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -29,11 +31,22 @@ BLOCKED = {"url": "https://paywalled.example/story", "raw_content": None, "conte
 
 class FakeTavily:
     def __init__(self, *responses):
-        self.responses, self.plans = list(responses), []
+        self.responses, self.plans, self.first, self.served = list(responses), [], None, False
+        self.lock = threading.Lock()
 
     def __call__(self, question, domains=(), **plan):
-        self.plans.append(plan)
-        reply = self.responses.pop(0) if self.responses else []  # an exhausted double returns no results
+        # Replies follow the plan order, not the call order: the first fallback of a time-sensitive question is
+        # searched alongside the first search, as the real API answers each query on its own.
+        with self.lock:
+            if self.first is None:
+                self.first = self.responses.pop(0) if self.responses else []
+            if not plan and not self.served:
+                self.served = True
+                self.plans.insert(0, plan)
+                reply = self.first
+            else:
+                self.plans.append(plan)
+                reply = self.responses.pop(0) if self.responses else []  # an exhausted double returns no results
         if isinstance(reply, Exception):
             raise reply
         return {"results": reply, "usage": {"credits": 2 if plan.get("depth") == "advanced" else 1}}, 12.0
@@ -177,13 +190,32 @@ class TimeAwareResearchTests(unittest.TestCase):
                                                                                      "2026-04-22"))
         self.assertIn("European Service Module", result["answer"])
         self.assertEqual(prefers_april.calls, [["W3", "W2", "W1"], ["W3", "W2"]], "newest first, then newer only")
-        self.assertEqual(result["provider_requests"], {"tavily": 1, "openrouter": 2})
+        self.assertEqual(result["provider_requests"], {"tavily": 2, "openrouter": 2},
+                         "the overlapped first fallback search was sent, so it is counted even though unused")
+        self.assertEqual(result["attempts"][-1]["outcome"], "prefetched_unused")
         self.assertEqual(result["usage"]["openrouter"][0]["cost"], 0.002, "both selections are metered")
 
         tavily = FakeTavily([april, unrelated], [])
         result = self.run_research("What's the latest news on Artemis?", tavily, prefers_april)
         self.assertEqual(result["as_of"], "2026-04-22", "a newer page that doesn't answer leaves the older answer")
         self.assertTrue(result["answer"].startswith("The newest source I found is from 22 April 2026"))
+
+    def test_the_first_fallback_search_of_a_latest_question_overlaps_the_first_search(self):
+        """Live WSL 2026-12-02: Tavily took 2.6-5.6 s per search and 'latest' questions searched twice in sequence."""
+        tavily = FakeTavily([ARTEMIS_OLD], [ARTEMIS_NEW])
+
+        def slow(question, domains=(), **plan):
+            time.sleep(0.4)
+            return tavily(question, domains, **plan)
+        started = time.perf_counter()
+        result = self.run_research("What's the latest NASA Artemis update?", slow, model_quoting(r"Artemis"))
+        elapsed = time.perf_counter() - started
+        self.assertEqual((result["status"], result["as_of"]), ("answered", "2026-11-18"))
+        self.assertEqual(tavily.plans, [{}, {"topic": "news", "time_range": "year"}])
+        self.assertLess(elapsed, 0.7, "two 0.4 s searches ran together, not one after the other")
+        plain = FakeTavily([ELECTION_2026])
+        self.run_research("Who won the 2026 Senate election in Michigan?", plain, model_quoting(r"won the"))
+        self.assertEqual(plain.plans, [{}], "a question without a recency need never pays for an extra search")
 
     def test_searching_continues_while_it_can_help_and_stops_at_the_global_bounds(self):
         stale = [{"url": f"https://old{n}.example/a", "published_date": "2025-01-0%d" % (n + 1),

@@ -1,6 +1,7 @@
 """Standalone web research with source-backed quotes."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from functools import partial
@@ -617,9 +618,19 @@ def research(question, domains=(), today=None, *, authority_question=None, requi
         if resolution_usage is not None:
             usage["openrouter"].append(resolution_usage)
     seen, hosts, result, held, plan, plans, retried, repeats = set(), set(), None, None, {}, None, False, 0
+    # Time-sensitive questions usually need their first fallback search (live WSL 2026-12-02: "latest news about
+    # the Raspberry Pi 5" searched 3.2 s, selected, then searched news 3.8 s). Tavily takes 2.6-5.6 s per call, so
+    # that first fallback starts alongside the first search; the loop still decides whether to use it. At most one
+    # extra credit, counted below even when unused.
+    first_fallback = next(search_plans(need, set()), None) if (need["recent"] or need["window_days"]) and not scoped else None
+    pool = ThreadPoolExecutor(max_workers=1) if first_fallback else None
+    prefetched = pool.submit(gather, question, domains, **first_fallback) if pool else None
     while (not scoped or domains) and len(attempts) < MAX_SEARCHES and len(usage["openrouter"]) < MAX_SELECTIONS:
         try:
-            gathered = gather(question, domains, **plan)
+            if prefetched is not None and plan == first_fallback and not retried:
+                gathered, prefetched = prefetched.result(), None
+            else:
+                gathered = gather(question, domains, **plan)
         except SearchError as error:
             attempts.append({"plan": plan or {"topic": "general"}, "outcome": "search_failed", "error": str(error)})
             result = abstain("search_failed") | {"answer": error.spoken}
@@ -665,6 +676,12 @@ def research(question, domains=(), today=None, *, authority_question=None, requi
         spent = sum(int((u or {}).get("credits") or 1) for u in usage["tavily"])
         if spent + (2 if plan.get("depth") == "advanced" else 1) > MAX_CREDITS:
             break
+    if prefetched is not None:  # not needed after all: its credit is still spent; never wait for it
+        finished = prefetched.done() and prefetched.exception() is None
+        usage["tavily"].append(prefetched.result()["usage"] if finished else {"credits": 1, "estimated": True})
+        attempts.append({"plan": first_fallback, "outcome": "prefetched_unused"})
+    if pool:
+        pool.shutdown(wait=False)
     if held is not None and (result["status"] != "answered" or (result["as_of"] or "") <= (held["as_of"] or "")):
         result = held
     if result is None or (scoped and result["status"] != "answered" and result.get("reason") in {

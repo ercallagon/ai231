@@ -7,6 +7,7 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
 from me4_voice import agent
@@ -483,7 +484,10 @@ class RoutingContextAndCapabilityTests(unittest.TestCase):
             result = agent.turn(self.db, question, history=prior)
         self.assertEqual((result["route"], result["status"], result["answer"]), ("web", "answered", city))
         self.assertEqual((result["sources"][0]["quote"], model.call_count), (city, 3))
-        self.search.assert_called_once_with(f"Canberra: {question}", ())
+        # "current" is time-sensitive, so the first fallback (news) is searched alongside, with the same scoped query
+        self.assertEqual(sorted(map(str, self.search.call_args_list)), sorted(map(str, [
+            unittest.mock.call(f"Canberra: {question}", ()),
+            unittest.mock.call(f"Canberra: {question}", (), topic="news", time_range="year")])))
 
     def test_document_agreement_reuses_g15_verified_path_instead_of_agent_routing(self):
         from me4_voice.index import ingest
