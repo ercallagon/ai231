@@ -943,7 +943,7 @@ Each gate has a procedure in [../deploy/pi/ACCEPTANCE.md](../deploy/pi/ACCEPTANC
    - An official GitHub MCP read.
    - A SIGKILL mid-task resume.
    - Approve one plan and reject another, on the owner's named test repository only.
-9. **Official class benchmark**, only after the owner authorizes it. It needs about $1.4–1.9 of system inference, the class judge key (judges about $1.90), and a 1.2 GB `crb fetch` on the Pi. First run the $0 smoke: `crb check --smoke --no-judge` and `crb run --smoke --no-judge` must give 30/30 with proxy cost equal to the adapter ledger. Then run `crb check && crb run` (`--official`, never `--full`). Exact commands and gates: [BENCHMARK.md](BENCHMARK.md#pi-setup-preflight-and-smoke-for-the-next-pi-session-not-run).
+9. **Official class benchmark**, only after the owner authorizes it. It needs about $1.4–1.9 of system inference, the class judge key (judges about $1.90), and the official packs, which are already fetched and SHA-256-verified on the Pi (BENCHMARK, "Official dataset readiness"). First run the $0 smoke: `crb check --smoke --no-judge` and `crb run --smoke --no-judge` must give 30/30 with proxy cost equal to the adapter ledger. Then run `crb check && crb run` (`--official`, never `--full`). Exact commands and gates: [BENCHMARK.md](BENCHMARK.md#pi-setup-preflight-and-smoke-for-the-next-pi-session-not-run).
 10. **Grading artifacts and the release record.**
     - Add a "Pi (this run)" table to STATUS and append the rows, labelled `pi` or `official_benchmark`, to `evidence/results.json` and `.csv`.
     - Update README's "Known limitations".

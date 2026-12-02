@@ -875,7 +875,8 @@ crb run --smoke --no-judge
 # ~/swift-me4/src/me4-voice-document-agent/experiments/benchmark/mock_llm.py; run it with: python3 -I mock_llm.py 8791),
 # e.g. CRB_UPSTREAM=http://127.0.0.1:8791 crb run --smoke --no-judge (label the result mock)
 
-# 4. Official run, only after approval: needs `crb fetch` (1.2 GB) and the class judge key
+# 4. Official run, only after approval. The official packs are already fetched on the Pi (see "Official dataset
+#    readiness" below); it needs only the class judge key and the approved budget
 export CRB_JUDGE_KEY=...      # from the teaching team
 crb check && crb run          # default mode is --official; never --full
 ```
@@ -891,6 +892,19 @@ Status on 2026-11-29: Swift 1.3.1 is installed on the Pi and completed live batc
 | Pi memory and thermals | Adapter under `MemoryMax=2G`; crb health shows no throttling during ingest. Swift's production services may need to stay idle during the run. |
 | Official run | The approved budget is set as `ME4_BENCH_BUDGET_USD`; the class judge key is provided; `crb run` completes; the report is kept. |
 | Keys and authorizations | The OpenRouter key is already in `pi-lan.env`. Still needed: an authorized system budget for the official run (about $1.4–1.9, above this task's $0.0908), the teaching team's `CRB_JUDGE_KEY` (judges about $1.90), and permission to download the 1.2 GB packs on the Pi. |
+
+
+## Official dataset readiness on the Pi (2026-12-02, verified, $0)
+
+The class-v1 packs are already in `~/crb-data/packs` on the Pi (fetched 2026-12-02 12:52, 1.2 GB), so no `crb fetch` remains. Every file was checked against its pack manifest's SHA-256: none missing, none mismatched.
+
+| Pack | Files | Pages | Questions | Qrels |
+| --- | --- | --- | --- | --- |
+| `vidore_v3_hr` | 2,222 | 1,110 | 318 | 1,731 |
+| `vidore_v3_computer_science` | 2,722 | 1,360 | 215 | 1,049 |
+| `crag_task1` | 13,351 | 6,675 | 1,335 | — |
+
+`crb check --no-judge` (official mode) reports all three packs present; its only failure is the adapter, which runs only during a benchmark. The $0 mock smoke on installed 1.3.9 gave 10/10 checks and 30/30 answers with 0 errors (adapter peak 279 MiB, 51.8 °C, not throttled). Remaining before the official run: the class judge key (stored owner-only in `~/.config/crb/judge.env` and sourced only in the `crb` shell, never in Swift's configuration) and the approved `ME4_BENCH_BUDGET_USD`. OpenRouter credit on 2026-12-02: $10.06, against a projected $1.3–2.0 of system inference plus about $1.9 of judging.
 
 ## Benchmark observations (reported separately; nothing was changed in crb)
 

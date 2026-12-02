@@ -1,5 +1,11 @@
 # Submission checkpoint
 
+## Swift 1.3.10 accepted as the baseline
+
+The owner accepted 1.3.10 (`2c05df97385f`, installed on the Pi; `swift rollback` returns to 1.3.9). On the Pi, a new upload of the same five small files completed in 3.2 s, OCR'd exactly the greyscale permit, and answered all five questions (permit: Inspector R. Okafor, 3 June 2026; chair, 1915 total, sign 7, 1,197 inspections) for $0.0035. A reused site-task request, "Build a simple one-page website about the Kestrel-64 relay.", completed in 4.7 s with 2 of 2 browser checks passed. Startup stays manual by owner decision (`swift start`; boot start off). The official benchmark packs are already on the Pi and verified (BENCHMARK, "Official dataset readiness"). Pending: the short physical voice session and the official run.
+
+**Local, not released:** `8ff8dc2` answers "How is my website task going?" with the newest task when nothing is running; the Pi answered with an older failed task instead. A replay on a snapshot of the Pi's jobs database now opens with the completed Kestrel-64 task.
+
 ## Swift 1.3.10: empty OCR results are never reused
 
 Pi acceptance of 1.3.9 found that a fresh upload reused the 1.3.8 index's "OCR done, no text" state for the greyscale permit scan by file digest, so the 1.3.9 greyscale OCR never ran (`ocr examined 0`; the permit abstained while the docx, xlsx, txt and photo answered). `338c886` ignores an empty seed OCR result; its focused test fails without the fix. Tag `me4-capability-rc-2c05df97385f`; code-only on `2dcc543e5eb3` SHA-256 `8c37861d…c574` (two identical builds), full `3ecee797…5e91`. No full suite was run for this one-line change (owner decision); `test_seed_reuse.py` and `test_pi_setup.py` pass (35 passed, 2 skipped).
