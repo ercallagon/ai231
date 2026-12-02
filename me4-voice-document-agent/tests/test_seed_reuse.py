@@ -175,3 +175,24 @@ class SeedReuseTests(unittest.TestCase):
                             (np.full(progressive.DIMENSIONS, np.nan, dtype="<f4").tobytes(),))
         self.assertEqual(progressive.adopt_enrichment(db, package), (1, 1))
         self.assertEqual(progressive.status(db)["state"], "enriching")
+
+
+class EmptySeedOCRTests(SeedReuseTests):
+    def test_an_image_the_seed_left_unread_is_ocred_again_not_adopted_as_empty(self):
+        import pymupdf
+
+        old, new = self.base / "old", self.base / "new"
+        for root in (old, new):
+            root.mkdir()
+            pixmap = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, 16, 16), 0)  # a greyscale scan
+            pixmap.clear_with(200)
+            (root / "permit_scan.png").write_bytes(pixmap.tobytes("png"))
+        seed = self.enterContext(closing(sqlite3.connect(self.base / "old.sqlite")))
+        progressive.publish_native(seed, old, self.settings | {"root": str(old)})
+        with seed:  # 1.3.8 marked a greyscale image done with no OCR text (Corvane on the Pi, 2026-12-02)
+            seed.execute("UPDATE progressive_sources SET ocr_done=1, ocr_error=NULL")
+        db = self.enterContext(closing(sqlite3.connect(self.base / "new.sqlite")))
+        progressive.publish_native(db, new, self.settings | {"root": str(new)})
+        self.assertEqual(progressive.adopt_enrichment(db, self.base / "old.sqlite")[0], 0)
+        self.assertEqual(db.execute("SELECT ocr_done FROM progressive_sources").fetchone()[0], 0,
+                         "the image stays pending, so this release OCRs it")

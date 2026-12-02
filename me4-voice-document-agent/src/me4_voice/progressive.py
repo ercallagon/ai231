@@ -676,6 +676,8 @@ def adopt_enrichment(db, seed_path):
                 seeded = seed.ocr(digest)
             except sqlite3.Error:
                 continue  # invalid package data cannot prevent Pi-native processing
+            if not seeded:  # an empty seed result proves nothing: earlier releases left some images unread (greyscale
+                continue    # scans before 1.3.9), and reusing that would keep this file textless forever
             if any(not isinstance(locator, str) or not isinstance(text, str) for locator, text in seeded.items()):
                 continue
             if any(locator not in seeded or not seeded[locator].startswith(text)
