@@ -1,5 +1,19 @@
 # Handover: Swift ME4 after the first Pi live acceptance
 
+## 1.3.11 GitHub reliability closeout (2026-12-02)
+
+Both recorded blockers are closed on the laptop. Only exact repository identifiers from this conversation's verified task receipts are exempt from the GitHub goal figure check. Their digits cannot justify a factual claim. The GitHub worker plans from the current user instruction and verified repository state. An earlier instruction cannot authorize a new issue or release, quoted text does not authorize an action, and continuing a durable job requires a current, explicit request.
+
+| Live gate on one private disposable repository | Result |
+| --- | --- |
+| Follow-up issue and release | The authenticated agent accepted the numeric repository name by reference. The worker created issue #1 via MCP and published `v1.0.0` via the GitHub API. Independent reads found exactly one open issue with the expected title and one non-draft release. The turn took 18.46 s. The primary job completed 34.50 s after queueing. |
+| Status | “What did you finish?” returned completed status in 0.09 s with zero model calls. The authenticated job detail confirmed the specific completed job and both receipts. |
+| Separately approved deletion after an interrupted instruction | The 5.40 s turn queued a task. After 9.51 s planning, its approval listed only the exact repository deletion. Before approval the repository returned HTTP 200 and the issue and release were unchanged. The approved job finished in 2.95 s with one deletion receipt. The new and previous fixtures both returned HTTP 404. |
+
+The first live turn revealed two submissions of the same GitHub job. Readback prevented duplicate remote writes. The per-turn queue guard passed focused offline replay, and live continuation reused the existing remote writes. Evidence is under ignored `scratch/live-1311-reliability/` (`results.jsonl` and `openrouter-ledger.jsonl`). The run used 14 billed OpenRouter calls totaling $0.01450, zero Tavily and zero Deepgram. Offline tests: 71 passed, 15 optional MCP-binary variants skipped, 46 subtests passed. The final queue-guard change passed the three blocker tests and six subtests.
+
+The two application blockers no longer prevent preparing 1.3.11. Normal release qualification and publication remain pending. The installed 1.3.10 and the earlier research-to-site evidence were preserved.
+
 ## Closeout checkpoint: cold readiness, benchmark gates and the 1.3.7 candidate (2026-12-02)
 
 ### Redundant vector computation removed (on `main`, in 1.3.7)

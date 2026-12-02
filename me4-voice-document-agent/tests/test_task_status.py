@@ -50,7 +50,7 @@ class Corpus(unittest.TestCase):
     def ask(self, text, desk=None):
         command = task_status.command(text)
         self.assertIsNotNone(command, text)
-        return (desk or self.desk).run(*command, fast=True)
+        return (desk or self.desk).run(*command, fast=True, question=text)
 
 
 class TaskStatusTests(Corpus):
@@ -171,6 +171,16 @@ class AgentTaskTests(Corpus):
                  "task_publish": False, "task_edit": False, "action": "", "action_value": "", "task_op": "",
                  "task_ref": ""} | fields
         return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(value)}}], "usage": {}}, 2.0
+
+    def test_fresh_turn_cannot_resume_a_previous_job_even_if_router_requests_it(self):
+        with patch.object(agent.openrouter, "request_completion",
+                          return_value=self.reply(task_op="continue", task_ref="recipe")):
+            response = agent.turn(str(self.docs), "Check the repository settings.", desk=self.desk)
+        self.assertEqual(response["reason"], "continue_required")
+        self.assertEqual(jobs.get(self.db, self.recipe)["status"], "interrupted")
+        response = agent.turn(str(self.docs), "Could you resume the recipe task?", desk=self.desk)
+        self.assertEqual(response["tasks"][0]["id"], self.recipe)
+        self.assertEqual(jobs.get(self.db, self.recipe)["status"], "queued")
 
     def test_common_phrases_need_no_model_and_paraphrases_use_the_router(self):
         with patch.object(agent.openrouter, "request_completion", side_effect=AssertionError("model called")):

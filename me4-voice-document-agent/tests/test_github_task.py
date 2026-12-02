@@ -186,6 +186,22 @@ class GitHubTaskTests(unittest.TestCase):
         self.assertEqual(job["status"], "completed", job["error"])
         self.assertNotIn("swift-test/scratch-demo", self.fake.repos)
 
+    def test_stale_issue_and_release_are_rejected_before_deletion_approval(self):
+        self.fake.add_repo("swift-test/scratch-demo")
+        delete = ("delete_repository", "scratch-demo", {"confirm_name": "scratch-demo"})
+        stale = [("create_issue", "scratch-demo", {"title": "Old work"}),
+                 ("create_release", "scratch-demo", {"tag": "v2.2.2"})]
+        for operation in stale:
+            with self.subTest(operation=operation[0]):
+                job = self.start("Delete scratch-demo", Planner(operation, delete),
+                                 context=["swift-test/scratch-demo"])
+                self.assertEqual(job["error"]["code"], "plan_refused")
+                self.assertIn("current instruction does not authorize", job["error"]["message"])
+                self.assertNotIn("awaiting_approval", [e["event"] for e in jobs.get(self.db, self.job_id, True)["events"]])
+        job = self.start('Open an issue in scratch-demo titled "Publish release v2.2.2"', Planner(*stale))
+        self.assertEqual(job["error"]["code"], "plan_refused")
+        self.assertEqual(self.fake.writes(), [])
+
     def test_issues_comments_and_forks_reach_a_named_public_repository_of_another_owner(self):
         upstream = self.fake.add_repo("octo/lib")
         upstream["issues"].append({"number": 4, "title": "Docs", "state": "open",

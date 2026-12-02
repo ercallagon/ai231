@@ -880,7 +880,7 @@ async def research_query(request):
 def submit_task(jobs_db, conversation, task, origin="voice"):
     """Start the agent's background task: a GitHub task, or a site task (an edit continues this conversation's)."""
     if task.get("kind") == github_task.KIND:
-        request = {"instruction": task["instruction"], "goal": task["goal"], "origin": origin,
+        request = {"instruction": task["instruction"], "origin": origin,
                    "context_repositories": jobs.conversation_repositories(jobs_db, conversation) if conversation
                    else []}
         if conversation:

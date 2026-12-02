@@ -276,6 +276,32 @@ class LoopTests(unittest.TestCase):
         self.assertTrue(result["answer"].startswith("Should I stop the site task"))
         self.assertEqual(jobs.get(self.jobs_db, tide["id"])["cancel_requested"], 0)
 
+    def test_only_verified_repository_identifiers_are_exempt_from_the_task_number_guard(self):
+        submitted = []
+        repo = "test-owner/notes-1783"
+
+        def submit(task):
+            submitted.append(task)
+            return {"id": "test", "kind": "github_task", "status": "queued"}
+
+        state = agent_loop.Loop(self.db, desk=self.desk, submit=submit)
+        question = 'In that repository, open an issue "Improve the chart".'
+        with patch.object(jobs, "conversation_repositories", return_value=[repo]) as receipts:
+            for goal in (f"Open an issue in {repo.upper()} with 1783 sales.",
+                         "Open an issue in another-owner/notes-1783.",
+                         "Open an issue in notes-1783.backup.", "Open an issue in notes-4926."):
+                with self.subTest(goal=goal):
+                    self.assertIn("no tool returned", state.use("start_github_task", {"goal": goal}, question)["error"])
+            for name in (repo, f"https://github.com/{repo}", "notes-1783"):
+                state = agent_loop.Loop(self.db, desk=self.desk, submit=submit)
+                self.assertEqual(state.use("start_github_task", {"goal": f"Open an issue in {name}."},
+                                           question)["status"], "answered")
+                duplicate = state.use("start_github_task", {"goal": f"Open an issue in {name}."}, question)
+                self.assertEqual(duplicate["task_id"], "test")
+                self.assertEqual(len(state.receipts), 1)
+            receipts.assert_called_with(self.jobs_db, "conv")
+        self.assertEqual(submitted, [{"kind": "github_task", "instruction": question}] * 3)
+
     def test_tool_and_model_failures_are_reported_truthfully(self):
         with patch.object(research, "search", side_effect=RuntimeError("Tavily returned HTTP 502.")):
             script = Script([call("web_research", query="latest Artemis news")],

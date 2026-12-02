@@ -858,7 +858,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
     elif desk is not None and (answer := desk.confirmed_cancel(question, history)) is not None:
         route, result = "task_status", answer  # "yes" to Swift's own "Should I stop …?"
     elif desk is not None and (command := task_status.command(question)) and (
-            answer := desk.run(*command, fast=True)) is not None:  # no model call; unknown references fall through
+            answer := desk.run(*command, fast=True, question=question)) is not None:  # unknown references fall through
         route, result = "task_status", answer
     elif named_visual or (is_visual_question and (LOCAL_VISUAL.search(question) or visuals or visual_text)):
         # G18: a failed table plan escalated chart OCR to the general agent, bypassing G15's original-pixel
@@ -1022,7 +1022,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             # Swift asks, and only a yes or an explicit request stops it.
             route, result = "clarify", desk.ask_to_cancel(task["ref"])
         elif route == "task_status":
-            result = desk.run(task["op"], task["ref"]) if desk is not None else outcome(
+            result = desk.run(task["op"], task["ref"], question=question) if desk is not None else outcome(
                 "abstained", TASKS_UNAVAILABLE, "tasks_unavailable")
         else:
             result = outcome("abstained", answer, "route_uncertain")

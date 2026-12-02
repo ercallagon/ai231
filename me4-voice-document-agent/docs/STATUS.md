@@ -20,10 +20,9 @@
 | Typed follow-up | Authorized without approval. The requested "checked today" line was refused by the auditor as unsupported, and nothing was published. |
 | Deletion | One approval; GitHub 404 afterwards. |
 
-**Open (next session):**
-1. **"In that repository, open an issue … and publish release v1.0.0" failed.** `start_github_task` was refused twice by `agent_loop.unverified` (`agent_loop.py:199`). The model's goal named the conversation's repository (`swift-me4-demo-1202-144c`), whose digits came from no tool this turn. Fix: count the names of this conversation's own repositories (`jobs.conversation_repositories`) as known text. Then rerun `scratch/live-1311-*/run.py` in a new folder.
-2. **Deletion plan scope creep.** The delete plan also re-added the issue and release from the earlier failed turn; the approval showed it. `github_task` should plan only the current instruction's operations.
-3. **Release 1.3.11** per [FINAL-ACCEPTANCE](FINAL-ACCEPTANCE.md) step 1, after items 1–2 and one passing live rerun. 1.3.10 stays installed.
+**Blocker retest:** Issue creation, release creation, status and deletion-only approval passed through the authenticated laptop runtime. Both disposable repositories returned HTTP 404 on the final authenticated readback. A duplicate job submission found during the test now has an offline-verified per-turn guard. [Exact measurements and evidence](HANDOVER.md#1311-github-reliability-closeout-2026-12-02).
+
+**Open:** Complete normal 1.3.11 release qualification and publication under [FINAL-ACCEPTANCE](FINAL-ACCEPTANCE.md). 1.3.10 stays installed.
 
 ## Isolated explicit-domain voice routing pilot
 

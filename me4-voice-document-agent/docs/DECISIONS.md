@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Separate GitHub references from write authorization (2026-12-02)
+
+Verified task receipts can resolve repository identifiers in the same conversation. Exempt only the matched identifier spans from numeric claim checks. The worker receives the current instruction and read-back repository facts. Model goals and prior commands confer no write authority. A separate explicit continuation request can resume an existing job, and repeated GitHub tool calls share the first queued job for that turn.
+
 ## Evaluate smaller prompts and connected-capability tool exposure separately
 
 Consolidate the connected-capability tool exposure commit `70c9ee0`. Hold router compression `5fbe2d5`: matched live chat and contextual follow-up passed, but the independent document and IEA clauses entered the five-call agent path instead of the two-call combined path. Keep full saved web evidence because short projections lost late-page supporting spans. Preserve the durable task handoff because removing repeated goal facts saved only 50–52 estimated input tokens in two real task traces. [Comparison](PROMPT-CONTEXT-COMPARISON.md)

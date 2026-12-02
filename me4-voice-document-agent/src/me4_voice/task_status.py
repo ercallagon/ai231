@@ -35,7 +35,8 @@ FAST = [
      r"|^what'?s\s+(?:finished|done)|^what\s+is\s+(?:finished|done)", "finished", None),
     (r"^(?:please\s+)?(?:stop|cancel|abort|kill)\s+(?:the|that|this|my)\s+((?:last\s+|current\s+)?"
      r"(?:[\w-]+\s+){0,3}(?:task|job|build|website|site|research))", "cancel", 1),
-    (r"^(?:please\s+)?(?:continue|resume|retry|restart|finish)\s+(?:the|that|this|my)\s+((?:last\s+)?"
+    (r"^(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:continue|resume|retry|restart|finish)\s+"
+     r"(?:the|that|this|my)\s+((?:last\s+)?"
      r"(?:[\w-]+\s+){0,3}(?:task|job|build|website|site|research))", "continue", 1),
 ]
 
@@ -118,6 +119,9 @@ class Desk:
         cutoff = self.clock() - RECENT_S
         return [job for job in jobs.overview(self.jobs_db) if job["updated_at"] >= cutoff]
 
+    def repositories(self):
+        return jobs.conversation_repositories(self.jobs_db, self.conversation) if self.conversation else ()
+
     def context(self):
         """A small, ID-free summary for the router."""
         return [{"kind": job["kind"], "status": job["status"], "about": label(job)} for job in self.jobs()[:5]]
@@ -137,8 +141,13 @@ class Desk:
                 and job["request"].get("conversation_id") == self.conversation]
         return mine or candidates
 
-    def run(self, op, reference="", fast=False):
+    def run(self, op, reference="", fast=False, *, question=""):
         """An agent outcome for one task request, or None when a fast phrase names no known task."""
+        if op == "continue":
+            intent = command(question)
+            if intent is None or intent[0] != "continue":
+                return self.answer("To resume an unfinished job, ask me to continue that task.", "continue_required")
+            reference = intent[1]  # never let the model supply a different job's name
         everything = self.jobs()
         named = bool(tokens(reference))
         found = self.matching(reference, everything) if named else everything
