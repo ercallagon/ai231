@@ -1,3 +1,47 @@
+# Round 8: synthesis review and matched challengers (2026-12-02; laptop, held-out ViDoRe, no official data)
+
+A focused review of mature approaches to Round 7's synthesis weakness, then the cheapest decisive tests. Raw data is in ignored `scratch/bench-readiness/r8/`. The judge was crb's ViDoRe prompt with gpt-5-mini. Fresh picks were compare-contrast and open-ended questions at indices 4, 9, 14, ... (15 per pack, none used before). Generator: Gemini 3.1 Flash Lite.
+
+**Literature screen.**
+
+| Approach (source) | Verdict here |
+| --- | --- |
+| Long context over RAG and Self-Route ([Li et al., EMNLP 2024](https://arxiv.org/abs/2407.16833); [2501.01880](https://arxiv.org/pdf/2501.01880)) | Long context wins when resourced; RAG wins on cost. Already measured: 8 pages answered nothing more (Round 4), and production already uses 8 passages for in-depth questions. Not repeated. |
+| Claim-level citation and verification ([ALCE](https://arxiv.org/pdf/2305.14627), [LongCite](https://arxiv.org/pdf/2408.04568), [VeriCite](https://arxiv.org/pdf/2510.11394), [G-Cite vs P-Cite](https://arxiv.org/html/2509.21557v1)) | Tested as Experiment H; rejected (below). |
+| Query decomposition with per-part retrieval ([2507.00355](https://arxiv.org/html/2507.00355v1); mixed in [2606.05658](https://arxiv.org/pdf/2606.05658)) | Tested for retrieval; rejected (below). |
+| IRCoT, RAPTOR, HippoRAG ([IndexRAG comparison](https://arxiv.org/pdf/2603.16415); RAPTOR weak at corpus scale, [2605.00529](https://arxiv.org/pdf/2605.00529)) | Iterative or graph indexing: extra model calls per page or per hop. Not run; the cheaper decomposition test showed no recall gain. |
+| Reranking, late interaction, visual retrievers ([ViDoRe V3](https://arxiv.org/abs/2601.08620)) | ViDoRe V3 reports gains from textual reranking and late interaction. Already measured or screened for the Pi: MiniLM rerank hurt finance tables; ColBERT, ColPali and contextual retrieval exceed Pi memory or ingestion budgets (round 2 table). Not repeated. |
+
+**Experiment H: claim-level verification** (`experiments/benchmark/experiment_h.py`; gold pages, so retrieval is excluded).
+- *Challenger:* the answer as up to ten standalone claims, each with its own quote, checked one by one by the production verifier. Unverified claims are dropped; the challenger abstains only when none verify.
+- *Unfiltered:* the same claims with no check, a free no-verification ceiling.
+
+| Arm (n=30) | Correct | Partial | Missing | Incorrect | $ / 30 | Median s |
+| --- | --- | --- | --- | --- | --- | --- |
+| Champion: `complete` style, committed verifier | **12** | 7 | 9 | 2 | 0.071 | 3.0 |
+| Claim-level verification | 8 | 15 | 4 | 3 | 0.057 | 2.5 |
+| Claims unfiltered (no verification) | 12 | 11 | 3 | 4 | — | — |
+
+- **Rejected.** Dropping the 41 of 135 claims that failed (31 inexact quotes) turned answers into partial ones.
+- **Verification is not the binding constraint on synthesis.** The champion equals the no-verification ceiling (12 of 30) with half its incorrect answers.
+- **Compare-contrast is 5 of 14 correct on gold pages**, not 0. Round 7's 0/30 was about 8 questions.
+
+**Retrieval completeness** (113 synthesis questions, local and free except decomposition at $0.03). Each cell is the mean share of gold pages retrieved, with the share of questions that got at least one gold page in brackets.
+
+| Ranking | Top 5 | Top 8 |
+| --- | --- | --- |
+| Swift hybrid (current) | 35.8% (70%) | 44.1% (79%) |
+| Decomposed into ≤3 sub-queries, merged round-robin | 35.4% (74%) | 41.3% (79%) |
+
+- Other question types reach 53% at 5. Many synthesis questions have 8-25 gold pages, so a 5-8 page budget cannot hold them.
+- Decomposition is rejected.
+
+**Outcome.** No challenger was promoted, and production code is unchanged.
+
+**Next highest-impact action: completeness of multi-page synthesis within a fixed budget.** Partial answers (7 of 30) and missing gold pages are now the losses, not verification. The one untested lever is a stronger generator for in-depth questions only, on the champion's verifier. Round 6 tested stronger models only on mixed questions in short style. Run a matched 30-question test after a credit top-up (about $0.15).
+
+**Spend.** Round 8 used $0.22 of OpenRouter per the provider (generation, decomposition and judging). The account balance is about $0.88 of $5.00.
+
 # Round 7: general verification and answer quality (2026-12-02; laptop, held-out ViDoRe, no official data)
 
 At the owner's direction, benchmark-oriented experimentation stopped and the findings were applied to Swift's own verifier and written-answer path, `grounded.answer` in `complete` style, which the dashboard and voice document answers use. Raw data is in ignored `scratch/bench-readiness/r7/`. The judge was crb's ViDoRe prompt with gpt-5-mini; labels are approximate.
@@ -21,12 +65,12 @@ At the owner's direction, benchmark-oriented experimentation stopped and the fin
 | Source of loss | Evidence |
 | --- | --- |
 | Retrieval | A gold page was in the top 5 for 27 of 30 end-to-end questions, but only 52% of each question's gold pages were retrieved. All correct end-to-end answers had a gold page. |
-| Synthesis | Compare-contrast **0/30** correct; open-ended 8/36; enumerative 3/10. Extractive 11/22, numerical 5/8, boolean 5/8. |
+| Synthesis | Compare-contrast **0/30** judgments correct; open-ended 8/36; enumerative 3/10. Extractive 11/22, numerical 5/8, boolean 5/8. *Corrected in Round 8:* the 30 compare-contrast judgments covered about 8 distinct questions, run 4 times each. |
 | Visual content | Chart 9/20, image 4/16, infographic 4/24 against text 35/118 correct. The ViDoRe markdown already transcribes these, so captions and page images are not the next lever on this data. No caption or vision spend. |
 | Generator | Round 6: Gemini 3.5 Flash Lite and 3.8 Flash abstained more under strict verification (3.8 Flash 30% gold at 2.3x cost). |
 | Judged incorrect | 5 of 6 were accepted by the committed verifier too: grounded quotes that answer a narrower question than the gold, or a gold figure absent from its page (finance-11, $545M). |
 
-**Next highest-impact weakness: multi-part synthesis** (compare-contrast and open-ended, 55% of questions, 8 of 66 correct). The `complete` style must quote every claim within six quotes. Multi-page answers draw on several pages that are only half retrieved. A bounded next experiment:
+**Next highest-impact weakness (superseded by Round 8): multi-part synthesis** (compare-contrast and open-ended, 55% of judgments, 8 of 66 correct). The `complete` style must quote every claim within six quotes. Multi-page answers draw on several pages that are only half retrieved. A bounded next experiment:
 1. Plan the parts the question asks for.
 2. Retrieve per part (both sides of a comparison).
 3. Answer each part with its own verified quotes.

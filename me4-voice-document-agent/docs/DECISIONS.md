@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Keep the quote-verified written answer for synthesis (2026-12-02)
+
+Claim-level verification (ALCE/VeriCite pattern) and query decomposition were tested on fresh held-out synthesis questions (BENCHMARK Round 8). Neither improved correctness or gold-page recall. The champion matched the unverified ceiling with fewer incorrect answers, so no change is made.
+
 ## General verification before benchmark scoring (2026-12-02)
 
 **Benchmark-only policy (`b32ef27`), kept as evidence on branch `codex/bench-answer-policy-experiment` and never released.** Returning drafts that only verification refused raised ViDoRe end-to-end correct from 17% to 47% on 30 held-out questions. It would make the adapter less strict than Swift's own answers. The owner directed that no benchmark-only relaxation be published, and me4-rag-bench stays an independent final evaluator.

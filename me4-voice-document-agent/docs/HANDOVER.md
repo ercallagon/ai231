@@ -11,7 +11,13 @@
 - *Pi:* crb `eef79dd` and the dev packs are on the Pi, and a $0 mock smoke run passed 30/30.
 - *Credit:* about $1.1 of OpenRouter credit is left. Top up before any further live work or the official run.
 
-**Next highest-impact weakness:** multi-part synthesis. Compare-contrast questions were 0/30 correct and open-ended ones 8/36. BENCHMARK Round 7 gives a bounded experiment.
+**Round 8 (synthesis review).** See BENCHMARK Round 8.
+- *Claim-level verification:* rejected (8 of 30 correct against the champion's 12).
+- *Query decomposition:* rejected (no gold-recall gain).
+- *Verification:* not the binding constraint. The champion matched the no-verification ceiling with fewer incorrect answers.
+- *Round 7 correction:* "0/30 compare-contrast" covered about 8 questions; fresh gold-page compare-contrast is 5 of 14.
+
+**Next highest-impact action:** a matched test of a stronger generator for in-depth questions only, after topping up OpenRouter credit (about $0.88 left).
 
 ## Swift 1.3.5 consolidated qualification
 
