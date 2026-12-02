@@ -1,5 +1,25 @@
 # Handover: Swift ME4 after the first Pi live acceptance
 
+## Swift 1.3.12 published and installed (2026-12-02)
+
+- Release `86e40b27761f`, tag `me4-capability-rc-86e40b27761f`, updater manifest commit `b390e58`.
+  - Contents: cited document answers with per-sentence verification, the spoken lead plus "continue", decimal-comma figures, the verifier fixes and the corrected 1.3.11 search-count expectations. See [STATUS](STATUS.md) and [DECISIONS](DECISIONS.md#spoken-continuation-and-decimal-commas-2026-12-02-1312-candidate). The CRAG experiments are excluded.
+  - Two local code-only builds and a fresh GitHub clone build matched byte for byte (`fa7d303e…75d5e`).
+  - Two full ARM64 builds matched (`4bfb3128…eb5b`), and the build's offline hash-locked install dry run passed.
+  - The push range and code-only archive passed restricted-path and credential-signature scans; the only hit was the token-redaction pattern in `github.py`, unchanged since 1.3.11.
+- Laptop gates:
+  - full offline suite at `3a334a0`: 526 passed, 52 skipped, 0 failed;
+  - Pi qualification modules at the release commit: 351 passed, 41 skipped.
+- **On the Pi**, `swift update`:
+  - verified the bundle against the manifest, reused the aarch64 environment `0cd02c79fa39` and passed preflight;
+  - restarted the running session healthy: readiness 1.6 s, voice listening, unauthenticated dashboard 401;
+  - left boot start off.
+- **Smoke on the existing Corvane index** (no provider calls, no ingestion):
+  - the permit query retrieved Inspector R. Okafor's evidence with a matching original digest at `Corvane_permit_scan.png` · image;
+  - the task snapshot matched before and after (3 completed, 2 historical failures), and the worker heartbeat was current;
+  - the release `SHA256SUMS` check passed, and `PYTHONPATH` names `86e40b27761f`.
+- **Rollback:** `swift rollback` restores 1.3.11 `f7453eaa7b17` from `var/runtime/backups/20261202-211241-before-86e40b27761f`. Start manually after a rollback if needed.
+
 ## Swift 1.3.11 published and installed (2026-12-02)
 
 - Release `f7453eaa7b17`, tag `me4-capability-rc-f7453eaa7b17`, updater manifest commit `7c16db0`. Two local code-only builds and a fresh GitHub clone build matched byte for byte. The 140-wheel ARM64 fallback passed the offline hash-locked install dry run. Both digests are in [release.json](../deploy/pi/release.json). The push range and code-only archive passed restricted-path and credential-signature scans.
