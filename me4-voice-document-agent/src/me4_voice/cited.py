@@ -175,7 +175,7 @@ def answer(question, evidence, *, context="", max_tokens=4000, effort=None, reas
         return abstained("unaligned_series" if "unaligned_series" in reasons else  # says why (Swift UNALIGNED_SERIES)
                          "unsupported_answer" if len(gaps) < len(checked) else "insufficient_evidence", usage, text,
                          checked)
-    return {"status": "answered", "answer": " ".join(released), "spoken_answer": spoken(released, gaps),
+    return {"status": "answered", "answer": " ".join(released), "spoken_answer": spoken(" ".join(released)),
             "sources": sources, "reason": None, "usage": usage, "model_requests": len(usage), "replies": [text],
             "checked": checked}
 
@@ -190,22 +190,62 @@ def gap(sentence, ids, question):
         name.rstrip(".").casefold() in asked for name in re.findall(r"(?<!^)\b[A-Z][\w'&.-]*", sentence))
 
 
-def spoken(released, gaps):
-    """What Swift says aloud: the leading sentences (the prompt puts the direct answer first) up to SPOKEN_WORDS, any
-    disclosure of an uncovered part, and a pointer to the full answer on screen when something was left unsaid. Every
-    sentence is one already verified on its own citations, so any subset stays grounded."""
+MORE = "There is more; say continue to hear it."
+CONTINUE_WORDS = 70  # each spoken continuation: about 25 seconds
+
+
+def parts(answer):
+    """(verified sentences, disclosure sentences) of a released answer, split the same way every time it is read, so
+    the spoken lead and later continuations never skip or repeat a sentence of the stored answer."""
+    pieces = [piece.strip() for piece in SENTENCE_END.split(answer) if piece.strip()]
+    return [p for p in pieces if not GAP.match(p)], [p for p in pieces if GAP.match(p)]
+
+
+def take(pieces, limit):
     said, words = [], 0
-    for sentence in released:
-        if sentence in gaps:
-            continue
-        if said and words + len(sentence.split()) > SPOKEN_WORDS:
+    for sentence in pieces:
+        if said and words + len(sentence.split()) > limit:
             break
         said.append(sentence)
         words += len(sentence.split())
-    said += gaps
-    if len(said) < len(released):
-        said.append("The full answer is on screen.")
-    return " ".join(said)
+    return said
+
+
+def spoken(answer):
+    """What Swift says aloud: the leading sentences (the prompt puts the direct answer first) up to SPOKEN_WORDS, any
+    disclosure of an uncovered part, and, when sentences were left unsaid, how to hear them: the full answer is on
+    screen, and a listener without a screen says "continue" (continuation). Every sentence was verified on its own
+    citations, so any subset stays grounded."""
+    facts, gaps = parts(answer)
+    lead = take(facts, SPOKEN_WORDS)
+    return " ".join(lead + gaps + ([MORE] if len(lead) < len(facts) else []))
+
+
+CONTINUE = re.compile(r"^\W*(?:(?:please|ok(?:ay)?|yes|sure|go ahead)\W+)?(?:continue|go on|keep going|carry on|"
+                      r"(?:tell|read) me (?:the )?(?:rest|more)|read (?:the )?(?:rest|whole answer|full answer)|"
+                      r"what else|(?:and )?the rest|more)(?: of (?:it|the answer))?(?:\W+please)?\W*$", re.I)
+
+
+def continuation(history, words=CONTINUE_WORDS):
+    """The next unspoken sentences of the latest written document answer, for "continue" (no model call), or None
+    when the conversation has none to continue. Earlier continuations in the history mark what was already said."""
+    said = []
+    for turn in reversed(history or []):
+        if turn.get("route") == "continue":
+            said += parts(str(turn.get("swift") or ""))[0]
+            continue
+        if turn.get("route") != "documents" or turn.get("status") != "answered" or not turn.get("swift"):
+            return None
+        facts, _ = parts(str(turn["swift"]))
+        lead = take(facts, SPOKEN_WORDS)
+        if len(lead) == len(facts):
+            return None  # it was spoken whole
+        rest = [sentence for sentence in facts[len(lead):] if sentence not in said]
+        if not rest:
+            return "That was the whole answer."
+        chunk = take(rest, words)
+        return " ".join(chunk + ([MORE] if len(chunk) < len(rest) else ["That is the whole answer."]))
+    return None
 
 
 def abstained(reason, usage, text, checked=()):

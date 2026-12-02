@@ -76,5 +76,35 @@ class DeliveryAndSalvageTest(unittest.TestCase):
         self.assertTrue(result["answer"].endswith("The evidence does not cover Spain."))
         self.assertLess(len(result["spoken_answer"].split()), len(result["answer"].split()))
         self.assertTrue(result["spoken_answer"].startswith("Nationals saw a decrease from 14% to 11%"))
-        self.assertTrue(result["spoken_answer"].endswith("The evidence does not cover Spain. The full answer is on "
-                                                         "screen."))
+        self.assertTrue(result["spoken_answer"].endswith("The evidence does not cover Spain. " + cited.MORE))
+
+
+class SpokenContinuationTest(unittest.TestCase):
+    ANSWER = " ".join(f"Point {n} of the restart procedure is verified in the manual section {n}." for n in range(1, 16))
+
+    def test_a_listener_without_a_screen_hears_the_whole_answer_by_saying_continue(self):
+        lead = cited.spoken(self.ANSWER + " The evidence does not cover the night shift.")
+        self.assertTrue(lead.startswith("Point 1 of"))
+        self.assertTrue(lead.endswith("The evidence does not cover the night shift. " + cited.MORE))
+        history = [{"user": "Explain the restart.", "swift": self.ANSWER, "status": "answered", "route": "documents"}]
+        heard = [lead]
+        for _ in range(5):
+            reply = cited.continuation(history)
+            heard.append(reply)
+            history.append({"user": "continue", "swift": reply, "status": "answered", "route": "continue"})
+            if reply.endswith("That is the whole answer."):
+                break
+        spoken_points = [s for part in heard for s in cited.parts(part)[0] if s.startswith("Point")]
+        self.assertEqual(spoken_points, cited.parts(self.ANSWER)[0], "every sentence once, in order")
+        self.assertEqual(cited.continuation(history), "That was the whole answer.")
+
+    def test_continue_only_follows_a_long_written_document_answer(self):
+        short = [{"user": "How long?", "swift": "It waits 45 seconds.", "status": "answered", "route": "documents"}]
+        web = [{"user": "News?", "swift": self.ANSWER, "status": "answered", "route": "web"}]
+        self.assertIsNone(cited.continuation(short))
+        self.assertIsNone(cited.continuation(web))
+        self.assertIsNone(cited.continuation([]))
+        for phrase in ("continue", "Go on.", "tell me the rest", "OK, keep going please", "more"):
+            self.assertTrue(cited.CONTINUE.match(phrase), phrase)
+        for phrase in ("tell me more about the pump", "continue the restart", "what else does it need?"):
+            self.assertFalse(cited.CONTINUE.match(phrase), phrase)

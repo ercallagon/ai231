@@ -194,6 +194,13 @@ ESCALATE = {"data": {"plan_refused", "plan_invalid", "no_matching_rows", "subjec
 OPERATIONS = {"+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv}
 
 
+def continued_answer(question, history):
+    """cited.continuation for a bare "continue" turn, else None."""
+    from . import cited  # cited -> agent_loop -> agent
+
+    return cited.continuation(history) if history and cited.CONTINUE.match(question) else None
+
+
 def outcome(status, answer, reason=None):
     return {"status": status, "answer": answer, "reason": reason, "sources": []}
 
@@ -852,6 +859,11 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
     elif (answer := local_answer(question)) is not None:
         route = "utility"
         result = outcome("answered", answer)
+    elif (rest := continued_answer(question, history)) is not None:
+        # "continue" after a long written answer: its next verified sentences, read from the conversation without a
+        # model call, so a listener without a screen hears the whole answer.
+        route = "continue"
+        result = outcome("answered", rest)
     elif devices is not None and (command := fast_command(question)):  # ME3's no-model fast route
         route = "action"
         result = run_action(devices, operation_id, *command)
