@@ -189,7 +189,7 @@ MAX_DIRECT_ANSWER = 3000
 # Pi 2026-11-29 (batch 1, C02/C06/C07): first audio 6-12.7 s on these routes, silent until the answer.
 SLOW_ROUTES = frozenset({"web", "combined", "agent", "task"})
 ROUTE_MAX_TOKENS = 2048
-ESCALATE = {"data": {"plan_refused", "plan_invalid", "no_matching_rows", "subject_not_in_table"},
+ESCALATE = {"data": {"plan_refused", "plan_invalid", "no_matching_rows", "subject_not_in_table", "dropped_condition"},
             "documents": {"no_retrieval_matches"}}
 OPERATIONS = {"+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv}
 

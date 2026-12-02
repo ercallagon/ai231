@@ -62,6 +62,26 @@ class Corpus(unittest.TestCase):
         self.sent = json.loads(model.call_args[0][1]) if model.call_args else None
         return result
 
+    def test_a_plan_that_drops_a_stated_category_is_replanned_once_then_refused(self):
+        # Corvane on the Pi 2026-12-02: "What budget was approved for the Esker Lane pilot?" summed the pilot's one
+        # row, whose status is proposed, in 2 of 3 plans.
+        ledger = self.table_id("ledger.csv")
+        dropped = plan(table=ledger, column="units", filters=[{"column": "region", "op": "eq", "value": "North"}])
+        kept = plan(table=ledger, column="units", filters=[{"column": "region", "op": "eq", "value": "North"},
+                                                            {"column": "approval", "op": "eq", "value": "approved"}])
+        question = "How many units were approved in the North region?"
+        for replies, status, calls in (([dropped, kept], "answered", 2), ([dropped, dropped], "abstained", 2),
+                                       ([kept], "answered", 1)):
+            with patch.object(tables.openrouter, "request_completion", side_effect=replies) as model, \
+                    closing(sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)) as db:
+                result = tables.answer(db, question)
+            self.assertEqual((result["status"], model.call_count), (status, calls))
+            if calls == 2:
+                self.assertIn("approval is approved", json.loads(model.call_args_list[1][0][1])["feedback"])
+            if status == "abstained":
+                self.assertEqual(result["reason"], "dropped_condition")
+        self.assertIn("dropped_condition", agent.ESCALATE["data"], "the documents may still hold the answer")
+
     def table_id(self, name, sheet=None):
         with closing(sqlite3.connect(self.db_path)) as db:
             return db.execute("SELECT id FROM data_tables WHERE path LIKE ? AND coalesce(sheet,'')=?",
@@ -124,7 +144,7 @@ class StatementTests(unittest.TestCase):
         for question in ("What were the average total assets in 2024?", "What was the total of total assets in 2024?"):
             either = self.ask(question, filters=[{"column": "Line item", "op": "eq", "value": "Total assets"}])
             self.assertIn("(average): 652024", either["answer"], "a calculation word never picks a section")
-        one_section = self.ask("Total deposits on average in 2024", operation="sum",
+        one_section = self.ask("Sum of 2024 in the average section", operation="sum",
                                filters=[{"column": "Section", "op": "contains", "value": "average"}])
         self.assertEqual(one_section["calculation"]["results"][0]["value"], "750869")
 
@@ -272,8 +292,11 @@ class AnswerTests(Corpus):
         self.assertIn("subject_not_in_table", agent.ESCALATE["data"], "the documents may still hold the answer")
         for question, values in {  # subjects found in cells, column names or the sheet still answer
                 "How many approved Foam units are in the North region?": dict(
-                    column="units", filters=[{"column": "category", "op": "eq", "value": "Foam"}]),
-                "Total Q3 Revenue for North": dict(table=self.table_id("sales.xlsx", "Q3"), column="Revenue")}.items():
+                    column="units", filters=[{"column": "category", "op": "eq", "value": "Foam"},
+                                             {"column": "approval", "op": "eq", "value": "approved"},
+                                             {"column": "region", "op": "eq", "value": "North"}]),
+                "Total Q3 Revenue for North": dict(table=self.table_id("sales.xlsx", "Q3"), column="Revenue",
+                                                   filters=[{"column": "Region", "op": "eq", "value": "North"}])}.items():
             with self.subTest(question):
                 self.assertEqual(self.ask(question, **({"table": ledger} | values))["status"], "answered")
 

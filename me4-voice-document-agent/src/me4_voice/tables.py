@@ -322,6 +322,39 @@ def unsupported_terms(db, table, question):
     return missing
 
 
+CATEGORY_VALUES = 12
+
+
+def dropped_conditions(db, table, plan, question):
+    """Category values the question names that the plan neither filters on nor groups by, as [(column, value)].
+    Corvane on the Pi 2026-12-02: "What budget was approved for the Esker Lane desalination pilot?" became the total
+    budget where project is Esker Lane (0, one row) in 2 of 3 plans; that row's status is proposed, not approved.
+    Only text columns with 2-12 repeated values count, so names, codes and free text never do."""
+    if table["truncated"]:
+        return []
+    used = {item["column"] for item in plan["filters"]} | {plan["group_by"]}
+    columns = [(index, c["name"]) for index, c in enumerate(table["columns"])
+               if c["type"] == "text" and c["name"] not in used]
+    if not columns:
+        return []
+    rows = [json.loads(cells) for (cells,) in db.execute("SELECT cells FROM data_rows WHERE table_id=?", (table["id"],))]
+    asked, dropped = question.casefold(), []
+    for index, name in columns:
+        values = {str(cells[index]).strip() for cells in rows if index < len(cells) and cells[index] not in (None, "")}
+        if not 2 <= len(values) <= CATEGORY_VALUES or len(values) >= len(rows):
+            continue
+        dropped += [(name, value) for value in sorted(values) if len(value) >= 3 and re.search(
+            rf"(?<!\w){re.escape(value.casefold())}(?!\w)", asked)]
+    return dropped
+
+
+def merged_usage(first, second):
+    if not isinstance(first, dict) or not isinstance(second, dict):
+        return first or second
+    return {key: first.get(key, 0) + second.get(key, 0) for key in ("prompt_tokens", "completion_tokens", "total_tokens",
+                                                                    "cost") if key in first or key in second}
+
+
 def router_summary(db, limit=20):
     """What the router sees: file, sheet, column names and row count (no cell values)."""
     return [{"file": t["path"].rsplit("/", 1)[-1], "sheet": t["sheet"], "rows": t["row_count"],
@@ -683,24 +716,40 @@ def answer(db, question):
                             | ({"examples": labels} if (labels := row_labels(db, t, index)) else {})
                             for index, c in enumerate(t["columns"])]}
                for t in tables]
-    completion, model_ms = openrouter.request_completion(
-        PLAN_PROMPT, json.dumps({"question": question, "tables": offered}, ensure_ascii=False), "table_query",
-        PLAN_SCHEMA)
+    def planned(feedback=None):
+        request = {"question": question, "tables": offered} | ({"feedback": feedback} if feedback else {})
+        completion, model_ms = openrouter.request_completion(
+            PLAN_PROMPT, json.dumps(request, ensure_ascii=False), "table_query", PLAN_SCHEMA)
+        try:
+            choice = completion["choices"][0]
+            plan = json.loads(choice["message"]["content"]) if choice["finish_reason"] == "stop" else None
+        except (KeyError, IndexError, TypeError, ValueError):
+            plan = None
+        if isinstance(plan, dict):
+            plan.setdefault("with_row_count", False)  # accept saved single-result plans during replay
+        return completion, model_ms, plan if isinstance(plan, dict) and set(plan) == set(PLAN_SCHEMA["required"]) else None
+
+    completion, model_ms, plan = planned()
     timings = {"model_ms": round(model_ms, 1)}
-    try:
-        choice = completion["choices"][0]
-        plan = json.loads(choice["message"]["content"]) if choice["finish_reason"] == "stop" else None
-    except (KeyError, IndexError, TypeError, ValueError):
-        plan = None
-    if isinstance(plan, dict):
-        plan.setdefault("with_row_count", False)  # accept saved single-result plans during replay
-    if not isinstance(plan, dict) or set(plan) != set(PLAN_SCHEMA["required"]):
+    if plan is None:
         return outcome("abstained", "I couldn't form a reliable calculation for that.", "plan_invalid",
                        usage=completion.get("usage"), timings=timings)
     table, problem = validate(plan, tables)
     if table is None:
         return outcome("abstained", problem, "plan_refused", usage=completion.get("usage"), timings=timings,
                        calculation={"plan": plan})
+    if dropped := dropped_conditions(db, table, plan, question):
+        named = "; ".join(f"{column} is {value}" for column, value in dropped)
+        retry, retry_ms, replan = planned(f"Your previous plan ignored a condition the question states ({named}). "
+                                          "Filter on it, group by it, or abstain if the table cannot answer.")
+        completion = {"usage": merged_usage(completion.get("usage"), retry.get("usage"))}
+        timings["model_ms"] = round(model_ms + retry_ms, 1)
+        table, problem = validate(replan, tables) if replan else (None, None)
+        if table is None or dropped_conditions(db, table, replan, question):
+            return outcome("abstained", "I couldn't form a calculation that keeps every condition in the question "
+                           f"({named}).", "dropped_condition", usage=completion.get("usage"), timings=timings,
+                           calculation={"plan": replan or plan, "dropped": dropped})
+        plan = replan
     full_csv = (table["truncated"] and Path(table["path"]).suffix.casefold() == ".csv"
                 and plan["operation"] in CSV_SCALARS and not plan["group_by"]
                 and not any(c.get("section") for c in table["columns"]))
