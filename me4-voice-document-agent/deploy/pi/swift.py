@@ -37,7 +37,7 @@ import sys
 import tarfile
 import tempfile
 
-VERSION = "1.3.12"
+VERSION = "1.3.13"
 REPOSITORY = "https://github.com/ercallagon/ai231.git"
 PROJECT = "me4-voice-document-agent"
 RELEASE_FILE = f"{PROJECT}/deploy/pi/release.json"  # on main: the approved release and its bundle checksums
@@ -402,9 +402,13 @@ def setup(args, update=False):
         integrations(folder, offer=True)
     if not module(folder).lingering():
         say(f"So that Swift keeps running after you log out, run once: sudo loginctl enable-linger {getpass.getuser()}")
-    token = read_env(CREDENTIALS / "voice.env").get("ME4_VOICE_TOKEN")
-    if token:  # the owner's own terminal: shown so that no step remains after setup
-        say(f"Dashboard sign-in token (a browser remembers it for 30 days): {token}")
+    if read_env(CREDENTIALS / "voice.env").get("ME4_VOICE_TOKEN"):
+        # Shown once, at first setup on an interactive terminal; an update never prints it. 2026-12-02: the 1.3.12
+        # update printed it into a captured remote log, so it was rotated.
+        if not update and sys.stdout.isatty():
+            show_token()
+        else:
+            say(f"Dashboard sign-in token unchanged. To see it on this Pi's own terminal: {name} token")
     say(f"Swift {meta['version']} is {'running' if was_running else 'installed and stopped'} in {APP}."
         + ("" if was_running else f" Start it with: {name} start"))
     return 0
@@ -576,6 +580,19 @@ def doctor(args):
     return 1 if problems else 0
 
 
+def show_token():
+    """The dashboard sign-in token, printed only to an interactive terminal (never into a pipe, file or log)."""
+    token = read_env(CREDENTIALS / "voice.env").get("ME4_VOICE_TOKEN")
+    if not token:
+        say("No dashboard token is set up yet; run swift setup.")
+        return 1
+    if not sys.stdout.isatty():
+        say("Not shown: swift token prints the dashboard token only to an interactive terminal.")
+        return 1
+    say(f"Dashboard sign-in token (a browser remembers it for 30 days): {token}")
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="swift", description=__doc__.splitlines()[0],
                                      formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -597,6 +614,7 @@ def main(argv=None):
     sub.add_parser("stop", help="stop Swift and release everything it uses")
     sub.add_parser("status", help="running state, readiness and resources")
     sub.add_parser("rollback", help="return to the version before the last update")
+    sub.add_parser("token", help="show the dashboard sign-in token (interactive terminal only)")
     settings = sub.add_parser("configure", help="change keys or settings")
     settings.add_argument("--keys", action="store_true", help="change keys (the default with no other option)")
     settings.add_argument("--microphone", metavar="DEVICE|auto", help="capture device, or auto to detect USB")
@@ -625,6 +643,8 @@ def main(argv=None):
         return configure(args)
     if args.command == "doctor":
         return doctor(args)
+    if args.command == "token":
+        return show_token()
     folder = require_installed()
     if args.command != "rollback" and "def start_swift" not in (folder / "deploy/pi/setup.py").read_text():
         raise SystemExit("The installed version predates the swift command; run swift update first.")

@@ -521,7 +521,7 @@ def synthesize(question, web, need, today, *, documents=()):
 
     started = perf_counter()
     result = grounded.answer(question, grounded.Evidence(passages), style="complete", guidance=instructions,
-                             max_attempts=1, quote_match=original_quote, effort="minimal")
+                             max_attempts=1, quote_match=original_quote, effort="minimal", asked=today)
     elapsed = (perf_counter() - started) * 1000
     usage = merged(*result["usage"])
     if result["status"] != "answered":

@@ -13,7 +13,7 @@ from time import perf_counter
 from uuid import uuid4
 
 from . import devices, openrouter, progressive, research, tables, task_status, visual
-from .__main__ import AGREEMENT, VISUAL_QUESTION, ask, chart_years, in_depth, retrieve_evidence
+from .__main__ import AGREEMENT, VISUAL_QUESTION, ask, chart_years, followup_evidence, in_depth, retrieve_evidence
 from .devices import fast_command
 from .index import STOP_WORDS, retrieve, source_current, table_exists
 
@@ -357,12 +357,13 @@ def visual_answers_enabled():
     return os.environ.get("ME4_VISUAL_ANSWERS", "").strip() == "1"
 
 
-def ask_sync(db_path, question, bge_model):
+def ask_sync(db_path, question, bge_model, *, scoped_evidence=()):
     if not Path(db_path).is_file():
         return outcome("abstained", "No document corpus is searchable yet. Upload a ZIP in Documents.",
                        "index_unavailable")
     with open_index(db_path) as db:
-        return ask(db, question, bge_model, visual_answers=visual_answers_enabled())
+        return ask(db, question, bge_model, visual_answers=visual_answers_enabled(),
+                   **({"scoped_evidence": scoped_evidence} if scoped_evidence else {}))
 
 
 def visual_document_answer(db_path, question, bge_model):
@@ -404,32 +405,34 @@ def combined(db_path, bge_model, question, doc_query, web_query):
     if not Path(db_path).is_file():
         return outcome("abstained", "The document part needs a searchable ZIP in Documents.", "index_unavailable")
     with open_index(db_path) as db:
-        documents, _, _ = retrieve_evidence(db, doc_query, bge_model)
+        documents, doc_index, _ = retrieve_evidence(db, doc_query, bge_model)
+    paid = {"retrieval": usage} if (usage := ((doc_index or {}).get("retrieval_query") or {}).get("usage")) else {}
     if not documents:
-        return outcome("abstained", "I could not find indexed evidence for the document part.", "no_retrieval_matches")
+        return outcome("abstained", "I could not find indexed evidence for the document part.",
+                       "no_retrieval_matches") | ({"usage": paid} if paid else {})
     if any(not source_current(row) for row in documents):
         return outcome("abstained", "The original documents changed. Reindex before comparing sources.",
-                       "source_changed_reingest")
+                       "source_changed_reingest") | ({"usage": paid} if paid else {})
     # Never send the rewritten document query, prior turn, or retrieved text to search.
     scoped = research.requires_authority(question)
     authority_usage = None
     if scoped:
         domains, authority_usage = research.authority_domains(question)
         if not domains:
-            return research.authority_abstention() | {"usage": {"source_authority": authority_usage}}
+            return research.authority_abstention() | {"usage": {"source_authority": authority_usage} | paid}
         gathered = research.gather(web_query, domains)
         gathered["evidence"] = [row for row in gathered["evidence"] if research.domain_match(
             row["url"], domains, secure=True)]
         if not gathered["evidence"]:
             return research.authority_abstention(domains) | {"usage": {
-                "tavily": gathered["usage"], "source_authority": authority_usage}}
+                "tavily": gathered["usage"], "source_authority": authority_usage} | paid}
     else:
         gathered = research.gather(web_query)
     today = datetime.now(UTC).date()
     need = research.period(web_query, today)
     found = research.dated(gathered["evidence"], today)
     web = [row for row in found if not research.too_old(row, need, today) and research.names_year(row, need)]
-    usage = {"tavily": gathered["usage"], "openrouter": None}
+    usage = {"tavily": gathered["usage"], "openrouter": None} | paid
     if authority_usage is not None:
         usage["source_authority"] = authority_usage
     if not web:
@@ -444,6 +447,20 @@ def combined(db_path, bge_model, question, doc_query, web_query):
         result["answer"] = "I could not verify a combined answer from both sources."
     return result | {"timings": {"search_ms": gathered["search_ms"], "model_ms": model_ms},
                      "usage": usage | {"openrouter": model_usage}}
+
+
+def anchored_followup(db_path, question, previous):
+    """Use a source anchor only for a dependent lookup without an explicit change of scope."""
+    if (in_depth(question) or AGREEMENT.search(question) or VISUAL_QUESTION.search(question)
+            or EXTERNAL_REQUEST.search(question) or re.search(
+                r"\b(?:other|another|different|separate)\s+(?:files?|documents?|reports?|manuals?|sources?)\b",
+                question, re.I) or named_sources(db_path, question)):
+        return []
+    try:
+        with open_index(db_path) as db:
+            return followup_evidence(db, question, str(previous.get("swift") or ""))
+    except (OSError, sqlite3.Error, ValueError):
+        return []
 
 
 def web_available():
@@ -949,7 +966,8 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             completion, clauses, bool(COMPUTED.search(question)), public_subject_candidate=public_subject_candidate
         ) or (
             "clarify", "I could not choose a reliable source. Try naming the document or public topic.", "", "", None)
-        if route in {"clarify", "direct"} and local_followup:
+        fallback_followup = route in {"clarify", "direct"} and local_followup
+        if fallback_followup:
             # Follow-ups to a cited answer must verify it again instead of repeating an uncited fact from history.
             route, doc = "documents", f"Prior question: {prior_question}\nCurrent question: {question}"
         local_only = bool(route in {"web", "clarify", "agent"} and not scoped_web and not EXTERNAL_REQUEST.search(question)
@@ -982,7 +1000,11 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             result = fast  # the fast path already asked exactly this and abstained; asking again would repeat it
         elif route == "documents":
             # A standalone request needs no rewrite. Keep explicit document names and qualifiers intact.
-            result = ask_sync(db_path, doc if history else question, bge_model)
+            scope = anchored_followup(db_path, question, last) if local_followup else []
+            scoped_question = doc if fallback_followup else question
+            result = (ask_sync(db_path, scoped_question, bge_model, scoped_evidence=scope)
+                      | {"followup_scope": "prior_source"}
+                      if scope else ask_sync(db_path, doc if history else question, bge_model))
         elif route == "data":
             # Corvane on the Pi 2026-12-02: the router's rewrite of a standalone budget question carried "FROM", and
             # the subject check refused the plan. As on the documents route, a standalone request keeps its own words.
@@ -1055,6 +1077,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
     spend = {"cost_usd": 0.0, "search_credits": 0.0}
     tally(routing_usage, spend)
     tally(result.get("usage"), spend)
+    tally(result.get("retrieval_usage"), spend)  # a cross-language retrieval query (crosslingual)
     if fast is not None and result is not fast and not result.get("fast_route"):
         tally(fast.get("usage"), spend)  # the abstained fast attempt was paid for too
     matched = {entry["file"] for entry in probe}

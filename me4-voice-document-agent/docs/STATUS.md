@@ -1,5 +1,341 @@
 # Submission checkpoint
 
+## Guarded saved-page recovery and Pi handoff (2026-12-03, WSL)
+
+The saved-page adapter recovers selected abstentions using intact source excerpts or citations to the existing pack. The answer must pass the existing figure, calculation and semantic scope checks. The final qualification profile enables this recovery. Dated table rows, the ordinary document pipeline and all prior validated fixes are inherited.
+
+Across both existing development panels, exact payload replay of nine eligible live fallbacks preserved all baseline-correct answers and raised CRAG accuracy **33/80 → 39/80** and truthfulness **33.75 → 41.25**. Upstream wrong answers stayed at 6/80. Pooled p90 was 5.90 → 7.17 s and system cost $0.000218 → $0.000261 per answer. An independent final 14-question development check recovered the Grand Slam comparison with both upstream judges. The source-selection stage adds no ingestion work or dependency.
+
+Keep the correction for the Python square-bracket wording, which now reaches the ordinary text route. Matched Gold and E2E results stayed correct. Leave the document excerpt experiments out of the candidate. They recovered one targeted answer but moved the full dev2 E2E panel from 12/20 to 10/20. The narrow post-abstention route tied at 2/5.
+
+Package for the authorized Pi functional check. Download and index live-demonstration files on the Pi before class, verify completed hybrid readiness and cited smoke answers, then use the live demonstration and oral presentation. Cold benchmarking uses separate fresh state and the existing 3,300-second per-pack, 2 GiB gate. Pi hardware and the independent quality gate remain open. Keep `6ffb985` available for immediate rollback and retain the older rollback bundles. Evidence is in ignored `scratch/systemic-improvement/`.
+
+## Ingestion and indexing ceiling: traced, CRAG dated table rows kept (2026-12-03, WSL, $0.052010)
+
+**Champion.** `1e113cc` plus `6ac2f00` (CRAG dated table rows). `1e113cc` is the immediate rollback and `da8b304` the release rollback.
+
+**Trace: source → extracted page → index units → candidates → context.** On fresh-dev2, ingestion is not the binding loss. Every traced gold page is one complete index unit, and no traced miss comes from text lost or fragmented at extraction or chunking:
+- **hr-244:** its gold page is a caption-less continuation of p170's "Table 35: **Unemployment** rate…". The question asks for "employment rates", and the reference −4 % is computed from the unemployment table. This is a question/source mismatch, not lost text.
+- **hr-25:** its six gold pages rank 2, 8, 11, 21, 30 and 51 in the hybrid ranking. The phrasing "In what ways … influence … relative to" misses every wide-pack trigger, so this is packing depth.
+- **cs-169, cs-18:** their gold pages are retrievable at depths 11–48, but their Gold answers are only Partial, so better retrieval cannot add full credit.
+
+**Rejected at $0:**
+- **Corpus-mined acronym expansion:** 135 HR and 348 CS definitions changed 246 of 533 queries. Coverage@5 went 0.432 → 0.429 (+29/−37), and hr-244 was not recovered. This was the vocabulary-mismatch test the ledger required before learned sparse retrieval, so learned sparse stays parked.
+- **Full lxml repack of CRAG pages:** +4/−1 reference items, but at 2.8× the packed characters.
+
+**Kept: CRAG dated table rows** (`bench_adapter.dated_rows`, on by default, `ME4_WEB_TABLE_ROWS=0` turns it off):
+- **What it does:** for an ISO-date question, it appends the saved pages' table rows printed with the asked month or day, under their column header, from pages whose name or URL carries the year (≤6,000 characters per page). Every other question's pack is byte-identical.
+- **Matched upstream CRAG judges** on the 3 of 39 ISO-date questions whose pack changes, 2 draws each: **0/6 → 3/6 accurate, 0 hallucinated**. That includes fresh-dev2's crag-6ebe112a (1/2).
+- **Cost:** no model, index or ingest change. Parsing takes a median of 0 ms, p90 56 ms and max 86 ms, with +2 MiB peak. The pinned lxml 6.1.3 is in both the x86_64 and aarch64 Pi locks.
+- **Tests:** 261 passed, 2 skipped across the adapter, web, grounded and cited test files.
+
+**Wide-pack trigger for "in what ways / relative to / influence":** Rejected and reverted. It would newly widen 5 of 533 HR/CS questions and raise their gold pages in context from 8 to 15 of 29, but the matched live E2E run (upstream judge, 1 draw) scored 2 against 2 full credit, and its target hr-25 regressed from Partially Correct to Incorrect.
+
+**Recommended Pi ingestion and indexing (pre-class indexing on the Pi is allowed):**
+- Keep the qualified native text plus greyscale OCR, page-level FTS5 plus BGE-small ONNX hybrid, and progressive resumable ingest.
+- Build the index on the Pi before class to "ready (hybrid)". Check that every vector is ready, then run a short warm cited smoke.
+- Keep ingest-time structural sidecars off.
+- Keep the official cold gate (3,300 s per pack, 2 GiB, no throttling) for the benchmark path.
+
+[Results](../scratch/ingest-ceiling/RESULTS.md)
+
+## Incomplete-synthesis RCA closed as heterogeneous; speech fragments re-joined (2026-12-03, WSL, $0)
+
+**Candidate.** `cf42b71` is retained, with decision records through `466914c`. Every validated fix and rollback (`da8b304`, `bc5bea8`) is preserved. No accuracy change was promoted. Fresh-dev2 full credit is unchanged: Gold 12/20, E2E 11/20, CRAG 55.0.
+
+**Omission oracle ($0, references used only for diagnosis):**
+- **Presence:** the omitted item is printed in the submitted context in 9 of the 11 fresh-dev2 omission cells. The other 2 are E2E retrieval misses (cs-169, cs-18).
+- **Explicit relationship:** explicit and list-shaped only in cs-169 Gold and the cs-18 Gold null-terminator item. The others are a different measure (hr-102 Portugal: "48 % … not registered in social security" against ">15 % reported undeclared work"), a context facet (hr-175 COVID-19), reference over-attribution (cs-137: generic data-warehouse properties) or a generic NoSQL statement (cs-89).
+- **Answer-independent extraction:** a BM25 sweep over the submitted sentences ranks the omitted sentence at median ≈ 38 among uncovered sentences, with only 1 cell in the top 10.
+- **Set and threshold shape:** threshold-filtered enumerations are 4 of 533 HR/CS questions.
+
+**Verdict.** Set extraction, exhaustive assembly or a completeness validator would reach at most hr-102, and only after a measure-equivalence judgment. That repeats exhausted ledger levers, so nothing was built. cs-89 E2E (Incorrect) is release-side: the draft's uncited "No—…" lead was refused, and releasing it would mean releasing an unsupported inference.
+
+**CRAG abstentions.** 0 of 9 have the reference answer in usable form:
+- **crag-75b8f7d7:** "Day Range 16.72 - 16.81" is on an undated quote page, correctly withheld for "today".
+- **crag-6ebe112a:** the four December 2021 losses are in a Wikipedia game log that was never packed.
+
+An opt-in ISO-date month-term query for the legacy CRAG packer was tested offline on all 39 ISO-date CRAG questions. Date rows in the packs rose (24 → 43 mentions), but reference-item packing went 27 → 26, and the target's loss rows still were not packed. It was rejected and reverted.
+
+**Speech fix (separate from accuracy).** `cited.joined` re-attaches a released fragment that starts with a coordinating word ("burdens. and 7.7 million" becomes "burdens, and 7.7 million"). On the saved answers, 7 of 48 changed, with identical words and figures in all 7 and unchanged disclosures. Tests: 368 passed, 41 skipped, 0 failed across the 33 affected test files. There is no Pi cost.
+
+**Next.** Recovering filtered game-log and schedule enumerations needs row-aware HTML table packing for CRAG, measured against the structured path's hallucination record. E2E retrieval for cs-169 and cs-18 is the other recoverable class. [Results](../scratch/omission-oracle/RESULTS.md)
+
+## Fresh development panel 2: baseline, RCA and grouped-figure verifier fix (2026-12-03, WSL, $0.168308)
+
+**Panel.** A new frozen panel, `fresh-dev2`, ran on champion `46c865c` + `adef61a` with every experimental flag off. It holds 10 HR + 10 CS paired Gold/E2E questions and 20 CRAG questions, scored by the upstream crb `4babbc2` judges. It excludes the class-v1 and dev1 samples, every previously answered or judged qid, and the final holdout.
+
+The CS pack is exhausted: no unexposed CS question remains. CS was drawn from the 26 questions named only in pool or exclusion listings, so treat it as lightly exposed. This panel is not comparable with baseline-dev1, which stays the longitudinal anchor.
+
+**Champion results:**
+- **Gold:** 12/20 full credit (HR 7, CS 5), with 6 partials.
+- **E2E:** 11/20 (HR 5, CS 6), with 7 partials.
+- **CRAG:** truthfulness 55.0 (55% accurate, 0% hallucinated, 45% missing).
+- **Latency p50:** Gold 5.2 s, E2E 5.0 s, CRAG 3.3 s.
+
+**Ranked weaknesses:**
+1. Facet or enumeration omission with the evidence visible (6 questions, 11 cells; hr-102 omits Portugal from its own cited page).
+2. CRAG answers absent from the supplied pages (9 abstentions).
+3. E2E retrieval coverage (hr-244, hr-25, cs-18).
+4. **New:** the verifier refuses correct figures that the source prints with space-grouped thousands.
+5. Reference disputes and isolated cases (hr-263, cs-89, cs-63).
+
+**Fix (in the ordinary profile).** EU reports print "957 505". `figures()` read only the parts, so a draft restating "957,505" was refused as `unsupported_figure`. In hr-25 E2E this removed every key fact and released only the caveats.
+
+The new `support_figures` adds each space-, no-break- or thin-space-grouped value to the evidence-side supported set (`grounded.check`, `cited.verify`, `web_answer`). Answer figures are read exactly as before, so support only grows. An answer-side variant was rejected: it newly refused "93 000" restated from a "93" source.
+
+**Evaluation.**
+- **Prevalence:** 5 of 211 distinct stored drafts across 5 sessions, all HR.
+- **Matched replay:** the champion's own drafts went through the real adapter, with generation served from the saved draft and no new draws. With the verifier deterministic, 1 of 40 cells changed: hr-25 E2E released its three refused figure sentences, and nothing changed in the other direction.
+- **Upstream judge:** hr-25 E2E went **Incorrect → Partially Correct** in both replays, and the off control stayed Incorrect. Fresh full credit is unchanged.
+- **Cost:** no model call; 41 µs against 30 µs per evidence line.
+
+**Next candidates:**
+- A $0 oracle: are the omitted reference items of the enumerative and compare-contrast drafts printed on pages the answer already cited? hr-102's Portugal (48 % unregistered) sits in another paragraph of cited p15. Build a coverage sweep only if this shows recurring headroom.
+- Re-join released fragments that start with a lowercase conjunction ("…burdens. and 7.7 million…"). They appear in 8 of 48 fresh answers (17%) and are a speech-quality defect, not an accuracy one. [Results](../scratch/fresh-dev2/RESULTS.md)
+
+## E2E retrieval: proximity and phrase bonus stays opt-in (2026-12-03, WSL, ledger $0.116371)
+
+`ME4_PROXIMITY=1` adds a passage-level term-proximity and adjacent-pair bonus to fused hybrid scores, with no index or ingest change. Offline validation: gold coverage@5 +1.66 and recall@10 +1.92, both with 95% intervals above zero.
+
+Matched upstream-judged E2E on the 7 questions whose live gold@5 changed scored **6.0 against 6.0**: hr-195 was gained and hr-41 lost. hr-122, hr-285 and hr-105 are not recovered; they are rank-limited, reference-arguable or multi-page synthesis cases.
+
+One GLM timeout made the ledger fail closed, so the unchanged-gold controls were not run. Learned sparse retrieval was not measured: torch is unavailable, the download stalled, and it needs a second ingest encoding pass.
+
+Not promoted. Next: a fresh real dev sample to find new systemic weaknesses. [Results](../scratch/proximity/RESULTS.md)
+
+## Structural RCA reassessed; gated sidecar supplement (2026-12-03, WSL, $0.095043)
+
+Undisputed recoverable structural headroom is about 2–3 questions (cs-154, hr-1814 partly, hr-99), not the 5–6 first estimated. hr-243, hr-229 and hr-32 are reference-capped.
+
+The opt-in novelty gate (`ME4_STRUCTURAL_NOVEL=1`) appends only rows whose binding is absent from the page's Markdown table rows. It cut VLM rows from 280 to 64 (core) and 110 to 80 (fresh), keeping cards, charts and figure levels.
+
+Matched upstream judges, expected full credit over 22 cells: **5.5 against 3.0 off**. The gain is cs-154 Gold and E2E plus hr-1814 Gold. Fresh untouched cells were flat, 3.0 against 3.0, with no row-induced regression on table pages.
+
+hr-99 is not recoverable by print-verified rows. cs-158 E2E still shows example interference.
+
+**Verdict:** retain the gated, extractor-agnostic sidecar contract as opt-in. Reject cloud VLM ingestion. Redirect accuracy work to E2E retrieval and packing. [Results](../scratch/vlm-structure/RESULTS.md)
+
+## VLM structural rows: selection fixes packing; the verifier refuses the scaled result (2026-12-03, WSL, $0.067414)
+
+Opt-in question-relevant row selection (`ME4_STRUCTURAL_SELECT=1`) ranks rows by asked words and by document-printed country codes. It packs hr-243's previously excluded Germany outflow row, and both new drafts computed the source-correct 1031 − 97 = 934 thousand.
+
+The cited verifier refused the scaled restatement, because it does not recognize units bound by a VLM cell's column path. hr-243 moved from I, I to P, I.
+
+Upstream full credit did not improve. Matched repeats show the fresh cs-101, cs-181 and hr-254 Gold losses are draw variance. cs-158 E2E is a consistent row-induced loss (0/2 against 2/2).
+
+Column labels now keep only a printed remainder that is unique within its row. Titles need printed numbers. Raw replies are stored. One page was re-extracted for $0.0048.
+
+Not promoted. Next boundary: unit binding for column-path cells in the cited verifier (a narrow attempt was reverted after its offline replay still abstained). [Results](../scratch/vlm-structure/RESULTS.md)
+
+## Ingest-time VLM page structuring: extraction generalizes, accuracy does not (2026-12-03, WSL, $0.361684)
+
+`structure_vlm` (`1cc8cb3`, opt-in and not wired into ingestion) reads each gated page image once with Gemini 3.1 Flash Lite. It releases a label-value row only when the value is printed in that page's text layer and the labels are page words. Rows are written as existing digest-bound structural sidecars.
+
+**Extraction**
+- **Coverage:** rows on 15/16 failure pages and **14/22 gated untouched fresh pages**, against 2/139 Gold pages for the raster extractor on the same sample.
+- **Fidelity:** spot-checked target bindings matched the pixel audit (Germany inflow and outflow, hr-32 shares, cs-154 cards).
+- **Throughput and memory:** 0.5–0.8 pages/s at 6–8 concurrent requests, 52 MiB RSS, no new dependency. That projects to about 1,020 s for HR, inside 3,300 s when run alongside native ingest (Pi not measured).
+
+**Whole-question accuracy (upstream judges)**
+- **Targets:** 0/10 → 4/10 full-credit draws, all from cs-154 (Gold and E2E). hr-229 and hr-243 were unchanged.
+- **Controls:** kept apart from one redraw-variance partial.
+- **Fresh:** **4/14 → 2/14** full credit on single draws. **Not promoted.**
+
+**Blockers:** question-relevant row selection within the 9,000-character supplement (hr-243 fit 7/27 rows), continuation captions, count-column labels, and $1.3–3.4 per HR+CS cold ingest plus page-image egress. [Results](../scratch/vlm-structure/RESULTS.md)
+
+## Draw selection and stronger-model routing eliminated (2026-12-03, WSL, $0)
+
+This session found no validated fix, so the champion stays `46c865c` + `adef61a`. Prioritised from the existing RCA, the remaining losses are:
+1. Unbound chart and table structure: the dominant Gold and E2E loss.
+2. CRAG answers absent from the supplied pages: 30 of 39 misses, not recoverable by generation.
+3. Multi-page and ranking E2E misses.
+4. Single-draw variance.
+5. Stable synthesis omissions, which are partial-to-full only.
+
+Best-of-2 draw selection was screened offline on already-judged paired draws. Fresh Gold: ceiling 12/20 against a single-draw mean of 11.0. Targeted repeats: 11/34 against 10.5. No reference-free rule won on both cohorts, so it was rejected without paid draws. Stronger-model escalation was withdrawn because it is equivalent to the measured Terra routing (no E2E or CRAG gain, more than 20× cost). Generation-side levers are exhausted on current exposure. Next: cold-ready label-value structuring inside ingest, then a new retrieval signal, then a fresh development sample. [Screen](../scratch/draw-selection/RESULTS.md)
+
+## Champion `46c865c` retained; requirement-driven synthesis not run (2026-12-03, WSL, $0)
+
+The `e344f40` retry tests are now on the champion branch, and the focused `test_bench_adapter.py` and `test_cited.py` pass (57 tests, 0 non-loopback connections). Agentic retrieval and hybrid fusion are closed and remain off by default.
+
+A novelty check stopped the requirement-driven synthesis arm before any provider call. The production cited prompt and the `ME4_EVIDENCE_FIRST` arm already derive each requested part in one generation call, bind it to unit IDs or name it as unsupported, and then answer. On 11 targets, evidence-first gained 2 full credits within redraw variance, lost E2E hr-90, and left the recurring synthesis cases unchanged: hr-226, hr-105, cs-146 and cs-140. SetR plans, a sufficient-span oracle (0/12) and agentic investigators confirmed that the omissions occur despite visible evidence. Next lever: selectively escalate explain/list synthesis questions to a stronger generator over frozen evidence (see DECISIONS). No Pi, official benchmark or holdout access.
+
+## Abstention-triggered E2E widening (2026-12-03, WSL, $0.013670)
+
+Of the four retrieval-side E2E failures, only hr-174 had its gold pages in the existing wide pack (hybrid ranks 12 and 14). It abstained on the simple five-page path because no widening trigger fired. The E2E adapter now retries once over the same hybrid ranking at the existing wide budget, only when the simple path returns `insufficient_evidence` and new pages enter (`ME4_ABSTAIN_WIDEN=0` disables). Live GLM with upstream GPT-5.2: hr-174 E2E **Incorrect → Correct in 2/2 draws**. The hr-229 control was widened and remained Incorrect. Released answers never take the path, so previously correct answers are unaffected. hr-122 (hybrid 42, FTS 10) and hr-285 (deep, arguable reference) would need ranking changes, which were not attempted. hr-105 remains a partial synthesis. Development-panel E2E full credit 31/50 → 32/50; not fresh-qualified. Structural substitution is closed, and reviewed structural sidecars are deferred until extraction is cold-ready. [Results](../scratch/unit-scale/RESULTS.md)
+
+## Structural evidence follow-up: no conflict, per-value unit grounding (2026-12-03, WSL, $0.004755)
+
+The saved structural-arm E2E drafts cite the appended verified rows rather than the detached originals, so source-region substitution was not implemented. The remaining structural misses are row completeness (hr-229: Finland and total rows absent; disputed aggregate key), a missing continuation caption (hr-32) and unit scaling (hr-243). Verified rows bind units to each value ("2022: 1031 (1 000s)"), and the grounded-scale check now accepts that form under the same single-multiplier, all-operands rule. One of two saved hr-243 E2E structural drafts now releases. The upstream judge moved it from Incorrect to **Partially Correct** against the disputed 925,000 key. The hr-229, hr-32 and hr-93 structural replays and the 12 lossless cases were unchanged, and 68 focused tests passed. Full-credit counts are unchanged. Running total for both scale rounds: $0.007701. [Results](../scratch/unit-scale/RESULTS.md)
+
+Promotability: the scale check is in the ordinary profile. Structural rows and structural search remain development-only. Their sidecars come from a reviewed offline cache (839 candidate cells on 8 of 11 reviewed pages; zero overlap with the 136 other eligible Gold questions' pages). Nothing is produced inside the 3,300 s cold-ingest path, so they cannot be claimed as cold-ready coverage.
+
+## Answer-generation substep RCA and grounded unit scaling (2026-12-03, WSL, $0.002946)
+
+The offline RCA covered the 12 representative Gold failures at `da8b304`, using saved drafts and released answers. Earliest failing substeps: unbound chart or table structure 3 (hr-229, hr-1814, hr-99), redraw variability 3 (hr-20, hr-90, cs-1191), reference or interpretation dispute 2 (hr-214, cs-136), stable synthesis omission 2 (hr-226, hr-83), unavailable evidence 1 (hr-36) and verifier rejection of a correct draft 1 (hr-243). Stable structure loss remains the dominant bottleneck. [RCA and replay](../scratch/unit-scale/RESULTS.md)
+
+The hr-243 draft computed `1031 - 97` from rows of tables captioned "in 1 000s". It stated 934,000, and the verifier refused it as an unsupported figure. The cited verifier now accepts a restated result only when every operand is a cell of a cited row whose own caption or header declares exactly one multiplier. Each operand must sit outside a share, rate or percentage column. Every operand and the result must appear scaled in the sentence, and none unscaled. The operands' own column-header years are admitted with them. Unscaled answers take the unchanged path, so citation and scope checks are unchanged.
+
+Through the real verifier, the frozen hr-243 Gold draft now releases "934,000 … exceeds 700,000". The question is not routed to the numerical scope check, so no scope call was made. One upstream GPT-5.2 judgment, capped at 1,024 output tokens to fit the $0.02 ceiling, moved hr-243 Gold from Incorrect to **Partially Correct**. It accepted the yes verdict and marked down the figure against the disputed 925,000 key, which reflects the 2021 outflow. Gold full-credit count stays 38/50. The six frozen controls and all six frozen targets replayed byte-identically against unmodified `06816ad`, including the released hr-189 exact-fraction mean. Eight new offline tests cover unsupported, mixed, wrong, partially scaled, arbitrary-millions and percentage-column cases. Focused cited and adapter suites passed 61 tests.
+
+The fix is in the ordinary profile on top of `06816ad` (provisional `bc5bea8` lineage), with no flag. `bc5bea8` and `da8b304` and their archives are unchanged. A new code-only package was not built. No Pi access, official benchmark or holdout use.
+
+## Bounded table execution and generator capability (2026-12-03, WSL)
+
+The table executor used source-backed selectors over admitted parents and Swift's existing Decimal and scope checks. It recovered the France rate once in targeted E2E after loading a verified row that the normal answer pack had truncated. An identical planner input returned an empty plan on confirmation. The executor also computed Germany's same-year net inflow of 934,000. The disputed key expected 925,000 and was excluded. Both changed fresh E2E pairs tied at 1/2 correct. None of 144 eligible Gold questions reached a typed reviewed table on its Gold pages. The two frozen E2E packs that reached such a table needed a different measure or period.
+
+Matched GPT-6.1 Terra versus GLM on identical initial prompts and the shared verifier. Fresh L2 was 1/3 → 2/3 correct, L3 1/3 → 1/3, and L4 2/8 → 2/8 accurate. Terra reduced upstream L4 wrong answers from 3/8 to 0/8 and preserved one of two correct L4 controls. Its fresh E2E p90 was 24.06 s versus 7.03 s, with 30.6× system cost. The spend guard limited the completed document sample. Billed $0.360693 and accounted $0.363630 with the earlier unresolved reservation. All 139 new paid reservations settled. WSL focused regression passed 90 tests and five subtests.
+
+Keep the ordinary `bc5bea8` package as the provisional Pi functional candidate and `da8b304` as rollback. Existing archive and manifest hashes check, and the packaged exact-fraction smoke passed. Both reasoning experiments remain in ignored `scratch/reasoning-recovery/`. The prior independent quality gate remains unmet.
+
+## Structural parent search improves E2E evidence coverage (2026-12-03, WSL)
+
+An opt-in FTS5 index over verified table rows and same-document glossary aliases delivers **4/4 previously missing HR pages** into the actual E2E packs while retaining every original hybrid passage in 67 audited questions. Across the three cases, packed Gold pages rose from 4 to 8. The broad stratified cohort stayed at 75 Gold pages over 30 questions. No raster extraction or full reindex was rerun.
+
+All six target draws per arm were judged incorrect upstream. The new answers recovered country statistics for HR-229 and HR-32. HR-243 recovered the source operands in both drafts but withheld the comparison after a unit mismatch. HR-32 also exposed a continuation-heading scope error. The changed correct control stayed correct. Gold packs are identical and inherit the previous judged results.
+
+Indexing existing rows took 48 ms for HR and 104 ms for CS in WSL. Warm lookup p50/p90 was 0.37/2.84 ms. New billed spend was $0.060082. Including the prior $0.002937 HTTP 404 reservation, total accounted was $0.063019 of the $0.15 ceiling. Keep structural search off for Pi functional closure and preserve `da8b304` as rollback. Raw evidence is under ignored `scratch/structure-retrieval/`.
+
+## Source-bound raster table and infographic evidence (2026-12-03, WSL)
+
+The opt-in benchmark challenger recovers ruled and merged-header table cells and infographic card groups from original PNGs. Evidence records bind each complete row to source pixel regions plus PNG and Markdown digests. The five targeted originals emitted 142 rows, with 73/73 audited target associations faithful to the pixels. Germany's same-year net inflow is 934,000, and two age-group directions on hr-32 also disagree with their reference wording.
+
+With the same pinned GLM/Wafer adapter and upstream crb `4babbc2` judges, targeted Gold improved from **0/8 to 3/8 fully correct draws**. In E2E, cs-154 improved **0/2 to 2/2**. The three HR tables did not reach their actual E2E packs. Both previously correct controls passed on both layers in both arms. Fresh coverage was **1/30 questions** over 139 Gold pages. On that question Gold went correct to incorrect, while E2E went partial to correct. The redraw stopped on a provider HTTP 404.
+
+A one-thread eight-page WSL probe took 13.22 s at 284 MiB RSS. Warm sidecar packing took 0.20 ms for five pages. ARM64 optional wheels total 53.67 MiB compressed. Ordinary ingestion remains on its existing path, and the challenger has no question-time OCR. No Pi or official qualification was performed. Spend was $0.120222 with $0.002937 unsettled. Keep `da8b304` as rollback. Records are under ignored `scratch/structure-extension/`.
+
+## Structural chart rows and growth calculation (2026-12-03, WSL)
+
+Benchmark pages arrive as PNG plus markdown only.
+
+**Chart rows (opt-in `ME4_CHART_ROWS_DIR`).** Label-value rows are read from chart layout with RapidOCR. They are kept only where the value text appears in the page's own text and the category and series are unambiguous, then appended as citable table lines.
+- **Accuracy:** HR question hr-99 went from 0/4 to 4/4 correct across Gold and E2E, with 17/17 rows faithful to the page image.
+- **Coverage:** only 2 of 23 flagged pages yielded rows, and no fresh flagged question had any, so there was no fresh qualification.
+- **Cost:** extraction takes about 18 s per flagged page with 1 GB RSS, and 23% of HR pages are flagged. Inline cold ingest would exceed the time limit.
+
+**Growth calculation.** Bounded `cagr`/`root`/`power` support, with the prompt clause opt-in (`ME4_GROWTH_CALC`), released a scoped 10.73% growth rate. The reference says 10.4%.
+
+Spend was $0.061649. Details are in ignored `scratch/structure/`.
+
+## Root-cause isolation of remaining evidence loss (2026-12-03, WSL)
+
+No generation-time lever produced a net gain.
+
+- **Sufficient-span oracle:** GLM given only the original source lines carrying the requested facts got 0 of 12 unresolved Gold cases correct. A plain normal-context redraw got 4 of 12.
+- **Fresh matched Gold check (20 untouched questions):** temperature 0.2 tied provider-default sampling at 11/20, so it was reverted.
+- **Stable whole-question losses:** mainly HR figures, infographics and tables whose page text does not bind labels to values. They cost both Gold and E2E.
+- **CRAG:** 30 of 39 misses lack the answer in the supplied pages.
+
+Evidence-first stays experimental, because its targeted gains are within the measured redraw variance.
+
+Spend was $0.253880 against a $0.40 ceiling. Details are in ignored `scratch/rootcause/`.
+
+## Generation-time evidence selection screen (2026-12-03, WSL)
+
+Two generation-time mechanisms were screened on targeted baseline-dev1 failures plus correct controls, scored with the upstream crb `4babbc2` judges.
+
+- **Evidence-first generation (`ME4_EVIDENCE_FIRST=1`, opt-in):** the cited generator lists source units and operands before writing its claims.
+  - Results: 2 of 11 targets became fully correct (Gold `hr-20`, E2E `hr-189`), one partial answer became incorrect, and all 5 controls stayed correct.
+  - Cost $0.00069 per answer.
+- **Page images through the existing original-pixel path:** 0 of 7 targets gained, a correct control regressed, and one figure was misread. Cost was about 6× higher.
+- **Exact-fraction executor fix:** `mean(...) = 33/5` now checks the stated ratio against the grounded operands. The frozen `hr-189` claim was accepted by the live scope verifier.
+
+Spend was $0.119593, including $0.060513 for judges, against a $0.15 ceiling. No Pi access, official sample or holdout was used. Details are in ignored `scratch/genev/`.
+
+## Cross-layer evidence review (2026-12-03, WSL)
+
+Neither the independent GLM/Wafer reviewer nor the draft-blind evidence inventory advanced. On 29 targeted cached cases, Gold stayed at 2/8 fully correct and E2E at 2/9 in both screens. The reviewer fixed one CRAG false premise and moved targeted truthfulness from 0.00 to 8.33 with unchanged 16.67% hallucination. The inventory raised one Gold answer from incorrect to partial. Supported-fact utilization was 49/78 at baseline, 50/78 with review, and 49/78 with the inventory. Both retained all six upstream-correct controls.
+
+The representative scores remain Gold 76%, E2E 60–62%, and CRAG truthfulness 28.33%. `da8b304` and its WSL-verified package remain the provisional reference and rollback. Both screens missed the gate for fresh qualification. Total accounted spend was $0.038044 including judges, with $0.097423 peak commitment and zero unsettled reservations.
+
+The independent final holdout had already failed its quality gate at 4/8 fully correct with two scope errors. Pi qualification remains a no-go. The scorecard, source audit and spend records are under ignored `scratch/evidence-review/` and `scratch/baseline-dev1/`.
+
+## Full baseline-dev1 challenger qualification (2026-12-03, WSL)
+
+The frozen representative sample is complete with upstream `crb` 4babbc2 judges. `6b49893` improved Gold **36/50 → 38/50** and E2E **27/50 → 31/50**, with zero previously correct document answers losing full credit. E2E p90 was 7.32 → 6.17 s at 1.25× system cost. One E2E gain used the same pack and document generation path in both arms. Holding that case constant gives 30/50. Six read-only rank probes validated reuse of all 533 L1 results.
+
+On the 60 representative CRAG questions the final prompt and verifier scored **28.33 → 38.33** truthfulness and **7.50% → 9.17%** hallucination. The 24 untouched matched questions scored **33.33 → 16.67** truthfulness and **4.17% → 8.33%** hallucination. The earlier dotted-ID attempts and the historical verifier replays remain separate. The new run billed $0.102386 including judges, with $0.113110 accounted under the $0.50 cap. The detailed results and raw records are under ignored `scratch/dev1-qualification/` and `scratch/baseline-dev1/SCORECARD.md`.
+
+**GO for independent final qualification of the document candidate.** The packaged profile enables conditional widening and scoped calculation with the existing semantic verifier. The structured CRAG route has an independent switch and remains off. **NO-GO for release** until the independent holdout and separately authorized Pi package and cold HR/CS readiness checks pass. Keep `97dd77c` / `f5038c7` as rollback.
+
+Candidate `da8b30429621` built reproducibly in WSL from the challenger worktree twice and a fresh local sparse clone once. The three code-only ARM64 archives match SHA-256 `d806aff88b33d910f0d530bebde2b14afaeba06e9236e4483cef044e9b426c72` against the recorded `86e40b27761f` runtime requirements. The archive manifest, bundled qualification profile and pinned provider settings were checked locally. WSL regression passed 564 tests and 251 subtests with 52 skips and zero non-loopback connections. The archive and test log are under ignored `scratch/dev1-qualification/`.
+
+## Structured evidence and executable reasoning challenger (2026-12-03, WSL)
+
+Code `229f999` builds on the frozen `97dd77c` / `f5038c7` baseline. Enable `ME4_EVIDENCE_REASONING=1` with `ME4_SEMANTIC_VERIFY=1`. The profile keeps GLM on Wafer, the existing hybrid retrieval, and original page citations. Web-mode CRAG reads saved snapshots only.
+
+The upstream `crb` 4babbc2 judges scored selective matched Gold **3/10 → 5/10** and E2E **4/14 → 8/14**. All seven previously correct document controls stayed correct. The seven E2E packing cases reached 20/37 gold pages, up from 11/37, with four newly correct answers, three after wider packing. These samples deliberately overrepresent the failure categories. On 40 matched CRAG questions with corrected citation transport, truthfulness went **27.50 → 40.00** and hallucination stayed **5.00%**. The paired 95% bootstrap interval for the truthfulness change was −5.0 to +32.5 points. The six untouched CRAG cases scored 16.67 truthfulness. Counting 19 early citation-transport failures with the corrected cohort, the 59 matched attempts were flat at 28.81 truthfulness. One CRAG question and one E2E question were interrupted before a draft was recorded.
+
+The healthcare average and binary-search calculation gained full Gold credit. The finance scope control dropped the wrong JPMorgan CET1 figure but did not complete the comparison. Remaining mistakes include earnings per share components, incomplete film counts, ambiguous event dates, and employment growth versus employment rates.
+
+Provider receipts total $0.141295 including judges, rounded up per call. Two unsettled reservations bring accounted spend to $0.166651. Peak committed plus reserved spend was $0.199411. The last eight upstream judgments used the same model, prompts and parser with a 2,048-token ceiling. Frozen selections, response traces, matched metrics and spend are in ignored `scratch/dev1-integrated/`. The existing baseline scorecard links to the challenger evidence.
+
+Cold WSL intake was 1,187 s for HR and 755 s for CS in the baseline run. The targeted 48-vector probes measured 2.14 vectors/s on HR and 2.56 on CS. All 12 HR blank-markdown originals took 2.1 s of OCR. The historical BGE screens used different inputs, and the original cold stage timings were unavailable. The probe does not explain the full slow run or establish a code regression. Existing indexes were reused, and ingestion code is unchanged.
+
+Three WSL code-only ARM64 builds of `229f9999fc0f` produced SHA-256 `b50a3fff657ca153214cae87c0175116ab18c1daa652cc39656ced0e55f3ce1d` against the recorded 1.3.12 environment. One build used a fresh local sparse clone. Both platform locks already include lxml. The WSL suite passed 561 tests and 251 subtests, with 52 skips and zero non-loopback connections. **Keep this as an opt-in challenger.** Before official benchmarking, confirm the profile on an untouched development draw, run the preserved independent holdout once, and verify a separately authorized Pi package smoke and cold HR/CS completion inside the adapter deadline. Neither the final holdout nor class-v1 answers were run.
+
+## Leading accuracy challenger f5038c7 on the historical 28-case Gold panel (2026-12-03, WSL, $0.006741)
+
+On the same pooled fresh Gold panel that gave 1.3.12/1.3.13 about 21–22/28, f5038c7 scored 22–24/28 fully correct (79–86%). The configuration was GLM 5.3 Flash on Wafer, wide evidence and `ME4_SEMANTIC_VERIFY=1`, with 0 wrong answers and 0 abstentions. The Round 3 set (`matched/`) was 12–14/16 and the Round 4 set (`val4/`) 10/12. Cost was $0.000241 per question, about a tenth of the historical Gemini cost, at p50 2.73 s and max 7.69 s.
+
+Semantic verification accepted 15 of 21 refused sentences and changed one grade (cs-190). Remaining Gold losses are omitted reference facets. E2E remains at 3/10 on the audited ten because required facts sit outside the packed evidence.
+
+**Release readiness:** not yet a release candidate.
+- Abstention, false-premise and L3/L4 grounding with semantic verification on are unmeasured.
+- The independent fresh holdout and the official benchmark are untouched.
+- The flag is off by default.
+- Rollbacks are `6fad00d` and `ba6b826`.
+
+## Semantic verification challenger (2026-12-03, WSL, $0.000986, opt-in)
+
+Branch `claude/me4-semantic-verify-challenger` on `6fad00d`; rollback `ba6b826`. With `ME4_SEMANTIC_VERIFY=1`, sentences that the lexical checks refuse go to one batched GLM entailment call. The call judges them against their jointly cited units. Unknown IDs and `unaligned_series` stay refused, and every figure must appear on a cited page or be a recomputed count or arithmetic result.
+
+Results on stored drafts:
+- **Gold:** 13 → 15/24 fully correct (cs-123, hr-24), with 0 unsupported acceptances.
+- **E2E:** 2 → 3/10 (ho_finance-167).
+- **Cost:** 19 calls, $0.000986, about 2 s median, paid only when a sentence is refused.
+
+This is below the +15-point target. The verification-only ceiling on current drafts is about +12.5 points. Details are in ignored `scratch/doc-intel/ledger.md` and `scratch/semantic-verify/`.
+
+## Wider GLM evidence challenger (2026-12-03, laptop, $0.005432)
+
+Branch `claude/me4-wide-evidence-challenger` (local), based on the preserved checkpoint `ba6b826`. Triggered multi-part and list/which E2E questions pack up to 40 hybrid pages into the 48k gold budget instead of making the V2 selection call. Untriggered questions keep the top 5 pages within 24k. On the audited ten, required facts in the packed evidence were 18/24 for both V2 and hybrid-48k, versus 12/24 for the top 5 pages and 22/24 in the top-120 candidate pool.
+
+Ten GLM generations ran on hybrid-48k for all ten questions. On the six triggered questions, they released the same 12 facts as V2 with the same correct answers. Across all ten, the run cost $0.005432 against $0.012942 for the V2 run, the median was 2.1 s against 3.4 s, all calls were served by Wafer, and no unsupported figures were released. Applying wide packing to untriggered questions lost one fully correct answer (`ho_finance-167`, whose lead was refused as an unsupported figure), so they are left unchanged. Query decomposition was not rerun, because Round 8 rejected it on retrieval recall. Evidence is in ignored `scratch/wider-glm/`.
+
+## Consolidated GLM, citation and evidence-selection candidate (2026-12-03, laptop, $0.012942)
+
+Branch `claude/me4-consolidated-candidate` (local), based on `989bdbb`. Document and web text answers use GLM 5.3 Flash, pinned to Wafer US with no fallback. `ME4_ANSWER_MODEL=gemini` restores Gemini 3.1 Flash Lite. Visual reads, captions, routing and tools stay on Gemini. Cited ranges such as `[3.29-3.37]` now expand to their listed units, but only within one evidence item, up to 10 units, and only when every unit was supplied. Each sentence is still verified against only those units. Multi-part and list/which E2E questions use V2 listwise selection: one Gemini call at minimal reasoning with an 800-token cap and a 5 s timeout. Any failure keeps the hybrid order. FTS5+BGE, extraction, ingestion and the verifier are unchanged.
+
+- **Saved-reply replay ($0):** 57 stored GLM completions. Six replies changed, gaining 17 released sentences and losing none, and one abstention became an answer. Offline re-grade: `ho_finance-210` partial → correct and `ho_pharma-147` missing → partial.
+- **Live E2E, ten audited development questions:** GLM generated every answer and V2 ran on the six triggered questions.
+  - Accuracy: 3/10 fully correct against the official key, or 4/10 excluding the unsupportable FY15 figure. Five were partial, one grounded answer missed the reference's guarantee clause, and one was an unsupported-answer abstention.
+  - Fact coverage: cited pages carried 14/24 required facts.
+  - Routing: all ten GLM calls were served by Wafer and all six V2 calls returned 10 IDs, with no fallback, no retries and no unsupported released figures.
+  - Latency: median 3.4 s, maximum 5.7 s. V2 took 0.76–1.16 s and GLM 1.21–4.37 s.
+  - Cost: V2 $0.010967 (85%) and GLM $0.001975.
+- 198 focused tests and 112 subtests passed across 18 modules. Strict abstention and premise controls for GLM remain open. Evidence is in ignored `scratch/consolidated/`.
+
+## Cited direct answers (2026-12-03, laptop replay)
+
+Replayed 28 stored cited completions against `b96e10f` with the recorded evidence. The candidate restored three leads: the planned-versus-observed staffing comparison and the Europe hazard-ratio comparison in two stored replies. Two additional replies became fully correct, from 11/28 to 13/28 under strict offline grading. The six Gold-mode replies remained at 5/6. Three other omitted leads restated facts already released. All previously released sentences were retained, and the detached FY15 chart figure was withheld in every replay. The existing omissions with sufficient evidence remain the next answer-quality blocker. The case-level grades, source audit and replay scripts are in ignored `scratch/integration/direct-answer/` and the champion–challenger ledger. No provider calls were made.
+
+## Final laptop readiness challenge (2026-12-02)
+
+Retain installed Swift 1.3.12 and frozen laptop fallback 1.3.13. The isolated `codex/me4-final-readiness` branch verifies separately a chart title and legend and anchors dependent lookups to a uniquely recoverable source. On a fresh mixed-format packet, fully correct answers rose from 6 to 8 of 11, with two appropriate abstentions in each arm. Both used 15 model calls. Text-response p50 moved from 2.28 to 2.35 s. The full suite's two follow-up subtest failures cleared in a focused 52-test rerun after restoring fallback context. Independent gold, E2E and CRAG scores were 5/6, 2/6 and 3/6 fully correct on frozen 1.3.13. Full multi-page recall, fiscal-year chart alignment and physical latency remain open. [Readiness gates](READINESS.md#final-challenge-readiness-gates) and [evidence](HANDOVER.md#final-laptop-readiness-challenge-2026-12-02).
+
+## Swift 1.3.13 release candidate (2026-12-02, laptop only)
+
+Branch `claude/me4-1313-candidate` (local). Base: installed champion 1.3.12 `86e40b27761f`. Contents:
+- *Cross-language retrieval query* (`76da1d3`): a question positively in another language than the indexed documents is retrieved in theirs with one short translation call.
+  - Held-out energy offline: any@5 0.36 → 0.66.
+  - E2E: 2 better and 2 level of 4, recovery-selected.
+- *Dashboard token output fix* (`9628c65`): `swift update` never prints the token; `swift token` prints it only to a terminal. Needed because the installed 1.3.12 updater printed it; the token was rotated.
+- *Question-time scope rule* (`3c37bfa`, narrowed in `8fe0b5e`): a backward-looking question (last, previous, yesterday, ago, past) is refused when a cited quote is dated entirely after it was asked. Mixed-date quotes, historical questions and announced future dates are tested as unaffected. A narrow safety rule: 1 of 39 retained answered web replies; 0 of 12 fresh.
+
+Release commit `9468bcd10784`, local tag `me4-capability-rc-9468bcd10784`. Code-only and full ARM64 fallback builds are reproducible. Offline gate: 573 passed across the full suite and one targeted staging rerun, 15 skipped, no unresolved failures. The installed version remains 1.3.12. [Comparison, checksums and Pi gate](HANDOVER.md#swift-1313-release-candidate-2026-12-02-laptop-qualification).
+
 ## 1.3.12 release candidate: cited document answers (2026-12-02, laptop, not released)
 
 Branch `claude/me4-1312-rc` (local). Champion remains 1.3.11 `f7453eaa7b17`.

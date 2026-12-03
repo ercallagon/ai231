@@ -1024,6 +1024,46 @@ def unit_scores(ranking):
     return {row["id"]: (score - low) / (high - low) if high > low else 1.0 for row, score in ranking}
 
 
+PROXIMITY_WINDOW = 40  # tokens: about one sentence pair
+PROXIMITY_WEIGHT = 0.4  # selected on the hash "sel" half of 533 HR/CS dev questions, confirmed on the other half
+PROXIMITY_TOKEN = re.compile(r"[^\W_]+")
+
+
+def proximity_enabled():
+    """Opt-in (ME4_PROXIMITY=1): add a term-proximity and adjacent-pair bonus to fused hybrid scores. Not promoted."""
+    return os.getenv("ME4_PROXIMITY") == "1"
+
+
+def _stem(token):
+    for suffix in ("ies", "es", "s"):
+        if len(token) > 4 and token.endswith(suffix):
+            return token[:-len(suffix)] + ("y" if suffix == "ies" else "")
+    return token
+
+
+def proximity_bonus(terms, text, window=PROXIMITY_WINDOW):
+    """Weighted (share of the asked terms inside the best `window`-token span of this passage) + (share of the
+    question's adjacent term pairs printed adjacently). Pure text work on candidates already fetched; no index."""
+    asked = set(terms)
+    if not asked or not text:
+        return 0.0
+    tokens = [_stem(token) for token in PROXIMITY_TOKEN.findall(text.casefold())]
+    positions = [(i, token) for i, token in enumerate(tokens) if token in asked]
+    best, start, counts = 0, 0, {}
+    for position, term in positions:
+        counts[term] = counts.get(term, 0) + 1
+        while position - positions[start][0] > window:
+            dropped = positions[start][1]
+            counts[dropped] -= 1
+            if not counts[dropped]:
+                del counts[dropped]
+            start += 1
+        best = max(best, len(counts))
+    pairs = set(zip(terms, terms[1:]))
+    adjacent = len(pairs & set(zip(tokens, tokens[1:]))) / len(pairs) if pairs else 0.0
+    return PROXIMITY_WEIGHT * (best / len(asked) + adjacent)
+
+
 def retrieve_dense(db, question, model_path, *, visual_hints=True, limit=6, partial=False):
     """Hybrid ranking: a convex combination of min-max-normalised BGE cosine and FTS5 bm25 over each ranking's top
     FUSION_DEPTH passages, then heading matches by reciprocal rank as in FTS-only retrieval. Score fusion keeps how
@@ -1058,8 +1098,13 @@ def retrieve_dense(db, question, model_path, *, visual_hints=True, limit=6, part
     candidates = {}
     for row, _ in lexical + semantic:  # FTS5 first, so ties keep its order
         candidates.setdefault(row["id"], row)
+    bonus = {}
+    if tokens and proximity_enabled():
+        full, terms = passages_by_id(db, set(candidates)), [_stem(token) for token in tokens]
+        bonus = {identity: proximity_bonus(terms, full.get(identity, row)["text"]) for identity, row in candidates.items()}
     fused = sorted(candidates, key=lambda identity: -(DENSE_WEIGHT * dense_unit.get(identity, 0.0)
-                                                      + (1 - DENSE_WEIGHT) * lexical_unit.get(identity, 0.0)))
+                                                      + (1 - DENSE_WEIGHT) * lexical_unit.get(identity, 0.0)
+                                                      + bonus.get(identity, 0.0)))
     rows = [candidates[identity] for identity in fused[:limit]]
     if headed := (heading_matches(db, tokens, limit) if tokens else []):
         rows = fuse_headings(rows, headed, limit)

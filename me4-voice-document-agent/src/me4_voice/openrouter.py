@@ -62,6 +62,31 @@ ROUTES = (ROUTE, "google-vertex")
 
 def provider():
     return {"order": list(ROUTES), "only": list(ROUTES), "allow_fallbacks": True, "require_parameters": True}
+
+
+# Document and web text answers (cited and grounded text, not visual reads, captions, routing or tools) use the answer
+# generator. GLM 5.3 Flash on Wafer US alone, no fallback, led Gemini on matched fixed evidence (11/12 vs 4/12 strict,
+# 36/36 vs 29/36 released facts, about 10% of the cost). ME4_ANSWER_MODEL=gemini restores the Gemini route.
+ANSWER_MODELS = {
+    "glm": ("z-ai/glm-5.3-flash", {"order": ["wafer/us"], "only": ["wafer/us"], "allow_fallbacks": False,
+                                   "require_parameters": True}),
+    "gemini": (MODEL, None),
+}
+
+
+def answer_model():
+    """(model id, provider policy) for text answers; an unknown setting is an error, never a silent default."""
+    name = (os.getenv("ME4_ANSWER_MODEL") or "glm").strip().lower()
+    if name not in ANSWER_MODELS:
+        raise ValueError(f"ME4_ANSWER_MODEL must be one of {sorted(ANSWER_MODELS)}.")
+    model, policy = ANSWER_MODELS[name]
+    return model, policy or provider()
+
+
+def for_answer(body):
+    """The same request on the configured answer generator."""
+    model, policy = answer_model()
+    return body | {"model": model, "provider": policy}
 KEY_NAMES = ("ME4_OPENROUTER_API_KEY", "OPENROUTER_API_KEY")
 SCHEMA = {
     "type": "object",
@@ -162,20 +187,25 @@ def complete_visual(question, images, *, years=(), chart=False):
         schema = VISUAL_SCHEMA | {
             "properties": VISUAL_SCHEMA["properties"] | {
                 "requested_series": {"type": "string"}, "visible_series": {"type": "string"},
+                "requested_subject": {"type": "string"}, "visible_subject": {"type": "string"},
+                "multiple_series": {"type": "boolean"},
             },
-            "required": [*VISUAL_SCHEMA["required"], "requested_series", "visible_series"],
+            "required": [*VISUAL_SCHEMA["required"], "requested_series", "visible_series", "requested_subject",
+                         "visible_subject", "multiple_series"],
         }
-        prompt += (" Compare the subjects of all supplied originals before reading any numbers. "
-                   "Copy the distinguishing series or subject phrase verbatim from the question into requested_series, "
-                   "including any qualifier needed to distinguish it. Preserve the question's actual words even if "
-                   "speech recognition appears to have misspelled one. Copy that phrase exactly and correct the "
-                   "word only in your understanding of the request. Prefer the topic phrase over an organization "
-                   "name if it merely identifies the owner. Leave it empty only when the question refers "
-                   "generically to a chart without naming a subject. Copy the exact visible chart title or series label "
-                   "from the selected image into visible_series. For multiple series, copy the label of the one you read. "
-                   "Filenames and page labels are identifiers only. Reject a different subject even if its years or "
-                   "shape match. Include the visible units with reported figures when the chart supplies units. "
-                   "If the subject or series is unclear, abstain and empty both series fields.")
+        prompt += (" Before reading any numbers, identify the chart and the data series separately. "
+                   "Into requested_subject copy the shortest distinguishing phrase verbatim from the question, "
+                   "including a named site, entity or measure when specified. Leave it empty if only a legend label "
+                   "identifies the series. Into visible_subject copy the exact printed chart title. When the question names a "
+                   "site or entity, use the printed title naming it, never a generic axis label. Use the printed "
+                   "axis measure only when there is no printed title and the question names no site or entity. "
+                   "Filenames and page labels are identifiers only. "
+                   "Set multiple_series to true when there are multiple series. For multiple series, copy the "
+                   "requested legend label verbatim from the question into requested_series and the exact matching "
+                   "selected legend label from the pixels into visible_series. A chart title is not a legend label. "
+                   "For a single series leave both series fields empty and identify it in visible_subject. "
+                   "Reject different chart subjects and unmatched or unspecified series. If unclear, abstain, "
+                   "empty the four label fields and set multiple_series to false. Include visible units.")
     if years:
         schema = schema | {
             "properties": schema["properties"] | {"values": {"type": "array", "items": {"type": "string"}}},
@@ -206,19 +236,19 @@ def completion_body(prompt, content, name, schema, max_tokens, effort="low"):
     }
 
 
-def request_completion(prompt, content, name, schema, max_tokens=1024, effort="low"):
-    return post(completion_body(prompt, content, name, schema, max_tokens, effort),
-                timeout=30 if max_tokens <= 2048 else 120)
+def request_completion(prompt, content, name, schema, max_tokens=1024, effort="low", answer=False):
+    body = completion_body(prompt, content, name, schema, max_tokens, effort)
+    return post(for_answer(body) if answer else body, timeout=30 if max_tokens <= 2048 else 120)
 
 
-def request_text(prompt, content, max_tokens=1024, effort="low", reasoning_tokens=None):
+def request_text(prompt, content, max_tokens=1024, effort="low", reasoning_tokens=None, answer=False, timeout=None):
     """A plain-text completion (no response schema) on the pinned route, for answers verified after the fact.
     reasoning_tokens caps thinking: without a schema Gemini 3.1 Flash Lite reasoned for 1,000-2,500 tokens at "low"."""
     body = completion_body(prompt, content, "text", {}, max_tokens, effort)
     body.pop("response_format")
     if reasoning_tokens:
         body["reasoning"] = {"max_tokens": reasoning_tokens}
-    return post(body, timeout=30 if max_tokens <= 2048 else 120)
+    return post(for_answer(body) if answer else body, timeout=timeout or (30 if max_tokens <= 2048 else 120))
 
 
 def stream_completion(prompt, content, name, schema, on_content, max_tokens=1024, effort="low"):

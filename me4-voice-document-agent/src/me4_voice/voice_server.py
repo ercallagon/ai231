@@ -1105,7 +1105,7 @@ def warm_documents(db_path, bge_model):
         return {"state": "empty", "detail": "no documents yet; upload a ZIP"}
     started = perf_counter()
     with agent.open_index(db_path) as db:
-        _, index, _ = agent.retrieve_evidence(db, "warm up", bge_model)
+        _, index, _ = agent.retrieve_evidence(db, "warm up", bge_model, translate=False)
     return {"state": "ready", "retrieval": (index or {}).get("retrieval", "fts5"),
             "ms": round((perf_counter() - started) * 1000)}
 

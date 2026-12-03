@@ -17,10 +17,10 @@ def text(reply):
     return {"choices": [{"finish_reason": "stop", "message": {"content": reply}}], "usage": {"cost": 0.001}}
 
 
-def run(*replies, question="How do fixed-term contract shares differ?"):
+def run(*replies, question="How do fixed-term contract shares differ?", evidence=EVIDENCE):
     calls = iter(replies)
     with patch.object(openrouter, "request_text", side_effect=lambda *a, **k: (next(calls), 1.0)) as model:
-        return cited.answer(question, EVIDENCE), model
+        return cited.answer(question, evidence), model
 
 
 class CitedAnswerTest(unittest.TestCase):
@@ -58,6 +58,57 @@ class CitedAnswerTest(unittest.TestCase):
 
 
 class DeliveryAndSalvageTest(unittest.TestCase):
+    def test_recovers_literal_lead_with_adjacent_verified_evidence(self):
+        result, _ = run(text("TCNs have the highest share of fixed-term contracts among the three groups (24 %). "
+                             "TCNs have the highest share, at 24% [1.3]."))
+        self.assertTrue(result["spoken_answer"].startswith("TCNs have the highest share of fixed-term contracts"))
+        self.assertEqual(result["checked"][0]["units"], ["1.3"])
+
+    def test_adjacency_alone_cannot_support_a_lead(self):
+        for lead in ("TCNs have the lowest share of fixed-term contracts.",
+                     "TCNs have the highest share because they work longer hours.",
+                     "TCNs have the highest share at 31%.",
+                     "Fees will rise by 12% next year."):
+            result, _ = run(text(f"{lead} TCNs have the highest share, at 24% [1.3]."))
+            self.assertEqual(result["checked"][0]["reason"], "uncited", lead)
+        result, _ = run(text("TCNs have the highest share of fixed-term contracts among the three groups (24 %). "
+                             "TCNs have the highest share, at 31% [1.3]."))
+        self.assertEqual(result["status"], "abstained")
+
+    def test_comparison_recovers_only_the_direction_and_scope_supported_by_the_table(self):
+        evidence = grounded.Evidence([{"id": "analysis", "text":
+            "| | | Sample estimate | | Adjusted estimate |\n"
+            "| Region | HR | 95% CI | HR | 95% CI |\n"
+            "| Asia | 0.622 | (0.372, 1.040) | 0.803 | (0.591, 1.089) |\n"
+            "| Europe | 0.815 | (0.678, 0.979) | 0.836 | (0.715, 0.978) |"}])
+        question = "Is the adjusted hazard ratio estimate for Europe closer to 1 than the sample estimate?"
+        detail = "For Europe, the sample estimate is 0.815 and the adjusted estimate is 0.836 [1.4]."
+        lead = "The adjusted hazard ratio estimate for Europe is closer to 1 than the sample estimate."
+        result, model = run(text(f"{lead} {detail}"), question=question, evidence=evidence)
+        self.assertEqual(result["checked"][0]["units"], ["1.4", "1.1", "1.2"])
+        self.assertEqual(model.call_count, 1)
+        for wrong in (lead.replace("closer", "farther"), lead.replace("Europe", "Asia"),
+                      lead.replace("sample estimate.", "sample estimate for Asia.")):
+            result, _ = run(text(f"{wrong} {detail}"), question=question, evidence=evidence)
+            self.assertEqual(result["checked"][0]["reason"], "uncited", wrong)
+
+    def test_comparing_counts_requires_both_sources_and_the_same_scope(self):
+        evidence = grounded.Evidence([
+            {"id": "a", "document": "Oxford operations report.md",
+             "text": "The team assigned 34 maintenance staff for the Oxford opening shift."},
+            {"id": "b", "document": "Oxford assurance report.pdf",
+             "text": "The auditor confirmed 16 maintenance staff in Oxford for the opening shift."}])
+        detail = ("The operations team assigned 34 maintenance staff [1.1]. "
+                  "The assurance report confirmed 16 maintenance staff [2.1].")
+        lead = ("The Oxford operations report indicates a higher number of planned maintenance staff for the Oxford "
+                "opening shift compared to the actual count recorded in the Oxford assurance report.")
+        result, _ = run(text(f"{lead} {detail}"), evidence=evidence)
+        self.assertEqual(result["checked"][0]["units"], ["1.1", "2.1"])
+        for wrong in (lead.replace("higher", "lower"), lead.replace("opening", "night"),
+                      lead.replace("assurance report", "operations report")):
+            result, _ = run(text(f"{wrong} {detail}"), evidence=evidence)
+            self.assertEqual(result["checked"][0]["reason"], "uncited", wrong)
+
     def test_a_gap_disclosure_is_kept_uncited_but_states_no_fact(self):
         reply = ("TCNs have the highest share, at 24% [1.3]. The evidence does not give the rates for Spain. "
                  "The evidence does not mention Portugal's 31% rate.")
@@ -123,3 +174,109 @@ class DecimalCommaTest(unittest.TestCase):
         self.assertEqual(ok[1], None)
         wrong = cited.verify("Houses of 150 m² or more save 9.7 kgCO2eq per m².", ["1.1"], "", table, "q")
         self.assertEqual(wrong[1], "unsupported_figure")
+
+    def test_a_space_grouped_source_number_supports_its_whole_value_on_the_evidence_side_only(self):
+        # fresh-dev2 hr-25 E2E (2026-12-03): "3,324,000", "32,000 ... 308,000" and "957,505" were refused against the
+        # EU report's "3 324 000", "32 000 ... 308 000" and "957 505"; the released answer kept only its caveats.
+        from me4_voice.agent_loop import figures, support_figures
+        self.assertNotIn("957505", figures("957 505 refugees"))  # an answer's own figures are read as before
+        self.assertIn("957505", support_figures("957 505 refugees"))
+        self.assertIn("3324000", support_figures("reached 3 324 000 in 2022"))
+        self.assertEqual(support_figures("2019 2020 2021"), {"2019", "2020", "2021"})
+        evidence = grounded.Evidence([{"id": "p1", "text": "TCN inflows reached 3 324 000 in 2022 (+133 %).\n"
+                                                          "As of 11 June 2024, Poland hosted 957 505 refugees from Ukraine."}])
+        table, _ = cited.units(evidence)
+        ok = cited.verify("TCN inflows reached 3,324,000 in 2022 (+133%).", ["1.1"], "", table, "TCN inflows in 2022?")
+        self.assertEqual(ok[1], None)
+        ok = cited.verify("Poland hosted 957,505 refugees from Ukraine as of 11 June 2024.", ["1.2"], "", table, "Poland?")
+        self.assertEqual(ok[1], None)
+        wrong = cited.verify("Poland hosted 957,506 refugees from Ukraine as of 11 June 2024.", ["1.2"], "", table, "q")
+        self.assertEqual(wrong[1], "unsupported_figure")
+
+    def test_a_detached_number_list_never_supports_a_label_to_value_pairing(self):
+        # Verify replay 2026-12-02 (ho_pharma-2058): both 154 and 134 "in fiscal year 15" passed on detached OCR.
+        line = "223 208 194 69 135 134 72 102 86 41 56 41 61 78 154 94 108 136"
+        table, _ = cited.units(grounded.Evidence([{"id": "p19", "text": "New draft guidances by fiscal year\n" + line}]))
+        question = "How many new draft guidances did FDA issue in fiscal year 15?"
+        for claim, calc, reason in (("In fiscal year 15 there were 154 new draft guidances.", "", "unaligned_series"),
+                                    ("In fiscal year 15 there were 134 new draft guidances.", "", "unaligned_series"),
+                                    ("The first two years total 431.", "223 + 208", "unaligned_series"),
+                                    ("In fiscal year 15 there were 999.", "", "unsupported_figure")):
+            self.assertEqual(cited.verify(claim, ["1.2"], calc, table, question)[1], reason, claim)
+        evidence = grounded.Evidence([{"id": "p19", "text": "New draft guidances by fiscal year\n" + line}])
+        result, _ = run(text("In fiscal year 15 there were 154 new draft guidances. "
+                             "The slide lists numbers of new draft guidances [1.1, 1.2]."),
+                        evidence=evidence, question=question)
+        self.assertEqual(result["checked"][0]["reason"], "uncited")
+        self.assertNotIn("154", result["answer"])
+        row = "| Europe | 0.815 | (0.678, 0.979) | 0.836 | (0.715, 0.978) |"  # aligned controls still pass
+        table, _ = cited.units(grounded.Evidence([{"id": "p49", "text": row}]))
+        for claim, calc in (("Europe's estimate was 0.815 and the Bayes estimate 0.836.", ""),
+                            ("The Bayes estimate's distance from 1 is 0.164.", "1 - 0.836")):
+            self.assertIsNone(cited.verify(claim, ["1.1"], calc, table, "Which Europe estimate is closer to 1?")[1], claim)
+        # Equal counts are not alignment: a label line and a value line in reading order, not bar order.
+        table, _ = cited.units(grounded.Evidence([{"id": "c", "text": "FY 14 FY 15 FY 16\n27 36 32"}]))
+        self.assertEqual(cited.verify("In FY 15 there were 36.", ["1.1", "1.2"], "", table, "FY 15?")[1],
+                         "unaligned_series")
+        table, _ = cited.units(grounded.Evidence([{"id": "t", "text": "| Year | 2019 | 2020 |\n| Revenue | 10 | 12 |"}]))
+        self.assertIsNone(cited.verify("Revenue was 12 in 2020.", ["1.1", "1.2"], "", table, "Revenue in 2020?")[1])
+        table, _ = cited.units(grounded.Evidence([{"id": "s", "text": "FDA issued 154 new draft guidances in FY 15."}]))
+        self.assertIsNone(cited.verify("In FY 15 FDA issued 154 new draft guidances.", ["1.1"], "", table, "FY 15?")[1])
+        self.assertEqual(grounded.detached_numbers("| 2019 | 10 | 12 |"), set())
+
+    def test_causal_trend_and_cross_company_claims_need_support_in_their_own_citations(self):
+        # RCA ho_finance-169 (2026-12-03): verified figures let an unstated cause, a reversed trend and another
+        # company's line pass.
+        table, _ = cited.units(grounded.Evidence([
+            {"id": "bofa__p29", "document": "bank_of_america_2024.pdf",
+             "text": "Net income was $27.1 billion in 2024 compared to $26.5 billion in 2023."},
+            {"id": "bofa__p82", "document": "bank_of_america_2024.pdf", "text": "Cybersecurity is a key operational risk. "
+             "Operational risk can result in financial losses."},
+            {"id": "gs__p8", "document": "goldman_sachs_2024.pdf",
+             "text": "Information security, including cybersecurity, is a high priority."},
+            {"id": "acme__p9", "document": "acme_2024.pdf", "text": "The increase in revenue was driven by subscriptions."}]))
+        question = "How does Bank of America's net income relate to its cybersecurity priorities?"
+        for claim, ids, reason in (
+                ("Bank of America's net income of $27.1 billion is supported by its cybersecurity efforts.",
+                 ["1.1", "2.1"], "unsupported_causal"),
+                ("Bank of America's net income fell to $27.1 billion.", ["1.1"], "unsupported_trend"),
+                ("Bank of America's net income fell from $26.5 billion to $27.1 billion.", ["1.1"], "unsupported_trend"),
+                ("Bank of America reported $27.1 billion and treats cybersecurity as a high priority.", ["1.1", "3.1"],
+                 "cross_document_attribution"),
+                # Supported: the trend's figures, a cause stated by a cited unit, same-company synthesis, a denial
+                ("Bank of America's net income rose from $26.5 billion to $27.1 billion.", ["1.1"], None),
+                ("Operational risk at Bank of America can result in financial losses.", ["2.2"], None),
+                ("Bank of America reported $27.1 billion of net income and calls cybersecurity a key operational risk.",
+                 ["1.1", "2.1"], None),
+                ("Bank of America's $27.1 billion net income is not attributed to cybersecurity spending.", ["1.1"], None),
+                ("Revenue rose, driven by subscriptions.", ["4.1"], None),
+                ("The office worked to increase transparency.", ["2.1"], None)):  # no figure: not a trend claim
+            self.assertEqual(cited.verify(claim, ids, "", table, question)[1], reason, claim)
+        # A source may state the cause conditionally (cs-121, gold-correct in the 1.3.13 benchmark run).
+        table, _ = cited.units(grounded.Evidence([{"id": "r", "text": "If a function calls itself, then the next "
+                               "instance will also call itself. This proceeds onward infinitely until the call stack runs "
+                               "out of memory, unless there is a means within the function to shut down the process."}]))
+        self.assertIsNone(cited.verify("This occurs because the function calls itself infinitely.", ["1.1", "1.2"],
+                                       "", table, "Explain a stack overflow in recursion.")[1])
+
+
+class JoinedTest(unittest.TestCase):
+    def test_reattaches_a_continued_fragment_with_a_comma(self):
+        released = ["Among the employed population too, women bear greater care burdens.",
+                    "and 7.7 million women remain outside the labour market."]
+        self.assertEqual(cited.joined(released), "Among the employed population too, women bear greater care burdens, "
+                                                 "and 7.7 million women remain outside the labour market.")
+
+    def test_keeps_sentences_and_abbreviations_unchanged(self):
+        self.assertEqual(cited.joined(["Italy reports 47%.", "Spain reports 30%."]), "Italy reports 47%. Spain reports 30%.")
+        self.assertEqual(cited.joined(["It ships in the U.S.", "and Canada."]), "It ships in the U.S. and Canada.")
+        self.assertEqual(cited.joined(["Use tools, e.g.", "and so on."]), "Use tools, e.g. and so on.")
+        self.assertEqual(cited.joined(["Strings end with a null.", "android phones vary."]),
+                         "Strings end with a null. android phones vary.")
+
+    def test_only_punctuation_changes(self):
+        released = ["A ValueError is raised.", "which stops the program.", "No.", "but the file opens."]
+        out = cited.joined(released)
+        self.assertEqual(out.replace(",", "").replace(".", "").split(),
+                         " ".join(released).replace(",", "").replace(".", "").split())
+        self.assertEqual(cited.parts(out), cited.parts(out))

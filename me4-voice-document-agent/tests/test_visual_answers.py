@@ -109,6 +109,28 @@ class VisualAnswerTest(unittest.TestCase):
         self.assertFalse(app.chart_subject_matches("How many expedited reports were received in 2011?",
                                                    "total reports", "Expedited"))  # one word is not enough
 
+    def test_explicit_annual_range_does_not_need_trend_wording(self):
+        self.assertEqual(app.chart_years("What was the graph's forecast for each year from 2022 to 2024?"),
+                         (2022, 2023, 2024))
+        self.assertEqual(app.chart_years("Who ran the plant each year from 2022 to 2024?"), ())
+
+    def test_chart_title_and_short_legend_are_verified_separately(self):
+        question = "What was the Bracken measured heat trend from 2022 to 2025 in the chart? Give each year."
+        years = (2022, 2023, 2024, 2025)
+        labels = {"requested_subject": "Bracken measured heat", "visible_subject": "Bracken seasonal heat",
+                  "multiple_series": True, "requested_series": "measured", "visible_series": "Measured"}
+        images = {"I1": (self.hit, visual.original_pixels(self.hit))}
+        model = dict(answer="MWh", count=-1, values=["31", "65", "47", "56"]) | labels
+        result = app.verify_visual(reply(**model), images, years=years, question=question)
+        self.assertEqual(result["answer"], "31 MWh in 2022, 65 MWh in 2023, 47 MWh in 2024, and 56 MWh in 2025.")
+        self.assertEqual(result["sources"][0]["locator"], self.hit["locator"])
+        for changes in ({"visible_subject": "Westmoor seasonal heat"}, {"visible_series": "Forecast"},
+                        {"requested_series": "forecast", "visible_series": "Forecast"},
+                        {"requested_series": "", "visible_series": ""}):
+            with self.subTest(changes=changes):
+                result = app.verify_visual(reply(**(model | changes)), images, years=years, question=question)
+                self.assertEqual((result["reason"], result["sources"]), ("chart_subject_unverified", []))
+
     def test_a_single_truncated_word_can_be_confirmed_by_the_visible_label(self):
         question = "According to Asterhaven's district, he recovery chart, what was the trend?"
         requested = "Asterhaven's district heat recovery"

@@ -13,13 +13,14 @@ Nothing is released before it is verified: a caller streams the answer only afte
 
 import ast
 from base64 import b64encode
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 import json
 import re
 from pathlib import Path
 
 from . import openrouter
-from .agent_loop import NUMBER, UNIT_CONSTANTS, arithmetic, figures
+from .agent_loop import NUMBER, UNIT_CONSTANTS, arithmetic, figures, support_figures
 
 MAX_ANSWER = 300
 SCHEMA = {
@@ -268,6 +269,53 @@ LOCATOR = re.compile(r"\b(?:slides?|pages?|rows?|paragraphs?|lines?|sheets?|sect
 CONTEXT_DATE = re.compile(rf"\b(?:\d{{1,2}} {MONTH_NAMES},? \d{{4}}|{MONTH_NAMES} \d{{1,2}},? \d{{4}}|\d{{4}}-\d{{2}}-\d{{2}})\b")
 
 
+PAST_RECENCY = re.compile(r"\b(?:last|previous(?:ly)?|yesterday|ago|past)\b", re.I)  # looks back only
+FUTURE_ASK = re.compile(r"\b(?:next|upcoming|forthcoming|will|scheduled|tomorrow|coming)\b", re.I)
+_MONTHS = {name: number for number, name in enumerate(
+    "january february march april may june july august september october november december".split(), 1)}
+
+
+def quoted_dates(text):
+    """Calendar dates written in text: ISO (2024-02-27), "February 27, 2024" and "27 February 2024"."""
+    found = []
+    for year, month, day in re.findall(r"\b(\d{4})-(\d{2})-(\d{2})\b", text):
+        found.append((year, month, day))
+    for month, day, year in re.findall(rf"\b({'|'.join(_MONTHS)}) (\d{{1,2}}),? (\d{{4}})\b", text, re.I):
+        found.append((year, _MONTHS[month.casefold()], day))
+    for day, month, year in re.findall(rf"\b(\d{{1,2}}) ({'|'.join(_MONTHS)}),? (\d{{4}})\b", text, re.I):
+        found.append((year, _MONTHS[month.casefold()], day))
+    out = []
+    for year, month, day in found:
+        try:
+            out.append(date(int(year), int(month), int(day)))
+        except ValueError:
+            continue
+    return out
+
+
+def asked_date(query_time):
+    """The calendar day of a query time such as "02/23/2024, 15:00:47 PT" or "2024-02-23T15:00", else None."""
+    text = str(query_time or "").strip()
+    for pattern, width in (("%m/%d/%Y", 10), ("%Y-%m-%d", 10)):
+        try:
+            return datetime.strptime(text[:width], pattern).date()
+        except ValueError:
+            continue
+    return None
+
+
+def after_asked(question, quotes, asked):
+    """True when a backward-looking question ("closed higher last time", "the previous day") is supported by a
+    quote dated after the moment it was asked. Such a row cannot be the answer as of that moment. CRAG 2fc69af4,
+    2026-12-02: asked 2024-02-23, the reply quoted rows of 02-26 and 02-27. A question about what comes next
+    ("forthcoming", "upcoming") may cite a later date, so it is exempt."""
+    if asked is None or not PAST_RECENCY.search(question) or FUTURE_ASK.search(question):
+        return False
+    # A quote that also carries a date on or before the question ("Prior Close 140.10 (02/27/24) ... Earnings Date
+    # Apr 25, 2024") is ambiguous, so only a quote dated entirely after the question counts.
+    return any((dates := quoted_dates(quote)) and min(dates) > asked for quote in quotes)
+
+
 def check(result, evidence, question, limit=4, *, quote_match=None):
     """(verified answer dict, None, None) or (None, reason, detail) for a parsed reply."""
     if not isinstance(result, dict) or any(key not in result for key in FIELDS[:-1]):
@@ -311,7 +359,7 @@ def check(result, evidence, question, limit=4, *, quote_match=None):
         return (None, "unknown_visual_evidence_id", {"id": unknown[:80]}) if unknown else (
             None, "unsupported_answer", None)
     pixels = any(source["evidence_kind"] == "pixels" for source in sources)
-    allowed = set().union(*(figures(text) for text in support))  # an answer figure needs quoted support
+    allowed = set().union(*(support_figures(text) for text in support))  # an answer figure needs quoted support
     # Corvane 2026-12-02: "12 crews ... (slide 2) ... as of 1 April 2026" quoted only "North | 12" and was refused
     # twice. A cited passage's own locators ("slide 2") and complete dates ("1 April 2026") are context when the answer
     # repeats them whole; their bare numbers never support any other figure ("2 crews", "up 1 percent").
@@ -452,15 +500,117 @@ def unaligned_series(quote):
     return None
 
 
-def paired_series(answer, quotes):
+NUMERIC_TOKEN = re.compile(r"^[($\u20ac\u00a3+\-]*\d[\d,.]*%?[)]?[.,;:]?$")
+
+
+def detached_numbers(line):
+    """The figures of a line that is only a list of three or more numbers, as OCR or a chart's text layer gives a
+    chart's values apart from its labels ("223 208 194 69 135 134 ..."), else an empty set. A pipe table row is not
+    detached: its header aligns it."""
+    line = line.strip()
+    tokens = line.split()
+    if line.startswith("|") or len(tokens) < 3 or not all(NUMERIC_TOKEN.match(t) for t in tokens):
+        return set()
+    return figures(line)
+
+
+def detached_figures(answer, lines, question=""):
+    """Figures the answer states that only a detached number list among its cited lines supports: such a list cannot
+    say which year, label or entity a value belongs to, so any pairing came from the model. A labelled line with the
+    same count does not align it: a chart's text layer gives "FY 05 ... FY 22" and its values in reading order, which
+    need not be bar order. Only a pipe table row or a line naming its own figures supports them. Verify replay 2026-12-02 (ho_pharma-2058): "In fiscal year 15 there were 154 new draft guidances" passed, and so
+    did 134, against the same detached FY15 OCR line."""
+    worded, detached = set(), set()
+    for line in lines:
+        if found := detached_numbers(line):
+            detached |= found
+        else:
+            worded |= figures(line) | accounting_negatives(line)
+    return (figures(answer) - figures(question)) & (detached - worded)
+
+
+CAUSAL = re.compile(r"\b(?:because|due to|driven by|drove|driving|caused|causes|causing|led to|leads? to|"
+                    r"result(?:ed|s|ing)? (?:in|from)|as a result|owing to|thanks to|attribut\w* to|contribut\w* to|"
+                    r"supported by|boost(?:ed|s|ing)|fuel(?:l?ed|s) by|stem(?:med|s|ming)? from|reflect(?:s|ed|ing)?|"
+                    r"impact(?:ed|s)? (?:by|on)|affect(?:ed|s)? by)\b", re.I)
+CONSEQUENCE = re.compile(r"\b(?:if\b[^.;]{0,120}\bthen|until|unless|therefore|thus|hence|consequently|otherwise|"
+                         r"so that|in order to)\b", re.I)  # how sources also state a cause (cs-121: "...until the call
+#                                                               stack runs out of memory, unless...")
+DENIED = re.compile(r"\b(?:does|do|did|is|are|was|were|has|have)\s+not\b|\bno\s+(?:direct\s+)?(?:relationship|link|"
+                    r"connection|evidence)\b", re.I)
+UP = re.compile(r"\b(?:ros[e]|ris(?:e|es|en|ing)|increas(?:e|es|ed|ing)|gr[eo]w(?:s|n|th|ing)?|climb(?:s|ed|ing)?|"
+                r"jump(?:s|ed|ing)?|up from)\b", re.I)
+DOWN = re.compile(r"\b(?:f[ae]ll(?:s|en|ing)?|decreas(?:e|es|ed|ing)|declin(?:e|es|ed|ing)|drop(?:s|ped|ping)?|"
+                  r"shr[ai]nk(?:s|ing)?|shrank|down from)\b", re.I)
+_YEAR = re.compile(r"^(?:19|20)\d{2}$")
+GENERIC_NAME = {"annual", "report", "form", "final", "presentation", "draft", "slides", "page", "document"}
+
+
+def _trend_values(sentence):
+    """(earlier, later) from "from A ... to B" or "to B ... from A" in the sentence, years skipped, else None."""
+    def first_value(text):
+        for match in NUMBER.finditer(text):
+            if not _YEAR.match(match.group().replace(",", "")):
+                return Decimal(match.group().replace(",", ""))
+        return None
+    for pattern in (r"\bfrom\b(?P<a>[^;]*?)\bto\b(?P<b>[^;]*)", r"\bto\b(?P<b>[^;]*?)\bfrom\b(?P<a>[^;]*)"):
+        if match := re.search(pattern, sentence, re.I):
+            a, b = first_value(match.group("a")), first_value(match.group("b"))
+            if a is not None and b is not None:
+                return a, b
+    return None
+
+
+def entity_name(document):
+    """The proper-noun words of a document's file name ("bank_of_america_2024.pdf" -> {"bank", "america"})."""
+    stem = Path(str(document)).stem.split("__")[0]
+    return {w.casefold() for w in re.findall(r"[^\W\d_]{4,}", stem)} - GENERIC_NAME
+
+
+def unsupported_relation(sentence, cited):
+    """Why a sentence asserts more than its cited units support, else None. cited: [(document, unit, whole line)].
+    Verified figures alone let "net income of $27.1 billion is supported by its cybersecurity efforts" pass, with a
+    cause no cited line states (RCA ho_finance-169, 2026-12-03); the same check let a rise be called a fall and a
+    Goldman Sachs line be attributed to Bank of America.
+    - A causal claim needs a cited unit that itself states a causal or conditional relation (because, results in,
+      if ... then, until, unless, therefore; any section or page may supply it);
+      a causal word elsewhere in the unit's paragraph does not count.
+    - A trend word in a sentence stating a figure (years aside) needs a cited unit with the same direction, or
+      "from A to B" figures that move that way.
+    - A sentence naming one cited document's entity may not cite another document's line that names neither it nor
+      its own entity."""
+    lines = [unit for _, unit, _ in cited]
+    if CAUSAL.search(sentence) and not DENIED.search(sentence) and not any(
+            CAUSAL.search(unit) or CONSEQUENCE.search(unit) for unit in lines):
+        return "unsupported_causal"
+    numeric = any(not _YEAR.match(figure) for figure in figures(sentence))  # a trend of figures, not "to increase
+    for direction, opposite in ((UP, DOWN), (DOWN, UP)):                      # transparency" (ho_pharma-147)
+        if numeric and direction.search(sentence) and not opposite.search(sentence) and not any(
+                direction.search(unit) for unit in lines):
+            values = _trend_values(sentence)
+            if values is None or (values[1] > values[0]) != (direction is UP) or values[0] == values[1]:
+                return "unsupported_trend"
+    proper = {w.casefold() for w in re.findall(r"\b[A-Z][^\W\d_]{3,}", sentence)}
+    names = {document: entity_name(document) for document, _, _ in cited}
+    named = [n for n in names.values() if n and n <= proper]
+    for document, _, line in cited:
+        own = names[document]
+        if named and not (own and own <= proper) and not any(
+                n <= {w.casefold() for w in re.findall(r"[^\W\d_]+", line)} for n in named):
+            return "cross_document_attribution"
+    return None
+
+
+def paired_series(answer, quotes, question=""):
     """True when the answer states both a label and a value of an unaligned series in its quotes: the pairing came
     from the model, not the evidence. Live 2026-11-28: "36 approvals in fiscal year 2014 and 10 in 2019" from a chart
-    whose bars read 10 in 2014 rising to 36 in 2018."""
+    whose bars read 10 in 2014 rising to 36 in 2018. Also true when a stated figure rests only on a detached number
+    list (detached_figures)."""
     stated = figures(answer)
     for quote in quotes:
         if (series := unaligned_series(quote)) and stated & series[0] and stated & (series[1] - series[0]):
             return True
-    return False
+    return bool(detached_figures(answer, quotes, question))
 
 
 DOCUMENT_NOUN = r"(?:document|presentation|report|file|source|deck|slides)s?"
@@ -481,7 +631,7 @@ def without_document_names(text, paths):
 
 
 def answer(question, evidence, *, context="", premise=False, max_tokens=1200, style="short", compare_sources=False,
-           guidance="", max_attempts=2, quote_match=None, effort=None):
+           guidance="", max_attempts=2, quote_match=None, effort=None, asked=None):
     """Verified short answer: {"status", "answer", "sources", "reason", "usage", "model_requests", "replies"}, where
     replies are the parsed model replies (None when unparseable), for offline re-verification.
     max_tokens counts reasoning: 7 of 50 held-out e2e calls reasoned for 488-672 tokens, and 3 were cut off at the
@@ -501,7 +651,8 @@ def answer(question, evidence, *, context="", premise=False, max_tokens=1200, st
                        "or abstain if a second file does not support the comparison. One short contiguous quote "
                        "per file, on the disputed point, is enough. Name each file by its source label.")
         data, _ = openrouter.request_completion(prompt, evidence.content(question, context), "grounded_answer",
-                                                SCHEMA, max_tokens=max_tokens, **({"effort": effort} if effort else {}))
+                                                SCHEMA, max_tokens=max_tokens, answer=not evidence.images,
+                                                **({"effort": effort} if effort else {}))
         usages.append(data.get("usage"))
         try:
             choice = data["choices"][0]
@@ -533,8 +684,11 @@ def answer(question, evidence, *, context="", premise=False, max_tokens=1200, st
                                                          if "quote" in source])):
             verdict, reason, detail = None, "dropped_qualifier", {"figures": dropped[:4]}
         if verdict and not verdict["pixels"] and paired_series(text, [source["quote"] for source in verdict["sources"]
-                                                                       if "quote" in source]):
+                                                                       if "quote" in source], question):
             verdict, reason, detail = None, "unaligned_series", None
+        if verdict and after_asked(question, [source["quote"] for source in verdict["sources"] if "quote" in source],
+                                   asked):
+            verdict, reason, detail = None, "after_question_time", {"asked": asked.isoformat()}
         if verdict:
             return {"status": "answered", "answer": text, "sources": verdict["sources"], "reason": None,
                     "usage": usages, "model_requests": attempt + 1, "replies": replies}
@@ -547,6 +701,8 @@ def answer(question, evidence, *, context="", premise=False, max_tokens=1200, st
                     "table value, quote its row label ... the value from that same row. Put every derived figure's "
                     "arithmetic in calculation." + (" Keep the bound the evidence puts on each figure (up to, about, "
                                                     "at least)." if reason == "dropped_qualifier" else "")
+                    + (f" The question was asked on {asked.isoformat()}: use only evidence dated on or before "
+                       "that day." if reason == "after_question_time" else "")
                     + (" The text lists a chart's labels apart from its values, so never pair them."
                        if reason == "unaligned_series" else "")
                     + (" Omit a quote you cannot copy as contiguous text, and every claim that needs it."

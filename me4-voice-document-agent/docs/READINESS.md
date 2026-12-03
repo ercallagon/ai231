@@ -1,11 +1,28 @@
 # ME3-to-ME4 readiness matrix (2026-12-02)
 
+## Final challenge readiness gates
+
+Installed Pi champion is 1.3.12 (`86e40b27761f`), with the earlier rollback to 1.3.11 already verified. The frozen laptop-qualified fallback is 1.3.13 (`9468bcd10784`). This branch adds two validated laptop improvements. The release manifest still points to the frozen fallback.
+
+| Capability | Evidence | Readiness |
+| --- | --- | --- |
+| Native PDF, scan, PPTX and blind chart discovery | Unfamiliar 16-file laptop corpus. Correct source in top 3 for 15/15 target locators/files across 13 supported retrieval probes. Original pixels verified for named chart measure/legend and title-plus-raster slide responses. | Small-corpus laptop pass. Uncaptioned long-book discovery remains open. |
+| Exact data, multi-document synthesis and abstention | Both fresh arms returned 57 MWh with CSV rows, distinguished 34 assigned from 16 observed staff, and withheld two unsupported answers. | Laptop live pass on this packet. |
+| Contextual follow-up and direct answer | Anchored dependent lookup disambiguated Leon Venn in the fresh control. Basic arithmetic matched 4. Spoken continuation and duplicate-source fallback passed offline. | Laptop pass. Acoustic follow-up and first audible answer remain unqualified for these changes. |
+| Web and combined evidence | Cached IEA page, live model, original URL and local date verified. Only the public clause reached the restricted lookup. Independent CRAG sample: 3/6 fully correct, with one false-premise error and one narrow set answer. | Combined and first-party filter pass on replay. Fresh public search and CRAG robustness remain separate gates. |
+| Durable tasks and artifacts | Offline browser and worker tests produced artifacts, resumed work across restart, held publication until approval and verified loopback receipts. Existing live evidence includes research-to-Pages in 99 s and scoped issue/release/delete readback. | Offline gate and prior reported live evidence. No new external writes. |
+| Resource envelope and startup | 13.50 MB laptop import ready in 2.74 s, peak 396 MiB RSS. Candidate fresh query p50 2.35 s, p95 3.59 s, peak 330.4 MiB. Prior installed 1.3.12 Pi smoke ready in 1.6 s. | Laptop small corpus passes. Pi scaled cold readiness, memory and manual lifecycle smoke on the new code remain open. |
+| Hardware and provider resilience | Prior Pi recordings cover wake, playback and barge-in. The laptop regression and affected-path rerun cover the software. Hardware replay assets were optional. | Physical AEC, timer and audited latency require the separate owner session. Installed champion and manual startup unchanged. |
+| Official class benchmark | Six independent cases per axis reveal 5/6 gold, 2/6 E2E and 3/6 CRAG fully correct. Relevant-page recall for E2E 12/38. | Hold the official run until the full class gate is authorized and the numerical scope limitations are considered. |
+
+[Detailed matched results and retained evidence](HANDOVER.md#final-laptop-readiness-challenge-2026-12-02).
+
 This is the authoritative readiness record against the original requirements:
 - the ME3 inherited capabilities;
 - the original ME4 objectives (`Swift_ME4_Baseline_3_Autonomous_Prompt.md`, section 2);
 - the final capability brief (`Swift_ME4_Final_Capability_Completion.md`, sections 2–9).
 
-**Baseline.** Swift 1.3.11 (`f7453eaa7b17`) is installed and healthy on the Pi. `swift rollback` returns to 1.3.10 (`2c05df97385f`). The update preserved the Corvane index and original source, task records and boot-start-off policy. [Release qualification](HANDOVER.md#swift-1311-published-and-installed-2026-12-02). The consolidated release includes:
+**Earlier release checkpoint.** Swift 1.3.11 (`f7453eaa7b17`) was installed and verified on the Pi. At that checkpoint, `swift rollback` returned to 1.3.10 (`2c05df97385f`). The update preserved the Corvane index and original source, task records and boot-start-off policy. [Release qualification](HANDOVER.md#swift-1311-published-and-installed-2026-12-02). The consolidated release includes:
 - `8ff8dc2`: task status names the newest task;
 - `31f5781`: Codex's `70c9ee0`, connected-capability tool filtering;
 - `8f4ffc7`: overlapped web fallback search;

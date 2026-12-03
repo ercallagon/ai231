@@ -88,6 +88,42 @@ class AgentTurnTests(unittest.TestCase):
         self.assertEqual((result["route"], result["answer"], calls.call_count), ("documents", WAIT, 2))
         self.assertEqual(result["sources"][0]["path"], str(self.original))
 
+    def test_short_document_followup_prefers_the_unique_original_that_supplied_the_prior_quote(self):
+        self.original.write_text(f"# Restart\n\n{WAIT}\nThe coordinator is Priya Moss.\n")
+        other = self.original.parent / "Other beacon.md"
+        other.write_text("# Restart\n\nThe coordinator is Evie Grant.\n")
+        with closing(sqlite3.connect(self.db)) as db:
+            ingest(db, self.original.parent)
+        question = "And who is the coordinator?"
+        previous = {"user": DOCUMENT_QUESTION, "swift": WAIT, "status": "answered", "route": "documents"}
+
+        def respond(_, content, schema, __, **kwargs):
+            if schema == "swift_route":
+                return route("documents", doc="Compare coordinators of the two beacons"), 1
+            payload = json.loads(content)
+            self.assertEqual(payload["question"], question)
+            rows = payload["evidence"]
+            self.assertEqual({row["file"] for row in rows}, {self.original.name})
+            return completion({"abstain": False, "quotes": [
+                {"id": rows[0]["id"], "quote": "The coordinator is Priya Moss."}]}), 1
+
+        with patch.object(agent.openrouter, "request_completion", side_effect=respond) as model:
+            result = agent.turn(self.db, question, history=[previous])
+        self.assertEqual((result["answer"], model.call_count), ("The coordinator is Priya Moss.", 2))
+        self.assertEqual(result["sources"][0]["path"], str(self.original))
+        self.assertEqual(result["followup_scope"], "prior_source")
+        for query, turn in [
+            ("And who is the coordinator in the other manual?", previous),
+            (question, previous | {"swift": "It must wait before the next restart."}),
+            ("And who filed the permit application?", previous),
+        ]:
+            with self.subTest(query=query, previous=turn):
+                self.assertFalse(agent.anchored_followup(self.db, query, turn))
+        other.write_text(f"# Restart\n\n{WAIT}\nThe coordinator is Evie Grant.\n")
+        with closing(sqlite3.connect(self.db)) as db:
+            ingest(db, self.original.parent)
+        self.assertFalse(agent.anchored_followup(self.db, question, previous))
+
     def test_named_deck_scopes_quotes_without_losing_an_unnamed_comparison(self):
         from pptx import Presentation
         from me4_voice import progressive

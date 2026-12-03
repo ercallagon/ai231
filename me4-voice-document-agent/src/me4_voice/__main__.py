@@ -12,7 +12,7 @@ from time import perf_counter
 
 from .index import excerpt, ingest, lexical_scored, question_tokens, retrieve, source_current
 from .openrouter import complete, complete_visual
-from . import progressive, visual
+from . import crosslingual, progressive, visual
 
 
 def abstain(reason):
@@ -113,6 +113,35 @@ def chart_subject_matches(question, requested, visible):
     return False
 
 
+def chart_labels_match(question, selection):
+    """Bind a chart's identity and its selected legend label independently."""
+    if "visible_subject" not in selection:
+        # Retained responses from before the chart and legend fields were separate.
+        return chart_subject_matches(question, selection["requested_series"], selection["visible_series"])
+    requested, visible = selection["requested_subject"], selection["visible_subject"]
+    series, legend = selection["requested_series"], selection["visible_series"]
+    if not selection["multiple_series"]:
+        return not (series or legend) and chart_subject_matches(question, requested, visible)
+
+    def tokens(text):
+        return re.findall(r"[^\W_]+", text.casefold())
+
+    selected, heard = tokens(legend), tokens(series)
+    query = " " + " ".join(tokens(question)) + " "
+    if (not selected or selected != heard or len(legend) > 120 or len(series) > 120
+            or f" {' '.join(heard)} " not in query or not tokens(visible) or len(visible) > 180):
+        return False
+    if not requested:
+        return True
+    # "Site measured heat" can name the "Site seasonal heat" chart and the "Measured" series at once.
+    # Remove the verified legend words and require all the remaining subject words on the printed chart.
+    subject = tokens(requested)
+    terms = set(subject) - set(heard) - {"the", "a", "an", "of", "for", "in", "chart", "graph", "plot", "series", "s"}
+    return (0 < len(requested) <= 120 and bool(terms) and f" {' '.join(subject)} " in query
+            and terms <= set(tokens(visible)))
+
+
+EACH_YEAR = re.compile(r"\b(?:each|every)\s+year\b|\byear[- ]by[- ]year\b|\ball\s+annual values\b", re.I)
 SHARED_UNIT = re.compile(r"(?:[A-Za-z%/$\u20ac\u00a3]+(?: [A-Za-z/]+){0,2})?")
 VALUE_UNIT = re.compile(r"(-?[0-9]{1,12}(?:\.[0-9]{1,6})?)\s*([A-Za-z][A-Za-z/]{0,11})")
 
@@ -127,18 +156,25 @@ def verify_visual(data, images, *, years=(), question="", chart=False):
         return abstain("invalid_model_response")
     chart = chart or bool(years)
     chart_fields = {"requested_series", "visible_series"} if chart else set()
-    expected = {"abstain", "source_id", "answer", "count"} | chart_fields | ({"values"} if years else set())
+    separate = chart and isinstance(selection, dict) and bool(
+        {"requested_subject", "visible_subject", "multiple_series"} & selection.keys())
+    if separate:
+        chart_fields |= {"requested_subject", "visible_subject"}
+    expected = ({"abstain", "source_id", "answer", "count"} | chart_fields
+                | ({"multiple_series"} if separate else set()) | ({"values"} if years else set()))
     if (not isinstance(selection, dict) or set(selection) != expected
             or type(selection["abstain"]) is not bool or type(selection["count"]) is not int
+            or separate and type(selection["multiple_series"]) is not bool
             or not all(isinstance(selection[key], str) for key in {"source_id", "answer"} | chart_fields)):
         return abstain("invalid_model_response")
     source_id, answer, count = selection["source_id"], " ".join(selection["answer"].split()), selection["count"]
     if selection["abstain"]:
         return abstain("invalid_model_response" if source_id or answer or count != -1 or selection.get("values")
-                       or any(selection[key] for key in chart_fields) else "insufficient_evidence")
+                       or any(selection[key] for key in chart_fields) or selection.get("multiple_series")
+                       else "insufficient_evidence")
     if source_id not in images:
         return abstain("unknown_visual_evidence_id")
-    if chart and not chart_subject_matches(question, selection["requested_series"], selection["visible_series"]):
+    if chart and not chart_labels_match(question, selection):
         return abstain("chart_subject_unverified")
     if years:
         values = selection["values"]
@@ -161,7 +197,9 @@ def verify_visual(data, images, *, years=(), question="", chart=False):
         numbers = [Decimal(value.rstrip("%")) for value in values]
         labels = [f"{value}{' ' + answer if answer else ''} in {year}" for value, year in zip(values, years)]
         peak, low = numbers.index(max(numbers)), numbers.index(min(numbers))
-        if peak == low:
+        if EACH_YEAR.search(question):
+            answer = ", ".join(labels[:-1]) + ", and " + labels[-1] + "." if len(labels) > 1 else labels[0] + "."
+        elif peak == low:
             answer = f"It stayed at {labels[0].rsplit(' in ', 1)[0]} from {years[0]} to {years[-1]}."
         else:
             parts = [f"It went from {labels[0]} to {labels[-1]}"]
@@ -181,18 +219,21 @@ def verify_visual(data, images, *, years=(), question="", chart=False):
 
 
 def retrieve_evidence(db, question, bge_model=None, *, visual_hints=True, visual_answers=False, limit=6,
-                      named_deck=False):
+                      named_deck=False, translate=True):
+    """(evidence rows, index status, visual rows). With translate, a question in another language than the indexed
+    documents is retrieved in theirs (crosslingual); index["retrieval_query"] then records the query and its usage."""
     index = None
     visual_rows = []
     if progressive.enabled(db):
         db.row_factory = sqlite3.Row
+        query, translated = crosslingual.retrieval_query(db, question) if translate else (question, None)
         with db:
             db.execute("BEGIN")
             index = progressive.status(db, visual_hints=visual_hints)
             dense = bge_model is not None and progressive.dense_ready(index)
-            evidence = (progressive.retrieve_dense(db, question, bge_model, visual_hints=visual_hints, limit=limit,
+            evidence = (progressive.retrieve_dense(db, query, bge_model, visual_hints=visual_hints, limit=limit,
                                                    partial=index["vectors"] < index["embeddable"])
-                        if dense else retrieve(db, question, limit))
+                        if dense else retrieve(db, query, limit))
             if named_deck:
                 decks = visual.named_sources(db, question)
                 if len(decks) == 1 and decks[0][1].suffix.casefold() == ".pptx":
@@ -209,6 +250,8 @@ def retrieve_evidence(db, question, bge_model=None, *, visual_hints=True, visual
                     if not visual_rows or visual_rows[0]["id"] != exact["id"]:
                         visual_rows = [*visual_rows[:1], exact]
         index["retrieval"] = "bge" if dense else "fts5"
+        if translated:
+            index["retrieval_query"] = translated
     elif bge_model is not None:
         raise ValueError("BGE questions require a progressive index.")
     else:
@@ -220,7 +263,7 @@ VISUAL_QUESTION = re.compile(
     r"\b(charts?|graphs?|plots?|diagrams?|figures?|photos?|pictures?|images?|drawings?|maps?|screenshots?|"
     r"illustrations?|engravings?|engraved|frontispieces?|(?:satellite|survey|illustrated)\s+plates?|"
     r"colou?rs?|look(?:s)? like|shown|depict\w*|visible|arrows?|bars?|trend|lines? on|pie|axis|legend|"
-    r"shapes?|circles?|squares?|diamonds?|triangles?|hexagons?|slide\s+[1-9][0-9]*)\b", re.I)
+    r"shapes?|circles?|squares?(?![ \t-]+brackets?\b)|diamonds?|triangles?|hexagons?|slide\s+[1-9][0-9]*)\b", re.I)
 DECK_REFERENCE = re.compile(r"\b(?:decks?|presentations?|pptx)\b", re.I)
 PHOTO_ONLY_TEXT = ("I can only read the text in {name} (OCR). Answering about what the image shows needs visual "
                    "answers, which are off on this Swift.")
@@ -273,8 +316,8 @@ def compare_passages(db, evidence):
 
 
 def chart_years(question):
-    if not re.search(r"\b(?:chart|plot|graph)\b", question, re.I) or not re.search(
-            r"\b(?:chang\w*|trend|evolv\w*)\b", question, re.I):
+    if not re.search(r"\b(?:chart|plot|graph)\b", question, re.I) or not (
+            EACH_YEAR.search(question) or re.search(r"\b(?:chang\w*|trend|evolv\w*)\b", question, re.I)):
         return ()
     match = CHART_RANGE.search(question)
     if match:
@@ -328,7 +371,26 @@ def label_provenance(result, evidence):
     return result
 
 
-def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False):
+def followup_evidence(db, question, previous_quote, limit=6):
+    """Recover a unique cited original from a verbatim prior answer before looking for the new fact there."""
+    quote = previous_quote.strip()
+    if "\n" in quote or not 20 <= len(quote) <= 350:
+        return []
+    tokens = question_tokens(question)
+    if not tokens:
+        return []
+    phrase = '"' + quote.replace('"', '""') + '"'
+    originals = db.execute(
+        "SELECT path, digest FROM evidence WHERE evidence MATCH ? AND instr(text, ?) > 0 "
+        "GROUP BY path, digest LIMIT 2", (phrase, quote)).fetchall()
+    if len(originals) != 1:
+        return []
+    path, digest = originals[0]
+    db.row_factory = sqlite3.Row
+    return [row for row, _ in lexical_scored(db, tokens, limit, path=path) if row["digest"] == digest]
+
+
+def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False, scoped_evidence=()):
     started = perf_counter()
     agreement = bool(AGREEMENT.search(question.rpartition("Current question:")[2]))
     visual_question, deep = bool(VISUAL_QUESTION.search(question)), agreement or in_depth(question)
@@ -340,7 +402,9 @@ def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False
             return abstain("source_changed_reingest") | {"timings": {
                 "retrieval_ms": round((perf_counter() - started) * 1_000, 3), "model_ms": None,
                 "answer_ms": round((perf_counter() - started) * 1_000, 3)}}
-    if targeted is None:
+    if scoped_evidence:
+        evidence, index, visual_rows = scoped_evidence, None, []
+    elif targeted is None:
         evidence, index, visual_rows = retrieve_evidence(
             db, question, bge_model, visual_hints=visual_hints,
             visual_answers=visual_answers and visual_question and not agreement, limit=IN_DEPTH_PASSAGES if deep else 6,
@@ -408,6 +472,8 @@ def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False
                        "reason": "visual_answers_disabled"}
     if index is not None:
         result["index"] = index
+        if (index.get("retrieval_query") or {}).get("usage"):
+            result["retrieval_usage"] = index["retrieval_query"]["usage"]
         if (index["state"] == "indexing"
                 and result.get("reason") in {"no_retrieval_matches", "insufficient_evidence"}):
             result["answer"] = (f"I could not verify an answer yet: {index['native_pending']} of "

@@ -1,5 +1,170 @@
 # Architecture decisions
 
+## Qualify guarded saved-page recovery and keep the ordinary document pack (2026-12-03)
+
+Use `ME4_WEB_RECOVERY=1` in the qualification profile. Keep the legacy first answer and try one citation-ID pass only on a supported abstention shape. Use question-time cues, volatile membership and aggregate screening to preserve abstention on unsafe recovery candidates. Keep bounded source windows, the existing Decimal executor, exact source citations and independent scope verification. The finished guard kept six gains with zero added wrong answers on the replayed paired development panels. It also recovered a whole answer on the independent final development confirmation.
+
+Keep the syntax routing correction for square brackets. Leave broad document excerpts and the narrower wide-pack retry out of the package. The larger evidence pack hurt two correct dev2 answers even while adding Gold pages, and the narrow retry failed to repeat the targeted full-answer gain. A future document change needs a whole-answer proof on both omitted facets and correct controls.
+
+Keep native Pi download and indexing for the live demonstration, with preparation allowed before class and a warm cited smoke immediately beforehand. Keep the official cold timing in separate fresh state and preserve the 3,300-second and 2 GiB readiness gate. Stage this as a provisional candidate with `6ffb985` as immediate rollback, plus the earlier release rollbacks. Final quality and Pi qualification remain separate.
+
+## Keep the qualified ingestion and index; add dated table rows to the CRAG packer (2026-12-03)
+
+Keep native text and OCR, page-level FTS5 plus BGE-small hybrid retrieval, and the progressive resumable ingest. The trace found no fresh-dev2 failure caused by text lost or fragmented upstream:
+- **hr-244:** a question/source mismatch on a continuation table.
+- **hr-25:** packing depth.
+- **cs-169, cs-18:** capped at Partial in Gold.
+
+Reject corpus-mined acronym expansion (coverage@5 0.432 → 0.429) and the full lxml CRAG repack (2.8× context for +3 net reference items). Learned sparse retrieval stays parked: the vocabulary-mismatch test found no recoverable loss.
+
+Put CRAG dated table rows in the ordinary profile. On the 3 of 39 ISO-date questions whose packs change, matched upstream CRAG judges scored 0/6 → 3/6 accurate with 0 hallucinations. Every other pack is byte-identical, and the cost is under 0.1 s per question with an existing pinned dependency.
+
+Rejected and reverted. It would newly widen 5 of 533 HR/CS questions and raise their gold pages in context from 8 to 15 of 29, but the matched live E2E run (upstream judge, 1 draw) scored 2 against 2 full credit, and its target hr-25 regressed from Partially Correct to Incorrect.
+
+For the live demo, build the index on the Pi before class and verify hybrid readiness and a warm cited smoke. The official cold gate stays as defined. `6ac2f00` is the candidate, `1e113cc` the immediate rollback and `da8b304` the release rollback.
+
+## Close the synthesis-omission lever; re-join continued fragments in speech (2026-12-03)
+
+Do not build source-grounded set extraction, exhaustive list assembly or a completeness validator for the fresh-dev2 omission class. The $0 oracle shows the omitted items are mostly present (9/11 cells), but only two have an explicit, list-shaped relationship to the question. The rest need a measure-equivalence or relevance judgment, or come from reference over-attribution. An answer-independent sweep ranks them at median ≈ 38. Threshold enumerations are 4 of 533 HR/CS questions. Reopening it would repeat the requirement-inventory and reviewer levers.
+
+Reject ISO-date month terms in the legacy CRAG packer. They raised date-row presence but lost one reference item and did not pack the target's game-log rows. Row-aware HTML table packing is the remaining lever for schedule enumerations.
+
+Keep `cited.joined` in the ordinary profile. It changes punctuation only, re-attaching a released fragment that starts with a coordinating word to its predecessor with a comma. Keep `cf42b71` as the candidate and `da8b304` as rollback.
+
+## Support space-grouped source numbers on the evidence side only (2026-12-03)
+
+A figure that the source prints with space, no-break or thin-space thousands ("957 505", "3 324 000") now also supports its whole value (957505), so a claim restating it as "957,505" is no longer refused. Only the evidence-side supported set grows (`support_figures` in `grounded.check`, `cited.verify` and `web_answer`). An answer's own figures are read as before. Answer-side joining was rejected because it newly refused "93 000" restated from a "93" source.
+
+Evidence on the fresh-dev2 panel: the matched deterministic replay changed exactly hr-25 E2E, which the upstream judge moved from Incorrect to Partially Correct. Stored drafts show the mechanism in 5 of 211 distinct questions across 5 sessions.
+
+Keep baseline-dev1 as the longitudinal anchor and report fresh panels separately. The CS pack has no unexposed questions left, so CS evidence from now on is at best lightly exposed.
+
+## Widen once after an E2E simple-path abstention (2026-12-03)
+
+Keep the question-shape widening triggers. Add one retry over the existing wide pack only when the five-page path reports `insufficient_evidence`, so released answers keep their single call. This recovered hr-174 in 2/2 judged draws at no cost to any answered question. Do not widen unconditionally. Close structural substitution: saved drafts already cite verified rows. Defer reviewed structural sidecars until extraction runs inside cold ingest.
+
+## Accept scaled calculation results only from declared table units (2026-12-03)
+
+Accept a calculated claim restated in a different scale only when the cited rows' own table caption or header declares that single multiplier. It must apply to every operand, every operand and the result must appear scaled, and no operand may sit in a share or percentage column. Never infer ×1,000 or ×1,000,000 equivalence. The change recovered the one verifier-side loss among the 12 representative Gold failures (hr-243, Incorrect → Partially Correct against a disputed key) and changed none of the 12 frozen replay cases. Structure-preserving figure and table representation remains the next accuracy capability.
+
+## Keep the ordinary answer route after reasoning qualification (2026-12-03)
+
+Keep GLM/Wafer with hybrid retrieval, the semantic verifier, the exact-fraction fix, and the legacy saved-page CRAG path. The two reasoning experiments stay in local development. The bounded executor produced one full-credit E2E lookup by materializing a missing in-parent row. It failed to repeat the result and had zero fresh question-level net gain. The approved table coverage is too small for promotion. Use the existing table and Decimal infrastructure if a future source audit produces a fresh set with applicable, fully bound rows.
+
+Terra produced one extra fresh Gold answer and no net E2E or CRAG accuracy gain. It reduced three fresh CRAG wrong outcomes through abstention and lost one correct false-premise control, while fresh system spend increased more than 20× per layer. The evidence supports neither a default model change nor a predictive selective route.
+
+Keep the verified code-only `bc5bea8` provisional bundle for authorized Pi functional checks and retain `da8b304` for rollback. Native/BGE cold readiness still requires complete hybrid HR and CS within 3,300 s per pack under 2 GiB and no throttling, starting with new state. Structural preparation required at readiness belongs inside that measured path. The functional check and the existing independent release-quality gate remain separate.
+
+## Keep structural parent search development-only (2026-12-03)
+
+Enable `ME4_STRUCTURAL_SEARCH=1` together with `ME4_STRUCTURAL_ROWS_DIR` for local development on prepared source-bound rows. Use a small FTS5 parent lookup and append exact row excerpts under the existing structural budget. Preserve the ordinary hybrid ranking, Gold bypass, page identifiers, source digest checks, arithmetic and scope verification. The three affected HR cases gained the missing evidence, with no increase in upstream full credit. A continuation table also demonstrated a missing heading scope. Keep the setting off for Pi functional closure and the class benchmark.
+
+This supersedes considering a structural worker after reporting benchmark readiness. The pinned harness measures `/ingest` through the ready reply and times out at 3,600 seconds. Swift's internal cold eligibility gate is complete hybrid under 3,300 seconds per pack with 2 GiB and no throttling. All extraction, source validation and index work required for a ready structural configuration must be charged to its cold path. Prepared sidecars from WSL cannot qualify as a cold result. A future explicitly on-demand path would account for its work in answer latency and score the cold questions. For the functional smoke, use the ordinary profile with the exact-fraction fix and retain `da8b304` as rollback.
+
+## Keep raster structure opt-in and outside the ingestion deadline (2026-12-03)
+
+Use visible raster cell boundaries for layered and ruled tables and panel containment for grouped cards. Require text/geometry agreement and cache whole, citable evidence rows with source digests and pixel regions. Retain the existing chart sidecar, page citations, numerical scope checks, exact-fraction behavior and rollback. Keep both sidecar options off by default. The SLANet-plus ONNX screen merged labels and lost year and unit bindings on exact table crops, so its weights are excluded from the challenger.
+
+Use `python -m me4_voice.structure_extract --output DIR --seconds N PNG ...` in an isolated optional environment. One persistent CPU thread is the default. The adapter reads reviewed records from `ME4_STRUCTURAL_ROWS_DIR` and grants a bounded 9,000-character supplement while keeping its ordinary page budget. No extractor is called during normal ingestion or an answer. A deployment experiment can explicitly schedule one bounded pass over selected pages after hybrid readiness, once the 3,300-second cold gate and resource slack are measured on ARM64. The 53.67 MiB ARM64 wheel set is available for a future smoke.
+
+Keep the experiment open for source-backed lexical discovery of the missing HR tables and for a successful fresh upstream repeat. The stable shared-layer gain is limited to cs-154, and the single fresh pair gained E2E but lost Gold. No promotion or Pi lifecycle change follows from this run.
+
+## Keep chart rows opt-in; table structure next (2026-12-03)
+
+**Decision.** Keep layout-read chart rows opt-in. Read them from a sidecar and never pair a value by proximity alone.
+
+**Why.**
+- **Validated:** the rows fixed the documented hr-99 failure in both layers on every draw, with no wrong pairings.
+- **Too narrow:** they reach few pages.
+- **Too expensive:** extraction costs about 18 s per page and 579 MB of extra dependencies.
+
+**Before promotion:** add a colour pre-filter, move enrichment to after the text index so cold ingest is unaffected, and pass a fresh draw that contains rows-bearing questions.
+
+**Growth calculation.** The executor accepts bounded `root`/`power`/`cagr`. Telling the generator about them stays opt-in.
+
+**Next.** Most remaining structural failures are tables and infographics, so the next candidate is table-structure recovery.
+
+## Next capability: structure-preserving figure and table representation (2026-12-03)
+
+Controlled evidence rejects two candidate bottlenecks.
+
+- **Distracting context:** the sufficient-span oracle scored 0/12 against 4/12 for a plain redraw, and added CRAG hallucinations.
+- **Decoding temperature:** 11/20 vs 11/20 on fresh questions.
+
+Single-draw variance is large enough that targeted gains below about a third of the failures cannot be trusted. The dominant stable whole-question loss is chart, infographic and table text whose labels and values are not bound. Page-image reasoning already failed on these cases.
+
+**Next build:** ingest-time structuring of such content into bound label-value rows with row-level citation. A smaller follow-up is a bounded root/power operation in the executor.
+
+**Unchanged:** keep `9f3332c` with the exact-fraction fix, keep evidence-first opt-in, and keep `da8b304` as rollback.
+
+## Fix exact-fraction checks; keep evidence-first opt-in; close page-image reasoning (2026-12-03)
+
+**Exact fractions.** The executor now checks a stated exact ratio such as `= 33/5` against the result computed from the grounded operands. The ratio is never used as an operand. The claim still passes the live scope verifier.
+
+**Evidence-first generation.** It stays opt-in until a fresh matched HR/CS confirmation with controls. It is one call: source units and operands first, then cited claims. On targeted failures it recovered 2 of 11 and lost one partial answer, at the same cost.
+
+**Page images.** Images through the existing pixel path are closed for textual questions. They gained nothing on image-only or table targets, misread a value, regressed a control and cost about 6× more.
+
+`da8b304` remains the rollback.
+
+## Keep selective semantic recovery (2026-12-03)
+
+Keep `da8b304` as the provisional document configuration and rollback. The independent reviewer and draft-blind inventory preserved correct controls but produced no cross-layer full-credit gain on retained baseline-dev1 evidence. The evidence does not justify a runtime promotion or spending the fresh development sample. Legacy CRAG and the existing citation, semantic and executable calculation guards stay selected.
+
+The strongest subsequent target is preserving exact citations, identifiers and grounded operands when assembling answers from supplied evidence. Six audited cases across Gold, E2E and CRAG had recoverable facets in this class. Five more had supported omissions. Keep missing witnesses and unresolved entity/date/measure bindings outside the recoverable-fact count until the source establishes them.
+
+The underlying release profile has structured CRAG disabled. Audit data and the paired screen are under ignored `scratch/evidence-review/`.
+
+## Stage document reasoning with structured CRAG disabled (2026-12-03)
+
+Use the document profile in `deploy/pi/qualification.env` for independent final qualification. The full representative document panel gained two Gold and four E2E correct answers at flat Gold cost, 1.25× E2E cost and lower p90 in both modes. One E2E gain had identical generation and packing inputs. The unchanged-path sensitivity is three gains, so validate the performance claim on the independent holdout. Continue using the shared warm indexes.
+
+Gate saved-page CRAG separately with `ME4_STRUCTURED_CRAG`. Keep the legacy saved-web route selected. The structured path increased full-panel truthfulness by 10 points and increased hallucination from 7.50% to 9.17%, at 3.13× system cost. The untouched comparison reversed the truthfulness gain (33.33 → 16.67) and raised hallucination (4.17% → 8.33%). Preserve `97dd77c` / `f5038c7` for rollback and hold release pending the independent holdout and Pi qualification.
+
+## Keep structured evidence and scoped calculation as an opt-in challenger (2026-12-03)
+
+Use the locked lxml HTML parser on saved CRAG pages. Keep headings, rows and column context, allocate space per snapshot, and select whole query-relevant windows on longer pages. In a controlled extraction screen with the same packer, lxml and the legacy parser each retained 17 exact reference phrases. lxml retained table structure and used 30.5k median packed characters against 32.5k. Exact-phrase counts measure coverage only. Numbered string IDs let Swift rebuild source quotes, and the entailment check receives bounded context around those same IDs. Time checks and evidence requirements for a contradicted premise still apply.
+
+Reuse the wider hybrid context for questions asking for explanations, distinctions, examples or inventories. Keep direct lookup on the existing short path and keep the existing multi-part trigger. The selected packing cases reached 20/37 gold pages and gained four fully correct answers. Earlier unconditional widening and navigation results remain grounds for keeping expansion selective.
+
+Run a bounded Decimal expression over values in the question and cited units, with structured entailment for numerical scope. Typed operations cover arithmetic, comparison and aggregation. The result still needs the matching entity, measure, period, unit and population. Keep the existing table execution route for indexed CSV and spreadsheets. The measured gains justify the feature flag, and the new CRAG errors and small untouched sample leave the release gate open.
+
+Keep the existing ingestion implementation and model assets. The HR slowdown was observed, but historical workloads and metrics differ. A targeted OCR replay ruled out blank-page OCR as a major contributor on the current WSL host. Diagnose with per-stage timings on the next authorized cold run.
+
+## Prefer wider GLM evidence to V2 selection for triggered E2E questions (challenger, 2026-12-03)
+
+On the audited ten, packing the hybrid ranking to 48k reached the same required facts as V2 (18/24). On triggered questions GLM released the same facts with one call, at about 40% of the V2 run's cost and 1.3 s lower median latency. Keep `ba6b826` as the integrated checkpoint and V2 as its fallback design. This is a ten-question development result. Confirm it on the independent fresh set before promotion. [Status](STATUS.md#wider-glm-evidence-challenger-2026-12-03-laptop-0005432).
+
+## Consolidate GLM answers, range-safe citations and V2 selection; close retrieval and extraction screens (2026-12-03)
+
+GLM 5.3 Flash on Wafer US becomes the configurable text-answer generator, with Gemini as a one-setting rollback, because matched fixed-evidence rounds favoured it on strict accuracy, released facts and cost. Range citations are expanded rather than rejected, because GLM writes them and the expansion keeps each sentence bound to supplied, contiguous units. V2 selection is integrated behind the MULTI-or-list/which trigger with a measured timeout and a hybrid fallback. On this development pass it was the main E2E latency and cost component.
+
+First-stage retrieval stays FTS5+BGE: BM25S showed no consistent gain and Edge-32M added only +0.5 nDCG at about 35× index size. Extraction stays unchanged: LiteParse misread a value and dropped a header, and OpenDataLoader and PDF Inspector need PDFs and Java or Rust. Do not reopen reranker research. Remaining work, by aggregate impact: multi-page evidence coverage and off-vocabulary pages; generation omissions with sufficient evidence; GLM strict abstention and premise handling; reference disputes. [Status](STATUS.md#consolidated-glm-citation-and-evidence-selection-candidate-2026-12-03-laptop-0012942).
+
+## Verify an uncited lead against adjacent cited details (2026-12-03)
+
+Recover a lead only when it matches a complete original source line or a supported comparison can be computed from contiguous table headers and values or independently attributed, same-scope counts. The lead must pass the same figure, qualifier, chart alignment, causal and attribution checks as every cited sentence. Use details with explicit citations that already passed verification. On the 28 cached completions, this recovered three of the six prescreened leads, including both omitted answers about the Europe estimates. The other three already gave the requested facts in their details and would require broader paraphrase or scope verification to restore their leads. Keep the experimental V2 reranker and the predefined fresh evaluation in their existing form. [Replay results](STATUS.md#cited-direct-answers-2026-12-03-laptop-replay).
+
+## Keep the existing evidence packer after equal-token and oracle diagnostics (2026-12-02)
+
+Original-span packing at a comparable token budget lowered aggregate required-fact coverage. Oracle pages can unlock omitted facts, with qualifier and synthesis gaps remaining. The benchmark reference audit separately establishes a scope mismatch and unsupported causal wording. Keep the existing retrieval and verification code and retain the exact detached-chart verifier replay for a future narrowly scoped correction. [Diagnostic results](HANDOVER.md#final-source-oracle-and-evidence-packing-checks-2026-12-02-laptop).
+
+## Retain the current selector after the SetR fact-coverage pilot (2026-12-02)
+
+Explicit requirement mapping over original snippets is distinct from similarity-based diversity, subquery fanout and pairwise reranking. The compact Gemini prototype improved available support for both matched questions yet completed neither and added 1.39–2.48 s at selection alone. Several missing obligations were visible to the planner. The generation step also omitted a newly available qualifier. Keep the test artifacts. Keep the current retrieval, quote checks, chart verification and contextual scoping in production. [Fact audit and matched pilot](HANDOVER.md#required-fact-coverage-and-setr-screen-2026-12-02-laptop).
+
+## Retain hybrid retrieval after diversity and source-conditioned screening (2026-12-02)
+
+Keep the existing BGE/FTS5 hybrid, five-page E2E selection and evidence verification. Reusing existing embeddings for maximal marginal relevance was cheap but slightly lowered observed recall. A selective FTS5 refill gated on the question naming one source gained 5 of 571 relevant pages but lost two on the original diagnostic. Previously rejected result caps, neighbor sweeps, rare-term expansion, model-generated decomposition, wider prompts, cross-encoder reranking and re-embedding stay parked. Measure coverage of sufficient evidence for each question facet before spending on another answer trial. [Follow-up](HANDOVER.md#multi-page-retrieval-follow-up-2026-12-02-laptop).
+
+## Accept independently matched chart and follow-up gains for the laptop challenger (2026-12-02)
+
+Keep original-pixel verification and the two-image cap. A single visual completion now distinguishes the named chart from the printed legend and returns every year when requested. For a short dependent document lookup, recover the previous original only when a verbatim quote uniquely identifies its path and digest and its text contains relevant current-query terms. Explicit source changes, multiple matches and unsupported lookups keep their existing verified path. Retain the existing ingestion, retrieval, benchmark adapter and release manifest. The 11-case fresh comparison gained two fully correct answers at the same call count. The larger E2E problem is incomplete relevant-page recall, with a separate numeric-alignment failure. Existing context expansion, parent-child retrieval and model-screen results give no reason to rerun those approaches here. [Matched challenge](HANDOVER.md#final-laptop-readiness-challenge-2026-12-02).
+
+## Package the qualified 1.3.13 candidate and retain the 1.3.12 Pi baseline
+
+Keep the cited-answer and spoken-continuation path inherited from 1.3.12. Accept language-mismatch translation, token-output protection and the narrower historical-date guard for the local 1.3.13 candidate. The multilingual gain is a held-out retrieval result with small, recovery-selected E2E evidence. The date guard changes one retained reply and showed no fresh gain. Preserve rejected span IDs, CRAG expansion/salvage and parent-child lexical ranking as experiments. Defer model escalation and page windows. The candidate uses the existing environment and installer. The Pi release decision requires a later install smoke with explicit startup and working rollback. [Release comparison and evidence](HANDOVER.md#swift-1313-release-candidate-2026-12-02-laptop-qualification).
+
 ## Separate GitHub references from write authorization (2026-12-02)
 
 Verified task receipts can resolve repository identifiers in the same conversation. Exempt only the matched identifier spans from numeric claim checks. The worker receives the current instruction and read-back repository facts. Model goals and prior commands confer no write authority. A separate explicit continuation request can resume an existing job, and repeated GitHub tool calls share the first queued job for that turn.
@@ -401,3 +566,182 @@ A single bounded live run against the real account found three defects. Each was
 - The held-out French energy table refused a correct "9.6 vs 7.7" answer. A replay of 752 retained reply sets showed 0 verdict changes.
 
 **Residual (numerical scope).** ho_finance-66: the candidate releases "$7,738 million = 7,353 + 84 + 301", naming each component; the champion refused it only because of how the calculation was written. The reference uses $7.353B alone. This is an attributed, arithmetically verified total, not an unsupported claim; the verifier cannot judge which table columns the question intends.
+
+## Cross-language retrieval query; page windows deferred (2026-12-02, retrieval candidate on 1.3.12)
+
+Champion: 1.3.12 `86e40b27761f`. Branch `claude/me4-retrieval` (local).
+
+**Diagnosis.** Offline, full held-out set (981 questions, existing indexes):
+
+| Pack | any@5 | all-cap@5 | recall-cap@5 | any@30 |
+| --- | --- | --- | --- | --- |
+| Energy | 0.43 | 0.17 | 0.27 | 0.70 |
+| Pharma | 0.85 | 0.37 | 0.59 | 0.97 |
+| Finance | 0.83 | 0.31 | 0.53 | 0.96 |
+
+Many gold sets list more than 5 pages, so "all gold pages in the top 5" is often impossible. "Cap" divides by min(gold, 5).
+
+Three causes:
+- *Energy:* the questions are English and the pages French. Neither FTS5 nor English BGE-small connects them.
+- *Truncation:* every page is one passage, and BGE reads only its first 512 tokens. That covers 93% of finance gold pages, 84% of energy and 13% of pharma. Product PDFs are also one passage per page.
+- *Pharma:* misses are near-ties among similar slides of the same decks. That needs reranking, which was rejected earlier.
+
+About 90% of questions have every gold page in one document. Document-focused reordering of the same ranking moved recall only 1–2 points and lost any@5, so it was rejected.
+
+**Decision (candidate).** When the question is positively detected in another language than at least 60% of the sampled indexed passages, one short model call translates it into the documents' language. The translation replaces the retrieval query only: the answer step keeps the user's question, and quotes are still checked on the original pages.
+- Language detection uses common function words, so it needs no model.
+- An undetectable question, or one in the corpus language, is retrieved as asked, with no call.
+- Any failure retrieves with the original question.
+- The usage is counted in the turn's spend, `combined` and the benchmark ledger. The warm-up retrieval never translates.
+
+**Results:**
+- *Energy, 80-question sample:* any@5 0.36 → 0.66, recall-cap@5 0.25 → 0.47, any@30 0.61 → 0.96.
+  - The French-only query gave 0.69 (two questions are undetectable).
+  - Fusing the English and French rankings gave only 0.51.
+- *Pharma and finance:* identical rankings, 0 calls.
+- *Translation call:* about $0.00005 and about 1 s.
+- *Live matched e2e:* one pair. Both arms were correct, and the champion already had both gold pages, so it was not decisive. Budget-limited.
+
+**Deferred: page windows.** Extra BGE vectors for the rest of each long page, with the page scored by its best window, gave:
+- any@5: 0.712 → 0.738 overall (energy +5.5, finance +2.9, pharma flat);
+- recall-cap@5: 0.471 → 0.492.
+
+But that meant 7,513 more 512-token vectors (+110% on energy and finance), 55 min on 8 laptop cores. The Pi ingestion-time cost needs an owner decision before any schema change.
+
+**Matched E2E, same day.** Three energy questions were chosen offline at random from the 24 of 77 eligible where translation recovers gold pages (seed 131174). The `ho_energy-337` control had both gold pages in both arms.
+
+| Question | 1.3.12 | Candidate |
+| --- | --- | --- |
+| energy-355 | Partial | **Correct** |
+| energy-375 | Partial | Partial |
+| energy-325 | Missing (disclosure only) | **Partial** |
+| energy-337 (control) | Correct | Correct |
+
+- No wrong answers. Every candidate sentence passed citation verification against the French originals, and the answer kept the user's English question.
+- Cost $0.0027 → $0.0022 per question, latency 5.7 → 4.7 s (recovery triple).
+- On energy-325 the live single-question translation was worded differently from the batch probe and did not reach the gold pages.
+- English controls are identical offline (same rankings, 0 calls); the live finance control was skipped by the budget rule.
+
+**Carried into the next consolidated candidate. The evidence is limited.** Four matched pairs, three of them selected because translation recovers gold pages offline, so they show that recovered pages turn into better answers. They do not estimate energy-wide accuracy (offline: 24 of 77 eligible questions recover pages). Zero wrong answers; English corpora unchanged by construction (0 calls, identical rankings).
+
+**Rejected (free, existing indexes):** fusion weighting by page length, with long pages (2,000 characters or more) set to dense weight 0.35 or 0.65. All-cap@5 0.286 → 0.282 / 0.265. Page windows are not implemented (owner decision). A multilingual embedder screen was not run: the translation lane already delivers the cross-language gain without an index migration.
+## Question-time scope for past and present questions (2026-12-02, CRAG candidate on 1.3.12)
+
+**Decision.** A question about the past or present ("last time", "latest", "previous day", "current") is refused when its cited quotes carry a date after the moment it was asked. Questions about what comes next ("next", "upcoming", "forthcoming", "will") are exempt.
+- The benchmark passes its query time, and web research passes today.
+- `grounded.answer` retries once, naming the day. Research uses a single attempt, so it abstains.
+- No new model call unless the check fires.
+
+**Evidence.**
+- *Failure review (52 retained CRAG answers):* 7 hallucinations.
+  - Only one is a generic, checkable scope error: 2fc69af4, asked 2024-02-23, quoted rows dated 02-26 and 02-27.
+  - The others depend on dataset conventions (ceremony year), on facts the pages don't contain ("the warrior"), on references the pages contradict (45 vs 46 artists), or were already fixed (Kerr "nine").
+  - False premise (Titans) is not generically checkable without a model.
+- *Replay (free):* of 32 retained answered web replies with a query time, only that case changes. There were no other firings.
+- *Fresh (12 unused past/present CRAG questions, seed 131180, $0.01595):* the rule never fired, so the answers are identical to 1.3.12.
+  - 4 correct or near-correct, 5 abstentions, 3 wrong.
+  - Two of the wrong answers are an entity mismatch on the page (GB ticker) and a page value that differs from the reference (Motus).
+
+**Scope.** The rule is a narrow safety rule, not a CRAG accuracy gain. Measured effect: one retained hallucination becomes an abstention or a retried answer; fresh effect 0 of 12.
+
+## Semantic verification as an opt-in challenger (2026-12-03)
+
+**Decision.** Add batched joint-evidence entailment for lexically refused sentences, off by default with `ME4_SEMANTIC_VERIFY=1`, and keep the deterministic citation and figure guards. Local MiniCheck was rejected on setup cost: it needs torch and transformers, and Hugging Face downloads have stalled.
+
+**Why.** On stored drafts, it moved Gold from 13 to 15 of 24 and E2E from 2 to 3 of 10, with no unsupported acceptances. It cost $0.000986 for 19 calls.
+
+**Limits.** Verification alone caps at about +12.5 points on current drafts. The remaining losses are draft omissions, packing and reference disputes.
+
+**Revisit.** Promote it after a fresh-holdout check of false acceptances on numerical scope.
+
+## f5038c7 leads on accuracy; close verifier, DSPy and subagent work (2026-12-03)
+
+**Decision.** Advance f5038c7 as the leading accuracy challenger, with GLM, wide evidence and semantic verification. Keep `6fad00d` and `ba6b826` as rollbacks. Close further verifier, DSPy and subagent experiments.
+
+**Why.** On the historical 28-case Gold panel it reached 22–24/28 against 1.3.12/1.3.13's 21–22/28, with 0 wrong answers. It did so at about a tenth of the cost and the same p50 latency, so no Gold capability was lost.
+
+**Next.**
+- Qualify abstention and premise handling with the flag on, using an existing L3/L4 set.
+- Make E2E evidence coverage the main accuracy lever.
+
+
+## Keep `46c865c`; close fusion, agentic retrieval and requirement-driven synthesis (2026-12-03)
+
+**Decision.** Keep `46c865c` as the champion, now with the retry tests from `e344f40`. Close the A-RAG-style agentic retrieval challenger (`3fef9f7`, `ME4_AGENTIC_E2E` off) and first-stage hybrid fusion (min-max convex 0.5 stays; `ME4_FUSION_NORM=zscore`, `0366e69`, stays off). Do not run a requirement-driven synthesis arm: an equivalent method has already been tested and did not recover these cases.
+
+**Why fusion and agentic retrieval.** Agentic retrieval gave at most +1 full-credit E2E answer in one category at about 3.5× p90. On 280 validation questions, z-score fusion was level with production (nDCG@10 +0.05), gained no full-credit answer in matched E2E, and turned hr-36 from partial to incorrect. Details are in ignored `scratch/fusion/RESULTS.md` and `scratch/agentic-rag/RESULTS.md`.
+
+**Why not requirement-driven synthesis.** Its parts (question-derived requirements, binding to cited units or marking them unsupported, one generation call) are already covered by these tested designs:
+- The production cited prompt already requires every requested part and a closing "The evidence does not …" sentence for any unsupported part.
+- `ME4_EVIDENCE_FIRST` uses the same single call: one line per part the question asks for, with unit IDs, before the answer. On 11 targets it gained 2 full credits (hr-20, hr-189), both within redraw variance. It lost E2E hr-90. The recurring synthesis cases hr-226, hr-105, cs-146 and cs-140 did not change.
+- Point-by-point JSON with per-point quotes fell from 7 to 4 of 23 facets.
+- SetR-style requirement plans put the supporting spans in view, yet generation still skipped three requirements.
+- Both agentic investigators declared hr-226, hr-90, cs-140 and cs-146 complete. A sufficient-span oracle recovered 0 of 12.
+
+A structured-output version would change only the format, and JSON per-point output already lost coverage. The stable omissions (hr-226, hr-83) are partial-to-full gains only. No credible recovery remains beyond redraw variance, so no provider calls were made.
+
+**Strongest remaining alternative.** Selectively escalate explain/list synthesis questions to a stronger generator over the same frozen evidence, with the unchanged cited verifier. Sonnet 5.5 recovered 9 of 9 facets on cs-29, against 3 for Gemini, at about 7× cost and 11 s. That is one case only. Qualify it on hr-226, hr-83, hr-105, cs-140 and cs-146 plus correct controls before any wider use. If latency rules it out, choose the best of two draws instead (three Gold failures are redraw variability).
+
+## Reject best-of-2 draw selection; withdraw stronger-model escalation (2026-12-03)
+
+**Decision.** The champion stays `46c865c` + `adef61a`, unchanged. Do not add best-of-N draw selection. Withdraw the previous entry's recommendation to escalate explain/list synthesis to a stronger generator.
+
+**Why.**
+- **Draw selection.** Existing judged paired draws show a ceiling of +1 on 20 fresh Gold questions (11.0 → 12) and +0.5 on 34 targeted repeat pairs. No reference-free rule wins on both: answered-then-longest scores 12/20 but 10/34, against a mean of 10.5. Doubling generation for this ceiling is not justified.
+- **Stronger-model escalation.** It is equivalent to the measured GPT-6.1 Terra routing, which gave no E2E or CRAG correct-count gain at more than 20× cost and 24 s p90.
+
+**Next.** Cold-ready label-value structuring of charts, tables and infographics inside ingest. Then a new E2E retrieval signal. Do no further generation-side work without a fresh development sample. Details are in ignored `scratch/draw-selection/RESULTS.md`.
+
+## Keep ingest-time VLM structuring opt-in and unwired (2026-12-03)
+
+**Decision.** Keep `structure_vlm` (one Gemini 3.1 Flash Lite page completion that binds printed labels to printed values) as an opt-in extractor writing the existing version-1 structural sidecars. It is not wired into ingestion or the ordinary profile. The champion stays `46c865c` + `adef61a`.
+
+**Why it was tried.** Structure loss is the dominant stable RCA loss, and the earlier raster and OCR extractors failed on coverage (1/30 fresh questions; chart rows 2/23 pages). A page-level VLM is a materially different, layout-agnostic mechanism. Answer-time page images were a different design (closed). Safety comes from deterministic checks against the page's own text layer:
+- Every released value must be a printed number token, or a printed string, on that page.
+- Every label, column and title must consist of page words.
+- Sidecars carry the PNG and Markdown digests, so a changed source is ignored.
+
+**Why it is not promoted.** Coverage generalizes, but whole-question accuracy did not move:
+- **Coverage:** 14 of 22 gated untouched pages yielded verified rows, against 2 of 139 Gold pages for the raster extractor on the same sample. Target bindings for Germany's inflow and outflow, the hr-32 age shares and the cs-154 cards matched the pixel audit.
+- **Targets:** matched upstream-judged gains came only from cs-154 (Gold 0/2 → 2/2, E2E 0/2 → 2/2). hr-229 and hr-243 were unchanged and hr-32 gained one partial.
+- **Fresh questions:** 7 untouched questions × Gold/E2E, one draw per arm: full credit **4/14 → 2/14** (partial 5 → 7). Gains were cs-158 Gold and hr-1820 Gold (partial); losses were cs-101 E2E, cs-158 E2E, cs-181 Gold and hr-254 Gold.
+- **Cost and egress:** extraction costs $0.002–0.005 per gated page (about $1.3–3.4 per HR+CS cold ingest) and sends page images to a provider at ingest.
+
+**Revisit.** Revisit with an answer-side change that uses the bound rows, not more extraction. Before any ordinary-ingest wiring, check: continuation captions from the previous page, a compact output format, and question-relevant row selection inside the 9,000-character supplement. Details are in ignored `scratch/vlm-structure/RESULTS.md`.
+
+## Structural row selection and label fixes stay opt-in; the verifier is the next boundary (2026-12-03)
+
+**Decision.** Add question-relevant structural row selection (`ME4_STRUCTURAL_SELECT=1`, off by default), printed-remainder column labels and printed-number titles to the experimental VLM branch. Promote nothing. The champion stays `46c865c` + `adef61a`.
+
+**Why.**
+- **Mechanism works:** selection fixed the demonstrated packing loss: hr-243's Germany outflow row now reaches the pack, and both drafts computed the source-correct 934 thousand from it.
+- **No accuracy gain:** upstream full credit did not improve (hr-243 gained one partial; fresh cells showed no gain).
+- **Variance vs regression:** matched repeats attribute the cs-101, cs-181 and hr-254 Gold losses to draw variance. cs-158 E2E is a consistent loss: the generator restated example rows instead of applying the pattern.
+
+**Next.** Make the cited unit-scale rule accept units bound by a verified cell's own column path. Diagnose the offline replay first: a narrow attempt was reverted because the replay still abstained. Continuation captions are demonstrable (p142 → p144) but blocked from measurement by hr-32's disputed reference. Cloud extraction stays experimental: no automatic provider uploads during ingestion. Details are in ignored `scratch/vlm-structure/RESULTS.md`.
+
+## Structural architecture: keep the gated sidecar supplement opt-in; reject cloud VLM ingestion (2026-12-03)
+
+**Decision.** Keep `46c865c` + `adef61a`. Simplify the experimental structural path to the digest-bound sidecar supplement plus an opt-in novelty gate (`ME4_STRUCTURAL_NOVEL=1`): append a row only when one of its values is not printed with its label on one Markdown table row of the same page. Reject cloud VLM extraction as an ingestion component. Stop question-relevance selection and further VLM verifier-format work. Promote nothing.
+
+**Why.**
+- **RCA reassessed:** the original estimate of 5–6 recoverable structural whole questions falls to about 2–3 undisputed (cs-154, hr-1814 partly, hr-99). hr-243, hr-229 and hr-32 are capped by disputed references.
+- **Matched upstream result:** the gate scored 5.5 against 3.0 expected full credit over 22 cells. The gain comes from cs-154 (both layers) and hr-1814 Gold; fresh untouched cells are flat at 3.0 against 3.0. The gate removed the earlier row-induced fresh loss by construction on table pages.
+- **Limits:** hr-99's chart values are not in the text layer, so print-verified rows cannot carry them (only the heavy RapidOCR chart rows did). cs-158 E2E still shows example interference.
+- **VLM rows** need page egress and about $1.3–3.4 per cold ingest. The gate itself is Pi-trivial.
+
+**Next.** Redirect accuracy work to E2E retrieval and packing (hr-122, hr-285, hr-105) with a new ranking signal. Revisit structure only for pixel-only chart values with an independent witness, inside a measured Pi cold slot. Details are in ignored `scratch/vlm-structure/RESULTS.md`.
+
+## E2E retrieval: proximity and phrase bonus stays opt-in; retrieval targets are isolated (2026-12-03)
+
+**Decision.** Keep `46c865c` + `adef61a`. Add an opt-in passage-level term-proximity and adjacent-pair bonus to fused hybrid scores (`ME4_PROXIMITY=1`, `progressive.proximity_bonus`). Do not promote it.
+
+**Why.**
+- **Offline,** over 533 HR/CS dev questions with hash-split selection: validation gold coverage@5 +1.66 [+0.59, +2.97] and recall@10 +1.92 [+0.63, +3.30]. nDCG@10 +0.88 is at the noise edge.
+- **Matched upstream-judged E2E** on the 7 questions whose live gold@5 changed: 6.0 against 6.0. One gain (hr-195) and one loss (hr-41) cancel.
+- **Named targets:** none is recovered into the pack. hr-122 is rank 17, hr-285's reference is arguable, hr-105 is a multi-page synthesis case. Entity coverage hurt and was rejected.
+- **Cost:** no index or ingest change; ranking time on x86 rises from a 54 ms to a 111 ms median.
+
+**Not measured.** Learned sparse retrieval (Granite 30M sparse, SPLADE): torch is unavailable and the weight download stalled. It also needs a full second encoding pass at ingest, so qualify its Pi cold-ingest cost first.
+
+**Next.** A small fresh real dev sample to find new systemic weaknesses, measured against the frozen dev1 baseline. Details are in ignored `scratch/proximity/RESULTS.md`.

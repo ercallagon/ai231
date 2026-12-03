@@ -161,6 +161,20 @@ class SwiftCommandTests(unittest.TestCase):
             self.swift.migrate()
         self.assertTrue((self.home / "swift-me4").is_dir())
 
+    def test_token_is_never_written_to_a_pipe_or_log(self):
+        self.fake_release()
+        credentials = self.home / CONFIG / "credentials"
+        credentials.mkdir(parents=True)
+        (credentials / "voice.env").write_text("ME4_VOICE_TOKEN=secret-dashboard-token-value-0123456789\n")
+        code, out = self.cli("token")  # captured output, as in an ssh log
+        self.assertEqual(code, 1)
+        self.assertNotIn("secret-dashboard-token", out)
+        self.assertIn("interactive terminal", out)
+        with patch.object(self.swift.sys.stdout, "isatty", return_value=True), \
+                patch.object(self.swift, "say") as said:
+            self.assertEqual(self.swift.show_token(), 0)
+        self.assertIn("secret-dashboard-token-value-0123456789", said.call_args.args[0])
+
     def test_update_keeps_only_the_installed_release_and_the_rollback_target(self):
         root = self.home / RUNTIME
         for rev in ("aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc"):

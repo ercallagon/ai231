@@ -531,6 +531,56 @@ class AdapterHttpTest(unittest.TestCase):
         self.assertIn("4,200 ships [", recorded["replies"][0])
         self.assertIn("h__p1", recorded["passages"])
 
+    def widen_case(self, first, *, env=None, question="How many ships did the harbor handle?", wide_ids=None):
+        """Run one E2E answer with the five-page lookup returning h__p0 and the wide lookup returning wide_ids;
+        the cited generator returns `first` on its first call and a released answer after that."""
+        self.ingest("harbor")
+        lookups, packs = [], []
+
+        def ranked(entry, text, model, k, ledger=None):
+            lookups.append(k)
+            return ["h__p0"] if k == bench_adapter.E2E_PAGES else (wide_ids or ["h__p0", "h__p1"])
+
+        def generate(text, evidence, context=""):
+            packs.append(list(evidence.passages))
+            if len(packs) == 1:
+                return first
+            return {"status": "answered", "answer": "The harbor handled 4,200 ships.", "reason": None,
+                    "sources": [{"id": "h__p1"}], "usage": [{"cost": 0.0002}], "replies": ["r2"]}
+        with patch.object(bench_adapter, "ranked_pages", side_effect=ranked), \
+                patch.object(bench_adapter.cited_answers, "answer", side_effect=generate), \
+                patch.dict(os.environ, env or {}):
+            result = self.adapter.answer({"collection": "harbor", "mode": "e2e", "question": question})
+        return result, lookups, packs
+
+    ABSTAIN = {"status": "abstained", "answer": "I don't know", "reason": "insufficient_evidence", "sources": [],
+               "usage": [{"cost": 0.0001}], "replies": ["NOT IN EVIDENCE"]}
+
+    def test_simple_path_abstention_retries_once_over_the_wide_ranking(self):
+        result, lookups, packs = self.widen_case(self.ABSTAIN)
+        self.assertEqual(lookups, [bench_adapter.E2E_PAGES, bench_adapter.WIDE_PAGES])
+        self.assertEqual(packs, [["h__p0"], ["h__p0", "h__p1"]])
+        self.assertEqual((result["status"], result["cited"]), ("answered", ["h__p1"]))
+        usage = [json.loads(line) for line in (Path(self.tmp.name) / "state/usage.jsonl").read_text().splitlines()]
+        self.assertEqual([u["cost"] for u in usage[-1]["usage"]], [0.0001, 0.0002])  # both calls are accounted
+
+    def test_released_answer_never_widens(self):
+        released = {"status": "answered", "answer": "The harbor master is Mira Okonkwo.", "reason": None,
+                    "sources": [{"id": "h__p0"}], "usage": [], "replies": ["r1"]}
+        result, lookups, packs = self.widen_case(released)
+        self.assertEqual((lookups, len(packs), result["cited"]), ([bench_adapter.E2E_PAGES], 1, ["h__p0"]))
+
+    def test_other_abstentions_and_the_switch_do_not_widen(self):
+        for first, env in ((self.ABSTAIN, {"ME4_ABSTAIN_WIDEN": "0"}),
+                           (self.ABSTAIN | {"reason": "unsupported_claims"}, None)):
+            result, lookups, packs = self.widen_case(first, env=env)
+            self.assertEqual((lookups, len(packs), result["status"]), ([bench_adapter.E2E_PAGES], 1, "abstained"))
+
+    def test_widening_without_new_pages_keeps_the_abstention(self):
+        result, lookups, packs = self.widen_case(self.ABSTAIN, wide_ids=["h__p0"])
+        self.assertEqual((lookups, len(packs), result["reason"]),
+                         ([bench_adapter.E2E_PAGES, bench_adapter.WIDE_PAGES], 1, "insufficient_evidence"))
+
     def test_gold_answer_reads_only_supplied_context(self):
         sent, prompts = [], []
         with patch.object(bench_adapter, "ranked_pages", side_effect=AssertionError("gold mode searched")), \
@@ -611,3 +661,50 @@ class AdapterHttpTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DatedRowsTest(unittest.TestCase):
+    LOG = ("<html><head><title>2021-22 Warriors season</title></head><body><p>Intro text.</p><table>"
+           "<tr><th>Game</th><th>Date</th><th>Team</th><th>Score</th></tr>"
+           "<tr><td>21</td><td>November 30</td><td>Phoenix</td><td>L 96-104</td></tr>"
+           "<tr><td>22</td><td>December 4</td><td>San Antonio</td><td>L 107-112</td></tr>"
+           "<tr><td>23</td><td>December 6</td><td>Orlando</td><td>W 126-95</td></tr>"
+           "</table></body></html>")
+
+    def pages(self, root, name="2021-22 Golden State Warriors season - Wikipedia"):
+        path = Path(root) / "0.html"
+        path.write_text(self.LOG, encoding="utf-8")
+        return [{"path": str(path), "page_name": name, "page_url": "https://en.wikipedia.org/wiki/x"}]
+
+    def test_rows_of_the_asked_month_come_with_their_header(self):
+        with TemporaryDirectory() as root, patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("ME4_WEB_TABLE_ROWS", None)
+            rows = bench_adapter.dated_rows("in 2021-12, which teams beat golden state?", self.pages(root))
+        self.assertEqual(len(rows), 1)
+        text = rows[0]["text"]
+        self.assertIn("| Game | Date | Team | Score |", text)
+        self.assertIn("December 4 | San Antonio | L 107-112", text)
+        self.assertIn("December 6 | Orlando", text)
+        self.assertNotIn("November 30", text)
+        self.assertEqual(rows[0]["id"], "W0-rows")
+
+    def test_a_day_selects_only_that_row(self):
+        with TemporaryDirectory() as root:
+            rows = bench_adapter.dated_rows("who did they play on 2021-12-06?", self.pages(root))
+        self.assertIn("December 6", rows[0]["text"])
+        self.assertNotIn("December 4", rows[0]["text"])
+
+    def test_no_rows_without_an_iso_date_a_matching_year_or_when_off(self):
+        with TemporaryDirectory() as root:
+            self.assertEqual(bench_adapter.dated_rows("which teams beat golden state in december?", self.pages(root)), [])
+            self.assertEqual(bench_adapter.dated_rows("in 2021-12, who won?", self.pages(root, name="Warriors history")), [])
+            with patch.dict(os.environ, {"ME4_WEB_TABLE_ROWS": "0"}):
+                self.assertEqual(bench_adapter.dated_rows("in 2021-12, who won?", self.pages(root)), [])
+
+    def test_web_evidence_appends_rows_after_the_ranked_chunks(self):
+        with TemporaryDirectory() as root:
+            pages = self.pages(root)
+            plain = bench_adapter.web_evidence("which teams beat golden state?", pages)
+            dated = bench_adapter.web_evidence("in 2021-12, which teams beat golden state?", pages)
+        self.assertNotIn("W0-rows", plain.passages)
+        self.assertEqual(list(dated.passages)[-1], "W0-rows")

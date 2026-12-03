@@ -16,6 +16,7 @@ for this hybrid; single-intent acceptance 9/9 router, 6/9 loop alone, so single 
 """
 
 from datetime import UTC, datetime
+import operator
 from decimal import Decimal, InvalidOperation, getcontext
 import ast
 import json
@@ -33,6 +34,10 @@ NUMBER = re.compile(r"(?<![\w.])-?\d+(?:,\d{3})*(?:\.\d+)?(?![\w])")
 # A comma followed by one or two digits is a decimal comma (French, German, Spanish reports: "9,6 kgCO2eq"); a
 # thousands separator is always followed by three. Held-out energy 2026-12-02: "9.6" was refused against "9,6".
 DECIMAL_COMMA = re.compile(r"(?<![\w.,])-?\d+,\d{1,2}(?![\w,.])")
+# EU and SI publications group thousands with a space, no-break or thin space ("957 505", "3 324 000"). NUMBER reads
+# only the parts, so a claim restating "957,505" was refused as an unsupported figure (fresh-dev2 hr-25, 2026-12-03).
+# support_figures adds the whole value on the evidence side only.
+SPACE_GROUPED = re.compile(r"(?<![\w.,])-?\d{1,3}(?:[ \u00a0\u202f\u2009]\d{3})+(?:\.\d+)?(?![\w]|[.,]\d)")
 ORDERED_LIST_MARK = re.compile(r"(?m)(^|(?<=[.!?:;])\s+)[1-9][.)]\s+(?=[^\W\d_])")
 # Exact unit factors a calculation may use without a source (counts, hours, minutes, percent, kilo, days).
 UNIT_CONSTANTS = {str(n) for n in range(13)} | {"24", "60", "100", "1000", "365", "366"}
@@ -127,8 +132,8 @@ def arithmetic(expression):
             return -value(node.operand) if isinstance(node.op, ast.USub) else value(node.operand)
         if isinstance(node, ast.BinOp) and type(node.op) in (ast.Add, ast.Sub, ast.Mult, ast.Div):
             left, right = value(node.left), value(node.right)
-            return {ast.Add: left + right, ast.Sub: left - right, ast.Mult: left * right,
-                    ast.Div: left / right}[type(node.op)]
+            return {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+                    ast.Div: operator.truediv}[type(node.op)](left, right)
         raise ValueError("only numbers with + - * / and parentheses")
 
     result = value(ast.parse(expression.replace(",", "").replace("×", "*").replace("÷", "/"), mode="eval"))
@@ -151,6 +156,13 @@ def figures(text):
     for match in DECIMAL_COMMA.findall(text or ""):
         out.add(format(Decimal(match.replace(",", ".")).normalize(), "f"))
     return out
+
+
+def support_figures(text):
+    """figures(text) plus each space-grouped number's whole value ("957 505" -> 957505), for evidence only: a supported
+    set only grows, and an answer's own figures are read exactly as before."""
+    return figures(text) | {format(Decimal(re.sub(r"\s", "", match)).normalize(), "f")
+                            for match in SPACE_GROUPED.findall(text or "")}
 
 
 def with_conversions(numbers):
