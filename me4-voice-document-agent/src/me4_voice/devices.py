@@ -224,6 +224,15 @@ def fetch_json(url, *, method="GET", headers=None, body=None, timeout=8):
         raise ActionError(f"The service could not be reached ({type(error).__name__}).") from None
 
 
+WHEN_WORDS = re.compile(r"\b(?:right now|now|today|tonight|currently|at the moment|at present|this (?:morning|afternoon|"
+                        r"evening|week)|tomorrow)\b", re.I)
+
+
+def duration_words(text):
+    """'3 minute timer' and '3 minutes' name the same timer (overnight 2026-12-04: the cancel found no match)."""
+    return re.sub(r"(\d+)\s*(second|sec|minute|min|hour|hr)s?\b", r"\1 \2", text.casefold())
+
+
 class Weather:
     """Open-Meteo (no key): geocode a place name, then current conditions."""
 
@@ -238,7 +247,8 @@ class Weather:
         self.default = os.environ.get("ME4_WEATHER_LOCATION", "")
 
     def current(self, place):
-        place = (place or self.default).strip()
+        # Overnight 2026-12-04: "What's the weather in Singapore right now?" geocoded "Singapore right" and failed.
+        place = WHEN_WORDS.sub(" ", place or "").strip(" ,.?!") or self.default.strip()
         if not place:
             raise ActionError("Say which place, or set ME4_WEATHER_LOCATION.")
         status, found = fetch_json(f"{self.geo}/v1/search?{urlencode({'name': place, 'count': 1})}")
@@ -543,10 +553,10 @@ class Devices:
 
     def cancel_schedule(self, value=""):
         rows = self.schedules()
-        wanted = value.casefold()
+        wanted = duration_words(value)
         kind = "alarm" if "alarm" in wanted else "timer" if "timer" in wanted else None
         matching = [r for r in rows if (kind is None or r["kind"] == kind)
-                    and (not re.search(r"\d", wanted) or r["label"].casefold() in wanted or wanted in r["label"].casefold()
+                    and (not re.search(r"\d", wanted) or duration_words(r["label"]) in wanted or wanted in duration_words(r["label"])
                          or r["id"] == value)]
         if not matching:
             raise ActionError("There's no matching timer or alarm to cancel.")
