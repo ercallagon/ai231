@@ -1,6 +1,6 @@
 # Submission checkpoint
 
-## Overnight demo qualification on the Pi (2026-12-04, Pi + WSL, ≤$0.847 OpenRouter)
+## Overnight demo qualification on the Pi (2026-12-04, Pi + WSL, ≤$0.849 OpenRouter)
 
 **Finding.** The Pi ran 1.3.13 without the qualified profile (`ME4_ANSWER_MODEL=glm`, `ME4_SEMANTIC_VERIFY=1`,
 `ME4_EVIDENCE_REASONING=1`, `ME4_STRUCTURED_CRAG=0`, `ME4_WEB_RECOVERY=1`). Installs now pass them with `--set`.
@@ -20,6 +20,10 @@ unusable table plans (present since 1.3.13), timer and weather parsing, draft pu
 **Qualified:** lifecycle (stop 1.2 s, start 5.4 s, doctor), crash recovery (8.2 s, timer kept), authorized GitHub
 draft PR through the official MCP (then closed, branch deleted), web research, software-injected voice. Not
 available: per-document listing and deletion in the dashboard.
+
+**Scalability:** large tier (514 MB, 22 files) ready in 3,121 s of the 3,300 s limit; peak RSS 1,750 MiB; 75.2 °C; no throttling.
+
+**Final state:** `626425f` installed with the profile, cold start and 11/11 smoke turns passed, medium demo corpus active, Swift stopped.
 
 Details: ignored `scratch/overnight-20261204/REPORT.md`.
 
