@@ -638,3 +638,25 @@ def test_agent_count_and_sum_use_the_complete_verified_csv(tmp_path):
         original.write_text(original.read_text() + "Texas,99,changed\n")
         refused = agent.turn(db_path, "From register.csv, show the Texas record count and total injuries.", web=False)
         assert refused["reason"] == "source_changed_reingest" and not refused["sources"]
+
+
+class FullCsvScalarTests(unittest.TestCase):
+    def test_scalar_over_a_truncated_csv_streams_past_the_row_cap(self):
+        # Overnight 2026-12-04 review: whole-table scalars must not stop at MAX_ROWS matching rows.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "docs"
+            root.mkdir()
+            (root / "big.csv").write_text("id,v\n" + "".join(f"{n},2\n" for n in range(1, 61)))
+            db_path = Path(tmp) / "i.sqlite"
+            with closing(sqlite3.connect(db_path)) as db:
+                ingest(db, root)
+            with closing(sqlite3.connect(db_path)) as db, db:
+                table_id = db.execute("SELECT id FROM data_tables").fetchone()[0]
+                db.execute("UPDATE data_tables SET truncated=1 WHERE id=?", (table_id,))
+            with patch.object(tables, "MAX_ROWS", 10), \
+                    patch.object(tables.openrouter, "request_completion",
+                                 return_value=plan(table=table_id, operation="sum", column="v")), \
+                    closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as db:
+                result = tables.answer(db, "What is the total v in the big table?")
+            self.assertEqual(result["status"], "answered", result)
+            self.assertIn("120", result["answer"])

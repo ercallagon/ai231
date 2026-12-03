@@ -673,6 +673,11 @@ class CSVSourceChanged(ValueError):
     pass
 
 
+def streams(plan):
+    """A plain scalar over a truncated CSV needs only each matching row's value, so any number of rows is fine."""
+    return plan["operation"] in CSV_SCALARS and not plan["group_by"] and not plan["return_columns"]
+
+
 def full_csv_rows(table, plan, question):
     """Read the verified original of a CSV that exceeds the indexed row limit: the rows matching the plan's filters
     (at most MAX_ROWS), the total row count, and the question's terms found nowhere in the file. Overnight 2026-12-04:
@@ -683,6 +688,8 @@ def full_csv_rows(table, plan, question):
     types = {c["name"]: c["type"] for c in table["columns"]}
     names = (path.name + " " + " ".join(columns)).casefold()
     need = {term_stem(term) for term in specific_terms(question) if not named_in(term_stem(term), names)}
+    slim = streams(plan)  # a scalar keeps (row, value); everything else keeps the matching rows, at most MAX_ROWS
+    target = columns.index(plan["column"]) if plan["column"] else None
     picked = []
 
     def signature(raw):
@@ -722,6 +729,9 @@ def full_csv_rows(table, plan, question):
                     body = " ".join(c for c in cells if c is not None).casefold()
                     need.difference_update({word for word in need if word in body})
                 if row_passes(cells, columns, types, plan["filters"]):
+                    if slim:
+                        picked.append((n, cells[target] if target is not None else "row"))
+                        continue
                     if len(picked) >= MAX_ROWS:
                         raise FullCSVLimit
                     picked.append((n, cells))
@@ -877,7 +887,13 @@ def answer(db, question):
     if full_csv:
         try:
             rows, total_rows, missing = full_csv_rows(table, plan, question)
-            picked, results, group_count = execute(db, table, plan, question, rows=rows)
+            if streams(plan):  # as before the overnight change: no per-row cells kept
+                value, nulls, excluded = aggregate(plan["operation"], rows, next(
+                    (c["type"] for c in table["columns"] if c["name"] == plan["column"]), "text"))
+                picked, group_count = rows, 1
+                results = [{"group": "", "value": value, "rows": len(rows), "nulls": nulls, "excluded": excluded}]
+            else:
+                picked, results, group_count = execute(db, table, plan, question, rows=rows)
         except CSVSourceChanged:
             return outcome("abstained", "The original table changed. Reindex before calculating.",
                            "source_changed_reingest", usage=completion.get("usage"), timings=timings)
