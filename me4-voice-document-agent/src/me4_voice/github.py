@@ -332,10 +332,12 @@ class GitHub:
     def pull(self, owner, repo, number):
         return self.rest("GET", f"{self.repo_path(owner, repo)}/pulls/{int(number)}", missing_ok=True)[1]
 
-    def create_pull_request(self, owner, repo, head, base, title, body):
+    def create_pull_request(self, owner, repo, head, base, title, body, draft=False):
+        # Overnight 2026-12-04: the authorized qualification asked for a draft pull request (official MCP: draft).
         self.write("create_pull_request", {"owner": owner, "repo": repo, "head": head, "base": base, "title": title,
-                                           "body": body}, "POST", f"{self.repo_path(owner, repo)}/pulls",
-                   {"head": head, "base": base, "title": title, "body": body})
+                                           "body": body, "draft": bool(draft)}, "POST",
+                   f"{self.repo_path(owner, repo)}/pulls",
+                   {"head": head, "base": base, "title": title, "body": body, "draft": bool(draft)})
 
     def merge_pull_request(self, owner, repo, number, method):
         self.write("merge_pull_request", {"owner": owner, "repo": repo, "pullNumber": int(number),

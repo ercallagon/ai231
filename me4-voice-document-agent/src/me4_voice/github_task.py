@@ -69,7 +69,7 @@ PLAN_PROMPT = (
     "connected account; arguments is a JSON object as text:\n"
     "create_repository {name, private (bool), description}; write_files {branch (empty for default), message, files: "
     "[{path, content}]} (complete file text, at most 12 small text files); create_branch {branch, from_branch}; "
-    "create_pull_request {head, base, title, body}; merge_pull_request {number, method: merge|squash|rebase}; "
+    "create_pull_request {head, base, title, body, draft (bool, true only when the user asks for a draft)}; merge_pull_request {number, method: merge|squash|rebase}; "
     "create_issue {title, body}; close_issue {number}; comment {number, body}; create_release {tag, name, body, "
     "target}; update_repository {new_name, description, homepage, topics: [lowercase words]} (only the fields to "
     "change); archive_repository {}; delete_repository {confirm_name}; fork_repository {} (repository is the source); "
@@ -169,7 +169,8 @@ def checked_arguments(op, args, words):
             return {"branch": branch, "from_branch": get("from_branch", 100)}
         if not get("title", 256):
             raise ValueError("create_pull_request needs a title")
-        return {"head": branch, "base": get("base", 100), "title": get("title", 256), "body": get("body")}
+        return {"head": branch, "base": get("base", 100), "title": get("title", 256), "body": get("body"),
+                "draft": args.get("draft") is True}
     if op in {"merge_pull_request", "close_issue", "comment"}:
         number = args.get("number")
         if not isinstance(number, int) or number < 1:
@@ -289,7 +290,7 @@ def describe(operation):
         "write_files": lambda: f"Commit {len(args['files'])} file(s) to {full}: "
                                + ", ".join(f["path"] for f in args["files"][:6]),
         "create_branch": lambda: f"Create branch {args['branch']} in {full}",
-        "create_pull_request": lambda: f"Open a pull request in {full}: {args['head']} into "
+        "create_pull_request": lambda: f"Open a {'draft ' if args.get('draft') else ''}pull request in {full}: {args['head']} into "
                                        f"{args['base'] or 'the default branch'}",
         "merge_pull_request": lambda: f"Merge pull request #{args['number']} in {full} ({args['method']})",
         "create_issue": lambda: f"Open issue \"{args['title']}\" in {full}",
@@ -374,7 +375,7 @@ class Executor:
         pull = find()
         if pull is None:
             self.github.create_pull_request(owner, name, args["head"], args["base"] or repo["default_branch"],
-                                            args["title"], args["body"])
+                                            args["title"], args["body"], draft=args.get("draft") is True)
             if (pull := self.wait(find)) is None:
                 raise GitHubError("pull_unverified", "The pull request could not be read back.", unknown=True)
         return {"url": pull["html_url"], "number": pull["number"]}

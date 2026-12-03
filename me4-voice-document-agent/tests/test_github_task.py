@@ -489,3 +489,17 @@ class RequestTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_draft_pull_request_reaches_both_the_official_tool_and_rest():
+    # Overnight 2026-12-04: the authorized qualification asks for a draft pull request.
+    from unittest.mock import patch as patched
+    from me4_voice import github, github_task
+
+    assert github_task.checked_arguments("create_pull_request", {"head": "q", "title": "T", "draft": True}, "")["draft"] is True
+    assert github_task.checked_arguments("create_pull_request", {"head": "q", "title": "T", "draft": "yes"}, "")["draft"] is False
+    client = github.GitHub.__new__(github.GitHub)
+    with patched.object(github.GitHub, "write") as write:
+        client.create_pull_request("o", "r", "q", "main", "T", "B", draft=True)
+    (tool, mcp_args, method, path, rest_body), _ = write.call_args
+    assert tool == "create_pull_request" and mcp_args["draft"] is True and rest_body["draft"] is True
