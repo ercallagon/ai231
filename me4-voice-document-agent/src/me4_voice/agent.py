@@ -482,6 +482,17 @@ def recent_context(history):
     return turns
 
 
+def strong_local_match(probe, question, completion=None):
+    """Some indexed passage shares at least three of the question's own content words, nothing external is asked,
+    and the unusable router reply did not ask for web research (a rejected web or combined plan stays a question)."""
+    try:
+        wanted = json.loads(completion["choices"][0]["message"]["content"]).get("route")
+    except (IndexError, KeyError, TypeError, ValueError, AttributeError):
+        wanted = None
+    return (wanted not in {"web", "combined"} and not EXTERNAL_REQUEST.search(question)
+            and any(len(match.get("matched_words") or ()) >= 3 for match in probe or ()))
+
+
 def document_probe(db_path, question):
     """Indexed files whose text contains the user's own words. Names, locators and the matched words
     only: no document text reaches the router."""
@@ -965,7 +976,11 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
         route, answer, doc, web_query, task = decision(
             completion, clauses, bool(COMPUTED.search(question)), public_subject_candidate=public_subject_candidate
         ) or (
-            "clarify", "I could not choose a reliable source. Try naming the document or public topic.", "", "", None)
+            # Overnight 2026-12-04 (D10): an unusable router reply turned "Where can I see FastAPI's interactive API
+            # documentation ..." into "I could not choose a reliable source" although one indexed file matched four
+            # of its words. With strong local matches and no external request, the cited document path decides.
+            ("documents", "", question, "", None) if strong_local_match(probe, question, completion) else
+            ("clarify", "I could not choose a reliable source. Try naming the document or public topic.", "", "", None))
         fallback_followup = route in {"clarify", "direct"} and local_followup
         if fallback_followup:
             # Follow-ups to a cited answer must verify it again instead of repeating an uncited fact from history.

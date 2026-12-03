@@ -408,12 +408,22 @@ def has_figure(page):
                 for item in page.get_image_info()) or vector_figure(page, area))
 
 
+FIGURE_CAPTION = re.compile(r"^\s*(?:Figure|Chart|Graph|Exhibit)\s+[0-9][0-9A-Za-z.\-]*[.:]?\s", re.M)
+
+
 def vector_figure(page, page_area):
     # Multiple substantial marks are a useful signal on sparse native vector charts and diagrams.
-    if not page_area or len(page.get_text().split()) > 100:
+    if not page_area:
         return False
-    return sum(abs(path["rect"][2] - path["rect"][0]) * abs(path["rect"][3] - path["rect"][1]) >= page_area * .003
-               for path in page.get_cdrawings() if path.get("rect")) >= 3
+    text = page.get_text()
+    marks = sum(abs(path["rect"][2] - path["rect"][0]) * abs(path["rect"][3] - path["rect"][1]) >= page_area * .003
+                for path in page.get_cdrawings() if path.get("rect"))
+    if len(text.split()) <= 100:
+        return marks >= 3
+    # Overnight 2026-12-04 (D03): report pages put a captioned vector chart beside prose (Fed SHED page 9: 318 words,
+    # a "Figure 1." caption, two substantial marks), so the sparse-page test never chose it and the chart question
+    # abstained. A line-start figure caption plus a drawn mark identifies such a page.
+    return marks >= 1 and bool(FIGURE_CAPTION.search(text))
 
 
 def original_pixels(row):

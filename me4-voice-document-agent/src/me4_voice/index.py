@@ -77,6 +77,24 @@ def pdf_chunks(data):
                 yield f"page {page.number + 1}", text
 
 
+def chart_lines(chart):
+    """A native PPTX chart's own data as text: title, then one line per series pairing each category with its value.
+    Overnight 2026-12-04 (D15): a column chart's values lived only in the chart part, so "which region scored lowest"
+    found a slide holding just its title and abstained."""
+    try:
+        title = chart.chart_title.text_frame.text.strip() if chart.has_title else ""
+        lines = [f"Chart: {title}"] if title else []
+        for plot in chart.plots:
+            categories = [str(c) for c in plot.categories]
+            for series in plot.series:
+                pairs = [f"{c}: {v:g}" for c, v in zip(categories, series.values) if v is not None]
+                if pairs:
+                    lines.append(f"{series.name or 'Series'} — " + "; ".join(pairs))
+        return lines
+    except (AttributeError, KeyError, TypeError, ValueError, IndexError):
+        return []  # an unusual chart part keeps the slide's other text
+
+
 def slide_chunks(data):
     from pptx import Presentation
     from pptx.enum.shapes import MSO_SHAPE_TYPE
@@ -90,6 +108,8 @@ def slide_chunks(data):
             if shape.has_table:
                 for row in shape.table.rows:
                     yield " | ".join(cell.text for cell in row.cells)
+            if getattr(shape, "has_chart", False):
+                yield from chart_lines(shape.chart)
 
     for number, slide in enumerate(Presentation(BytesIO(data)).slides, 1):
         if body := "\n".join(shape_text(slide.shapes)):
