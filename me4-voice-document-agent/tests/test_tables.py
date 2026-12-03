@@ -398,6 +398,16 @@ class AnswerTests(Corpus):
         (self.root / "ledger.csv").write_text(LEDGER + "7,South,Foam,approved,1,1\n")
         self.assertEqual(self.ask("units by region", table=ledger, column="units", group_by="region")["reason"], "source_changed_reingest")
 
+    def test_unusable_plan_replies_abstain_instead_of_failing_the_turn(self):
+        # Pi overnight 2026-12-04: a rejected plan reached plan.setdefault and the turn failed with HTTP 500.
+        for content, finish in (("[]", "stop"), ("{\"abstain\": false", "length")):
+            reply = {"choices": [{"message": {"content": content}, "finish_reason": finish}], "usage": {}}
+            with patch.object(tables.openrouter, "request_completion", return_value=(reply, 1.0)), \
+                    closing(sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)) as db:
+                result = tables.answer(db, "Total units in ledger by region")
+            self.assertEqual((result["status"], result["reason"]), ("abstained", "plan_invalid"))
+            self.assertEqual(result["calculation"]["finish_reason"], finish)
+
     def test_concurrent_queries_on_read_only_connections_agree(self):
         ledger = self.table_id("ledger.csv")
         with patch.object(tables.openrouter, "request_completion", return_value=plan(

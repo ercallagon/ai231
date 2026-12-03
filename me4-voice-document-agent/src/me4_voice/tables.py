@@ -838,14 +838,22 @@ def answer(db, question):
             plan = None
         if isinstance(plan, dict):
             plan.setdefault("with_row_count", False)  # accept saved single-result plans during replay
-        plan.setdefault("return_columns", [])
+            # Pi overnight 2026-12-04: this ran for a rejected (None) plan too, and the turn failed with HTTP 500.
+            plan.setdefault("return_columns", [])
         return completion, model_ms, plan if isinstance(plan, dict) and set(plan) == set(PLAN_SCHEMA["required"]) else None
 
     completion, model_ms, plan = planned()
+    if plan is None:  # one retry for an unusable reply (Pi overnight 2026-12-04: 4 of 45 turns)
+        first = completion
+        completion, retry_ms, plan = planned("Your previous reply was not a valid plan. Reply with the JSON plan only.")
+        model_ms += retry_ms
+        completion = completion | {"usage": merged_usage(first.get("usage"), completion.get("usage"))}
     timings = {"model_ms": round(model_ms, 1)}
     if plan is None:
+        finish = next(iter(completion.get("choices") or []), {}).get("finish_reason") if isinstance(
+            completion.get("choices"), list) else None
         return outcome("abstained", "I couldn't form a reliable calculation for that.", "plan_invalid",
-                       usage=completion.get("usage"), timings=timings)
+                       usage=completion.get("usage"), timings=timings, calculation={"finish_reason": finish})
     table, problem = validate(plan, tables)
     if table is None:
         return outcome("abstained", problem, "plan_refused", usage=completion.get("usage"), timings=timings,
