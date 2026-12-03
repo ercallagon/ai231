@@ -291,6 +291,12 @@ def decision(completion, clauses, computed=False, *, public_subject_candidate=""
         # These routes never read document_query (a web search uses only the user's own clause). Live 2026-11-24:
         # 1 of 3 replies for a plain web question repeated the question there and was rejected as invalid.
         value = dict(value, document_query="")
+    if isinstance(value, dict) and value.get("route") in {"documents", "data", "combined"} and set(value) == set(
+            ROUTE_FIELDS):
+        # These routes answer only from cited evidence, so a model-written answer is unused. Pi overnight 2026-12-04:
+        # with three CSV tables indexed, the router filled "answer" from its own knowledge on document routes, and 5
+        # of 23 demo questions were rejected as invalid and refused with "I could not choose a reliable source".
+        value = dict(value, answer="")
     if isinstance(value, dict) and value.get("route") == "task" and set(value) == set(ROUTE_FIELDS):
         # Swift words task replies itself; answer and task_ref are unused here. Pi 2026-11-27: "Also make the heading
         # bigger." after a build arrived as task + task_edit with an answer (4/4) and a task_ref (2/4), and was

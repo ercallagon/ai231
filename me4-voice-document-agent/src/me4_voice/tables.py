@@ -311,6 +311,15 @@ def term_stem(term):
     return stem[:-1] if len(stem) > 4 and stem.endswith("s") else stem
 
 
+def compact(text):
+    """Letters and digits only: "COVID-19" names "covid19-countries-aggregated.csv" (overnight 2026-12-04, M09)."""
+    return re.sub(r"[\W_]+", "", text.casefold())
+
+
+def named_in(stem, names):
+    return stem in names or (len(compact(stem)) >= 4 and compact(stem) in compact(names))
+
+
 def unsupported_terms(db, table, question):
     """Terms the question names that appear nowhere in the table: its file, sheet, columns or cells. Pi 2026-11-27:
     "When is the North region cutoff for Kelp packing?" was answered as the maximum Week where Block is North from a
@@ -320,7 +329,7 @@ def unsupported_terms(db, table, question):
     missing = []
     for term in specific_terms(question):
         stem = term_stem(term)
-        if stem in names or db.execute("SELECT 1 FROM data_rows WHERE table_id=? AND instr(lower(cells), ?) LIMIT 1",
+        if named_in(stem, names) or db.execute("SELECT 1 FROM data_rows WHERE table_id=? AND instr(lower(cells), ?) LIMIT 1",
                                        (table["id"], stem)).fetchone():
             continue
         missing.append(term)
@@ -615,7 +624,7 @@ def full_csv_aggregate(table, plan, question):
     columns = [c["name"] for c in table["columns"]]
     types = {c["name"]: c["type"] for c in table["columns"]}
     names = (path.name + " " + " ".join(columns)).casefold()
-    need = {term_stem(term) for term in specific_terms(question) if term_stem(term) not in names}
+    need = {term_stem(term) for term in specific_terms(question) if not named_in(term_stem(term), names)}
     target = columns.index(plan["column"]) if plan["column"] else None
     filters = [(columns.index(f["column"]), types[f["column"]], f["op"], f["value"]) for f in plan["filters"]]
     picked = []
