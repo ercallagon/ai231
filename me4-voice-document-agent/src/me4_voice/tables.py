@@ -408,6 +408,8 @@ def validate(plan, tables):
     if plan["group_by"] and plan["group_by"] not in columns:
         return None, "The calculation grouped by a column the table doesn't have."
     for item in plan["filters"]:
+        if isinstance(item.get("value"), (int, float)) and not isinstance(item.get("value"), bool):
+            item["value"] = str(item["value"])  # Pi overnight 2026-12-04: year 2019 as a JSON number broke the reply
         column = columns.get(item["column"])
         if column is None or item["op"] not in FILTER_OPS:
             return None, "A condition named a column the table doesn't have."
@@ -417,6 +419,8 @@ def validate(plan, tables):
             return None, f"'{item['value']}' can't be compared with {item['column']}."
     if plan["operation"] in {"sum", "average"} and columns[plan["column"]]["type"] not in {"number", "mixed"}:
         return None, f"{plan['column']} isn't numeric, so it can't be added or averaged."
+    if plan["operation"] == "change" and plan["compare_column"] == plan["column"] and alternatives(plan["filters"]):
+        plan["compare_column"] = ""  # "co2 compared with co2" between two filtered rows is the row change
     across_rows_change = (plan["operation"] == "change" and not plan["compare_column"] and plan["column"] in numeric
                           and [len(v) for v in alternatives(plan["filters"]).values()] == [2])
     if across_rows_change:

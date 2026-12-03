@@ -367,6 +367,12 @@ class AnswerTests(Corpus):
                           column="units", filters=[{"column": "record", "op": "eq", "value": "1"},
                                                    {"column": "record", "op": "eq", "value": "5"}])
         self.assertEqual((result["status"], result["reason"]), ("abstained", "no_numeric_values"))
+        # JSON numbers as filter values, and "units compared with units", are the same row change (Pi, 2026-12-04).
+        result = self.ask("How did units change from record 1 to record 4?", table=ledger, operation="change",
+                          column="units", compare_column="units", filters=[{"column": "record", "op": "eq", "value": 1},
+                                                                           {"column": "record", "op": "eq", "value": 4}])
+        self.assertEqual(result["status"], "answered")
+        self.assertIn("record 1 to 4: a decrease of 5", result["answer"])
         none = self.ask("How many rejected Foam records?", table=ledger, operation="count", column="",
                         filters=[{"column": "approval", "op": "eq", "value": "rejected"},
                                  {"column": "category", "op": "eq", "value": "Foam"}])
