@@ -91,6 +91,11 @@ def read_env(path):
     return values
 
 
+def qualified_profile(folder):
+    """The installed release's qualified intelligence settings (deploy/pi/qualification.env)."""
+    return read_env(Path(folder) / "deploy/pi/qualification.env")
+
+
 def installed():
     """The release the services run (from pi-lan.env), or None before the first setup."""
     source = read_env(ENV).get("PYTHONPATH", "")
@@ -543,6 +548,11 @@ def doctor(args):
           "Python environment incomplete: swift update rebuilds it")
     for key, label in (("ME4_BGE_MODEL", "retrieval model"), ("ME4_TESSDATA", "OCR model")):
         check(Path(values.get(key, "/nonexistent")).exists(), f"{label} present", f"{label} missing ({key})")
+    for key, want in qualified_profile(folder).items():
+        have = values.get(key)
+        check(have == want, f"{key}={want} (qualified)",
+              f"{key} is missing: not the qualified configuration (run the release's setup.py install to restore it)"
+              if have is None else f"{key}={have} overrides the qualified {want}", warn=have is not None)
     tools = module(folder)
     wake = Path(values.get("ME4_WAKE_ASSETS", "/nonexistent")).parent
     wake_ok = all((wake / name).is_file() and sha256(wake / name) == digest

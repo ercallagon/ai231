@@ -295,6 +295,19 @@ def plan(folder, sha, args):
             "replaced_dropins": [str(p) for s in SERVICES for p in dropin_files(s) if p.name != DROP_IN]}
 
 
+def qualified(folder):
+    """The release's qualified intelligence profile (deploy/pi/qualification.env), as versioned defaults.
+    Overnight 2026-12-04: 1.3.13 installed by swift update ran without them and scored 52% instead of 83-90%."""
+    path = Path(folder) / "deploy/pi/qualification.env"
+    return read_env(path) if path.is_file() else {}
+
+
+def with_defaults(current, defaults, explicit):
+    """Qualified defaults fill only keys the current file lacks (an existing value is an intentional override);
+    --set values always win."""
+    return {key: value for key, value in defaults.items() if key not in current} | explicit
+
+
 def settings(pairs):
     """--set KEY=VALUE: non-secret ME4_ settings for the new release only (rollback restores the old file)."""
     out = {}
@@ -768,6 +781,7 @@ def install(args):
     collect_credentials(plan_, args)
     if not args.no_wake and not any(plan_["current"].get(key) for key in WAKE_KEYS):
         plan_["settings"] = fetch_wake(ROOT / "data" / "wake") | plan_["settings"]  # --set still wins
+    plan_["settings"] = with_defaults(plan_["current"], qualified(folder), plan_["settings"])
     gate_env = next_env(folder, venv, plan_)  # the data is copied only once Swift is stopped
     plan_["settings"] = {key: value for key, (_, _, value) in plan_["data_moves"].items()} | plan_["settings"]
     env_text = next_env(folder, venv, plan_)
