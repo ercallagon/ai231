@@ -240,6 +240,12 @@ class DeviceTests(unittest.TestCase):
         forecast = next(entry for entry in self.services.log if entry[1] == "/v1/forecast")
         self.assertEqual((forecast[2]["latitude"], forecast[2]["current"]), ("14.6", "temperature_2m,weather_code"))
         self.assertEqual(self.say("what's the weather in Atlantis")["summary"], "I couldn't find Atlantis.")
+        # Overnight 2026-12-04: time words are not part of the place, whether the router kept or trimmed them.
+        for place in ("Manila right now", "Manila right", "Manila today"):
+            self.assertTrue(self.devices.run(f"w-{place}", "get_weather", place)["summary"].startswith("In Manila,"))
+        self.assertTrue(self.devices.run("t-1", "set_timer", "3 minutes")["summary"].startswith("Timer set"))
+        self.assertEqual(self.devices.run("t-2", "cancel_schedule", "3 minute timer")["summary"],
+                         "Cancelled the 3 minutes timer.")
 
     def test_spotify_controls_refresh_once_and_never_expose_tokens(self):
         self.assertEqual(self.say("pause the music")["summary"], "Paused.")

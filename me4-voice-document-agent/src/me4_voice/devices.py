@@ -248,7 +248,8 @@ class Weather:
 
     def current(self, place):
         # Overnight 2026-12-04: "What's the weather in Singapore right now?" geocoded "Singapore right" and failed.
-        place = WHEN_WORDS.sub(" ", place or "").strip(" ,.?!") or self.default.strip()
+        # Pi: the router passed "Singapore right" (it had already dropped "now"); a dangling "right" is not a place.
+        place = re.sub(r"\s+right$", "", WHEN_WORDS.sub(" ", place or "").strip(" ,.?!"), flags=re.I) or self.default.strip()
         if not place:
             raise ActionError("Say which place, or set ME4_WEATHER_LOCATION.")
         status, found = fetch_json(f"{self.geo}/v1/search?{urlencode({'name': place, 'count': 1})}")
