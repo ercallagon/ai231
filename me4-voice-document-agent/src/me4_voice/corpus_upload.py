@@ -71,6 +71,9 @@ def coverage(db_path):
         return None
 
 
+# The native extraction recipe. Bump it when extraction changes so an identical ZIP is indexed again, once.
+EXTRACTION = "2026-12-04-pptx-charts"
+
 # Pi 2026-11-27: the import ran as the dashboard's child, so its page cache (929 MiB) counted against the dashboard's
 # MemoryHigh and throttled conversation for the whole import (1,047 high events). With ME4_INGEST_SCOPE=1 each stage
 # runs in its own transient systemd scope: its memory is bounded and charged there, and CPU and IO yield to voice.
@@ -147,6 +150,10 @@ class CorpusUpload:
             return False
         if self.active.get("sha256") != digest:
             return False
+        if self.active.get("extraction") != EXTRACTION:
+            # Overnight 2026-12-04: after the PPTX chart reader shipped, re-uploading the same demo ZIP was reused in
+            # 1.8 s and kept the old slide text, so the chart answer stayed unavailable. A newer extractor re-indexes.
+            return False
         if caption and "visual" not in self.active:
             return False
         if package_digest := self.active.get("package_sha256"):
@@ -202,6 +209,7 @@ class CorpusUpload:
                 self.update("complete")
                 return web.json_response({"id": self.record["id"], "reused": True}, status=202)
             self.record["sha256"] = checksum
+            self.record["extraction"] = EXTRACTION
             self.update("receiving")
             part.rename(folder / "archive.zip")
             await asyncio.to_thread(sync_directory, folder)
@@ -305,7 +313,7 @@ class CorpusUpload:
             if result["passages"] or result.get("visual_pages"):
                 if result.get("state") == "ready" and not result.get("failures") and "sha256" in self.record:
                     self.active = self.active | {key: self.record[key] for key in
-                                                 ("bytes", "sha256", "package", "package_sha256", "visual")
+                                                 ("bytes", "sha256", "package", "package_sha256", "visual", "extraction")
                                                  if key in self.record}
                     self.active["complete"] = True
                     save(self.root / "active.json", self.active)
