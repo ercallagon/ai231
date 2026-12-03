@@ -71,7 +71,10 @@ PLAN_PROMPT = (
     "condition in the question, using exact values shown in examples where possible; numbers and ISO dates "
     "(YYYY-MM-DD) as plain text. Set group_by to a column only when the question asks per group; to compare "
     "groups such as two varieties, set group_by to that column and do not filter it (each filter must hold for "
-    "the same row). "
+    "the same row). In a long table with one row per entity and period (columns such as country and year), "
+    "repeat an eq filter on one column once per value to read several rows: a row matches any of those values. "
+    "The change between two such rows (two years of one country, or two countries in one year) is operation "
+    "change with column the value column, compare_column empty, and the two eq filters in from-then-to order. "
     "If the user asks for both the number of matching rows and a scalar aggregate over those same rows, "
     "set with_row_count=true and put the other aggregate in operation. Count rows, including rows with an "
     "empty aggregate cell. Otherwise set with_row_count=false. Use one shared set of filters. "
@@ -414,7 +417,11 @@ def validate(plan, tables):
             return None, f"'{item['value']}' can't be compared with {item['column']}."
     if plan["operation"] in {"sum", "average"} and columns[plan["column"]]["type"] not in {"number", "mixed"}:
         return None, f"{plan['column']} isn't numeric, so it can't be added or averaged."
-    if plan["operation"] == "change" and not (
+    across_rows_change = (plan["operation"] == "change" and not plan["compare_column"] and plan["column"] in numeric
+                          and [len(v) for v in alternatives(plan["filters"]).values()] == [2])
+    if across_rows_change:
+        plan["group_by"] = ""
+    if plan["operation"] == "change" and not across_rows_change and not (
             {plan["column"], plan["compare_column"]} <= numeric
             and plan["column"] != plan["compare_column"] and not plan["group_by"]):
         return None, "A change needs two different numeric columns the table has."
@@ -485,6 +492,50 @@ def change_sentence(plan, found):
 
     condition = f" where {describe(plan)}" if plan["filters"] else ""
     return (f"From {plan['compare_column']} to {plan['column']}{condition}, " + "; ".join(map(one, found)) + ".")
+
+
+def alternatives(filters):
+    """Columns with two or more eq filters: {column: [values]}. One row has one value in a column, so the planner's
+    "country eq Brazil, country eq Japan" (overnight 2026-12-04: no matching rows) means either value."""
+    seen = {}
+    for item in filters:
+        if item["op"] == "eq":
+            seen.setdefault(item["column"], []).append(item["value"])
+    return {column: values for column, values in seen.items() if len(values) > 1}
+
+
+def row_passes(cells, columns, types, filters):
+    either = alternatives(filters)
+    return all(matches(cells[columns.index(f["column"])], types[f["column"]], f["op"], f["value"])
+               for f in filters if f["column"] not in either or f["op"] != "eq") and all(
+        any(matches(cells[columns.index(column)], types[column], "eq", value) for value in values)
+        for column, values in either.items())
+
+
+def row_change(table, plan, picked):
+    """Long tables (one row per entity and year): the change in column between the row for the first value and the
+    row for the second value of the one column filtered on two values. (row, label, old, new, difference, percent)
+    or None when each value does not pick exactly one row with a number."""
+    either = alternatives(plan["filters"])
+    if len(either) != 1:
+        return None
+    (column, values), = either.items()
+    if len(values) != 2:
+        return None
+    names = [c["name"] for c in table["columns"]]
+    types = {c["name"]: c["type"] for c in table["columns"]}
+    key, target = names.index(column), names.index(plan["column"])
+    ends = []
+    for value in values:
+        rows = [(n, cells) for n, cells in picked if matches(cells[key], types[column], "eq", value)]
+        if len(rows) != 1 or number(rows[0][1][target]) is None:
+            return None
+        ends.append(rows[0])
+    (_, first), (n, second) = ends
+    before, after = number(first[target]), number(second[target])
+    difference = after - before
+    percent = (difference / abs(before) * 100).quantize(Decimal("0.01")) if before else None
+    return n, f"{column} {first[key]} to {second[key]}", before, after, difference, percent, [ends[0][0], n]
 
 
 def matches(value, column_type, op, wanted):
@@ -580,13 +631,13 @@ def named_section(table, plan, picked, question):
     return {"column": derived, "op": "eq", "value": named[0]} if len(named) == 1 else None
 
 
-def execute(db, table, plan, question=""):
+def execute(db, table, plan, question="", rows=None):
     columns = [c["name"] for c in table["columns"]]
     types = {c["name"]: c["type"] for c in table["columns"]}
-    rows = [(n, json.loads(cells)) for n, cells in db.execute(
-        "SELECT row_number, cells FROM data_rows WHERE table_id=? ORDER BY row_number", (table["id"],))]
-    picked = [(n, cells) for n, cells in rows if all(
-        matches(cells[columns.index(f["column"])], types[f["column"]], f["op"], f["value"]) for f in plan["filters"])]
+    if rows is None:
+        rows = [(n, json.loads(cells)) for n, cells in db.execute(
+            "SELECT row_number, cells FROM data_rows WHERE table_id=? ORDER BY row_number", (table["id"],))]
+    picked = [(n, cells) for n, cells in rows if row_passes(cells, columns, types, plan["filters"])]
     if section := named_section(table, plan, picked, question):
         # Live round 5 f06: "period-end total deposits" was answered for both sections, the average one first.
         plan["filters"].append(section)
@@ -618,15 +669,16 @@ class CSVSourceChanged(ValueError):
     pass
 
 
-def full_csv_aggregate(table, plan, question):
-    """Read the verified original for scalar queries that exceed the indexed row limit."""
+def full_csv_rows(table, plan, question):
+    """Read the verified original of a CSV that exceeds the indexed row limit: the rows matching the plan's filters
+    (at most MAX_ROWS), the total row count, and the question's terms found nowhere in the file. Overnight 2026-12-04:
+    the COVID table is sorted by country, so lookups, comparisons and changes for countries after "Fiji" (row
+    50,000) were unanswerable when only scalar aggregates read the original."""
     path = Path(table["path"])
     columns = [c["name"] for c in table["columns"]]
     types = {c["name"]: c["type"] for c in table["columns"]}
     names = (path.name + " " + " ".join(columns)).casefold()
     need = {term_stem(term) for term in specific_terms(question) if not named_in(term_stem(term), names)}
-    target = columns.index(plan["column"]) if plan["column"] else None
-    filters = [(columns.index(f["column"]), types[f["column"]], f["op"], f["value"]) for f in plan["filters"]]
     picked = []
 
     def signature(raw):
@@ -665,13 +717,13 @@ def full_csv_aggregate(table, plan, question):
                 if need:
                     body = " ".join(c for c in cells if c is not None).casefold()
                     need.difference_update({word for word in need if word in body})
-                if all(matches(cells[i], kind, op, value) for i, kind, op, value in filters):
-                    picked.append((n, cells[target] if target is not None else "row"))
+                if row_passes(cells, columns, types, plan["filters"]):
+                    if len(picked) >= MAX_ROWS:
+                        raise FullCSVLimit
+                    picked.append((n, cells))
             if signature(raw) != original or not os.path.samestat(path.stat(), os.fstat(raw.fileno())):
                 raise CSVSourceChanged
-    value, nulls, excluded = aggregate(plan["operation"], picked, types.get(plan["column"], "text"))
-    results = [{"group": "", "value": value, "rows": len(picked), "nulls": nulls, "excluded": excluded}]
-    return picked, results, row_count, need
+    return picked, row_count, need
 
 
 HOLDERS = 5
@@ -700,9 +752,19 @@ def holder_sentence(table, plan, holders):
     return f"{tie}{' | '.join(shown)}."
 
 
-def describe(plan):
-    parts = [f"{f['column']} {dict(eq='is', ne='is not', gt='>', ge='≥', lt='<', le='≤', contains='contains')[f['op']]} "
-             f"{f['value']}" for f in plan["filters"]]
+def describe(plan, skip=()):
+    either = alternatives(plan["filters"])
+    parts, said = [], set()
+    for f in plan["filters"]:
+        if f["column"] in skip:
+            continue
+        if f["column"] in either and f["op"] == "eq":
+            if f["column"] not in said:
+                said.add(f["column"])
+                parts.append(f"{f['column']} is {' or '.join(either[f['column']])}")
+            continue
+        parts.append(f"{f['column']} {dict(eq='is', ne='is not', gt='>', ge='≥', lt='<', le='≤', contains='contains')[f['op']]} "
+                     f"{f['value']}")
     return " and ".join(parts)
 
 
@@ -796,15 +858,14 @@ def answer(db, question):
                            f"({named}).", "dropped_condition", usage=completion.get("usage"), timings=timings,
                            calculation={"plan": replan or plan, "dropped": dropped})
         plan = replan
-    full_csv = (table["truncated"] and not plan["return_columns"] and Path(table["path"]).suffix.casefold() == ".csv"
-                and plan["operation"] in CSV_SCALARS and not plan["group_by"]
+    full_csv = (table["truncated"] and Path(table["path"]).suffix.casefold() == ".csv"
                 and not any(c.get("section") for c in table["columns"]))
     total_rows = table["row_count"]
     missing = []
     if full_csv:
         try:
-            picked, results, total_rows, missing = full_csv_aggregate(table, plan, question)
-            group_count = 1
+            rows, total_rows, missing = full_csv_rows(table, plan, question)
+            picked, results, group_count = execute(db, table, plan, question, rows=rows)
         except CSVSourceChanged:
             return outcome("abstained", "The original table changed. Reindex before calculating.",
                            "source_changed_reingest", usage=completion.get("usage"), timings=timings)
@@ -843,6 +904,21 @@ def answer(db, question):
                            calculation={"plan": plan})
         text, picked = across_sentence(plan, found), [(item[0], None) for item in found]
         results = [{"group": item[1], "value": item[3], "rows": 1, "nulls": 0, "excluded": []} for item in found]
+    elif plan["operation"] == "change" and not plan["compare_column"]:
+        if not (found := row_change(table, plan, picked)):
+            return outcome("abstained", f"I need exactly one row with a number in {plan['column']} for each of the two "
+                           "values being compared.", "no_numeric_values", usage=completion.get("usage"),
+                           timings=timings, calculation={"plan": plan})
+        n, label, before, after, difference, percent, used = found
+        size = "no change" if not difference else (
+            f"{'an increase' if difference > 0 else 'a decrease'} of {show(abs(difference))}"
+            + (f" ({show(abs(percent))}%)" if percent is not None else ""))
+        condition = describe(plan, skip=set(alternatives(plan["filters"])))
+        text = (f"{plan['column']}{' where ' + condition if condition else ''}, {label}: {size}, from {show(before)} "
+                f"to {show(after)} (rows {used[0]} and {used[1]}).")
+        picked = [(row, None) for row in used]
+        results = [{"group": label, "value": difference, "rows": 2, "nulls": 0, "excluded": [],
+                    "percent": show(percent) if percent is not None else None}]
     elif plan["operation"] == "change":
         plan["group_by"] = ""  # each row's own change; a section only labels it
         if not (found := changes(table, plan, picked)):

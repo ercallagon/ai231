@@ -349,13 +349,24 @@ class AnswerTests(Corpus):
         result = self.ask("How many approved records?", table=ledger, operation="count", column="",
                           filters=[{"column": "approval", "op": "eq", "value": "approved"}])
         self.assertEqual(result["calculation"]["results"][0]["value"], "4")
-        # Live 2026-11-24: contradictory filters on the grouped column matched nothing; that is not an answer.
+        # Repeated eq filters on one column mean either value (overnight 2026-12-04, long-format comparisons).
         result = self.ask("Average price for Foam versus Valve", table=ledger, operation="average", column="price",
                           group_by="category", filters=[{"column": "category", "op": "eq", "value": "Foam"},
                                                         {"column": "category", "op": "eq", "value": "Valve"}])
-        self.assertEqual((result["status"], result["reason"]), ("abstained", "no_matching_rows"))
-        self.assertEqual(result["answer"], "No rows in ledger.csv match category is Foam and category is Valve, so "
-                         "there is nothing to calculate.")
+        self.assertEqual(result["status"], "answered")
+        self.assertIn("Foam: 0.65", result["answer"])
+        self.assertIn("Valve: 1.8", result["answer"])
+        # The change between two rows picked by two values of one column, in the question's from-to order.
+        result = self.ask("How did units change from record 1 to record 4?", table=ledger, operation="change",
+                          column="units", filters=[{"column": "record", "op": "eq", "value": "1"},
+                                                   {"column": "record", "op": "eq", "value": "4"}])
+        self.assertEqual(result["status"], "answered")
+        self.assertIn("a decrease of 5", result["answer"])
+        self.assertIn("from 12 to 7", result["answer"])
+        result = self.ask("How did units change from record 1 to record 5?", table=ledger, operation="change",
+                          column="units", filters=[{"column": "record", "op": "eq", "value": "1"},
+                                                   {"column": "record", "op": "eq", "value": "5"}])
+        self.assertEqual((result["status"], result["reason"]), ("abstained", "no_numeric_values"))
         none = self.ask("How many rejected Foam records?", table=ledger, operation="count", column="",
                         filters=[{"column": "approval", "op": "eq", "value": "rejected"},
                                  {"column": "category", "op": "eq", "value": "Foam"}])
@@ -373,7 +384,11 @@ class AnswerTests(Corpus):
         self.assertEqual(self.ask("weather in Paris", table=ledger)["reason"], "no_matching_table")
         with closing(sqlite3.connect(self.db_path)) as db, db:
             db.execute("UPDATE data_tables SET truncated=1 WHERE id=?", (ledger,))
-        self.assertEqual(self.ask("units by region", table=ledger, column="units", group_by="region")["reason"], "table_truncated")
+        # A truncated CSV is read from the verified original, so a grouped answer stays exact.
+        result = self.ask("units by region", table=ledger, column="units", group_by="region")
+        self.assertEqual(result["status"], "answered")
+        self.assertIn("North: 132", result["answer"])
+        self.assertIn("South: 207", result["answer"])
         (self.root / "ledger.csv").write_text(LEDGER + "7,South,Foam,approved,1,1\n")
         self.assertEqual(self.ask("units by region", table=ledger, column="units", group_by="region")["reason"], "source_changed_reingest")
 
