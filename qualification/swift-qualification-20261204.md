@@ -1,0 +1,1 @@
+Synthetic Swift qualification file, 2026-12-04. Safe to delete.
