@@ -1,5 +1,28 @@
 # Submission checkpoint
 
+## Overnight demo qualification on the Pi (2026-12-04, Pi + WSL, ≤$0.847 OpenRouter)
+
+**Finding.** The Pi ran 1.3.13 without the qualified profile (`ME4_ANSWER_MODEL=glm`, `ME4_SEMANTIC_VERIFY=1`,
+`ME4_EVIDENCE_REASONING=1`, `ME4_STRUCTURED_CRAG=0`, `ME4_WEB_RECOVERY=1`). Installs now pass them with `--set`.
+
+**Independent demo dataset** (public + synthetic, downloaded and indexed on the Pi): small 23 MB, medium 103.8 MB
+(primary), large 514 MB. 45 questions with expected answers outside the corpus (28 dev, 12 validation, 5 fresh
+validation).
+
+**Matched result** (23 dev, medium corpus, `/api/turn`): 1.3.13 as deployed 11/21 answerable (52%) → final
+`d65a069` + profile 19/21 and 18/21 over two runs. All 45 on the final build: 35/42 and 36/42 answerable (83%, 86%);
+abstention 3/3; fresh validation 3/5 and 5/5. Latency p50 2.9 s, p90 4.6 s.
+
+**Fixes (local branch `overnight-20261204`, not pushed):** router replies with an unused answer field, PPTX chart
+values, captioned report charts, long-format CSV comparisons and changes, truncated CSVs read in full, an HTTP 500 on
+unusable table plans (present since 1.3.13), timer and weather parsing, draft pull requests.
+
+**Qualified:** lifecycle (stop 1.2 s, start 5.4 s, doctor), crash recovery (8.2 s, timer kept), authorized GitHub
+draft PR through the official MCP (then closed, branch deleted), web research, software-injected voice. Not
+available: per-document listing and deletion in the dashboard.
+
+Details: ignored `scratch/overnight-20261204/REPORT.md`.
+
 ## Guarded saved-page recovery and Pi handoff (2026-12-03, WSL)
 
 The saved-page adapter recovers selected abstentions using intact source excerpts or citations to the existing pack. The answer must pass the existing figure, calculation and semantic scope checks. The final qualification profile enables this recovery. Dated table rows, the ordinary document pipeline and all prior validated fixes are inherited.

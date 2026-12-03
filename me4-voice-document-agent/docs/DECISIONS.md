@@ -1,5 +1,14 @@
 # Architecture decisions
 
+## Ship the qualified profile with every install; long-format tables are first-class (2026-12-04)
+
+Install with the five qualification flags (`setup.py install --set …`); without them the Pi scored 52% instead of
+83–90% on the same questions. Treat repeated `eq` filters on one column as alternatives, compute a `change` between
+the two rows they select when `compare_column` is empty, and read a truncated CSV from its verified original for
+every operation (bounded by `MAX_ROWS` matches and `FULL_CSV_MAX_BYTES`). Accept document-route router replies whose
+unused `answer` field is filled. Do not add a router rule for "statistics in the user's tables": it had no effect on
+the Pi (10/12 before and after, two runs each) and was reverted.
+
 ## Qualify guarded saved-page recovery and keep the ordinary document pack (2026-12-03)
 
 Use `ME4_WEB_RECOVERY=1` in the qualification profile. Keep the legacy first answer and try one citation-ID pass only on a supported abstention shape. Use question-time cues, volatile membership and aggregate screening to preserve abstention on unsafe recovery candidates. Keep bounded source windows, the existing Decimal executor, exact source citations and independent scope verification. The finished guard kept six gains with zero added wrong answers on the replayed paired development panels. It also recovered a whole answer on the independent final development confirmation.
