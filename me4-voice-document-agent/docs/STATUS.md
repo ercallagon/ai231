@@ -1,5 +1,28 @@
 # Submission checkpoint
 
+## Pi INT8 BGE experiment (2026-12-04, Pi 5, isolated; production unchanged)
+
+**Candidate.** Per-channel, MatMul-only dynamic INT8 of the deployed BGE weights (via FP32), `model_optimized.onnx` sha256 `f542c865…`, ignored `scratch/ingest-perf/pi-screen/int8pc/`.
+
+**Pi embedding screen** (installed runtime, same 328 passages, 3 threads, length-sorted batches of 16, memory-limited user scope, one run per model):
+
+| Model | Seconds | Vectors/s | Peak RSS | Temperature start → max |
+| --- | --- | --- | --- | --- |
+| Production FP16 | 74.6 | 4.39 | 864 MiB | 46 → 65 °C |
+| INT8 | 41.1 | 7.99 (1.82×) | 876 MiB | 55 → 69 °C |
+
+No throttling. INT8 cosine to production on the Pi: min 0.985, mean 0.997 (x86 gave 0.967/0.987, so WSL understates both speed and fidelity).
+
+**Retrieval gate** (installed release `626425f`, isolated indexes, 70 vectors, the saved Marrowfen/Astronomy replay with the Hale/Palomar paraphrase, `tide` scorer fixed, plus 6 fresh paraphrases; checked at each 16-vector milestone): gold ranks identical for both models. 12/13 present in the final top six; both miss the page 204 mirror-size probe.
+
+**End-to-end answers** (installed profile, web recovery off): both 13/13 correct by token check. Strict gold-citation match: production 12/13, INT8 10/13. The two extra misses (generators; Palomar) had the same top-six pages (one distractor differs for generators). Repeats showed the same citation variation in both models: the field log quote alone states 10 and 12, and Palomar cites pages 206/210 with page 209 only sometimes; some Palomar repeats returned no sources in both.
+
+**Projection, not measured.** On the overnight large tier (3,121 s; 4,899 new vectors; all vectors at 2,945 s), if embedding is 2,000–2,450 s, 1.82× saves about 900–1,100 s (roughly 30–35%). Mixed-length screen speedup may not hold on full 512-token pages.
+
+**Decision: INT8 qualifies for adoption; not yet integrated or deployed.** Adoption needs: a reproducible pinned model artifact in `deploy/pi/setup.py`, a model-space change that re-embeds existing indexes (including the demo index; FP16 and INT8 vectors must not mix), x86-built packaged indexes handled, a measured full ingest on the Pi (time and peak memory), and the wider question panel. FP16 stays the production model and rollback.
+
+**Spend.** Ceiling $0.02 **likely exceeded**: the harness summed only one of two usage shapes (recorded $0.0152). Provider daily usage less today's other ledger entries gives $0.0379 (laptop and Pi share one key), an upper bound if nothing else used the key.
+
 ## Pi hybrid indexing: model precision finding and length-bucketing revert (2026-12-04, WSL, $0)
 
 **Finding.** The deployed BGE artifact (`model_optimized.onnx`, sha256 `51f1bd0a…`, pinned in `deploy/pi/setup.py`) stores **FP16** weights (149 FP16 initializers, float `MatMul`/`Attention`, no integer kernels). Earlier notes calling it "ONNX int8" are wrong. On x86 the runtime pays casts (an FP32 copy of the same weights is 1.06× faster with identical vectors). On the Pi's Cortex-A76, FP16 may run natively or through casts; only a Pi run can say.
