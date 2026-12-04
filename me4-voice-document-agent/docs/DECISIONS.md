@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Owner profile, prose excerpt length and turn deadline (2026-12-04)
+
+The owner profile is a private local file, separate from conversation and task memory, used only for identity answers and the owner's own website, so personal facts do not ride along with other requests. Prose passages reach the model up to 6,000 characters because answers past 3,000 failed; table groups stay at 3,000. Interactive turns end within 60 s of provider time; background work keeps its limits. Medium reasoning is not used.
+
 ## Verify web freshness from publisher evidence with explicit date provenance (2026-12-04)
 
 An article-address date may place a page in a time window but is labelled `url` and never presented as a publication or event date. Latest-release claims prefer a search of the product's own domain, accepted only on an exact name match, so no publisher list is maintained. Conflicting versions are settled by dated publisher entries or declined. Long selector packets are reduced to original passages, and abstention falls back to the full pages because clipping previously lost late-page spans.

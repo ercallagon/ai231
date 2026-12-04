@@ -17,7 +17,11 @@ SUFFIXES = {".txt", ".md", ".pdf", ".pptx", ".docx", ".csv", ".xlsx", *IMAGE_SUF
 MAX_IMAGE_PIXELS = 50_000_000
 STOP_WORDS = set("a an and are as at be by can did do does for from how i in is it "
                  "of on or should that the to was were what when where which who with".split())
-MAX_EXCERPT = 3_000
+# What one retrieved passage hands to the answer model. Prose pages run to about 5,000-9,000 characters, and answers
+# past 3,000 were lost (2026-12-04: 2/6 such questions answered at 3,000, 5/6 at 6,000, input tokens +22%). Table row
+# groups stay shorter: exact table questions read the stored rows instead.
+MAX_EXCERPT = 6_000
+MAX_TABLE_EXCERPT = 3_000
 EVIDENCE_SCHEMA = (
     "CREATE VIRTUAL TABLE IF NOT EXISTS evidence USING "
     "fts5(id UNINDEXED, path UNINDEXED, locator UNINDEXED, digest UNINDEXED, text)"
@@ -202,8 +206,9 @@ def ingest(db, root):
 
 
 def excerpt(row):
+    tabular = "path" in row.keys() and str(row["path"]).casefold().endswith((".csv", ".tsv", ".xlsx"))
     return {key: row[key] for key in row.keys() if key != "deck_context"} | {
-        "text": " ".join(row["text"].split())[:MAX_EXCERPT]}
+        "text": " ".join(row["text"].split())[:MAX_TABLE_EXCERPT if tabular else MAX_EXCERPT]}
 
 
 HEADING_SELECTIVE = 30  # a word in more section headings than this (a manual's own title, "page") is not a cue

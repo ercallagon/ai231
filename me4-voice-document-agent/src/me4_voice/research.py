@@ -165,7 +165,13 @@ def search(question, domains=(), *, topic="general", depth="basic", time_range=N
                       {"Authorization": f"Bearer {api_key()}", "Content-Type": "application/json"})
     started = perf_counter()
     try:
-        with build_opener(NoRedirect()).open(request, timeout=20) as response:
+        limit = openrouter.within(20)
+    except RuntimeError:
+        raise SearchError("The turn ran out of time before searching.", False,
+                          "I ran out of time before I could search.") from None
+    try:
+        # A total deadline as well as a socket timeout, which restarts on every byte received.
+        with openrouter.Deadline(limit) as clock, clock.opener(build_opener).open(request, timeout=limit) as response:
             data = json.load(response)
     except HTTPError as error:
         raise SearchError(f"Tavily returned HTTP {error.code}.", error.code >= 500 or error.code == 429,

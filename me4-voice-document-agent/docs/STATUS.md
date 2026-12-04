@@ -1,5 +1,21 @@
 # Submission checkpoint
 
+## Final context, personalization and responsiveness changes (2026-12-04, WSL)
+
+**Accepted.**
+- **Prose excerpts up to 6,000 characters** (tables stay 3,000). Six questions written to have their answers past character 3,000 of a public astronomy textbook (retrieval found the page each time; 4 had no answer anywhere in the old excerpts): answered 2/6 → 5/6, with the answer in a cited quote 2 → 5. One 3,000 reply was released as answered although it only said the evidence did not state the figure. Input tokens 28,243 → 34,506 (+22%), largest call 5,295 → 7,912, median 1.8 → 2.0 s, cost $0.0013 → $0.0015. One run per arm. The sixth is still refused as unsupported.
+- **Owner profile** (`profile.py`): local identity answers and personal-website builds without routing or questions. Live with a synthetic profile: queued in 1 ms with no model call; one generation (2.6 s, $0.0011) used the name, role and background, with no unconfigured field, email, phone or link. It added mild unsupported phrasing ("committed to maintaining reliable water infrastructure"). The worker's browser check and publication were not run.
+- **60 s whole-turn deadline** on OpenRouter and Tavily calls. Verified against a local slow-drip server; no live call reached it.
+- **Per-turn context report** with reported-only token budgets.
+
+**Rejected.** Medium reasoning; a checker-fed rewrite of refused arithmetic; widening the calculation-question test; token-budget enforcement; router prompt cuts without an ablation. Evidence in [CONTEXT-ENGINEERING.md](CONTEXT-ENGINEERING.md#13-reasoning-effort-and-numerical-release).
+
+**Open.** Correct multi-step figures are often refused (3/16 released at low effort on synthetic arithmetic cases). The larger excerpt was not rerun on the saved benchmark panels. Nothing here is qualified on the Pi.
+
+**Tests.** Full suite: 696 passed, 60 skipped (the official GitHub MCP binary was not configured), 265 subtests, no external connections. A final change that keeps profile answers out of model context landed just after that run started; the profile, agent and conversation tests were rerun on it.
+
+**Spend** $0.0123 of $0.05, all calls settled; no Tavily. Raw calls, replies and the ledger are under ignored `scratch/final-intelligence-20261204/`.
+
 ## Web research freshness and verification (2026-12-04, WSL)
 
 **Changes (`research.py`).** Article-address dates with their own provenance; selector packets reduced above 20,000 characters, with a full-page repeat on abstention; run-together release tables read; a publisher-domain search first for "latest release/version of X"; a check against newer dated publisher releases; disclosure when a release answer comes from elsewhere; a note naming the page date when a windowed quote does not state the day.

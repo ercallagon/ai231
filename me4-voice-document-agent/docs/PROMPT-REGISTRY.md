@@ -203,3 +203,4 @@ Every parameter listed is required and additional properties are refused.
 | `openrouter.complete_visual` | Chart, series and navigation additions to `VISUAL_PROMPT` |
 | `harness.SwiftGuards.after_model` | One correction message naming figures no tool returned |
 | `agent_loop.Loop.messages` | Appends matched file names to the agent system prompt |
+| `profile.site_goal` | Appends the configured owner facts, with an instruction not to invent others, to a personal-website task goal |

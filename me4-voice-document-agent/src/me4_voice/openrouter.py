@@ -36,6 +36,48 @@ CAUSES = (("User location is not supported", "provider_location_refused"),
           ("cannot be relayed", "edge_refused"))  # matched in the error body; only the code is kept
 
 
+# One interactive turn's remaining time and its model calls. Background workers set neither, so their long limits stand.
+TURN_END = ContextVar("turn_end", default=None)
+CALLS = ContextVar("openrouter_calls", default=None)
+TURN_SECONDS = 60.0
+# Input budgets for one interactive turn, set well above observed use (router 2.2k, agent turn 16.7k tokens).
+# They are reported, never enforced: no evidence yet says what to drop.
+CALL_TOKEN_BUDGET, TURN_TOKEN_BUDGET = 24_000, 60_000
+
+
+def start_turn():
+    """Start the whole-turn deadline (ME4_TURN_DEADLINE_S, default 60; 0 turns it off); returns the reset token."""
+    try:
+        seconds = float(os.getenv("ME4_TURN_DEADLINE_S", "").strip() or TURN_SECONDS)
+    except ValueError:
+        seconds = TURN_SECONDS
+    return TURN_END.set(perf_counter() + seconds if seconds > 0 else None)
+
+
+def within(limit):
+    """`limit` seconds, or what the current turn has left; a spent turn fails as a timeout before dispatch."""
+    if (end := TURN_END.get()) is None:
+        return limit
+    if (left := end - perf_counter()) < 0.5:
+        raise failure(TimeoutError())
+    return min(limit, left)
+
+
+def meter(body, usage):
+    if (calls := CALLS.get()) is not None:
+        calls.append({"name": body.get("response_format", {}).get("json_schema", {}).get("name") or
+                      ("tools" if "tools" in body else "text"), "bytes": len(json.dumps(body).encode()),
+                      "input_tokens": (usage or {}).get("prompt_tokens")})
+
+
+def context_report(calls):
+    tokens = [call["input_tokens"] or 0 for call in calls]
+    return {"calls": len(calls), "input_tokens": sum(tokens), "largest_input_tokens": max(tokens),
+            "request_bytes": sum(call["bytes"] for call in calls),
+            "over_budget": max(tokens) > CALL_TOKEN_BUDGET or sum(tokens) > TURN_TOKEN_BUDGET,
+            "by_call": [[call["name"], call["input_tokens"]] for call in calls]}
+
+
 def failure(error):
     """A RuntimeError with a fixed cause code (never provider text), recorded for the current turn."""
     if isinstance(error, HTTPError):
@@ -93,7 +135,7 @@ class Deadline:
         for sock in list(self.sockets):
             shut(sock)
 
-    def opener(self):
+    def opener(self, build=None):
         clock = self
 
         def watched(base):
@@ -114,7 +156,7 @@ class Deadline:
             def http_open(self, request):
                 return self.do_open(watched(HTTPConnection), request)
 
-        return build_opener(NoRedirect(), Secure(), Plain())
+        return (build or build_opener)(NoRedirect(), Secure(), Plain())
 
 
 def shut(sock):
@@ -356,6 +398,7 @@ def stream_once(body, on_content, limit):
     request = Request(endpoint(), json.dumps(body).encode(), {
         "Authorization": f"Bearer {api_key()}", "Content-Type": "application/json", "Accept": "text/event-stream"})
     started, text, finish, usage, first, served = perf_counter(), "", None, None, None, None
+    limit = within(limit)
     try:
         with Deadline(limit) as clock, clock.opener().open(request, timeout=limit) as response:
             for raw in response:
@@ -384,6 +427,7 @@ def stream_once(body, on_content, limit):
         raise
     if clock.expired and finish is None:  # the shut socket reads as a clean end of stream
         raise failure(TimeoutError())
+    meter(body, usage)
     return ({"choices": [{"finish_reason": finish, "message": {"content": text}}], "usage": usage,
              "first_content_ms": first} | ({"provider": served} if served else {}), (perf_counter() - started) * 1_000)
 
@@ -407,7 +451,7 @@ def post(body, timeout):
         {"Authorization": f"Bearer {api_key()}", "Content-Type": "application/json",
          "Accept": "application/json"},
     )
-    started = perf_counter()
+    started, timeout = perf_counter(), within(timeout)
     try:
         with Deadline(timeout) as clock, clock.opener().open(request, timeout=timeout) as response:
             data = json.load(response)
@@ -415,4 +459,5 @@ def post(body, timeout):
         raise failure(TimeoutError() if clock.expired else error) from None
     if not isinstance(data, dict) or data.get("error"):
         raise RuntimeError("OpenRouter did not return a completion.")
+    meter(body, data.get("usage"))
     return data, (perf_counter() - started) * 1_000

@@ -93,7 +93,7 @@ Input size is bounded only indirectly, by character and count limits:
 | User question | 2,000 characters |
 | History sent to router and agent | last 3 turns; user text 2,000 characters, answer **200** characters |
 | Router document probe | 3 files, up to 8 matched words each; no passage text |
-| Retrieved passages | 6, or 8 for in-depth questions; each cut to 3,000 characters |
+| Retrieved passages | 6, or 8 for in-depth questions; prose cut to 6,000 characters, table row groups to 3,000 |
 | Web selector evidence | 5 results, 12,000 characters each (up to 60,000), per search |
 | Agent tool results | GitHub read 6,000 characters; service MCP 4,000; no overall bound |
 
@@ -150,11 +150,11 @@ The 200-character answer cut keeps stale facts from being repeated uncited. It c
 | Lexical search | FTS5 bm25 over the full passage |
 | Hybrid | top 100 from each ranking, min-max normalized, equal weights ("untuned" in source), then heading fusion |
 | Final candidates | 6, or 8 in depth; up to 2 images |
-| Excerpt to the model | **first 3,000 characters** (`index.excerpt`), whitespace collapsed |
+| Excerpt to the model | first 6,000 characters of prose, 3,000 of table row groups (`index.excerpt`), whitespace collapsed; 3,000 for all until 2026-12-04 |
 | While vectors are incomplete | half the slots reserved for lexical hits |
 | Verification | verbatim quote in the excerpt, figures supported, source digest still current |
 | Web | 5 results per search; at most 4 searches, 5 selections, 5 credits; 25 s checked between attempts |
-| Evidence budget in tokens | **Absent** |
+| Evidence budget in tokens | none per se; at most 8 × 6,000 characters, reported with each turn (section 11) |
 
 ## 7. Agent execution
 
@@ -182,9 +182,9 @@ The 200-character answer cut keeps stale facts from being repeated uncited. It c
 | Cancellation | at step boundaries; an in-flight call is not cut off |
 | Worker health | heartbeat 5 s, stale after 90 s |
 | Whole-job deadline | **Absent**; bounded per call |
-| Whole-turn deadline | **Absent**. Router, answer, verification, research and escalation budgets add up |
+| Whole-turn deadline | 60 s for `agent.turn` (`ME4_TURN_DEADLINE_S`, 0 disables): every OpenRouter attempt and Tavily search gets at most the remaining time and nothing is sent once spent. Local work is not interrupted. Background jobs set none |
 | Barge-in | stops speech and fences stale audio; stops further agent steps; does not abort an in-flight request, which may be billed |
-| Tavily timeout | 20 s socket timeout, which restarts on received bytes; no total deadline of the kind added for OpenRouter |
+| Tavily timeout | 20 s total per search, less when the turn has less left |
 | Spend | per-turn and daily totals recorded (60 days); no runtime spending cap found in the assistant turn path |
 
 ## 9. Unresolved: live web verification
@@ -206,7 +206,7 @@ So freshness behavior is verified on fixed short excerpts (4/4, [STATUS.md](STAT
 
 ## 10. Final fine-tuning candidates
 
-Candidate A has since been implemented (section 9). B and C are not.
+All three have since been implemented: A (section 9), B as a larger prose excerpt (section 6), C (section 8).
 
 ### A. Date eligibility for canonical publisher pages (web freshness)
 
@@ -240,6 +240,45 @@ Candidate A has since been implemented (section 9). B and C are not.
 ### Before architecture freeze
 
 The architecture can be frozen with these as known limits. A is the open acceptance gate for live web claims. Also unmeasured and worth recording in traces: prompt hash, input tokens per call by route, truncation events and the effective profile.
+
+## 11. Context budgets and observability
+
+Each typed or spoken turn now returns `context`: model calls, provider input tokens in total and for the largest call, request bytes, per-call name and tokens, and `over_budget`. The dashboard turn record carries it. Failed calls are not counted.
+
+| Workload | Time | Input budget | Enforced? |
+| --- | --- | --- | --- |
+| Interactive turn | 60 s | 24,000 tokens per call, 60,000 per turn | Time yes; tokens reported only |
+| Background task | per-call limits (up to 120 s) | none set | No turn deadline |
+
+The token budgets sit well above observed use (router 2,175; agent turn 16,680; the largest 6,000-character document call 7,912). Nothing shows what should be dropped when one is exceeded, so nothing is.
+
+Reviewed and left unchanged: history (3 turns, answers at 200 characters) is not excessive; a saved router request is 7,076 characters of policy, 1,253 of schema and 562 of turn data (1,617 tokens), so the policy prompt dominates, but no clause was removed without a router ablation; clause 1 repeats the question, and removing it caused a mixed-route regression [earlier](PROMPT-CONTEXT-COMPARISON.md). Two routing calls are now skipped: identity questions and personal-website requests when a profile is configured.
+
+## 12. Owner profile (personalization)
+
+| Property | Behavior |
+| --- | --- |
+| File | `~/ai231/me4-voice-document-agent/var/config/profile.json`, or `ME4_PROFILE`. Owner-only mode (600), not a symlink. [Example](PROFILE.example.json) |
+| Fields read | `display_name` (required), `current_role`, `background`, `preferences`, `site_preferences`. Anything else is ignored |
+| Separate from memory | Not in conversation turns or task memory until used; read at each use |
+| Identity questions | Answered locally, no model call; the answer is withheld from later model context |
+| Personal website | "Create my personal website", "build me a portfolio" and similar queue the build with the configured facts and no routing or clarification. Other sites do not receive the profile |
+| Leaves the Pi | Only in a personal-website build: the facts go into the task goal (jobs database) and the generation request. Publishing follows the existing rule: a typed signed-in request to publish authorizes it, a spoken one waits for approval |
+
+This is configuration, not speaker authentication: anyone who can talk to Swift can ask who its owner is. ME3's profile had the name and current role and searched public sources for more; ME4 uses only what the owner configured. General answers are not personalized by preferences.
+
+## 13. Reasoning effort and numerical release
+
+Eight synthetic multi-step questions (arithmetic, cross-document conflict, synthesis), two draws each, same GLM route, evidence and prompts:
+
+| Arm | Raw answer correct | Released correct (with needed citations) | Generation reasoning tokens, total | p50 turn |
+| --- | --- | --- | ---: | ---: |
+| Low | 16/16 | 3/16 (3) | 783 | 3.0 s |
+| Medium | 16/16 | 5/16 (4) | 1,046 | 3.0 s |
+
+Raw correctness is a pattern check on the reply. The setting is sent and billed reasoning varies, but not in order: on one hard prompt low, medium, high used 1,454 / 188 / 190 tokens, then 168 / 126 / 358, and only two of those six answers were right (one low, one high). **Medium is not adopted**: there was no reasoning shortfall on the document cases, and the provider's response to the setting is not dependable.
+
+The shortfall is release. Correct derived figures are refused when the model writes arithmetic in a form the checker cannot execute. Two repairs were tried and **rejected**: a checker-fed rewrite (4/16 to 6/16 released, median 2.5 to 4.4 s) and adding the calculation instructions to more questions (2/16 released). A structured calculation plan in the generator's output is the untested next step. These are synthetic cases chosen to need arithmetic, not a release rate for ordinary questions.
 
 ## Reproducing the figures
 

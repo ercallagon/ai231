@@ -58,7 +58,7 @@ SECURITY_HEADERS = {
     "Permissions-Policy": "microphone=(self), camera=(), geolocation=()",
 }
 ANSWER_FIELDS = ("status", "answer", "reason", "sources", "timings", "model", "usage")
-TURN_FIELDS = ANSWER_FIELDS + ("route", "routing_usage", "fallback", "document_matches", "web_available", "task",
+TURN_FIELDS = ANSWER_FIELDS + ("context", "route", "routing_usage", "fallback", "document_matches", "web_available", "task",
                                "tools", "escalated_from", "cost_usd", "search_credits", "model_errors", "routing_provider")
 # ME3's spoken session controls, matched on the whole finalized hands-free transcript.
 SESSION_CONTROLS = {

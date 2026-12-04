@@ -12,7 +12,7 @@ import sqlite3
 from time import perf_counter
 from uuid import uuid4
 
-from . import devices, jobs, openrouter, progressive, research, tables, task_status, visual
+from . import devices, jobs, openrouter, profile, progressive, research, tables, task_status, visual
 from .__main__ import AGREEMENT, VISUAL_QUESTION, ask, chart_years, followup_evidence, in_depth, retrieve_evidence
 from .devices import fast_command
 from .index import STOP_WORDS, retrieve, source_current, table_exists
@@ -491,7 +491,8 @@ def recent_context(history):
     for item in list(history)[-CONTEXT_TURNS:]:
         user = str(item.get("user") or "").strip()[:MAX_QUESTION]
         if user:
-            turns.append({"user": user, "swift": str(item.get("swift") or "").strip()[:CONTEXT_ANSWER_CHARS],
+            said = "" if item.get("route") == "profile" else str(item.get("swift") or "")
+            turns.append({"user": user, "swift": said.strip()[:CONTEXT_ANSWER_CHARS],
                           "status": str(item.get("status") or "")} | ({"route": item["route"]} if item.get("route")
                                                                        else {}))
     return turns
@@ -878,6 +879,7 @@ def start_task(task, submit):
 
     task = dict(task)
     instruction = task.get("instruction", "")
+    task["goal"] = profile.site_goal(task["goal"], instruction, site_task.MAX_GOAL)
     if site_task.LOCAL_ONLY.search(instruction):
         task = task | {"publish": False, "edit": bool(task["edit"] and re.search(
             r"\b(?:edit|change|update|revise)\b", instruction, re.I))}
@@ -953,8 +955,10 @@ def run_action(owner, operation_id, action, value):
 
 def turn(*args, **kwargs):
     """routed_turn, plus model_errors: the sanitized cause code of each OpenRouter failure during the turn."""
-    failures = []
+    failures, calls = [], []
     token = openrouter.FAILURES.set(failures)
+    metered = openrouter.CALLS.set(calls)
+    clock = openrouter.start_turn()
     try:
         result = routed_turn(*args, **kwargs)
     except RuntimeError as error:  # the router itself failed: the caller reports it, with the causes
@@ -962,6 +966,10 @@ def turn(*args, **kwargs):
         raise
     finally:
         openrouter.FAILURES.reset(token)
+        openrouter.CALLS.reset(metered)
+        openrouter.TURN_END.reset(clock)
+    if calls:
+        result = result | {"context": openrouter.context_report(calls)}
     return result | {"model_errors": failures} if failures else result
 
 
@@ -1003,6 +1011,14 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
     elif (answer := local_answer(question)) is not None:
         route = "utility"
         result = outcome("answered", answer)
+    elif (answer := profile.identity_answer(question)) is not None:
+        route = "profile"  # spoken from the local file; recent_context keeps it out of later model requests
+        result = outcome("answered", answer)
+    elif (tasks is not None and profile.PERSONAL_SITE.search(question) and not site_dependencies(question)
+          and profile.load()):
+        # The owner's own site, with a configured profile: nothing to route and nothing to ask.
+        route = "task"
+        result = start_task({"goal": question, "publish": True, "edit": False, "instruction": question}, tasks)
     elif (rest := continued_answer(question, history)) is not None:
         # "continue" after a long written answer: its next verified sentences, read from the conversation without a
         # model call, so a listener without a screen hears the whole answer.

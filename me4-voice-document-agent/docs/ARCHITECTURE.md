@@ -76,6 +76,8 @@ flowchart LR
   - Ownership: writes go only to the user's own repositories, except issues, comments, forks and pull requests on a named repository.
   - Never allowed: force-pushes, visibility changes, security settings, or credentials in file content.
 
+An optional owner profile (`profile.py`, a private local file) answers identity questions on the Pi and supplies facts to personal-website builds. See [CONTEXT-ENGINEERING.md](CONTEXT-ENGINEERING.md#12-owner-profile-personalization).
+
 ## Where things live
 
 | Concern | Module |
