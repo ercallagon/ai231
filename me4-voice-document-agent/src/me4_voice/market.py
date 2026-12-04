@@ -95,3 +95,60 @@ def lookup(name, now):
                       "quote_type": status, "is_real_time": is_live},
             "sources": [{"url": f"https://www.nasdaq.com/market-activity/stocks/{ticker.lower()}",
                          "quote": f"{ticker} · {exchange} · {trade['lastSalePrice']} · {trade['lastTradeTimestamp']} · {state}"}]}
+
+
+# The publisher's U.S. quote block pairs each price with its own dated session.
+SNAPSHOT_HEADER = re.compile(r"(?m)^(?P<symbol>[A-Z][A-Z0-9.-]{0,9})\s+•\s+U\.S\.:\s+(?P<exchange>[^\n]+)$")
+SNAPSHOT_TRADE = re.compile(
+    r"(?m)^\$(?P<price>\d[\d,]*\.\d{2,4})[^\n]*\n"
+    r"(?P<session>PRE-MARKET|AFTER HOURS|AT CLOSE|OPEN|AT OPEN|AS OF)\|[^\n]*?"
+    r"(?P<stamp>[A-Z][a-z]{2} \d{1,2}, \d{4} \d{1,2}:\d{2} [ap]\.m\. E[SD]T)\b")
+SNAPSHOT_SESSIONS = {"PRE-MARKET": "pre-market", "AFTER HOURS": "after-hours", "AT CLOSE": "regular-session close",
+                     "OPEN": "open-session", "AT OPEN": "open-session", "AS OF": "session unspecified"}
+
+
+def web_snapshot(name, now):
+    """Use a dated source page when no direct feed is available. A snapshot establishes its own session only."""
+    from . import research
+
+    query = f"{name} US stock quote price currency exchange latest timestamp session previous close"
+    data, elapsed = research.search(query, ("wsj.com",))
+    matches = {}
+    for row in data["results"]:
+        raw = row.get("raw_content") or ""
+        url = row.get("url") or ""
+        if not research.domain_match(url, ("wsj.com",), secure=True):
+            continue
+        header = SNAPSHOT_HEADER.search(raw[:350])
+        title = row.get("title") or ""
+        if not header or not (header["symbol"].casefold() == name.casefold()
+                              or re.match(rf"{re.escape(name)}\b", title, re.I)):
+            continue
+        trades = []
+        for trade in SNAPSHOT_TRADE.finditer(raw[header.end():header.end() + 500]):
+            stamp = datetime.strptime(trade["stamp"][:-4].replace(".", ""), "%b %d, %Y %I:%M %p").replace(tzinfo=EASTERN)
+            if stamp.tzname() != trade["stamp"][-3:] or not timedelta(minutes=-2) <= now - stamp <= timedelta(days=7):
+                continue
+            trades.append((stamp, trade))
+        if trades:
+            matches[header["symbol"]] = (header, trades, url)
+    usage = {"tavily": data.get("usage"), "timings": {"search_ms": elapsed}}
+    if len(matches) != 1:
+        return {"status": "abstained", "reason": "quote_snapshot_unavailable",
+                "answer": "I couldn't verify a dated U.S. stock quote from the available sources.", "sources": [], **usage}
+    header, trades, url = next(iter(matches.values()))
+    stamp, latest = max(trades, key=lambda item: item[0])
+    ticker, exchange, price = header["symbol"], header["exchange"].strip(), latest["price"]
+    session = SNAPSHOT_SESSIONS[latest["session"]]
+    text = f"{ticker} · {exchange} · {price} USD at {latest['stamp']} ({session} snapshot)."
+    closes = [(t, record) for t, record in trades if record["session"] == "AT CLOSE" and t < stamp]
+    sources = [{"url": url, "quote": f"{header[0]} — {' '.join(latest[0].split())}"}]
+    if closes:
+        _, closing = max(closes, key=lambda item: item[0])
+        text += f" The regular-session close shown was {closing['price']} USD at {closing['stamp']}."
+        sources.append({"url": url, "quote": " ".join(closing[0].split())})
+    return {"status": "answered", "answer": text + " This web snapshot could be delayed. Current market status is unverified.",
+            "quote": {"symbol": ticker, "price": price.replace(",", ""), "currency": "USD", "exchange": exchange,
+                      "timestamp": stamp.isoformat(), "market_status": "unverified", "quote_type": session,
+                      "is_real_time": None, "source_session": session},
+            "sources": sources, "usage": {"tavily": data.get("usage")}, "timings": {"search_ms": elapsed}}

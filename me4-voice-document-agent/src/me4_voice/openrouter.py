@@ -292,7 +292,9 @@ def complete(question, evidence, *, effort="low", max_tokens=1024, max_quotes=2)
 
 RELATION_PROMPT = (
     " The question concerns relationships drawn in a diagram. Establish them only from connector lines, never from "
-    "closeness, alignment or reading order. An arrow runs from its tail to its arrowhead; apply any printed note "
+    "closeness, alignment or reading order. For an organization-chart list, emit one entry per separately "
+    "bounded box with the complete printed title. Join wrapped lines inside one box and keep neighboring boxes "
+    "as separate entries, even when titles share words. An arrow runs from its tail to its arrowhead; apply any printed note "
     "saying what that direction means. In a hierarchy without arrowheads, the upper joined box is the parent. For an "
     "indirect relationship, trace every connector hop by hop; answer must name the whole chain of boxes, also "
     "after a yes. If asked "

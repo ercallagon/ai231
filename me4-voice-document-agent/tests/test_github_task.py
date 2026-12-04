@@ -120,6 +120,35 @@ class GitHubTaskTests(unittest.TestCase):
         content = self.fake.blobs[branch[file["path"]]].decode()
         self.assertTrue(all(row["url"] in content and row["quote"] in content for row in sources))
 
+    def test_research_publication_reconciles_creation_after_502(self):
+        instruction = ("Research cloud computing updates and publish a Markdown report to a new public "
+                       "GitHub repository named interrupted-research on branch notes as week.md.")
+        planner = Planner()
+        self.fake.faults["POST", r"/user/repos"] = 1
+        result = {"status": "answered", "sources": [{"url": "https://example.org/notice", "quote": "A release shipped."}]}
+        with patch.object(research, "gather", return_value={"evidence": [], "usage": {}}) as gather, \
+                patch.object(research, "select", return_value=(result, 1, None)) as select:
+            job = self.start(instruction, planner)
+            self.assertEqual(job["status"], "failed", job)
+            self.assertNotIn("week.md", self.fake.files_at("swift-test/interrupted-research"))
+            jobs.retry(self.db, self.job_id)
+            job = self.run_worker(planner)
+            self.assertEqual(job["status"], "completed", job["error"])
+            gather.assert_called_once()
+            select.assert_called_once()
+        self.assertEqual(sum(method == "POST" and path == "/user/repos"
+                             for method, path, *_ in self.fake.log), 1)
+
+    def test_branch_receipt_reports_an_existing_branch_without_claiming_creation(self):
+        self.fake.add_repo("swift-test/app")
+        job = self.start("Create branch main in repository app.",
+                         Planner(("create_branch", "app", {"branch": "main", "from_branch": ""})))
+        self.assertEqual(job["status"], "completed", job["error"])
+        receipt = job["result"]["receipts"][0]
+        self.assertFalse(receipt["created"])
+        self.assertIn("Verified existing branch main", job["result"]["answer"])
+        self.assertEqual(self.fake.writes(), [])
+
     def test_ambiguous_publication_fails_without_writes(self):
         with self.assertRaisesRegex(ValueError, "one repository"):
             self.submit("Research computing news and publish a report to repository alpha or repository beta.")

@@ -59,7 +59,16 @@ def label(job):
 
         title = site_title(request.get("goal") or "")
         return request.get("repository", title) if title == "Site build" else title
-    text = request.get("goal") or request.get("question") or job["kind"].replace("_", " ")
+    if job["kind"] == "github_task" and request.get("research_date"):
+        from .research_publication import scope
+
+        try:
+            topic = scope(request["instruction"])["question"]
+        except ValueError:
+            topic = ""
+        text = f"Publish research on {topic}" if topic else "Publish research"
+    else:
+        text = request.get("goal") or request.get("question") or job["kind"].replace("_", " ")
     text = " ".join(str(text).split())
     return text if len(text) <= 80 else text[:77].rsplit(" ", 1)[0] + "…"
 

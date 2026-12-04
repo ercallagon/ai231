@@ -1,5 +1,11 @@
 # Submission checkpoint
 
+## Swift 1.3.21 candidate qualification (2026-12-04)
+
+Release-shaped x86 HTTP checks returned publisher-timestamped NVIDIA and AMD snapshots in 2.07 s and 1.66 s. Their sessions and regular closes were kept separate and reported with explicit freshness limits. Nasdaq is unqualified as a reliable Pi feed. The focused space-news recheck increased from one item to three in 9.83 s using the bounded alternate query. Synthetic CSV blank fill returned the three expected rows in 1.84 s, filled one blank with explicit zero and preserved an unrelated blank. The first attempt uncovered a greedy matcher that consumed the export clause instead of the replacement. The candidate separates those clauses and requires the requested literal and column.
+
+Focused offline suite: 182 passed, 22 skipped and 108 passing subtests, zero external connections. The suite verifies publication recovery after a 502 that applied repository creation, truthful existing-branch receipts, reversible task archiving, basename-only transport citations and Part 1 behavior. Organization-chart list instructions now distinguish wrapped text within a box from neighboring boxes. Live verification of merged-title cases remains open. JSON, PDF and DOCX exports are deferred. Raw qualification artifacts are kept under ignored `scratch/1321/`.
+
 ## Isolated web and execution qualification (2026-12-04)
 
 Candidate forked from local report `ed64aef`. The installed Swift 1.3.20 release `7ead610b1344` and published main `a38f176` were left alone. Live acceptance used the authenticated `/api/turn` route, the real durable worker, and a synthetic Markdown index. Stock validation also used the production Python turn function on a second local runtime.

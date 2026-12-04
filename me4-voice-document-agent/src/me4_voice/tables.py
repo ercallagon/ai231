@@ -636,8 +636,9 @@ def matches(value, column_type, op, wanted):
 
 def show(value):
     if isinstance(value, Decimal):
-        value = value.quantize(Decimal(1)) if value == value.to_integral() else value
-        text = format(value.normalize(), "f") if value == value.to_integral() else format(value, "f")
+        text = format(value, "f")
+        if "." in text:
+            text = text.rstrip("0").rstrip(".")
         return text
     return str(value)
 

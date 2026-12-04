@@ -151,13 +151,15 @@ SEARCH_REFUSALS = {  # Tavily's documented error codes, said plainly instead of 
 }
 
 
-def search(question, domains=(), *, topic="general", depth="basic", time_range=None, exclude=(), max_results=5):
+def search(question, domains=(), *, topic="general", depth="basic", time_range=None, exclude=(), max_results=5, start_date=None, end_date=None):
     body = {"query": question, "search_depth": depth, "max_results": max_results, "topic": topic,
             "include_answer": False, "include_raw_content": "text", "include_usage": True}
     if domains:
         body["include_domains"] = list(domains)
         body["include_domains_mode"] = "restrict"
-    if time_range:
+    if start_date and end_date:
+        body.update(start_date=start_date, end_date=end_date)
+    elif time_range:
         body["time_range"] = time_range
     if exclude and not domains:
         body["exclude_domains"] = list(exclude)
@@ -1004,7 +1006,8 @@ def research(question, domains=(), today=None, *, authority_question=None, requi
     seen, hosts, result, held, plans, retried, repeats = set(), set(), None, None, None, False, 0
     while (not scoped or domains) and len(attempts) < MAX_SEARCHES and len(usage["openrouter"]) < MAX_SELECTIONS:
         try:
-            gathered = gather(query, plan.get("only", domains), **{k: v for k, v in plan.items() if k != "only"})
+            gathered = gather(plan.get("query", query), plan.get("only", domains),
+                              **{k: v for k, v in plan.items() if k not in {"only", "query"}})
         except SearchError as error:
             attempts.append({"plan": plan or {"topic": "general"}, "outcome": "search_failed", "error": str(error)})
             result = abstain("search_failed") | {"answer": error.spoken}
@@ -1053,7 +1056,15 @@ def research(question, domains=(), today=None, *, authority_question=None, requi
         if perf_counter() - started > SEARCH_BUDGET_S:
             break
         if plans is None:
-            plans = iter(([opened] if publisher else []) + list(search_plans(need, hosts, domains)))
+            if news_digest(question):
+                topic = WEEKLY.sub("", query).strip(" ?.!,:")
+                topic = re.sub(r"\s+(?:from|for|over|during|in)(?:\s+the)?\s*$", "", topic, flags=re.I)
+                plans = iter([{"query": f"{topic} latest developments announcements", "max_results": 12,
+                               "start_date": need["start"], "end_date": need["end"]},
+                              {"query": topic, "topic": "general" if domains else "news", "depth": "advanced",
+                               "max_results": 12, "start_date": need["start"], "end_date": need["end"]}])
+            else:
+                plans = iter(([opened] if publisher else []) + list(search_plans(need, hosts, domains)))
         if (plan := next(plans, None)) is None:
             break
         spent = sum(int((u or {}).get("credits") or 1) for u in usage["tavily"])

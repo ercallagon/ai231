@@ -114,6 +114,7 @@ def validate_request(request):
     if research_publication.candidate(instruction):
         research_publication.scope(instruction)
         out["research_date"] = research.now().date().isoformat()
+        out["reconcile_creation"] = True
     if evidence := site_evidence.snapshot(request.get("evidence", ())):
         out["evidence"] = evidence
         if gaps := site_evidence.disclosures(request.get("gaps")):
@@ -461,12 +462,13 @@ class Executor:
     def create_branch(self, full, args):
         owner, name, repo = self.writable_repo(full)
         source = args["from_branch"] or repo["default_branch"]
-        if self.github.branch(owner, name, args["branch"]) is None:
+        created = self.github.branch(owner, name, args["branch"]) is None
+        if created:
             self.github.create_branch(owner, name, args["branch"], source)
             if self.wait(lambda: self.github.branch(owner, name, args["branch"])) is None:
                 raise GitHubError("branch_unverified", "The new branch could not be read back.", unknown=True)
-        return {"url": f"{repo['html_url']}/tree/{args['branch']}", "commit": self.github.head(owner, name,
-                                                                                              args["branch"])}
+        return {"url": f"{repo['html_url']}/tree/{quote(args['branch'])}", "created": created,
+                "branch": args["branch"], "commit": self.github.head(owner, name, args["branch"])}
 
     def create_pull_request(self, full, args):
         owner, name, repo = self.repo(full)
@@ -754,8 +756,14 @@ class Handler:
             for index, operation in enumerate(plan["operations"]):
                 receipt = steps.run(f"op{index}", lambda o=operation: run(o), done_event="operation_done",
                                     detail=lambda v, o=operation: {"op": o["op"], "repository": o["repository"]})
+                action = describe(operation)
+                if operation["op"] in {"create_repository", "create_branch"} and receipt.get("created") is False:
+                    action = f"Verified existing {operation['op'].removeprefix('create_')} " + (
+                        receipt["branch"] if operation["op"] == "create_branch" else operation["repository"])
+                elif operation["op"] == "write_files" and receipt.get("changed") == []:
+                    action = f"Verified existing files on {operation['repository']} branch {receipt['branch']}"
                 receipts.append({"op": operation["op"], "repository": operation["repository"],
-                                 "action": describe(operation), **receipt})
+                                 "action": action, **receipt})
         except GitHubError as error:
             raise jobs.TaskError(error.code, github.redact(error), retryable=not error.permanent and error.code not in {
                 "repository_visibility_mismatch", "name_taken", "pull_closed", "pull_missing", "issue_missing",

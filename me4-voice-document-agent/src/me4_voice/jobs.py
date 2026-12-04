@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS job_steps (
   attempts INTEGER NOT NULL DEFAULT 0, started_at REAL, finished_at REAL, PRIMARY KEY (job_id, step));
 """
 COLUMNS = {"cancel_requested": "INTEGER NOT NULL DEFAULT 0", "error": "TEXT",
-           "approval": "TEXT"}  # added to older databases
+           "approval": "TEXT", "archived_at": "REAL"}  # added to older databases
 
 
 class Cancelled(Exception):
@@ -180,9 +180,12 @@ def view(row, events=None, steps=()):
            "approval": json.loads(row["approval"]) if row["approval"] else None,
            "cancel_requested": bool(row["cancel_requested"]),
            "runs": row["runs"], "created_at": row["created_at"], "updated_at": row["updated_at"],
-           "finished_at": row["finished_at"], "search_stored": row["gathered"] is not None,
+           "finished_at": row["finished_at"], "archived_at": row["archived_at"], "search_stored": row["gathered"] is not None,
            "steps": [step_view(step) for step in steps],
            "result": public_result(row["result"])}
+    from . import task_status
+
+    job["title"] = task_status.label(job)
     job["progress"] = {"done": sum(s["status"] == "done" for s in job["steps"]), "current": row["inflight"]}
     if events is not None:
         job["events"] = [{"at": e["at"], "event": e["event"]} for e in events]
@@ -208,7 +211,7 @@ def stored_files(path, job_id):
 def overview(path, limit=20):
     """The most recently updated tasks, for natural status questions (newest first)."""
     with connect(path) as db:
-        rows = db.execute("SELECT * FROM jobs ORDER BY updated_at DESC LIMIT ?", (limit,)).fetchall()
+        rows = db.execute("SELECT * FROM jobs WHERE archived_at IS NULL ORDER BY updated_at DESC LIMIT ?", (limit,)).fetchall()
         steps = steps_of(db, [row["id"] for row in rows])
     return [view(row, steps=steps.get(row["id"], ())) for row in rows]
 
@@ -280,11 +283,25 @@ def get(path, job_id, events=False):
     return view(row, rows, steps) if row else None
 
 
-def recent(path, limit=10):
+def recent(path, limit=10, *, archived=False):
     with connect(path) as db:
-        rows = db.execute("SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
+        condition = "IS NOT NULL" if archived else "IS NULL"
+        rows = db.execute(f"SELECT * FROM jobs WHERE archived_at {condition} ORDER BY created_at DESC LIMIT ?",
+                          (limit,)).fetchall()
         steps = steps_of(db, [row["id"] for row in rows])
     return [view(row, steps=steps.get(row["id"], ())) for row in rows]
+
+
+def archive(path, job_id, *, archived=True):
+    """Hide a completed job from the work list without changing its status, evidence or event history."""
+    with connect(path) as db:
+        row = db.execute("SELECT status, archived_at FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if not row or row["status"] != "completed":
+            return None
+        if bool(row["archived_at"]) != archived:
+            update(db, job_id, archived_at=time() if archived else None)
+            event(db, job_id, "archived" if archived else "restored")
+    return get(path, job_id)
 
 
 def counts(path):

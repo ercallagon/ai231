@@ -631,7 +631,7 @@ def check_condition(plan, question):
 
 
 FILL_REQUEST = re.compile(r"\b(?:fill|replace|substitute|set|populate|impute|change)\w*\b[^.!?]{0,90}"
-                          r"\b(?:blank|empty|missing|null)\w*\b[^.!?]{0,90}\b(?:with|to|as|by)\s+([^!?;\n]+)", re.I)
+                          r"\b(?:blank|empty|missing|null)\w*\b[^.!?]{0,90}?\b(?:with|to|as|by)\s+([^!?;\n]+)", re.I)
 
 
 def check_fills(plan, question):
@@ -641,10 +641,20 @@ def check_fills(plan, question):
     fills = plan.get("fill_missing", ())
     if match and not fills:
         raise Refused("The request includes a blank-cell replacement. Return its column and literal value.")
+    if not fills:
+        return
+    if not match:
+        raise Refused("Use only a replacement value the user explicitly requested for blank cells.")
+    literal = re.split(r"\s+(?:and|then)\s+(?:export|download|output|save|write|give|show|keep|include)\b",
+                       match[1], maxsplit=1, flags=re.I)[0].strip().rstrip(".,").strip("\"'“”‘’")
+    target = question[match.start():match.start(1)]
     for fill in fills:
-        value = fill["value"]
-        if not match or not value or not re.search(rf"(?<!\w){re.escape(value)}(?!\w)", match[1], re.I):
-            raise Refused("Use only a replacement value the user explicitly requested for blank cells.")
+        column = fill["column"]
+        if not literal or fill["value"].casefold() != literal.casefold():
+            raise Refused("Use only the exact replacement value the user requested for blank cells.")
+        if not re.search(rf"(?<!\w){re.escape(column)}(?!\w)", target, re.I) and not re.search(
+                r"\ball\s+(?:blank|empty|missing|null)\w*\b", target, re.I):
+            raise Refused("Fill only the column the user named in the replacement instruction.")
 
 
 def analyze(db, question):

@@ -46,7 +46,7 @@ class DashboardApiTests(unittest.IsolatedAsyncioTestCase):
             response = await client.post("/api/ask", json={"question": "How long does the Juniper pump wait?"})
             body = await response.json()
         self.assertEqual(response.status, 200)
-        self.assertEqual(body["sources"], ANSWER["sources"])
+        self.assertEqual(body["sources"], [ANSWER["sources"][0] | {"path": "03-runbook.md"}])
         self.assertNotIn("evidence", body)
         self.assertEqual(ask.call_args.args[1], "How long does the Juniper pump wait?")
         self.assertEqual(response.headers["Cache-Control"], "no-store")

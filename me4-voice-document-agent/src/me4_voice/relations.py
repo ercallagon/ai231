@@ -80,6 +80,7 @@ def prerequisite_chain(db, question):
             lines.append(f"{code}: " + ("no prerequisite." if cell.casefold() == "none" else f"requirement: {cell}."))
         sources.append({"path": holding[0], "locator": locator, "quote": quote})
     required = sorted(seen - {target})
-    head = (f"Before {target} you need {len(required)} course(s): {', '.join(required)}." if required
+    unit = "course" if len(required) == 1 else "courses"
+    head = (f"Before {target} you need {len(required)} {unit}: {', '.join(required)}." if required
             else f"{target} has no course prerequisites.")
     return tables.outcome("answered", "\n".join([head, *lines])) | {"sources": sources}

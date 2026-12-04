@@ -332,3 +332,6 @@ td.empty { text-align: left; }
 .upload-status summary { color: var(--accent); cursor: pointer; }
 .upload-status ul { padding-left: 19px; margin: 5px 0 0; }
 #resume-zip { margin-top: 8px; }
+
+.citation-list > summary { cursor: pointer; margin-block: 0.35rem; }
+.citation-list .cite { margin-block: 0.35rem; }

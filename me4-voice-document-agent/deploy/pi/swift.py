@@ -37,7 +37,7 @@ import sys
 import tarfile
 import tempfile
 
-VERSION = "1.3.20"
+VERSION = "1.3.21"
 REPOSITORY = "https://github.com/ercallagon/ai231.git"
 PROJECT = "me4-voice-document-agent"
 RELEASE_FILE = f"{PROJECT}/deploy/pi/release.json"  # on main: the approved release and its bundle checksums

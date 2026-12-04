@@ -1170,7 +1170,10 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
         except market.SymbolUnclear:
             result = outcome("abstained", "Which exact US stock ticker should I check?", "quote_symbol_unclear")
         except (OSError, RuntimeError, ValueError, KeyError, AttributeError, TypeError):
-            result = outcome("abstained", "Nasdaq didn't return a verifiable timestamped quote.", "quote_unavailable")
+            try:
+                result = market.web_snapshot(equity, local_now())
+            except (OSError, RuntimeError, TypeError, ValueError):
+                result = outcome("abstained", "I couldn't verify a timestamped stock quote.", "quote_unavailable")
     elif web and history and (followup := research.release_followup(question, history[-1])) is not None:
         route = "web"
         announce(route)

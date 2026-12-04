@@ -8,7 +8,7 @@ const ACTIVE = new Set(["queued", "running", "awaiting_approval"]);
 const ATTENTION = new Set(["interrupted", "failed", "cancelled"]);
 const JOB_LABELS = { queued: "Queued", running: "Running", completed: "Completed", failed: "Failed",
   interrupted: "Interrupted: provider outcome unknown", cancelled: "Cancelled", awaiting_approval: "Needs your approval" };
-const KIND_LABELS = { web_research: "Web research", site_task: "Site task" };
+const KIND_LABELS = { web_research: "Web research", site_task: "Site task", github_task: "GitHub task" };
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -165,8 +165,15 @@ function webCitation(source) {
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
   const basis = { published: "Published", updated: "Updated", event: "Event date in the quote" }[source.date_basis] || "Dated";
   const when = source.date ? `${basis} ${source.date}` : "Undated source";
-  return el("div", { class: "cite" }, el("a", { href: source.url, target: "_blank", rel: "noopener noreferrer", text: source.url }),
+  return el("div", { class: "cite" }, el("a", { href: source.url, target: "_blank", rel: "noopener noreferrer", text: url.hostname, title: source.url }),
     el("div", { class: "ids", text: when }), el("blockquote", { text: source.quote }));
+}
+
+function citationList(sources) {
+  const cards = (sources || []).map(source => source.url ? webCitation(source) : docCitation(source)).filter(Boolean);
+  if (!cards.length) return null;
+  return el("details", { class: "citation-list" },
+    el("summary", { text: `${cards.length} source${cards.length === 1 ? "" : "s"}` }), ...cards);
 }
 
 function analysisDownload(label, filename, makeBlob) {
@@ -189,9 +196,11 @@ function renderAnswer(turn, kind, result) {
   turn.status.className = `status ${result.status}`;
   turn.status.textContent = result.status === "answered" && result.sources?.some(source => source.evidence_kind === "pixels")
     ? "Read from the original image" : statusText(kind, result.status);
+  if (result.partial) turn.status.textContent = "Partially verified answer";
   turn.answer.textContent = result.answer || "";
-  turn.sources.replaceChildren(...(result.sources || []).map((source) =>
-    source.url ? webCitation(source) : docCitation(source)).filter(Boolean));
+  turn.sources.replaceChildren();
+  const citations = citationList(result.sources);
+  if (citations) turn.sources.append(citations);
   if (result.analysis_csv) {
     turn.sources.append(analysisDownload("Download complete CSV", "swift-analysis.csv",
       () => new Blob([result.analysis_csv], { type: "text/csv;charset=utf-8" })));
@@ -424,7 +433,7 @@ function jobCard(job) {
     .filter(Boolean).join(" · ");
   const card = el("article", { class: "job", "data-id": job.id, "data-status": job.status, "data-updated": String(job.updated_at) },
     el("div", { class: "turn-head" }, el("span", { class: "small-label", text: (KIND_LABELS[job.kind] || job.kind).toUpperCase() }), status),
-    el("p", { class: "question", text: job.request.question || job.request.goal || "" }),
+    el("p", { class: "question", text: job.title || job.request.question || job.request.goal || "" }),
     el("div", { class: "ids", text: ids }));
   if (job.steps && job.steps.length) {
     card.append(el("ol", { class: "steps" }, ...job.steps.map((step) =>
@@ -455,7 +464,7 @@ function jobCard(job) {
     const result = el("div", { class: "result" },
       el("div", { class: `status ${job.result.status}`, text: statusText("web", job.result.status) }),
       el("p", { class: "answer", text: job.result.answer || "" }),
-      el("div", { class: "sources" }, ...(job.result.sources || []).map(webCitation).filter(Boolean)));
+      citationList(job.result.sources));
     if (Array.isArray(job.result.artifacts) && job.result.artifacts.length) result.append(artifactList(job.result.artifacts));
     card.append(result);
   }
@@ -481,6 +490,17 @@ function jobCard(job) {
       refreshJobs();
     });
     actions.append(cancel);
+  }
+  if (job.status === "completed") {
+    const action = job.archived_at ? "restore" : "archive";
+    const button = el("button", { class: "button", type: "button", text: job.archived_at ? "Restore" : "Archive" });
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try { await api(`/api/jobs/${encodeURIComponent(job.id)}/${action}`, {}); }
+      catch (error) { $("jobs-err").textContent = error.message; button.disabled = false; return; }
+      refreshJobs();
+    });
+    actions.append(button);
   }
   if (actions.childElementCount) card.append(actions);
   const events = el("details", { class: "events" }, el("summary", { text: "Event log" }), el("ol"));
@@ -514,7 +534,7 @@ function matchesFilter(job) {
 
 function renderJobs() {
   const container = $("jobs");
-  const visible = jobs.filter(matchesFilter);
+  const visible = (jobFilter === "archived" ? archivedJobs : jobs).filter(matchesFilter);
   const existing = new Map([...container.children].map((card) => [card.dataset.id, card]));
   const cards = visible.map((job) => {
     const card = existing.get(job.id);
@@ -529,7 +549,7 @@ function renderJobs() {
   const recent = jobs.slice(0, 6);
   $("activity-list").replaceChildren(...recent.map((job) => el("li", {},
     el("span", { class: `dot ${job.status}`, "aria-hidden": "true" }),
-    el("span", { class: "q", text: job.request.question || job.id, title: job.request.question || "" }),
+    el("span", { class: "q", text: job.title || job.request.question || job.id, title: job.request.question || job.request.goal || "" }),
     el("span", { class: "s", text: `${KIND_LABELS[job.kind] || job.kind} · ${JOB_LABELS[job.status] || job.status}` }))));
   $("activity-empty").hidden = recent.length > 0;
   for (const job of jobs) if (jobTurns.has(job.id)) followJob(jobTurns.get(job.id), job);
@@ -545,11 +565,17 @@ function disableJobs(message) {
   $("activity-empty").hidden = false;
 }
 
+let archivedJobs = [];
+
 async function refreshJobs() {
   clearTimeout(jobsTimer);
   if (!jobsEnabled) return;
   try {
-    jobs = (await api("/api/jobs")).jobs;
+    const [current, archive] = await Promise.all([
+      api("/api/jobs"), jobFilter === "archived" ? api("/api/jobs?archived=1") : Promise.resolve(null)
+    ]);
+    jobs = current.jobs;
+    if (archive) archivedJobs = archive.jobs;
     jobsEnabled = true;
     $("jobs-err").textContent = "";
     $("ask-background").disabled = composerBusy;
@@ -566,7 +592,8 @@ for (const chip of document.querySelectorAll(".chip[data-filter]")) {
   chip.addEventListener("click", () => {
     jobFilter = chip.dataset.filter;
     for (const other of document.querySelectorAll(".chip[data-filter]")) other.setAttribute("aria-pressed", String(other === chip));
-    renderJobs();
+    if (jobFilter === "archived") refreshJobs();
+    else renderJobs();
   });
 }
 

@@ -61,6 +61,17 @@ ANSWER_FIELDS = ("status", "answer", "reason", "sources", "timings", "model", "u
 TURN_FIELDS = ANSWER_FIELDS + ("context", "route", "routing_usage", "fallback", "document_matches", "web_available", "task",
                                "tools", "escalated_from", "cost_usd", "search_credits", "model_errors", "routing_provider",
                                "analysis_csv", "analysis_workbook", "quote", "partial", "as_of")
+def public_answer(result, fields=TURN_FIELDS):
+    """Project display citations at the transport boundary, preserving internal evidence identity."""
+    answer = {key: result.get(key) for key in fields}
+    if answer["sources"]:
+        answer["sources"] = [
+            source | {"path": Path(source["path"]).name} if source.get("path") else source
+            for source in answer["sources"]
+        ]
+    return answer
+
+
 # ME3's spoken session controls, matched on the whole finalized hands-free transcript.
 SESSION_CONTROLS = {
     "end": ({"end session", "goodbye", "end conversation", "that's all", "stop listening"},
@@ -493,7 +504,7 @@ class VoiceApp:
         except (OSError, sqlite3.Error, ValueError, RuntimeError):
             return web.json_response({"error": "Document answers are unavailable. Check the index and provider."},
                                      status=502)
-        return web.json_response({k: result.get(k) for k in ANSWER_FIELDS})
+        return web.json_response(public_answer(result, ANSWER_FIELDS))
 
     async def agent_turn(self, question, previous="", conversation="", request_id=None, on_text=None, origin="voice",
                          on_route=None):
@@ -541,7 +552,7 @@ class VoiceApp:
                                       "request_id": request_id,
                                       **({"model_errors": error.model_errors} if getattr(error, "model_errors", None)
                                          else {})}, status=502)
-        return web.json_response({key: result.get(key) for key in TURN_FIELDS})
+        return web.json_response(public_answer(result))
 
     async def conversation_view(self, request):
         """Server-held context for a reconnecting dashboard: questions, answer status and short answers."""
@@ -817,7 +828,7 @@ class VoiceApp:
         else:
             result = {"status": "no_speech", "answer": "I did not catch a question.", "sources": []}
         text = spoken(result)
-        answer = {k: result.get(k) for k in TURN_FIELDS}
+        answer = public_answer(result)
         record.update(result={k: v for k, v in answer.items() if k not in {"analysis_csv", "analysis_workbook"}},
                       spoken_text=text)
         await ws.send_json({"type": "answer", "result": answer, "spoken_text": text,
@@ -1047,7 +1058,16 @@ class JobRoutes:
     async def recent(self, request):
         if not self.jobs_db:
             return self.disabled()
-        return web.json_response({"jobs": await asyncio.to_thread(jobs.recent, self.jobs_db)})
+        return web.json_response({"jobs": await asyncio.to_thread(
+            jobs.recent, self.jobs_db, archived=request.query.get("archived") == "1")})
+
+    async def archive(self, request):
+        if not self.jobs_db:
+            return self.disabled()
+        job = await asyncio.to_thread(jobs.archive, self.jobs_db, request.match_info["job_id"],
+                                      archived=request.match_info["op"] == "archive")
+        return web.json_response(job) if job else web.json_response(
+            {"error": "Only completed jobs can be archived or restored."}, status=409)
 
     async def one(self, request):
         if not self.jobs_db:
@@ -1447,6 +1467,7 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
                     web.post("/api/jobs", job_routes.submit), web.get("/api/jobs", job_routes.recent),
                     web.get("/api/jobs/{job_id}", job_routes.one),
                     web.post("/api/jobs/{job_id}/retry", job_routes.retry),
+                    web.post("/api/jobs/{job_id}/{op:archive|restore}", job_routes.archive),
                     web.post("/api/jobs/{job_id}/cancel", job_routes.cancel),
                     web.post("/api/jobs/{job_id}/approval", job_routes.approval),
                     web.get("/api/jobs/{job_id}/files/{path:.+}", job_routes.file),

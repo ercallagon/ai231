@@ -65,6 +65,21 @@ class JobTests(unittest.TestCase):
         self.db = str(Path(self.tmp) / "jobs.sqlite")
         jobs.initialize(self.db)
 
+    def test_completed_jobs_can_be_archived_and_restored_with_diagnostics(self):
+        identity = jobs.submit(self.db, "What changed?")
+        self.assertIsNone(jobs.archive(self.db, identity))
+        provider = Fakes()
+        jobs.Worker(self.db, provider.gather, provider.select).serve(once=True)
+        before = jobs.get(self.db, identity, events=True)
+        self.assertEqual(before["status"], "completed")
+        self.assertTrue(jobs.archive(self.db, identity)["archived_at"])
+        self.assertEqual(jobs.recent(self.db), [])
+        self.assertEqual(jobs.recent(self.db, archived=True)[0]["id"], identity)
+        after = jobs.get(self.db, identity, events=True)
+        self.assertEqual(before["result"], after["result"])
+        self.assertEqual(before["events"], after["events"][:-1])
+        self.assertIsNone(jobs.archive(self.db, identity, archived=False)["archived_at"])
+
     def events(self, job_id):
         return [e["event"] for e in jobs.get(self.db, job_id, events=True)["events"]]
 

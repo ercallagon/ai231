@@ -131,8 +131,11 @@ def run(steps, request, github, poll_s):
     owner, name = target["repository"].split("/")
     full, branch = target["repository"], target["branch"]
     files = gh.checked_files([{"path": target["path"], "content": content}], "")
+    description = "Public research report"
+    if request.get("reconcile_creation"):
+        description = f"Swift research publication ({steps.job_id})"
     actions = ([{"op": "create_repository", "repository": full,
-                 "arguments": {"name": name, "private": target["private"], "description": "Public research report"}}]
+                 "arguments": {"name": name, "private": target["private"], "description": description}}]
                if target["new"] else [])
     branch_label = branch or "the new repository default branch"
     visibility = "private" if target["private"] else "public"
@@ -160,10 +163,21 @@ def run(steps, request, github, poll_s):
     executor = gh.Executor(github, target["account"], poll_s)
 
     def create():
-        if github.me() != target["account"] or github.repository(owner, name) is not None:
-            raise ValueError("The connected account or repository availability changed before creation.")
-        receipt = executor(actions[0])
-        return receipt | {"id": executor.repo(full)[2]["id"]}
+        if github.me() != target["account"]:
+            raise ValueError("The connected account changed before repository creation.")
+        repo = github.repository(owner, name)
+        if repo is None:
+            receipt = executor(actions[0])
+            repo = executor.repo(full)[2]
+        else:
+            if not request.get("reconcile_creation"):
+                raise ValueError("The repository already exists and its creation cannot be attributed to this task.")
+            receipt = {"url": repo["html_url"], "created": False, "reconciled": True}
+        if request.get("reconcile_creation") and (
+                repo.get("description") != description or repo["private"] != target["private"]
+                or repo["full_name"].casefold() != full.casefold()):
+            raise ValueError("The repository exists with different provenance or visibility. Nothing was published.")
+        return receipt | {"id": repo["id"]}
 
     identity = steps.run("create_target", create)["id"] if actions else target["repository_id"]
 
@@ -181,7 +195,8 @@ def run(steps, request, github, poll_s):
 
     receipt = steps.run("publish_report", write, done_event="operation_done",
                         detail=lambda v: {"repository": full, "branch": v["branch"], "commit": v["commit"]})
-    return {"status": "answered", "answer": f"Published and verified {target['path']} on {full}, branch {receipt['branch']}.",
+    verb = "Published and verified" if receipt["changed"] else "Verified the existing report"
+    return {"status": "answered", "answer": f"{verb} {target['path']} on {full}, branch {receipt['branch']}.",
             "receipts": [receipt | {"op": "write_files", "repository": full}],
             "links": [item["url"] for item in receipt["files"]],
             "artifacts": [{"name": item["path"], "url": item["url"]} for item in receipt["files"]],
