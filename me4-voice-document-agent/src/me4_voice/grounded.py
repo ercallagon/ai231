@@ -635,7 +635,7 @@ def without_document_names(text, paths):
 
 
 def answer(question, evidence, *, context="", premise=False, max_tokens=1200, style="short", compare_sources=False,
-           guidance="", max_attempts=2, quote_match=None, effort=None, asked=None, retry_reasons=None):
+           guidance="", max_attempts=2, quote_match=None, effort=None, asked=None, retry_reasons=None, answer_timeout_fallback=False):
     """Verified short answer: {"status", "answer", "sources", "reason", "usage", "model_requests", "replies"}, where
     replies are the parsed model replies (None when unparseable), for offline re-verification.
     max_tokens counts reasoning: 7 of 50 held-out e2e calls reasoned for 488-672 tokens, and 3 were cut off at the
@@ -656,7 +656,8 @@ def answer(question, evidence, *, context="", premise=False, max_tokens=1200, st
                        "per file, on the disputed point, is enough. Name each file by its source label.")
         data, _ = openrouter.request_completion(prompt, evidence.content(question, context), "grounded_answer",
                                                 SCHEMA, max_tokens=max_tokens, answer=not evidence.images,
-                                                **({"effort": effort} if effort else {}))
+                                                **({"effort": effort} if effort else {}),
+                                                **({"answer_timeout_fallback": True} if answer_timeout_fallback else {}))
         usages.append(data.get("usage"))
         try:
             choice = data["choices"][0]

@@ -1,7 +1,6 @@
 """Bounded automatic turns for the dashboard composer and finalized voice transcripts."""
 
 from contextlib import closing
-from datetime import UTC, datetime
 from fractions import Fraction
 import json
 import operator
@@ -12,7 +11,7 @@ import sqlite3
 from time import perf_counter
 from uuid import uuid4
 
-from . import analysis, devices, jobs, openrouter, profile, progressive, relations, research, tables, task_status, visual
+from . import analysis, devices, jobs, market, openrouter, profile, progressive, relations, research, research_publication, tables, task_status, visual
 from .__main__ import AGREEMENT, VISUAL_QUESTION, ask, chart_years, followup_evidence, in_depth, retrieve_evidence
 from .devices import fast_command
 from .index import STOP_WORDS, retrieve, source_current, table_exists
@@ -215,19 +214,15 @@ def outcome(status, answer, reason=None):
 
 def local_now():
     """The current time in ME4_TIMEZONE (an IANA name), else the host's own zone, as ME3 answered it."""
-    name = os.environ.get("ME4_TIMEZONE", "").strip()
-    if name:
-        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
-        try:
-            return datetime.now(ZoneInfo(name))
-        except (ZoneInfoNotFoundError, ValueError):
-            pass  # a mistyped zone falls back to the host's, never to an error
-    return datetime.now().astimezone()
+    return research.now()
 
 
 def local_answer(question):
     text = question.casefold().rstrip("?.!").strip()
+    if re.fullmatch(r"(?:what is the |what's the )?(?:current )?(?:date and time|time and date)(?: in my time ?zone)?", text):
+        current = local_now()
+        zone = getattr(current.tzinfo, "key", None) or current.tzname()
+        return f"It is {current:%A, %d %B %Y at %H:%M} in {zone} (UTC{current:%z})."
     if text in {"what time is it", "what is the time", "what is the current time", "current time"}:
         now = local_now()
         return f"It is {now.strftime('%I:%M %p').lstrip('0')} ({now.tzname()})."
@@ -268,7 +263,19 @@ def web_clauses(question):
     return dict(enumerate(choices[:6], start=1))
 
 
-def decision(completion, clauses, computed=False, *, public_subject_candidate=""):
+def continuation_query(rewrite, previous, current):
+    """Allow a standalone public rewrite made only of terms the user supplied."""
+    if not isinstance(rewrite, str) or not 1 <= len(rewrite) <= 300 or re.search(r"[:/\\@]", rewrite):
+        return ""
+    def words(text):
+        return set(re.findall(r"[\w-]+", text.casefold())) - STOP_WORDS
+    known, new, proposed = words(previous), words(current) - {"and", "what", "how", "about"}, words(rewrite)
+    if not proposed <= known | new or not (proposed & known) or not new <= proposed:
+        return ""
+    return rewrite.strip()
+
+
+def decision(completion, clauses, computed=False, *, public_subject_candidate="", web_followup=None):
     try:
         choice = completion["choices"][0]
         if choice["finish_reason"] != "stop":
@@ -276,6 +283,7 @@ def decision(completion, clauses, computed=False, *, public_subject_candidate=""
         value = json.loads(choice["message"]["content"])
     except (IndexError, KeyError, TypeError, ValueError):
         return None
+    rewrite = value.pop("web_rewrite", "") if isinstance(value, dict) else ""
     if isinstance(value, dict) and set(CORE_FIELDS) <= set(value) <= set(ROUTE_FIELDS):
         # An older router reply lacks later optional fields: each one defaults to "not used".
         value = {"task_goal": "", "task_publish": False, "task_edit": False, "action": "", "action_value": "",
@@ -351,6 +359,13 @@ def decision(completion, clauses, computed=False, *, public_subject_candidate=""
     elif route == "task_status":
         task = {"op": op, "ref": ref}
     web_query = clauses.get(number, "")
+    if route == "web" and web_followup:
+        previous, current = web_followup
+        web_query = continuation_query(rewrite, previous, current)
+        if not web_query and continues(current):
+            web_query = f"{previous} {current}"
+        if not web_query:
+            return "clarify", "Which public fact would you like me to check in this follow-up?", "", "", None
     if route == "web" and public_subject_candidate and continues(web_query):
         subject = value["web_subject"].strip()
         # Use a short verbatim span, never the entire previous turn or a model-written query.
@@ -442,7 +457,7 @@ def combined(db_path, bge_model, question, doc_query, web_query):
                 "tavily": gathered["usage"], "source_authority": authority_usage} | paid}
     else:
         gathered = research.gather(web_query)
-    today = datetime.now(UTC).date()
+    today = local_now().date()
     need = research.period(web_query, today)
     found = research.dated(gathered["evidence"], today)
     web = [row for row in found if not research.too_old(row, need, today) and research.names_year(row, need)]
@@ -1052,6 +1067,14 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
     route, routing_ms, routing_usage, probe, routed_by = None, None, None, [], None
     fast, fast_match = None, None
     scoped_web = research.requires_authority(question)
+    prior_web = ""
+    for item in reversed(history[-CONTEXT_TURNS:]):
+        if item.get("route") != "web":
+            break
+        previous = item.get("user") or ""
+        if previous and not market.FOLLOWUP.fullmatch(previous):
+            prior_web = previous
+            break
 
     def announce(route):
         if on_route is not None and not (cancelled is not None and cancelled.is_set()) and (
@@ -1095,6 +1118,10 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
     elif desk is not None and (command := task_status.command(question)) and (
             answer := desk.run(*command, fast=True, question=question)) is not None:  # unknown references fall through
         route, result = "task_status", answer
+    elif research_publication.candidate(question) and not BUILD_SITE.search(question):
+        route = "task"
+        result = (start_github_task({"kind": "github_task", "instruction": question}, tasks) if web else
+                  outcome("abstained", WEB_UNAVAILABLE, "web_unavailable"))
     elif (public_query := deferred_research(question)) is not None:
         route, result = "task", start_background_research(db_path, public_query, tasks, web)
     elif (tasks is not None and analysis.wants_dataset(question)
@@ -1134,12 +1161,24 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
           and (fast := fast_answer(db_path, bge_model, question, fast_match["kind"])) is not None
           and fast["status"] == "answered"):
         route, result = fast_match["kind"], fast | {"fast_route": fast_match}
+    elif (web and not scoped_web and not document_probe(db_path, question)
+          and (equity := market.subject(question, prior_web))):
+        route = "web"
+        announce(route)
+        try:
+            result = market.lookup(equity, local_now())
+        except market.SymbolUnclear:
+            result = outcome("abstained", "Which exact US stock ticker should I check?", "quote_symbol_unclear")
+        except (OSError, RuntimeError, ValueError, KeyError, AttributeError, TypeError):
+            result = outcome("abstained", "Nasdaq didn't return a verifiable timestamped quote.", "quote_unavailable")
     elif web and history and (followup := research.release_followup(question, history[-1])) is not None:
         route = "web"
         announce(route)
         result = public_research(*followup)
     elif ((public_query := explicit_web_fact(db_path, question, history, services)) is not None
-          or (FAST_PUBLIC_CURRENT.search(question) and not history and not FAST_PUBLIC_EXCLUDE.search(question)
+          or ((FAST_PUBLIC_CURRENT.search(question) or research.news_digest(question)
+               or (research.RECENT.search(question) and research.ELECTION.search(question)))
+              and not history and not FAST_PUBLIC_EXCLUDE.search(question)
           and not COMPUTED.search(question) and not AGREEMENT.search(question) and not LOCAL_VISUAL.search(question)
           and not document_probe(db_path, question))):
         # A public fact with an explicit source or currentness can use the existing grounded research path.
@@ -1152,12 +1191,12 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
         tried = fast_match["kind"] if fast is not None else None
         fallback = lambda reason: None if tried == "documents" else documents_fallback(db_path, bge_model, question,
                                                                                       reason)
-        clauses, joined = web_clauses(question), None
-        if history and history[-1].get("route") == "web" and history[-1].get("user"):
-            # A research follow-up ("what about Georgia?") searches with the earlier public question it refines.
-            # Both are the user's own words; the router still picks only a public-safe clause.
-            joined = len(clauses) + 1
-            clauses[joined] = f"{str(history[-1]['user']).strip()[:MAX_QUESTION]} {question}"
+        clauses = web_clauses(question)
+        web_followup = ((prior_web, question) if prior_web and len(question.split()) <= 12
+                        and (continues(question) or market.FOLLOWUP.fullmatch(question))
+                        and not research.requires_authority(prior_web)
+                        and not research_publication.PRIVATE_SCOPE.search(prior_web)
+                        and not LOCAL_VISUAL.search(prior_web) and not document_probe(db_path, prior_web) else None)
         probe = document_probe(db_path, question)
         last = history[-1] if history else {}
         external = bool(scoped_web or PUBLIC_REQUEST.search(question)
@@ -1177,8 +1216,17 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             if last.get("route") == "direct" and last.get("status") == "answered" and continues(question) else ""
         )
         indexed_tables = table_summary(db_path, " ".join([*prior_data, question]))
-        request = (ROUTE_PROMPT, json.dumps({
-            "question": question, "recent_turns": recent_context(history), "document_matches": probe,
+        prompt, schema = ROUTE_PROMPT, ROUTE_SCHEMA
+        if web_followup:
+            prompt += (" For this short public follow-up, use web and web_clause 1 when the prior public question "
+                       "establishes the measure. In web_rewrite use the subject from the current turn and the "
+                       "measure and period from prior_public_question. Use only words from those two questions. "
+                       "Remove an earlier subject when the user replaces it. Return an empty rewrite if unclear.")
+            schema = ROUTE_SCHEMA | {"properties": ROUTE_SCHEMA["properties"] | {"web_rewrite": {"type": "string"}},
+                                     "required": [*ROUTE_FIELDS, "web_rewrite"]}
+        request = (prompt, json.dumps({
+            "question": question, "runtime_datetime": local_now().isoformat(timespec="seconds"),
+            "recent_turns": recent_context(history), "document_matches": probe,
             "web_research_available": web, "web_clauses": clauses, "indexed_tables": indexed_tables,
             "recent_tasks": desk.context() if desk is not None else [],
             # Pi 2026-11-27: "latest commits in my <repo>" went to web (4 search credits, abstained): the router
@@ -1186,8 +1234,9 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             "github_reads": sorted(getattr(reads, "tools", None) or []),
             "connected_services": services.context() if services else [],
         } | ({"indexed_visuals_available": True} if visuals else {})
-          | ({"public_subject_candidate": public_subject_candidate} if public_subject_candidate else {}),
-            ensure_ascii=False), "swift_route", ROUTE_SCHEMA)
+          | ({"public_subject_candidate": public_subject_candidate} if public_subject_candidate else {})
+          | ({"prior_public_question": prior_web} if web_followup else {}),
+            ensure_ascii=False), "swift_route", schema)
         slow = False
 
         def routed(call):
@@ -1218,7 +1267,8 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
                 *request, arrived, max_tokens=ROUTE_MAX_TOKENS, effort=ROUTE_EFFORT))
         routing_usage, routed_by = completion.get("usage"), completion.get("provider")  # AI Studio or its fallback
         selected = decision(
-            completion, clauses, bool(COMPUTED.search(question)), public_subject_candidate=public_subject_candidate
+            completion, clauses, bool(COMPUTED.search(question)), public_subject_candidate=public_subject_candidate,
+            web_followup=web_followup
         )
         route, answer, doc, web_query, task = selected or (
             # Overnight 2026-12-04 (D10): an unusable router reply turned "Where can I see FastAPI's interactive API
@@ -1249,10 +1299,6 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
                     route, doc = "data", question
                 elif len(matches) > 1 and (route in {"web", "data"} or selected is None):
                     route, answer = "clarify", "Which indexed table should I use for that statistic?"
-        if (route == "web" and joined and web_query == question and continues(question)):
-            # Live 2026-11-24, router only: for "And when is the launch planned?" and "What about 2018?" after a
-            # web question, 9 of 12 replies chose the bare clause, which names no subject to search for.
-            web_query = clauses[joined]
         if route in {"direct", "clarify"} and ACTION_CLAIM.search(answer):
             answer = NO_ACTION if route == "direct" else "Which do you mean? I haven't changed anything."
         announce(route)

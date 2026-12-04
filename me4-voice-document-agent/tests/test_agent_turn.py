@@ -615,7 +615,7 @@ class RoutingContextAndCapabilityTests(unittest.TestCase):
         choice = {key: "" for key in agent.ROUTE_FIELDS} | {
             "route": "web", "web_clause": 1, "web_subject": "Canberra", "task_publish": False, "task_edit": False}
         self.search.return_value = ({"results": [{"url": URL, "raw_content": f"{region} {city}",
-                                                  "published_date": agent.datetime.now(agent.UTC).date().isoformat()}],
+                                                  "published_date": agent.local_now().date().isoformat()}],
                                      "usage": {"credits": 1}}, 4)
         with patch.object(agent.openrouter, "request_completion", side_effect=[
             (completion(choice), 1),

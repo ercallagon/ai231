@@ -1,7 +1,7 @@
 """Standalone web research with source-backed quotes."""
 
 import argparse
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from functools import partial
 import json
@@ -151,8 +151,8 @@ SEARCH_REFUSALS = {  # Tavily's documented error codes, said plainly instead of 
 }
 
 
-def search(question, domains=(), *, topic="general", depth="basic", time_range=None, exclude=()):
-    body = {"query": question, "search_depth": depth, "max_results": 5, "topic": topic,
+def search(question, domains=(), *, topic="general", depth="basic", time_range=None, exclude=(), max_results=5):
+    body = {"query": question, "search_depth": depth, "max_results": max_results, "topic": topic,
             "include_answer": False, "include_raw_content": "text", "include_usage": True}
     if domains:
         body["include_domains"] = list(domains)
@@ -197,9 +197,27 @@ DATE_PATTERNS = (
 )
 # Hard windows: the user named the period. "Latest"-style questions have no fixed cutoff: they need dated evidence,
 # get one search for newer sources when theirs is old, and an old answer says how old it is.
-WINDOWS = ((re.compile(r"\b(today|tonight|yesterday|right now|this (?:morning|afternoon|evening)|breaking)\b", re.I), 3),
-           (re.compile(r"\b(?:past|last|previous) (?:seven|7) days\b|\b(?:past|last) week\b", re.I), 7),
-           (re.compile(r"\bthis week\b", re.I), 8), (re.compile(r"\bthis month\b", re.I), 31))
+WEEKLY = re.compile(r"\b(?:past|last|previous) (?:seven|7) days\b|\b(?:(?:past|last|this) week|weekly)\b", re.I)
+NEWS = re.compile(r"\b(?:news|headlines|developments|updates|roundup|digest)\b", re.I)
+ELECTION = re.compile(r"\b(?:elections?|election results)\b", re.I)
+ROLLING_DAYS = re.compile(r"\b(?:past|last|previous) (\d{1,3}|seven) days\b", re.I)
+
+
+def now():
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    if name := os.environ.get("ME4_TIMEZONE", "").strip():
+        try:
+            return datetime.now(ZoneInfo(name))
+        except (ZoneInfoNotFoundError, ValueError):
+            pass
+    return datetime.now().astimezone()
+
+
+def news_digest(question):
+    return bool(NEWS.search(question) and WEEKLY.search(question))
+
+
 RECENT = re.compile(r"\b(latest|newest|most recent|recent(?:ly)?|current(?:ly)?|right now|now|so far|"
                     r"just (?:announced|released)|new (?:release|version)|latest updates?)\b", re.I)
 OLD_FOR_LATEST_DAYS = 45
@@ -249,8 +267,35 @@ def period(question, today):
     years = {int(year) for year in re.findall(r"\b(19\d\d|20\d\d)\b", question)}
     if re.search(r"\bthis year\b", question, re.I):
         years.add(today.year)
-    window = min((days for pattern, days in WINDOWS if pattern.search(question)), default=None)
-    return {"window_days": window, "recent": bool(window or RECENT.search(question)), "years": sorted(years)}
+    start = end = None
+    monday = today - timedelta(days=today.weekday())
+    if match := ROLLING_DAYS.search(question):
+        days = 7 if match[1].lower() == "seven" else max(1, int(match[1]))
+        start, end = today - timedelta(days=days - 1), today
+    elif re.search(r"\byesterday\b", question, re.I):
+        start = end = today - timedelta(days=1)
+    elif not re.search(r"\bstill\b", question, re.I) and re.search(r"\b(?:today|tonight|right now|this (?:morning|afternoon|evening))\b", question, re.I):
+        start = end = today
+    elif re.search(r"\bthis week\b", question, re.I):
+        start, end = monday, today
+    elif re.search(r"\blast week\b", question, re.I):
+        start, end = monday - timedelta(days=7), monday - timedelta(days=1)
+    elif re.search(r"\b(?:past week|weekly)\b", question, re.I):
+        start, end = today - timedelta(days=6), today
+    elif re.search(r"\bthis month\b", question, re.I):
+        start, end = today.replace(day=1), today
+    window = (today - start).days + 1 if start else None
+    return {"window_days": window, "recent": bool(window or RECENT.search(question) or re.search(r"\bstill\b.*\btoday\b", question, re.I)), "years": sorted(years)} | (
+        {"start": start.isoformat(), "end": end.isoformat()} if start else {})
+
+
+def date_in_window(iso, need, today):
+    if not iso:
+        return False
+    if "start" in need:
+        return need["start"] <= iso <= need["end"]
+    return 0 <= age(iso, today) <= need["window_days"]
+
 
 
 def first_date(text, today):
@@ -305,10 +350,11 @@ def dated(evidence, today):
     """Each source's own date: the publisher date Tavily reports, else a cued header date. An update counts as the
     page's freshness date; event dates inside the page are only considered for the quoted words. A page with neither
     takes the date in its article address, labelled "url" and never reported as a publication date."""
+    evidence = [dict(row) for row in evidence]
     for row in evidence:
         row["text"] = FUSED_DATE_WORD.sub(r"\1 ", FUSED_VERSION_DATE.sub(r"\1 ", row["text"]))
         header = header_dates(row["text"], today)
-        published = parse_date(row.get("published_date") or "", today) or header.get("published")
+        published = header.get("published") or parse_date(row.get("published_date") or "", today)
         updated = header.get("updated")
         row["published_date"] = published.isoformat() if published else None
         if updated and (not published or updated >= published):
@@ -339,9 +385,9 @@ def in_window(row, need, today):
     """Before quoting: a hard window keeps pages dated inside it, and undated pages that mention a date inside it."""
     if not need["window_days"]:
         return True
-    if row["date"] and 0 <= age(row["date"], today) <= need["window_days"]:
+    if row["date"] and date_in_window(row["date"], need, today):
         return True
-    return any(0 <= (today - value).days <= need["window_days"]
+    return any(date_in_window(value.isoformat(), need, today)
                for value in mentioned_dates(row["text"], today))
 
 
@@ -360,8 +406,8 @@ def citation_dates(row, quote, need, today):
     stamp, basis = evidence_date(row, quote, today)
     if event and (need["recent"] or basis is None or release_date):
         stamp, basis = event, "event"
-    if need["window_days"] and (not stamp or not 0 <= age(stamp, today) <= need["window_days"]
-                                or any(not 0 <= (today - value).days <= need["window_days"] for value in events)):
+    if need["window_days"] and (not stamp or not date_in_window(stamp, need, today)
+                                or any(not date_in_window(value.isoformat(), need, today) for value in events)):
         return None
     return {"date": stamp, "date_basis": basis, "published_date": row["published_date"], "event_date": event}
 
@@ -442,7 +488,7 @@ def abstain(reason):
             "answer": "I couldn't verify an answer from the retrieved sources.", "sources": []}
 
 
-def verify(completion, evidence):
+def verify(completion, evidence, *, max_quotes=2):
     try:
         choice = completion["choices"][0]
         if choice["finish_reason"] != "stop":
@@ -455,10 +501,11 @@ def verify(completion, evidence):
         return abstain("invalid_model_response")
     if flag:
         return abstain("invalid_model_response" if quotes else "insufficient_evidence")
-    if not 1 <= len(quotes) <= 2:
+    if not 1 <= len(quotes) <= max_quotes:
         return abstain("invalid_model_response")
     by_id = {row["id"]: row for row in evidence}
     sources = []
+    rejected = None
     for item in quotes:
         if not isinstance(item, dict) or not all(isinstance(item.get(k), str) for k in ("id", "quote")):
             return abstain("invalid_model_response")
@@ -466,10 +513,15 @@ def verify(completion, evidence):
         if row is None:
             return abstain("unknown_evidence_id")
         quote = " ".join(item["quote"].split())
-        span = page_span(quote, row["text"]) if 1 <= len(quote) <= 350 else None
+        span = page_span(quote, row["text"]) if 1 <= len(quote) <= 350 and OMITTED.strip() not in quote else None
+        if span is None and max_quotes > 2:
+            rejected = quote[:120]
+            continue
         if span is None:
             return abstain("unsupported_quote") | {"rejected_quote": quote[:120], "rejected_id": row["id"]}
         sources.append({"id": row["id"], "url": row["url"], "quote": span})
+    if not sources:
+        return abstain("unsupported_quote") | {"rejected_quote": rejected}
     return {"status": "answered", "answer": "\n".join(row["quote"] for row in sources), "sources": sources}
 
 
@@ -604,7 +656,7 @@ def quoted_release(result):
 
 def select(question, evidence, today=None, *, subject=None):
     """One OpenRouter quote selection, verified against the page text, then checked against the question's period."""
-    today = today or datetime.now(UTC).date()
+    today = today or now().date()
     need = period(question, today)
     evidence = dated(evidence, today)
     usable = [row for row in evidence if in_window(row, need, today) and names_year(row, need)]
@@ -612,6 +664,11 @@ def select(question, evidence, today=None, *, subject=None):
         return period_failure(evidence, need, "no_source_text" if not evidence else None), None, None
     if need["recent"]:  # the selector sees the newest sources first (undated last, search order otherwise kept)
         usable.sort(key=lambda row: row["date"] or "", reverse=True)
+    if news_digest(question) and subject is None:
+        published = [row for row in usable if date_in_window(row["published_date"], need, today)]
+        if not published:
+            return abstain("no_verified_publication_dates"), None, None
+        return select_once(question, reduced(question, published), need, today, max_tokens=1200, digest=True)
     if SYNTHESIS.search(question) and subject is None:
         return synthesize(question, usable, need, today)
     scope = {"subject": subject} if subject else {}
@@ -697,12 +754,23 @@ def merged(*usages):
     return total
 
 
-def select_once(question, usable, need, today, feedback="", *, subject=None, max_tokens=None):
+def select_once(question, usable, need, today, feedback="", *, subject=None, max_tokens=None, digest=False):
     urls = json.dumps({row["id"]: row["url"] for row in usable})
     dates = json.dumps({row["id"]: (f"{row['date_basis']} {row['date']}" if row["date"] else "undated")
                         for row in usable})
     completion, model_ms = complete(
-        f"Question: {question}\nToday's UTC date: {today.isoformat()}. For time-sensitive questions, "
+        f"Question: {question}\nReference local date: {today.isoformat()}. "
+        + (f"Use only dates from {need['start']} through {need['end']} inclusive. " if "start" in need else "")
+        + ("Select three to five distinct relevant developments, one short quote from a different article for each. "
+           "Skip tangential stories and syndicated duplicates. Prefer original reporting and issuer announcements. "
+           "The marker [...] separates disjoint passages; never include it in a quote. "
+           "Return fewer when necessary. " if digest else "")
+        + ("Prefer the most complete tally from the latest election, using counting authorities or major election "
+           "desks. Compare updates and avoid older partial counts if a later final count is available. "
+           "For a results overview, include a quote giving the seat totals or vote counts when available. "
+           "Prefer a passage naming both totals over one that only states who won. "
+           "Keep projections distinct from certification. " if ELECTION.search(question) else "")
+        + "For time-sensitive questions, "
         "require evidence that establishes the requested date or current status. A historical "
         "claim alone does not establish current status. For 'latest' questions, quote the newest event the "
         "sources establish for this subject. When sources disagree about current status, quote "
@@ -724,8 +792,8 @@ def select_once(question, usable, need, today, feedback="", *, subject=None, max
         f"Source dates by evidence ID: {dates}" + (f"\n{feedback}" if feedback else "") +
         (f"\nUse exactly one short assertion beginning with {subject!r} (optionally preceded by 'the'). "
          "Stop before clauses about other entities. An incidental mention is insufficient." if subject else ""), usable,
-        **({"max_tokens": max_tokens} if max_tokens else {}))
-    result = verify(completion, usable)
+        **({"max_tokens": max_tokens} if max_tokens else {}), **({"max_quotes": 5} if digest else {}))
+    result = verify(completion, usable, **({"max_quotes": 5} if digest else {}))
     if result["status"] == "answered":
         if subject and (len(result["sources"]) != 1 or not subject_assertion(result["sources"][0]["quote"], subject)):
             return abstain("subject_scope_unverified"), model_ms, completion.get("usage")
@@ -739,11 +807,29 @@ def select_once(question, usable, need, today, feedback="", *, subject=None, max
                 return abstain("wrong_period_evidence"), model_ms, completion.get("usage")
             stamps = citation_dates(row, source["quote"], need, today)
             if stamps is None:
+                if digest:
+                    source["out_of_window"] = True
+                    continue
                 return period_failure([row], need), model_ms, completion.get("usage")
             source.update(stamps)
+        if digest:
+            unique, excerpts = {}, set()
+            for source in result["sources"]:
+                excerpt = source["quote"].casefold()
+                if not source.get("out_of_window") and excerpt not in excerpts:
+                    unique.setdefault(source["url"], source)
+                    excerpts.add(excerpt)
+            sources = sorted(unique.values(), key=lambda s: s["published_date"], reverse=True)
+            if not sources:
+                return abstain("no_verified_publication_dates"), model_ms, completion.get("usage")
+            digest_text = "\n".join(f"- {s['published_date']} — {s['quote']}" for s in sources)
+            partial = len(sources) < 3
+            if partial:
+                digest_text = "I could verify only the following items for that period.\n" + digest_text
+            result.update(sources=sources, answer=digest_text, partial=partial)
         result["as_of"] = max((s["date"] for s in result["sources"] if s["date"]), default=None)
         paged = [s for s in result["sources"] if s["date_basis"] in PAGE_DATE]
-        if need["window_days"] and paged and not any(s["event_date"] for s in result["sources"]):
+        if not digest and need["window_days"] and paged and not any(s["event_date"] for s in result["sources"]):
             # The quote says when only relatively or not at all ("2:54 a.m. today"): say whose date places it.
             result["answer"] += (f"\nThe quoted words do not state the day; {PAGE_DATE[paged[0]['date_basis']]} "
                                  f"{spoken_date(paged[0]['date'])}.")
@@ -781,7 +867,8 @@ def synthesize(question, web, need, today, *, documents=()):
     started = perf_counter()
     result = grounded.answer(question, grounded.Evidence(passages), style="complete", guidance=instructions,
                              max_attempts=2 if documents else 1, quote_match=original_quote, effort="minimal",
-                             asked=today, retry_reasons={"unsupported_quote", "unsupported_figure"})
+                             asked=today, retry_reasons={"unsupported_quote", "unsupported_figure"},
+                             answer_timeout_fallback=bool(documents))
     elapsed = (perf_counter() - started) * 1000
     usage = merged(*result["usage"])
     if result["status"] != "answered":
@@ -843,8 +930,16 @@ MODEL_FAILURES = {"invalid_model_response", "incomplete_model_response", "unsupp
 def initial_search(question, today, domains=()):
     need = period(question, today)
     if days := need["window_days"]:
-        window = "day" if days <= 3 else "week" if days <= 8 else "month"
+        window = "day" if days == 1 and need["start"] == today.isoformat() else "week" if days <= 7 else "month" if days <= 30 else "year"
+        if news_digest(question):
+            query = re.sub(r"^(?:what(?:'s| is| are) (?:the )?|give me (?:a roundup of )?|"
+                           r"summari[sz]e (?:the )?|show me (?:the )?)", "", question, flags=re.I).strip(" ?.!")
+            return query, {"topic": "general" if domains else "news", "time_range": window, "max_results": 12}
         return question, {"topic": "general" if domains else "news", "time_range": window}
+    if need["recent"] and not need["years"] and ELECTION.search(question):
+        topic = re.sub(r"^(?:what (?:are|were) the results of|who (?:won|controls))\s+", "", question, flags=re.I)
+        topic = re.sub(r"\b(?:after the|the|most recent|latest)\b", "", topic, flags=re.I)
+        return f"{' '.join(topic.rstrip('?').split())} results seat totals vote count", {"max_results": 10}
     if CURRENT_RELEASE.search(question):
         # Keep the full topic, including subjects mentioned before “latest”.
         topic = re.sub(r"^(?:(?:could|can|would) you (?:please )?)?"
@@ -889,7 +984,7 @@ def research(question, domains=(), today=None, *, authority_question=None, requi
     question = question.strip()
     if not question:
         raise ValueError("Enter a web research question.")
-    started, today = perf_counter(), today or datetime.now(UTC).date()
+    started, today = perf_counter(), today or now().date()
     need = period(question, today)
     attempts, usage = [], {"tavily": [], "openrouter": []}
     scoped = bool(domains or require_first_party or authority_question is not None or requires_authority(question))
@@ -905,6 +1000,7 @@ def research(question, domains=(), today=None, *, authority_question=None, requi
             usage["publisher"] = publisher_usage
         if publisher:
             opened, plan = plan, {"only": (publisher,)}
+    pool = {}
     seen, hosts, result, held, plans, retried, repeats = set(), set(), None, None, None, False, 0
     while (not scoped or domains) and len(attempts) < MAX_SEARCHES and len(usage["openrouter"]) < MAX_SELECTIONS:
         try:
@@ -931,7 +1027,11 @@ def research(question, domains=(), today=None, *, authority_question=None, requi
                 break
         else:
             try:
-                result, model_ms, model_usage = select(question, gathered["evidence"], today,
+                evidence = gathered["evidence"]
+                if news_digest(question):
+                    pool.update((row["url"], row) for row in fresh)
+                    evidence = [row | {"id": f"W{i}"} for i, row in enumerate(pool.values(), 1)]
+                result, model_ms, model_usage = select(question, evidence, today,
                                                        **({"subject": subject} if subject else {}))
             except RuntimeError as error:  # the selector failed: keep what was already verified
                 attempts.append(record | {"outcome": "model_failed", "error": str(error)[:120]})
@@ -943,8 +1043,12 @@ def research(question, domains=(), today=None, *, authority_question=None, requi
             attempts.append(record | {"model_ms": model_ms and round(model_ms, 1),
                                       "outcome": result.get("reason") or "answered", "as_of": result.get("as_of")})
             if result["status"] == "answered":
-                held = result if held is None or (result["as_of"] or "") > (held["as_of"] or "") else held
-                if not needs_newer(result, need, today):
+                if news_digest(question):
+                    if held is None or len(result["sources"]) >= len(held["sources"]):
+                        held = result
+                elif held is None or (result["as_of"] or "") > (held["as_of"] or ""):
+                    held = result
+                if not result.get("partial") and not needs_newer(result, need, today):
                     break
         if perf_counter() - started > SEARCH_BUDGET_S:
             break
@@ -955,7 +1059,8 @@ def research(question, domains=(), today=None, *, authority_question=None, requi
         spent = sum(int((u or {}).get("credits") or 1) for u in usage["tavily"])
         if spent + (2 if plan.get("depth") == "advanced" else 1) > MAX_CREDITS:
             break
-    if held is not None and (result["status"] != "answered" or (result["as_of"] or "") <= (held["as_of"] or "")):
+    if held is not None and (news_digest(question) or result["status"] != "answered"
+                             or (result["as_of"] or "") <= (held["as_of"] or "")):
         result = held
     if result is None or (scoped and result["status"] != "answered" and result.get("reason") in {
             "no_source_text", "insufficient_evidence"}):

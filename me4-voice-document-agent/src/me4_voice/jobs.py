@@ -16,9 +16,9 @@ before its next step (a provider call already in flight is never cut off mid-req
 """
 
 import argparse
+from datetime import date
 import hashlib
 from contextlib import closing, contextmanager
-from datetime import UTC, datetime
 import fcntl
 import json
 import os
@@ -122,7 +122,8 @@ def web_research_request(request):
     question = str(request.get("question", "")).strip()
     if not question:
         raise ValueError("Enter a web research question.")
-    return {"question": question, "domains": list(request.get("domains", ()))} | {
+    return {"question": question, "domains": list(request.get("domains", ())),
+            "research_date": research.now().date().isoformat()} | {
         field: request[field] for field in ("conversation_id", "turn_request_id", "first_party") if request.get(field)}
 
 
@@ -487,6 +488,7 @@ class Worker:
     def web_research(self, steps, request):
         question, domains = request["question"], tuple(request["domains"])
         started = perf_counter()
+        today = date.fromisoformat(request["research_date"]) if request.get("research_date") else research.now().date()
         authority_usage = None
         first_party = request.get("first_party", False)
 
@@ -511,7 +513,7 @@ class Worker:
             steps.save("search", json.loads(legacy))
         def search():
             require_search_key()
-            query, plan = research.initial_search(question, datetime.now(UTC).date(), domains)
+            query, plan = research.initial_search(question, today, domains)
             return self.gather(query, domains, **plan)
 
         gathered = steps.run("search", search, done_event="search_stored",
@@ -522,11 +524,10 @@ class Worker:
         evidence = gathered["evidence"]
         if first_party:
             evidence = [row for row in evidence if research.domain_match(row["url"], domains, secure=True)]
-        if evidence:
-            result, model_ms, model_usage = steps.run(
-                "select", lambda: list(self.select(question, evidence)))
-        else:  # no provider call: the selector abstains locally
-            result, model_ms, model_usage = self.select(question, evidence)
+        def select():
+            return list(self.select(question, evidence, **({"today": today} if self.select is research.select else {})))
+
+        result, model_ms, model_usage = steps.run("select", select) if evidence else select()
         if first_party and result.get("reason") in {"no_source_text", "insufficient_evidence"}:
             result = research.authority_abstention(domains)
         return {**result, "timing_ms": {"search": gathered["search_ms"], "model": model_ms,

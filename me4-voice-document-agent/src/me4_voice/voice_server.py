@@ -60,7 +60,7 @@ SECURITY_HEADERS = {
 ANSWER_FIELDS = ("status", "answer", "reason", "sources", "timings", "model", "usage")
 TURN_FIELDS = ANSWER_FIELDS + ("context", "route", "routing_usage", "fallback", "document_matches", "web_available", "task",
                                "tools", "escalated_from", "cost_usd", "search_credits", "model_errors", "routing_provider",
-                               "analysis_csv", "analysis_workbook")
+                               "analysis_csv", "analysis_workbook", "quote", "partial", "as_of")
 # ME3's spoken session controls, matched on the whole finalized hands-free transcript.
 SESSION_CONTROLS = {
     "end": ({"end session", "goodbye", "end conversation", "that's all", "stop listening"},

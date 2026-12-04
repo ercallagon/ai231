@@ -1,5 +1,21 @@
 # Submission checkpoint
 
+## Isolated web and execution qualification (2026-12-04)
+
+Candidate forked from local report `ed64aef`. The installed Swift 1.3.20 release `7ead610b1344` and published main `a38f176` were left alone. Live acceptance used the authenticated `/api/turn` route, the real durable worker, and a synthetic Markdown index. Stock validation also used the production Python turn function on a second local runtime.
+
+| Case | Verdict | Live result |
+| --- | --- | --- |
+| Deep learning news, past seven days | PASS | 3.56 s on recheck. Five independently checked excerpts and publication dates across November 30–December 3, in the November 28–December 4 local window. First attempt 7.94 s and abstained on a noisy search. The space exploration variation yielded one item in 15.43 s before query normalization. |
+| Latest NVIDIA stock price and AMD follow-up | PARTIAL | The release-shaped Python 3.13.5/OpenSSL 3.0.16 runtime received Nasdaq HTTP 403, reproduced with stdlib. Python 3.14.4/OpenSSL 3.5.5 on the same laptop resolved both via the production turn path in 6.93 s / 4.46 s, with USD, NASDAQ-GS, exchange timestamp and open status. Microsoft passed in 4.72 s and Alphabet correctly required a ticker in 2.57 s. Pi reachability and an approved data endpoint for the pinned runtime remain open. |
+| Latest US Senate election results without a year | PASS | 8.85 s on recheck. Swift returned the latest 56–44 caucus split, independently corroborated by Ballotpedia. The first turn and the alternative control question identified Democratic control without a complete tally. |
+| Fresh document and current web | PASS | 4.56 s after correcting “still supported today” from same-day publication to current status. The answer reported 24 laptops and Python 3.10 from the synthetic file and corroborated end of support (2026-10-01) on the Python Developer's Guide. |
+| One-instruction weekly research and publication | PASS | Immediate queue acknowledgement and 28.14 s worker completion. Verified public visibility, requested branch `weekly-qualification`, immutable commit `c51ecac70ebc346b8b4da60518a8220311b479d6`, exact remote bytes and absence of the report on the default branch. All five publisher excerpts and dates were independently checked. A missing repository elicited clarification and queued nothing. [Remote report](https://github.com/ercallagon/swift-weekly-research-qualification-20261204/blob/c51ecac70ebc346b8b4da60518a8220311b479d6/reports/weekly.md) |
+
+Live provider accounting: 15 Tavily searches including the quote probe, 17 credits. OpenRouter billed $0.017344526 across 17 settled calls and no outstanding reservations. Gemini Flash Lite median 1.345 s, max 2.173 s (16 calls). The GLM/Wafer mixed answer took 2.813 s. The earlier installed report observed timeout tails but this sample did not reproduce them. The mixed path permits one 12 s Gemini retry only after GLM's 20 s transport deadline. The timeout transition was exercised offline against identical evidence. No comparative model run was needed.
+
+Clock qualification returned the real local date, time, IANA zone and UTC offset without inference. The candidate reuses the router for grounded public follow-up rewrites and retains prior release-date behavior. Focused offline suite: 124 passed, 20 skipped, 90 subtests passed, with zero external connections. Checks cover scoped voice approval before any write, reuse of search and selection after approval, and failure on unresolved publication. Raw local records are under ignored `scratch/web-execution/`.
+
 ## Web qualification on installed 1.3.20 (2026-12-04 about 23:05 +08, local note)
 
 Injected text through the installed code on the Pi with live providers. Reference facts came from separate web searches. One run each.

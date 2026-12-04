@@ -847,3 +847,12 @@ A structured-output version would change only the format, and JSON per-point out
 **Decision.** Keep the current models. Fix the demonstrated table and diagram failures in code and planner instructions: blank-cell filters, either-value filters on one column in analysis, conditions between columns and "highest total" sent to the analysis planner, "both stores" resolved when exactly two workbooks are indexed, boxes matched by the words their label opens with, and the "organization chart" spelling.
 
 **Why.** On identical questions and evidence the same Flash Lite planner answered correctly once the plan could express the request. The earlier failures included silently dropped conditions that produced confident wrong results.
+
+
+## Checkpoint public research before GitHub publication (2026-12-04)
+
+Use the existing SQLite/LangGraph job, Tavily retrieval, exact quote selector and GitHub read-back. Resolve the named owner, repository, branch, visibility and Markdown path before authorizing the report bytes. The authenticated typed turn authorizes one plan. Spoken turns use one plan approval. An unavailable or ambiguous destination and an insufficient weekly digest stop the workflow before mutation. Existing repository identity and visibility are checked again immediately before writing. A crash during new repository creation can require manual reconciliation if GitHub created it before the repository ID was checkpointed.
+
+Use the configured local date and explicit date boundaries. Weekly summaries use independently dated articles and reject quotes that cross omitted text. Search broad election questions without assuming a year, prioritizing result tables and complete tallies. A mixed current-status question can cite an undated live authority page. Preserve the existing mixed evidence and numerical verification.
+
+Qualify Nasdaq as a candidate data source for US equities after cached Tavily snapshots returned stale sessions. Retain the structured quote's exchange, currency, timezone, session and feed status. Keep release promotion gated on reproducible access from the release runtime or a supported alternative. Retain GLM/Wafer for normal mixed answers. Use one selective Gemini fallback after the existing GLM transport deadline, with the same verification. Live fallback performance is unmeasured.

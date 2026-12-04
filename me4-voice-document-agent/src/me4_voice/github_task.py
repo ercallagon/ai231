@@ -25,7 +25,7 @@ import sqlite3
 from time import sleep, time
 from urllib.parse import quote
 
-from . import analysis, jobs, openrouter, report, site_evidence
+from . import analysis, jobs, openrouter, report, research, research_publication, site_evidence
 from .github import OWNER_RE, REPO_RE, TOKEN_SHAPES, GitHub, GitHubError, blob_sha, checked_pages_source, file_bytes
 
 KIND = "github_task"
@@ -111,6 +111,9 @@ def validate_request(request):
                if FULL_NAME.fullmatch(str(r)) or OWN_NAME.fullmatch(str(r))]
     out = {"instruction": instruction, "goal": instruction, "origin": origin,
            "context_repositories": context}
+    if research_publication.candidate(instruction):
+        research_publication.scope(instruction)
+        out["research_date"] = research.now().date().isoformat()
     if evidence := site_evidence.snapshot(request.get("evidence", ())):
         out["evidence"] = evidence
         if gaps := site_evidence.disclosures(request.get("gaps")):
@@ -680,6 +683,8 @@ class Handler:
                                  "on GitHub. Add a token in ~/ai231/me4-voice-document-agent/var/config/credentials/github.env.",
                                  retryable=True)
         try:
+            if request.get("research_date"):
+                return research_publication.run(steps, request, github, self.poll_s)
             facts = steps.run("read", lambda: self.read(github, request), done_event="repositories_read",
                               detail=lambda v: {"repositories": len(v["repositories"])})
             written = None
@@ -732,6 +737,9 @@ class Handler:
             except ValueError as error:
                 raise jobs.TaskError("plan_refused", f"Nothing was changed: {error}.", retryable=False) from None
             if not plan["operations"]:
+                if research_publication.WRITE.search(request["instruction"]):
+                    raise jobs.TaskError("publication_unresolved", plan["summary"] or
+                                         "Which destination and files should I publish?", retryable=False)
                 return {"status": "clarify", "answer": plan["summary"] or "What exactly should I do on GitHub?",
                         "operations": []}
             view = {"summary": plan["summary"], "actions": [describe(o) for o in plan["operations"]],

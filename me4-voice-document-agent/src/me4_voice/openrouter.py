@@ -279,8 +279,10 @@ def api_key():
     raise ValueError("Configure ME4_OPENROUTER_API_KEY or configs/openrouter.local.env.")
 
 
-def complete(question, evidence, *, effort="low", max_tokens=1024):
-    return request_completion(PROMPT, json.dumps({
+def complete(question, evidence, *, effort="low", max_tokens=1024, max_quotes=2):
+    prompt = PROMPT if max_quotes == 2 else PROMPT.replace("one or two", f"up to {max_quotes}").replace(
+        "no quote or pair of quotes", "none of the quotes")
+    return request_completion(prompt, json.dumps({
         "question": question,
         "evidence": [{"id": row["id"], "text": row["text"]} |
                      ({"file": Path(row["path"]).name, "locator": row["locator"]} if "path" in row else {})
@@ -374,9 +376,19 @@ def completion_body(prompt, content, name, schema, max_tokens, effort="low"):
     }
 
 
-def request_completion(prompt, content, name, schema, max_tokens=1024, effort="low", answer=False):
+def request_completion(prompt, content, name, schema, max_tokens=1024, effort="low", answer=False,
+                       answer_timeout_fallback=False):
     body = completion_body(prompt, content, name, schema, max_tokens, effort)
-    return send(for_answer(body) if answer else body, deadlines(name, max_tokens))
+    chosen = for_answer(body) if answer else body
+    limits = deadlines(name, max_tokens)
+    if answer_timeout_fallback and chosen["model"] == ANSWER_MODELS["glm"][0]:
+        try:
+            return send(chosen, limits[:1])
+        except RuntimeError as error:
+            if getattr(error, "cause", None) != "timeout":
+                raise
+        return send(body, (12,))
+    return send(chosen, limits)
 
 
 def request_text(prompt, content, max_tokens=1024, effort="low", reasoning_tokens=None, answer=False, timeout=None):

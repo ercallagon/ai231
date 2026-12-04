@@ -12,7 +12,7 @@ from unittest.mock import patch
 from aiohttp.test_utils import TestClient, TestServer
 
 from github_doubles import TOKEN, FakeGitHub
-from me4_voice import agent, github_task, jobs, mcp_reads, site_task, voice_server
+from me4_voice import agent, github_task, jobs, mcp_reads, research, site_task, voice_server
 from test_agent_loop import Script, call
 
 
@@ -91,6 +91,41 @@ class GitHubTaskTests(unittest.TestCase):
         self.assertEqual(job["status"], "completed", job["error"])
         self.assertTrue(self.fake.repos["swift-test/voice-demo"]["private"])
         self.assertEqual(len(planner.seen), 1, "the approved plan is reused, not re-planned")
+
+    def test_one_approval_binds_public_research_branch_path_and_bytes(self):
+        instruction = ("Research cloud computing news this week and publish a Markdown report to a new public "
+                       "GitHub repository named example-weekly on branch briefs- as reports/week.md.")
+        planner = Planner()
+        sources = [{"url": f"https://news.example/{i}", "quote": f"Release {i} shipped.",
+                    "published_date": "2026-12-04"} for i in range(3)]
+        with patch.object(research, "gather", return_value={"evidence": [], "usage": {"credits": 1}}) as gather, \
+                patch.object(research, "select", return_value=(
+                    {"status": "answered", "sources": sources}, 1, None)) as select:
+            job = self.start(instruction, planner, origin="voice")
+            self.assertEqual(job["status"], "awaiting_approval", job["error"])
+            self.assertEqual(self.fake.writes(), [])
+            destination = job["approval"]["plan"]["destination"]
+            self.assertEqual((destination["repository"], destination["branch"], destination["private"]),
+                             ("swift-test/example-weekly", "briefs-", False))
+            jobs.decide(self.db, self.job_id, job["approval"]["id"], True)
+            job = self.run_worker(planner)
+            self.assertEqual(job["status"], "completed", job["error"])
+            gather.assert_called_once()
+            select.assert_called_once()
+        self.assertEqual(planner.seen, [])
+        file = job["result"]["receipts"][0]["files"][0]
+        self.assertEqual(file["path"], "reports/week.md")
+        self.assertNotIn(file["path"], self.fake.files_at("swift-test/example-weekly"))
+        branch = self.fake.files_at("swift-test/example-weekly", "briefs-")
+        content = self.fake.blobs[branch[file["path"]]].decode()
+        self.assertTrue(all(row["url"] in content and row["quote"] in content for row in sources))
+
+    def test_ambiguous_publication_fails_without_writes(self):
+        with self.assertRaisesRegex(ValueError, "one repository"):
+            self.submit("Research computing news and publish a report to repository alpha or repository beta.")
+        job = self.start("Publish a report to GitHub", Planner(summary="Which repository?"))
+        self.assertEqual((job["status"], job["error"]["code"]), ("failed", "publication_unresolved"))
+        self.assertEqual(self.fake.writes(), [])
 
     def test_pages_configuration_needs_explicit_intent_and_verifies_only_settings(self):
         self.fake.add_repo("swift-test/site")

@@ -66,8 +66,8 @@ class TimeAwareResearchTests(unittest.TestCase):
                          {"window_days": None, "recent": True, "years": []})
         self.assertEqual(research.period("Who won the 2026 Senate election in Michigan?", TODAY),
                          {"window_days": None, "recent": False, "years": [2026]})
-        self.assertEqual(research.period("What happened in the markets today?", TODAY)["window_days"], 3)
-        self.assertEqual(research.period("Any rain in Cebu this week?", TODAY)["window_days"], 8)
+        self.assertEqual(research.period("What happened in the markets today?", TODAY)["window_days"], 1)
+        self.assertEqual(research.period("Any rain in Cebu this week?", TODAY)["start"], "2026-11-23")
         for text in ("Explain photosynthesis", "How do I update pip?", "What does update frequency mean?"):
             self.assertEqual(research.period(text, TODAY), {"window_days": None, "recent": False, "years": []}, text)
 
@@ -376,7 +376,7 @@ class FollowUpTests(unittest.TestCase):
         self.assertIsNone(research.release_followup("And when was it released?",
                                                     prior | {"swift": "2.3.2 and 2.2.9"}))
 
-    def test_research_follow_up_offers_the_earlier_public_question_as_a_clause(self):
+    def test_research_follow_up_rewrites_the_public_question_for_the_new_subject(self):
         import sqlite3
         import tempfile
         from contextlib import closing
@@ -394,11 +394,10 @@ class FollowUpTests(unittest.TestCase):
             seen = {}
 
             def router(prompt, content, name, schema, **kwargs):
-                clauses = json.loads(content)["web_clauses"]
-                seen["clauses"] = clauses
-                number = next(int(k) for k, v in clauses.items() if v.startswith("Who won"))
+                seen.update(json.loads(content))
                 return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps({
-                    "route": "web", "answer": "", "document_query": "", "web_clause": number, "task_goal": "",
+                    "route": "web", "answer": "", "document_query": "", "web_clause": 1, "task_goal": "",
+                    "web_rewrite": "Who won the 2026 Senate election in Georgia?",
                     "task_publish": False, "task_edit": False, "action": "", "action_value": "", "task_op": "",
                     "task_ref": ""})}}], "usage": {}}, 2.0
 
@@ -408,8 +407,8 @@ class FollowUpTests(unittest.TestCase):
                                                                            "answer": "", "sources": [],
                                                                            "timing_ms": {}}) as search:
                 agent.turn(str(db), "What about Georgia?", history=history)
-        self.assertEqual(search.call_args.args[0], "Who won the 2026 Senate election in Michigan? What about Georgia?")
-        self.assertIn("What about Georgia?", seen["clauses"].values())
+        self.assertEqual(search.call_args.args[0], "Who won the 2026 Senate election in Georgia?")
+        self.assertEqual(seen["prior_public_question"], history[0]["user"])
 
     def test_a_follow_up_that_names_no_subject_searches_with_the_earlier_question(self):
         import sqlite3
