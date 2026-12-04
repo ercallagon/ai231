@@ -27,9 +27,11 @@ TABLE_SUFFIXES = {".csv", ".xlsx"}
 # The table parse a progressive index records per spreadsheet. A file parsed by an older parser is parsed again on
 # the next ingest (its digest alone would reuse it); nothing else is re-read. 2: title rows, section rows that end at
 # their total, every row label for the planner (round 4).
-PARSER = "3"  # 3: formula results with provenance, unavailable cells, native XLSX charts
+PARSER = "4"  # 4: LARGE/SMALL, Excel text comparison and date arithmetic; 3: formula results with provenance, unavailable cells, native XLSX charts
 OPERATIONS = ("sum", "average", "min", "max", "count", "count_distinct", "list", "change", "row_sum", "row_average")
 ROW_OPERATIONS, MAX_ACROSS = {"row_sum", "row_average"}, 24
+TEXT_DATE_NOTE = ("its formula depends on comparing a date stored as text with a number. As in Excel, that text is not "
+                  "read as a date in the comparison, so a date-based branch (such as an expired test) may not apply.")
 FILTER_OPS = ("eq", "ne", "gt", "ge", "lt", "le", "contains")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS data_tables (id TEXT PRIMARY KEY, path TEXT NOT NULL, digest TEXT NOT NULL,
@@ -230,6 +232,8 @@ def file_tables(path, data):
                 saved = sum(at == index and state == "cached" for (_, at), state in states.items())
                 if computed or saved:
                     column["formula"] = {"computed": spans(computed), "saved": saved}
+                    if dated := [row for row, at in notes.get("text_dates", {}).get(name, ()) if at == index]:
+                        column["formula"] |= {"note": TEXT_DATE_NOTE, "noted": spans(dated)}
             for origin in ("computed", "cached"):
                 table[origin] = {key for key, state in states.items() if state == origin}
             found.append(table)
@@ -265,7 +269,9 @@ def passages(tables):
         summary = "; ".join(f"{c['name']} ({c['type']})" for c in table["columns"])
         cut = " The table was cut at the row limit." if table["truncated"] else ""
         title = "".join(f"{line}. " for line in table.get("title") or [])
-        yield f"{where(table)}columns", f"{title}{len(table['rows'])} data rows. Columns: {summary}.{cut}"
+        warned = "".join(f" {c['name']}: {c['formula']['note']}" for c in table["columns"]
+                         if c.get("formula", {}).get("note"))
+        yield f"{where(table)}columns", f"{title}{len(table['rows'])} data rows. Columns: {summary}.{cut}{warned}"
         rows = table["rows"]
         for first in range(0, len(rows), ROW_GROUP):
             group = rows[first:first + ROW_GROUP]
@@ -852,6 +858,8 @@ def provenance(table, plan, rows):
             notes.append(f"Swift computed {column['name']} from the workbook's formulas, which had no saved result.")
         elif found["saved"]:
             notes.append(f"{column['name']} comes from formula results saved in the workbook.")
+        if any(any(first <= n <= last for n in used) for first, last in found.get("noted", ())):
+            notes.append(f"{column['name']}: {found['note']}")
     return " ".join(notes)
 
 
@@ -1052,6 +1060,22 @@ def row_labels(db, table, index):
 
 
 def answer(db, question):
+    from . import analysis  # imports this module
+
+    cued = bool(analysis.CUES.search(question))
+    if cued:  # joins, ranking and top-N are beyond a single-table plan
+        found = analysis.answer(db, question)
+        if found["status"] == "answered":
+            return found
+    result = single_table_answer(db, question)
+    if not cued and result.get("reason") == "plan_refused" and len(catalog(db)) > 1:
+        found = analysis.answer(db, question)
+        if found["status"] == "answered":
+            return found
+    return result
+
+
+def single_table_answer(db, question):
     started = perf_counter()
     tables = relevant(catalog(db), question)
     if not tables:

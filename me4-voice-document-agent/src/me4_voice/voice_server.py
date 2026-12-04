@@ -495,7 +495,8 @@ class VoiceApp:
         history = self.conversations.history(conversation) if conversation else None
         jobs_db = getattr(self, "jobs_db", None)
         request_id = request_id or uuid4().hex  # also the device action's idempotency key
-        tasks = (lambda task: submit_task(jobs_db, conversation, task, origin, request_id=request_id)) if jobs_db else None
+        tasks = (lambda task: submit_task(jobs_db, conversation, task, origin, request_id=request_id,
+                                          document_db=self.document_db())) if jobs_db else None
         cancelled = threading.Event()  # a cancelled await leaves the thread running; this stops the agent loop
         try:
             result = await asyncio.to_thread(agent.turn, self.document_db(), question, self.bge_model,
@@ -891,7 +892,7 @@ async def research_query(request):
     return web.json_response(result)
 
 
-def submit_task(jobs_db, conversation, task, origin="voice", *, request_id=None):
+def submit_task(jobs_db, conversation, task, origin="voice", *, request_id=None, document_db=None):
     """Submit a task to the existing durable queue."""
     if task.get("kind") == jobs.KIND:
         request = {"question": task["question"], "domains": task["domains"], "first_party": task["first_party"],
@@ -905,6 +906,8 @@ def submit_task(jobs_db, conversation, task, origin="voice", *, request_id=None)
             request["conversation_id"] = conversation
         if task.get("evidence"):
             request |= {"evidence": task["evidence"], "gaps": task.get("gaps", [])}
+        if document_db:  # recorded before the job is queued, so the worker can compute from the current index
+            jobs.set_document_index(jobs_db, Path(document_db).resolve())
         return jobs.get(jobs_db, jobs.submit_task(jobs_db, github_task.KIND, request)) | {"origin": origin}
     return submit_site_task(jobs_db, conversation, task, origin)
 

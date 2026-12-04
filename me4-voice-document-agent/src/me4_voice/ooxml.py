@@ -317,6 +317,8 @@ def xlsx_sheets(data, max_rows, max_columns, notes=None, *, evaluation_datetime=
                 results[key] = book.result(key)
             if results[key][0] != "unavailable":
                 book.done.setdefault(key, results[key][1])
+        for name, row, column in book.text_dates:
+            notes.setdefault("text_dates", {}).setdefault(name, set()).add((row, column))
         shown = {name: dict(found) for name, found in cells.items()}  # charts read formula results, never placeholders
         for (name, row, column), (state, value) in results.items():
             shown[name][row, column] = UNAVAILABLE if state == "unavailable" else (
