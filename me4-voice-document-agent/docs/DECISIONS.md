@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Verify derived figures from structured calculations (2026-12-04)
+
+Arithmetic is requested as source-linked operands and allowlisted steps, executed locally, instead of parsed from prose. Operands must be in their cited unit, results must reproduce, raw parts and wholes must share a unit, and the existing sentence checks and scope review still apply; they were not relaxed. `ME4_STRUCTURED_CALC=0` is the rollback.
+
 ## Owner profile, prose excerpt length and turn deadline (2026-12-04)
 
 The owner profile is a private local file, separate from conversation and task memory, used only for identity answers and the owner's own website, so personal facts do not ride along with other requests. Prose passages reach the model up to 6,000 characters because answers past 3,000 failed; table groups stay at 3,000. Interactive turns end within 60 s of provider time; background work keeps its limits. Medium reasoning is not used.

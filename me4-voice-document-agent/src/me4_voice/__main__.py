@@ -331,13 +331,15 @@ def written(question, evidence, *, compare_sources=False):
     """A verified written answer over the retrieved passages, with each quote cited by file and locator. In-depth
     questions get cited sentences (cited.answer: each sentence checked on its own citations, a short spoken lead);
     agreement questions keep grounded's attributed two-source comparison."""
-    from . import cited as cited_answers, grounded  # grounded -> agent_loop -> agent imports this module
+    from . import cited as cited_answers, grounded, structured_calc  # grounded -> agent_loop -> agent imports this module
 
     rows = {row["id"]: row for row in evidence}
     passages = [{"id": row["id"], "text": row["text"], "document": row["path"], "label": f"{Path(row['path']).name}, {row['locator']}"}
                 for row in evidence]
     result = (grounded.answer(question, grounded.Evidence(passages), style="complete", compare_sources=True)
-              if compare_sources else cited_answers.answer(question, grounded.Evidence(passages)))
+              if compare_sources else
+              cited_answers.calculated_answer(question, grounded.Evidence(passages)) if structured_calc.enabled(question)
+              else cited_answers.answer(question, grounded.Evidence(passages)))
     usage = {"calls": result["usage"]}
     if result["status"] != "answered":
         return abstain(result["reason"] or "insufficient_evidence") | ({"answer": UNALIGNED_SERIES} if result[

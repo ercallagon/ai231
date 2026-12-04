@@ -1,5 +1,35 @@
 # Submission checkpoint
 
+## Structured calculations recover refused numerical answers (2026-12-04, WSL)
+
+**Change.** `structured_calc.py` and `cited.calculated_answer`; design in [CONTEXT-ENGINEERING.md](CONTEXT-ENGINEERING.md#14-structured-calculations).
+
+**Baseline reconciled.** 3/16 and 4/16 were two separate live runs of the same Low configuration on the same eight cases (the reasoning comparison, and the first pass of the rewrite trial). Pooled: 7/32. One of the eight cases (certificate dates) does not match the calculation test and stays on the prose path; on the other seven, the ones this change affects, the same runs released 1/14 and 2/14 correctly, 3/28 pooled.
+
+**Live, same route and evidence.** Correct means released and matching the expected figures. The code was tightened between rounds, so rounds are not pooled.
+
+| Round | Saved cases on the changed path (7 per draw) | Fresh answerable | Fresh controls with a false claim | p50 turn | Cost per turn |
+| --- | --- | --- | --- | --- | --- |
+| Earlier prose path | 3/28 | 1/5 | 0 of 4 | 3.0 s saved, 2.5 s fresh | $0.00005 fresh |
+| First structured version, 2 draws | 13/14 (11 with every expected citation) | 4/5 | 0 of 4 | 4.0 s, 2.6 s | $0.00012, $0.00007 |
+| Wrong step withheld the whole answer | 4/10 | 5/9 | 0 of 4 | 7.9 s, 3.5 s | $0.00013, $0.00006 |
+| Final step handling | 4/6, then the spending ceiling | not run | not run | 8.8 s | $0.00014 |
+
+The middle round stopped on a rate limit and the last on the spending ceiling, so their denominators are short. The later rounds coincided with HTTP 429s and slower replies on every path (a prose turn took 8.8 s), so their latency does not isolate the change. One control answer in the first round matched a causal pattern only inside its statement that no cause is given.
+
+**Final code, offline.** Replaying every saved structured reply to an answerable case, with the scope review replaced by accept-all: 32 of 44 released, all 32 matching the expected figures. A live review can only release fewer.
+
+**False acceptance.**
+- Injected errors in 18 correct replies, review accept-all: invented operand, wrong citation, typed figure, added cause and unsupported "rose to" were released 0 of 18 each. A corrupted result was never printed; 2 answers still released their other sentences.
+- Live review, 10 sourced but wrong calculations (target or design figure as actual, wrong year, swapped or cross-entity rows, inverted comparison, sum called surplus), 2 draws: 20/20 refused by the final code. Before the pairing rule, one supplier's defects over another's shipments was released in both draws.
+- A malformed placeholder released as literal text was found in replay and is now refused.
+
+**Not shown.** A live release rate for the final code over the full set; ordinary-corpus numerical questions; the Pi. The most frequent remaining refusal is a trend sentence without "from A to B". Cases are synthetic.
+
+**Tests.** Cited, calculation, table, report, agent, benchmark-adapter, voice and new tests: 303 passed, 1 skipped, 111 subtests, no external connections. Full suite not run.
+
+**Spend** $0.0077 billed; with 4 unsettled reservations (rate limit or interrupted) held in full, $0.0298 of $0.03. Raw replies, controls and the ledger are under ignored `scratch/numeric-recovery-20261204/`.
+
 ## Final context, personalization and responsiveness changes (2026-12-04, WSL)
 
 **Accepted.**

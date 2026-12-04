@@ -280,6 +280,19 @@ Raw correctness is a pattern check on the reply. The setting is sent and billed 
 
 The shortfall is release. Correct derived figures are refused when the model writes arithmetic in a form the checker cannot execute. Two repairs were tried and **rejected**: a checker-fed rewrite (4/16 to 6/16 released, median 2.5 to 4.4 s) and adding the calculation instructions to more questions (2/16 released). A structured calculation plan in the generator's output is the untested next step. These are synthetic cases chosen to need arithmetic, not a release rate for ordinary questions.
 
+## 14. Structured calculations
+
+Since `bdf396a`, a written document answer whose question needs arithmetic (`structured_calc.QUESTION`, with evidence reasoning on) uses one JSON reply: operands, steps and sentences. `ME4_STRUCTURED_CALC=0` restores the prose path. Other questions and the benchmark adapter are unchanged.
+
+| Check | Rule |
+| --- | --- |
+| Operand | written in the one unit it cites; a percentage must be written as one there |
+| Step | one of 15 allowlisted operations executed with Decimal; the model's result must reproduce within rounding (0.5%). A failed step cannot be printed or built on |
+| Pairing | a raw part and whole (percent, ratio), or value and weight, come from the same unit; sums and differences need matching units of measure |
+| Sentence | computed figures are placeholders; the existing per-sentence checks (figures, bounds, series, causal, trend, attribution) are unchanged, and every released sentence goes to the existing scope review. If the first sentence fails, nothing is released |
+
+The reply is requested as text and parsed. With the provider's schema-constrained output, string fields came back corrupted in 5 of 7 replies. There is still one generation call and one review call. [STATUS.md](STATUS.md) has the measurements. Limits: operand choice (entity, period, actual or target) rests on the scope review, which is a model; a part and whole stated in different units are refused even when legitimate; trend words need "from A to B" in the sentence; date arithmetic is not covered.
+
 ## Reproducing the figures
 
 Token and latency tables were aggregated from `settle` records in `spend*.jsonl` ledgers and from `routing_usage` and agent `usage` records under the ignored `scratch/` directory, deduplicated by identical values. Raw traces are local and not in Git, so an outside reader can check configured values from source but not the observed distributions. Excerpt shares count `evidence` rows in the named SQLite indexes.

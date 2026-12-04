@@ -15,12 +15,13 @@ next verified details' evidence when the source independently supports the lead.
 support a sentence, as it asserts which quotes do in grounded. Swift checks figures against each sentence's citations.
 """
 
+import json
 import os
 import re
 from decimal import Decimal
 from pathlib import Path
 
-from . import calculation, semantic, openrouter
+from . import calculation, semantic, openrouter, structured_calc
 from .agent_loop import UNIT_CONSTANTS, arithmetic, figures, support_figures
 from .grounded import (CONTEXT_DATE, NEGATION, QUALIFIER, Evidence, accounting_negatives, check, comparable,
                        constants_only_scale, dropped_bounds, detached_figures, figures_supported, normalized, paired_series,
@@ -404,6 +405,77 @@ def scope_lines(ids, table, evidence, *, web=False):
         label = evidence.passages[source].get("label") or source
         lines.append(f"{label}\n" + "\n".join(dict.fromkeys(context)))
     return list(dict.fromkeys(lines))
+
+
+def calculated_answer(question, evidence, *, context="", max_tokens=4000):
+    """answer() for questions that need arithmetic: one structured reply, executed and checked by structured_calc,
+    then each sentence verified on its cited units and operands and reviewed for scope. A wrong operand withholds the
+    whole answer; a wrong result withholds the sentences using it, and everything if the direct answer does."""
+    table, shown = units(evidence)
+    content = [{"type": "text", "text": f"Question: {question}\n" + (f"Context: {context}\n" if context else "")
+                + "\nEvidence:\n" + shown}]
+    data, _ = openrouter.request_text(structured_calc.PROMPT, content, max_tokens=max_tokens, answer=True)
+    usage, raw = [data.get("usage")], None
+    try:
+        choice = data["choices"][0]
+        raw = choice["message"]["content"]
+        reply = structured_calc.parse(raw) if choice["finish_reason"] == "stop" else None
+        if reply["abstain"]:
+            return abstained("insufficient_evidence", usage, raw)
+        known = structured_calc.execute(reply, table, question)
+        drafted = reply["sentences"][:structured_calc.MAX_SENTENCES]
+        drafted = [(str(item["text"]), [str(u).strip("[] ") for u in item["units"]]) for item in drafted]
+    except (KeyError, IndexError, TypeError, AttributeError, json.JSONDecodeError):
+        return abstained("invalid_model_response", usage, raw)
+    except (ValueError, ArithmeticError):
+        return abstained("unsupported_calculation", usage, raw)
+    released, sources, checked, gaps, scoped = [], [], [], [], {}
+    for text, ids in drafted:
+        names = structured_calc.PLACEHOLDER.findall(text)
+        # A yes/no is not a figure, and braces that are not a known step id ("{-r7}") must never be spoken.
+        if (any(name not in known or isinstance(known[name][1], str) for name in names)
+                or re.search(r"[{}]", structured_calc.PLACEHOLDER.sub("", text))):
+            checked.append({"sentence": text, "units": ids, "calculation": "", "reason": "unsupported_calculation"})
+            continue
+        sentence = clean(structured_calc.substitute(text, known))
+        if not sentence:
+            continue
+        if gap(sentence, ids, question):
+            checked.append({"sentence": sentence, "units": ids, "calculation": "", "reason": None, "gap": True})
+            released.append(sentence)
+            gaps.append(sentence)
+            continue
+        # A result written as digits counts only when it is exactly a result executed above.
+        used = list(dict.fromkeys([*names, *(n for n, v in known.items()
+                                             if not isinstance(v[1], str) and figures(v[0]) <= figures(sentence)
+                                             and len(v[3]) > 1)]))
+        cited_ids = list(dict.fromkeys([*ids, *(u for n in used for u in known[n][3])]))
+        computed = set().union(*(figures(known[n][0]) | figures(known[n][0].lstrip("-")) for n in used))
+        formula = "; ".join(f"{n} = {known[n][4]} = {known[n][0]}" for n in used)
+        verified, reason = verify(sentence, cited_ids, "", table, question, scaled=computed)
+        checked.append({"sentence": sentence, "units": cited_ids, "calculation": formula, "reason": reason})
+        if verified:
+            scoped[len(checked) - 1] = (sentence, scope_lines(cited_ids, table, evidence), formula)
+            released.append(sentence)
+            sources += [s for s in verified if s["unit"] not in {x["unit"] for x in sources}]
+    if scoped:  # every sentence, with figures or not: a comparison in words is a claim about the calculation too
+        positions = list(scoped)
+        accepted = semantic.scope(question, list(scoped.values()), usage, context)
+        for offset, position in enumerate(positions):
+            if offset not in accepted:
+                checked[position]["reason"] = "unsupported_scope"
+    if checked and not checked[0].get("gap") and checked[0]["reason"]:
+        released, sources = [], []  # without its direct answer the rest would read as one
+    else:
+        refused = {c["sentence"] for c in checked if c["reason"]}
+        released = [s for s in released if s not in refused]
+        kept = {i for c in checked if c["reason"] is None for i in c["units"]}
+        sources = [s for s in sources if s["unit"] in kept]
+    if not sources:
+        return abstained("unsupported_answer", usage, raw, checked)
+    text = joined(released)
+    return {"status": "answered", "answer": text, "spoken_answer": spoken(text), "sources": sources, "reason": None,
+            "usage": usage, "model_requests": len(usage), "replies": [raw], "checked": checked}
 
 
 def answer(question, evidence, *, context="", max_tokens=4000, effort=None, reasoning_tokens=None):
