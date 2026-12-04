@@ -3,7 +3,7 @@
 import json
 from unittest.mock import patch
 
-from me4_voice import github_task, jobs, openrouter, report
+from me4_voice import agent, github_task, jobs, openrouter, report
 from test_github_task import GitHubTaskTests, Planner
 
 EVIDENCE = [{"id": "E-1", "path": "/private/originals/plan.md", "locator": "lines 4–4",
@@ -60,3 +60,10 @@ del GitHubTaskTests
 def test_a_report_from_named_documents_is_recognized():
     assert report.OWN_DOCUMENTS.search("From my Harbourline documents, write a report")
     assert not report.OWN_DOCUMENTS.search("Open an issue asking for my report")
+
+
+def test_building_a_website_after_a_document_lookup_needs_no_web_source():
+    ask = "From my documents, look up Q3 revenue in one search, then build a website and publish it."
+    assert agent.site_dependencies(ask) == {"documents"}
+    assert agent.site_dependencies("Check the vendor website, then build a page.") == set()
+    assert "web" in agent.site_dependencies("Search the web for prices, then build a website.")

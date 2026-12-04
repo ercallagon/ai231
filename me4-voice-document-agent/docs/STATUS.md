@@ -1,5 +1,15 @@
 # Submission checkpoint
 
+## Staged report-then-Pages qualification (2026-12-04, WSL): Stage 1 PASS with defects, Stage 2 FAIL
+
+New hard ceiling $0.05; OpenRouter billed $0.041398 on two synthetic documents through the turn API and durable worker.
+
+- **Stage 1 PASS.** Swift created public `ercallagon/swift-me4-demo-qualification` and committed `report.md` (commit `acdd4eb`), read back anonymously. Totals and percentage changes are correct and all six excerpts are cited. **Defects in the published file:** it says the source does not label the Tallinn vacancies a risk, although they sit under the plan's Risks heading; it calls satisfaction "strong" without support; the defect-rate chart image is not covered. The independent review passed all three.
+- Getting there took a new report path (`fc6365e`, `c980251`) and two refused drafts: an action listed as a risk, then a false positive on a verbatim action (`50d6783`, `0774c37`).
+- **Stage 2 FAIL.** One turn, no task queued: two `start_site_task` refusals (figures such as `5.1m` read as unverified `5`; then "look up ... then build a website" read as requiring web evidence). Pages, website verification and the follow-up were not run; the remaining $0.0086 could not fund another turn and build.
+- Fixed offline only: the web-evidence false positive and a writer/reviewer instruction that section headings classify excerpts. The `5.1m` figure parsing is open.
+- The first analysis turn answered only the risk half of a two-part question (45 s, 32 s of it routing).
+
 ## Integrated document-to-GitHub qualification (2026-12-04, WSL): FAIL, nothing published
 
 Live run through the conversational turn API and the durable worker, from `3712a28`, on two synthetic Harbourline documents. OpenRouter billed $0.025366 of a hard $0.03 ceiling (22 calls).

@@ -786,7 +786,9 @@ BUILD_SITE = re.compile(r"\b(?:build|make|create|generate|design)\b[^.!?]{0,100}
 SITE_DOC_READ = re.compile(r"\b(?:uploaded|indexed|local (?:files?|documents?)|(?:my|our)\s+(?:files?|documents?|"
                            r"handbook|manual|report|spreadsheet|csv)|(?:from|according to)\s+(?:this|the)\s+"
                            r"(?:handbook|manual|report|document|spreadsheet|csv))\b", re.I)
-SITE_WEB_READ = re.compile(r"\b(?:research|search|look up|check)\b[^.!?]{0,45}\b(?:web|online|sources?|website)\b|"
+# "Look up my figures, then build a website" asks for no web source: a build verb in between breaks the phrase.
+SITE_WEB_READ = re.compile(r"\b(?:research|search|look up|check)\b"
+                           r"(?:(?!\b(?:build|make|create|generate|design)\b)[^.!?]){0,45}\b(?:web|online|sources?|website)\b|"
                            r"\b(?:web research|public sources?)\b", re.I)
 
 
