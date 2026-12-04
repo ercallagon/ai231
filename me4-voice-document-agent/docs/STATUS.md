@@ -1,5 +1,13 @@
 # Submission checkpoint
 
+## Overnight evaluation and handoff (2026-12-05)
+
+The frozen Swift 1.3.21 release (`2e6b1df226e4`) remains the demonstration build; its protected 1.3.20 rollback and installed configuration are preserved. The 2026-12-04 Pi acceptance and focused candidate results are curated in [EVALUATION.md](EVALUATION.md). These are release acceptance checks, not a scored academic benchmark.
+
+The official class-v1 benchmark was not run. The evaluation host has the `me4-rag-bench` source but no installed `crb` runtime, release dependency environment, BGE-small asset, or configured provider credentials. A full official run is estimated above this task's $0.75 inference ceiling before judge costs. No new provider calls, Tavily searches, Pi contact, bundle build or runtime change was made. Historical scored panels remain tied to their recorded revisions and are not attributed to 1.3.21.
+
+The report and core documentation now make the release state, evidence labels, exact models, source boundaries, publication verification and remaining physical voice/benchmark gates explicit. Keep 1.3.21 for the demonstration; do not promote an untested runtime change. The formal benchmark, physical voice measures and optional PDF/DOCX/JSON export formats remain follow-up work.
+
 ## Swift 1.3.21 installed qualification (2026-12-04)
 
 The standard updater downloaded and checksum-verified the code-only bundle from GitHub, then installed `2e6b1df226e41bca76932cb05d09fe23dccaaa96` from `me4-capability-rc-2e6b1df226e4`. Main's release manifest is `a26a5bf282381ce1d2e4710f2b5d58c84d4de5c6`. Code-only SHA-256 `bcaf3043e99f6e57c10b1aadd203f7ae071a91497c8c3082905067f7e995d053`. The single cached full build passed the 140-wheel ARM64/cp313 hash-locked dry run with SHA-256 `826cf99474304a78082c7ccb73e1626bc8a6c561e9f825cc650164c657b7ff55`. Pi checksum review passed. Rollback stays available at `20261204-233821-before-2e6b1df226e4` for 1.3.20 `7ead610b1344`.
