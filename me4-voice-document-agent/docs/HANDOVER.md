@@ -1,5 +1,24 @@
 # Handover: Swift ME4 after the first Pi live acceptance
 
+## Owner demo handoff — Swift 1.3.14 (2026-12-04)
+
+The owner-approved GitHub-to-Pi update is installed. Source tag: `me4-capability-rc-0da9eae2b8d9` at `0da9eae2b8d9cf171cd0db9ff1587c56a7c40aed`; release-manifest commit: `bb336b16618113e601fa2be6bebcaf00eb12ba2e`. Code-only bundle SHA-256: `7ea2f0bcb888dd00533876f9adfacad9c127332c6f9003a3f50eb4e2fdaf87f6`; full ARM64 bundle SHA-256: `25ce896f3797868c92af6af9ddaf8f7c2bc101b1fec86738831cf94d7e99abe8`. Both reproduce as recorded in [STATUS](STATUS.md). No binary release asset or wheel bundle was published.
+
+Pi installation uses the existing Python 3.13.5 environment and pinned INT8 model. `swift doctor --offline` passed, `ME4_STRUCTURED_CALC=1`, credentials and TLS CA remain, and the updater backup `var/runtime/backups/20261204-192846-before-0da9eae2b8d9` is the rollback target. All ME4 services are stopped, boot start is off, and the previous Pi-qualified `a971b6ef1304` install can be restored with `swift rollback`.
+
+### Owner operation
+
+```bash
+cd ~/ai231/me4-voice-document-agent
+swift start                        # manual hands-free start; prints hostname URL and current IP
+swift status                       # current URL/IP, service state, readiness, temperature
+swift stop                         # stop Swift and release audio devices
+```
+
+Open `https://rpi5.local:8765/` in the same browser to keep one origin as networks change. If mDNS does not resolve on a phone hotspot, find `rpi5` in the hotspot's connected-device list and open the IP URL printed by `swift start` or `swift status`. If Swift remained running across the network switch, run `swift restart` to refresh the IP certificate. No reinstall or configuration edit is needed. Keep boot start disabled.
+
+The same-browser cookie persistence check did not complete: the Pi Chromium DevTools connection stalled on page navigation, so do not represent it as passed. The 30-day authenticated cookie remains enabled. Physical microphone, wake, Deepgram, speaker/TTS and barge-in checks also remain for the owner. Do not ingest the professor archive before the owner does so.
+
 ## Final source, oracle and evidence-packing checks (2026-12-02, laptop)
 
 Keep production-code checkpoint `4ae88a3` and frozen 1.3.13. The SetR prototype remains rejected. This follow-up added three diagnostics without changes to code, indexes or official evaluation records.

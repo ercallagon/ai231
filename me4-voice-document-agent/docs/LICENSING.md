@@ -16,7 +16,7 @@ Licence metadata was read from the installed wheels (`importlib.metadata`, 2026-
 | `soxr` 1.0.0 (Pipecat resampling) | LGPL-2.1-or-later | Used unmodified as a library |
 | `certifi`, `tqdm`, `orjson` | MPL-2.0 (partly dual-licensed) | File-level copyleft; used unmodified |
 
-`py-rust-stemmers` 0.1.8 has no metadata, but its licence file is MIT. The Git repository contains no third-party code or wheels. The wheel bundle that `build_release.py` makes is copied only to the operator's own Pi.
+`py-rust-stemmers` 0.1.8 has no metadata, but its licence file is MIT. The Git repository contains no third-party code or wheels. The wheel bundle that `build_release.py` makes is copied only to the operator's own Pi; the 1.3.14 publication includes source and checksum metadata only, with no public ARM64 bundle, model, or dependency wheels.
 
 ## Models and data files (downloaded at install, never committed)
 
