@@ -1,5 +1,7 @@
 """Failures seen in the 2026-12-04 qualification pass, rebuilt on synthetic data."""
 
+import sqlite3
+
 import pytest
 
 from me4_voice import analysis, tables, visual
@@ -39,3 +41,18 @@ def test_a_plan_that_drops_a_stated_condition_is_refused():
         analysis.check_condition({"abstain": False, "filters": []}, question)
     analysis.check_condition({"abstain": False, "filters": [{"column": "gap"}]}, question)
     analysis.check_condition({"abstain": False, "filters": []}, "List every item with its stock")
+
+
+def test_a_filter_cannot_compare_a_number_with_a_column_name(tmp_path):
+    db = sqlite3.connect(":memory:")
+    tables.ensure_schema(db)
+    source = tmp_path / "stock.csv"
+    source.write_text("Item,Stock,Level\nA,1,5\nB,9,5\n")
+    tables.store(db, str(source), "d", tables.file_tables(source, source.read_bytes()), lambda *_: "t1")
+    catalog = tables.catalog(db)
+    plan = {"abstain": False, "table": catalog[0]["id"],
+            "join": {"table": "", "column": "", "other_column": "", "type": "inner"}, "derived": [],
+            "filters": [{"column": "Stock", "op": "lt", "value": "Level"}], "group_by": [], "measures": [],
+            "columns": ["Item"], "sort": [], "limit": 0}
+    with pytest.raises(analysis.Refused):
+        analysis.run(db, catalog, plan)

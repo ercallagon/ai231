@@ -358,6 +358,10 @@ def run(db, catalog, plan, today=None):
         name = known(f["column"])
         if any(r[name] == ooxml.UNAVAILABLE for _, r in rows):
             raise Refused(f"{name} has rows without a trustworthy value.")
+        if f["op"] in {"gt", "ge", "lt", "le"} and (f["value"] in types or (
+                types[name] in {"number", "mixed"} and tables.number(f["value"]) is None)):
+            # Compared as text, "12" lt "Reorder Point" is true for every row (live 2026-12-04).
+            raise Refused("A condition cannot compare with another column or text. Derive the difference and filter it against 0.")
     either = tables.alternatives(plan["filters"])  # two eq values on one column mean either, as in single tables
     rows = [(n, r) for n, r in rows if all(
         tables.matches(r[f["column"]], types[f["column"]], f["op"], f["value"])

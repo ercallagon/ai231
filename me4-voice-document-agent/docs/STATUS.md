@@ -4,7 +4,7 @@
 
 - Injected questions through the authenticated Pi turn API exposed wrong or missing answers for a cross-workbook overlap asked as "both stores", derived-column and blank-cell conditions, a two-item price basket, a filtered CSV export that wrote every row, and organization-chart reporting lines. The fixes passed on a loopback candidate on the Pi, checked against values computed independently from the originals. Corpus-derived evidence stays private and ignored.
 - Still open: provider timeouts that add 20 to 60 s to some turns, combined document and web answers, full prerequisite chains that cross curriculum pages, multi-measure comparison reports routed to document text, and some basket wordings that abstain. Physical voice acceptance was not tested. No live GitHub publication was run.
-- 1.3.18: the installed 1.3.17 once exported every row for a below-threshold CSV that had passed on the candidate. The analysis plan is now refused and retried when a stated threshold has no filter.
+- 1.3.18: the installed 1.3.17 once exported every row for a below-threshold CSV that had passed on the candidate. The cause was a filter comparing a number with a column name as text. Such filters, and plans that drop a stated threshold, are now refused and retried. **1.3.18 is committed locally and not published or installed**; 1.3.17 remains the published and installed release.
 - Tests: focused table, analysis, agent and visual tests plus new synthetic regression tests passed. No full regression.
 
 ## Swift 1.3.16 demonstration qualification (2026-12-04)
