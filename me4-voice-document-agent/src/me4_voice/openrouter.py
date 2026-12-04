@@ -284,8 +284,9 @@ def stream_completion(prompt, content, name, schema, on_content, max_tokens=1024
              "first_content_ms": first} | ({"provider": served} if served else {}), (perf_counter() - started) * 1_000)
 
 
-def request_tools(messages, tools, max_tokens=1024):
-    """One tool-calling step on the same model and provider policy (the agent route's only model call)."""
+def request_tools(messages, tools, max_tokens=2048):
+    """One tool-calling step on the same model and provider policy (the agent route's only model call).
+    Live 2026-12-04: a start_site_task call carrying gathered facts ran out at 1,024 tokens (finish "length")."""
     return post({
         "model": MODEL,
         "provider": provider(),
