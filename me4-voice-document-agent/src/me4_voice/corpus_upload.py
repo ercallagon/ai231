@@ -53,7 +53,7 @@ def trusted_package(digest):
     return bool(digest and re.fullmatch(r"[0-9a-f]{64}", approved) and digest == approved)
 
 
-def coverage(db_path):
+def coverage(db_path, *, model_digest=None):
     if not db_path.is_file():
         return None
     try:
@@ -61,6 +61,10 @@ def coverage(db_path):
             db.row_factory = sqlite3.Row
             db.execute("BEGIN")
             if not progressive.enabled(db):
+                return None
+            if model_digest is not None and not db.execute(
+                "SELECT 1 FROM progressive_config WHERE key='model' AND value=?", (model_digest,),
+            ).fetchone():
                 return None
             status = progressive.status(db)
             status["indexed_files"] = db.execute(
@@ -159,7 +163,10 @@ class CorpusUpload:
         if package_digest := self.active.get("package_sha256"):
             if trusted_package(package_digest) != (self.active["package"] == "approved"):
                 return False
-        snapshot = coverage(self.active_db)
+        # A model switch keeps the old corpus searchable, but an explicit upload
+        # must build the new index with the currently configured model.
+        model_digest = progressive.asset_digest(self.bge_model, progressive.MODEL_FILES)
+        snapshot = coverage(self.active_db, model_digest=model_digest)
         return bool(snapshot and snapshot["state"] == "ready" and not snapshot["failures"]
                     and (snapshot["passages"] or snapshot["visual_pages"]))
 

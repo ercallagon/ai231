@@ -1,6 +1,7 @@
 import asyncio
 from io import BytesIO
 import json
+from pathlib import Path
 import sqlite3
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -125,6 +126,10 @@ def test_duplicate_upload_reopens_ready_index_and_only_approved_package_is_used(
         root = tmp_path / "uploads"
         baseline = tmp_path / "baseline.sqlite"
         stages = []
+        model = tmp_path / "bge"
+        model.mkdir()
+        for name in progressive.MODEL_FILES:
+            (model / name).write_bytes(b"fp16")
 
         async def run_stage(args, folder, *, indexing=False):
             stages.append(args)
@@ -132,7 +137,10 @@ def test_duplicate_upload_reopens_ready_index_and_only_approved_package_is_used(
             if not indexing:
                 return zip_intake.extract_zip(folder / "archive.zip", originals)
             with progressive.writer(folder / "documents.sqlite") as db:
-                progressive.publish_native(db, originals, {"root": str(originals)})
+                active_model = Path(args[args.index("--bge-model") + 1])
+                progressive.publish_native(db, originals, {
+                    "root": str(originals), "model": progressive.asset_digest(active_model, progressive.MODEL_FILES),
+                })
                 with db:
                     db.execute("INSERT INTO progressive_vectors SELECT id, X'00' FROM evidence")
                 return progressive.status(db)
@@ -143,7 +151,7 @@ def test_duplicate_upload_reopens_ready_index_and_only_approved_package_is_used(
             output.writestr(zip_intake.PACKAGE_NAME, "untrusted supplied evidence")
         data = buffer.getvalue()
         monkeypatch.delenv("ME4_TRUSTED_KNOWLEDGE_SHA256", raising=False)
-        uploads = CorpusUpload(root, baseline, tmp_path, tmp_path)
+        uploads = CorpusUpload(root, baseline, tmp_path, model)
         monkeypatch.setattr(uploads, "run_stage", run_stage)
         async with asynccontextmanager(uploads.lifecycle)(None):
             await uploads.receive(request(data))
@@ -152,7 +160,7 @@ def test_duplicate_upload_reopens_ready_index_and_only_approved_package_is_used(
             assert uploads.record["package"] == "ignored_unapproved"
             assert "--seed" not in stages[-1]
 
-        uploads = CorpusUpload(root, baseline, tmp_path, tmp_path)
+        uploads = CorpusUpload(root, baseline, tmp_path, model)
         monkeypatch.setattr(uploads, "run_stage", run_stage)
         async with asynccontextmanager(uploads.lifecycle)(None):
             answer = await uploads.receive(request(data))
@@ -167,6 +175,24 @@ def test_duplicate_upload_reopens_ready_index_and_only_approved_package_is_used(
             assert prior.is_file()
             with sqlite3.connect(uploads.active_db) as db:
                 assert db.execute("SELECT text FROM evidence").fetchone()[0] == "The current cutoff is 41 seconds."
+
+        int8 = tmp_path / "bge-int8"
+        int8.mkdir()
+        for name in progressive.MODEL_FILES:
+            (int8 / name).write_bytes(b"int8" if name.endswith(".onnx") else b"fp16")
+        before = uploads.active_db
+        uploads = CorpusUpload(root, baseline, tmp_path, int8)
+        monkeypatch.setattr(uploads, "run_stage", run_stage)
+        async with asynccontextmanager(uploads.lifecycle)(None):
+            answer = await uploads.receive(request(data))
+            assert json.loads(answer.text)["id"] != before.parent.name
+            await uploads.task
+            assert before.is_file()
+            assert uploads.active_db.parent.name == json.loads(answer.text)["id"]
+            with sqlite3.connect(uploads.active_db) as db:
+                assert db.execute("SELECT value FROM progressive_config WHERE key='model'").fetchone()[0] == (
+                    progressive.asset_digest(int8, progressive.MODEL_FILES)
+                )
 
     asyncio.run(exercise())
 

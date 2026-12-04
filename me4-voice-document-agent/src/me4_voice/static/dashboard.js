@@ -674,7 +674,7 @@ async function refreshStatus() {
     lastDevices = await api("/api/devices").catch(() => null);
     statusCurrent = true;
     $("upload-panel").hidden = !lastStatus.documents.uploads_enabled;
-    $("document-manager").hidden = !lastStatus.documents.management_enabled;
+    $("document-manager").hidden = !lastStatus.documents.inventory_enabled;
     const captionBudget = lastStatus.documents.caption_budget_usd || 0;
     $("visual-caption-option").hidden = !captionBudget;
     $("visual-caption-budget").textContent = `$${captionBudget}`;
@@ -714,6 +714,8 @@ function formatBytes(bytes) {
 
 function renderManagedDocuments(data) {
   const files = data.files || [], task = data.task || {}, summary = data.summary || {};
+  $("document-add").hidden = !data.can_add;
+  $("document-action").hidden = !data.can_remove;
   const busy = ["receiving", "running"].includes(task.state) || managedBusy;
   $("add-document").disabled = busy || !data.can_add || !managedFile.files.length;
   $("document-operation").textContent = task.state === "running" || task.state === "receiving"
@@ -721,7 +723,7 @@ function renderManagedDocuments(data) {
       `native ${summary.native_done || 0}/${summary.native_total || 0} · ` +
       `OCR ${summary.ocr_done || 0}/${summary.files || 0} complete · ` +
       `vectors ${summary.vectors || 0}/${summary.embeddable || 0} (${summary.vector_percent || 0}%)`
-    : `${files.length} indexed file${files.length === 1 ? "" : "s"} · ` +
+    : `${files.length} file${files.length === 1 ? "" : "s"} · ` +
       `Text search ${summary.text_ready ? "ready" : "not ready"} · ` +
       `Hybrid search ${summary.hybrid_ready ? "ready" : "not ready"}`;
   const progress = $("document-progress");
@@ -737,7 +739,7 @@ function renderManagedDocuments(data) {
         : Math.round(66 + 34 * vectors);
   }
   const taskError = task.error;
-  $("document-manager-error").textContent = taskError || "";
+  $("document-manager-error").textContent = taskError || data.error || "";
   const rows = files.map((file) => {
     const detail = file.error ? el("div", { class: "document-error", text: `Error: ${file.error}` }) : null;
     const remove = el("button", { class: "button", type: "button", text: "Remove", disabled: busy,
@@ -747,14 +749,14 @@ function renderManagedDocuments(data) {
       el("td", {}, el("strong", { text: file.name }), detail),
       el("td", { text: formatBytes(file.size) }),
       el("td", { text: file.status }),
-      el("td", {}, remove));
+      data.can_remove ? el("td", {}, remove) : null);
   });
   if (!rows.length) rows.push(el("tr", {}, el("td", { colspan: "4", class: "muted", text: "No indexed files." })));
   $("document-list").replaceChildren(...rows);
 }
 
 async function pollManagedDocuments() {
-  if (managedPolling || currentView !== "documents") return;
+  if (managedPolling || currentView !== "documents" || !lastStatus?.documents.inventory_enabled) return;
   managedPolling = true;
   try {
     const response = await fetch("/api/documents");
@@ -903,6 +905,9 @@ function renderUpload(record) {
         messages.push(`OCR checkpoints cover ${snapshot.ocr.examined} pages or files, with ${snapshot.ocr.attempted} images processed.`);
       }
     }
+    if (snapshot.native_pending > 0) {
+      messages.push(`Read ${snapshot.native_total - snapshot.native_pending} of ${snapshot.native_total} files.`);
+    }
   } else if (importRunning(record)) {
     messages.push("The previous index stays available until the new archive has searchable passages.");
   }
@@ -940,6 +945,7 @@ async function pollUpload() {
     const activated = upload?.active && (!uploadRecord?.active || uploadRecord.id !== upload.id
       || uploadRecord.phase !== upload.phase);
     if (!transfer) renderUpload(upload);
+    if (upload?.active && importRunning(upload)) pollManagedDocuments();
     if (activated) refreshStatus();
   } catch (error) {
     $("upload-error").textContent = error.message;

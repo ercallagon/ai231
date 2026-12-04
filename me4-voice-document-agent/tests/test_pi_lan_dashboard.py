@@ -205,7 +205,7 @@ class PiLanDashboardTest(unittest.IsolatedAsyncioTestCase):
             "question": "How long should the relay wait?", "previous_question": 1})
         self.assertEqual(response.status, 400)
         async with self.client.ws_connect("/ws", headers={"Origin": self.origin}) as socket:
-            await socket.send_json({"type": "start", "previous_question": "a" * 401})
+            await socket.send_json({"type": "start", "previous_question": "a" * (voice_server.agent.MAX_QUESTION + 1)})
             self.assertEqual((await socket.receive(timeout=2)).data, 1008)
         self.route.assert_not_called()
 

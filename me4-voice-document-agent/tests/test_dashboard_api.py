@@ -86,6 +86,8 @@ class DashboardApiTests(unittest.IsolatedAsyncioTestCase):
         html = await page.text()
         self.assertIn('data-ui-build="me4-dashboard-2"', html)
         self.assertIn('id="view-documents"', html)
+        self.assertIn('id="document-manager"', html)
+        self.assertIn(f'maxlength="{voice_server.agent.MAX_QUESTION}"', html)
         csp = page.headers["Content-Security-Policy"]
         for directive in ("default-src 'self'", "script-src 'self'", "frame-ancestors 'none'", "object-src 'none'"):
             self.assertIn(directive, csp)

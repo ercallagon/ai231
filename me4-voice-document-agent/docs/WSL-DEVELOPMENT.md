@@ -38,3 +38,10 @@ This arrangement reuses the current runtime and provider credentials. It does
 not install packages or create another environment. Start the dashboard and
 worker only after the existing index, GitHub MCP path, credential loader, and
 provider-spend ledger are ready. Stop both processes when the task finishes.
+
+The existing Chromium test setup is under the primary checkout's
+`scratch/voice-browser/`. Its `.venv/bin/python` runs the Playwright scripts
+with `browsers/chromium-1248/chrome-linux64/chrome`. The pytest Chromium
+checks use `ME4_TEST_CHROMIUM` pointing to
+`browsers/chromium_headless_shell-1248/chrome-headless-shell-linux64/chrome-headless-shell`
+in the same directory. Use a temporary browser profile and loopback fixture.

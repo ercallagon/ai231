@@ -1070,8 +1070,7 @@ def index_summary(db_path):
                 passages, files = db.execute("SELECT count(*), count(DISTINCT path) FROM evidence").fetchone()
     except (sqlite3.Error, ValueError):
         return {"available": False}
-    hybrid = bool(index and index["state"] == "ready" and index["vectors"] >= index["embeddable"]
-                  and not index["ocr_pending"])
+    hybrid = bool(index and index["state"] == "ready" and progressive.dense_ready(index))
     return {"available": True, "name": Path(db_path).name, "files": files, "passages": passages,
             "state": index["state"] if index else "ready", "dense_ready": progressive.dense_ready(index) if index else False,
             "text_ready": passages > 0, "hybrid_ready": hybrid}
@@ -1289,10 +1288,17 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
         return web.json_response(await asyncio.to_thread(devices.snapshot))
 
     async def documents_status(request):
-        if document_manager is None:
-            return web.json_response({"available": False, "can_add": False, "files": [],
-                                      "error": "Per-file management requires a progressive index."}, status=409)
-        return web.json_response(await asyncio.to_thread(document_manager.snapshot))
+        def snapshot():
+            if document_manager is not None:
+                return document_manager.snapshot()
+            if uploads:
+                try:
+                    return DocumentManager(voice.document_db(), bge_model, read_only=True).snapshot()
+                except (OSError, sqlite3.Error, ValueError):
+                    pass  # the new ZIP may still be preparing its first index transaction
+            return {"available": False, "files": [], "error": "No progressive index is available yet."}
+
+        return web.json_response(await asyncio.to_thread(snapshot))
 
     async def add_document(request):
         if document_manager is None:
@@ -1314,7 +1320,12 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
             return web.json_response({"error": "Per-file management requires a progressive index."}, status=409)
         try:
             body = await request.json()
-            result = await asyncio.to_thread(document_manager.remove, body.get("name", ""))
+        except (ValueError, UnicodeError):
+            body = None
+        if not isinstance(body, dict) or not isinstance(body.get("name"), str):
+            return web.json_response({"error": "Send the indexed document name."}, status=400)
+        try:
+            result = await asyncio.to_thread(document_manager.remove, body["name"])
             return web.json_response(result)
         except RuntimeError as error:
             return web.json_response({"error": str(error)}, status=409)
@@ -1344,13 +1355,14 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
             worker = jobs.worker_status(jobs_db) if jobs_db else None
             documents = index_summary(voice.document_db())
             active = uploads.active if uploads else None
+            documents["hybrid_ready"] = bool(bge_model and documents.get("hybrid_ready"))
             return {
                 "documents": {**documents,
                               "retrieval": "hybrid (FTS5 + BGE vectors)" if documents.get("hybrid_ready")
                               else "text search (FTS5)",
                               "caption_budget_usd": uploads.caption_budget if uploads else 0,
                               "uploads_enabled": uploads is not None, "archive": active["name"] if active else None,
-                              "management_enabled": document_manager is not None},
+                              "inventory_enabled": document_manager is not None or uploads is not None},
                 "speech": {"provider": "Deepgram", "stt": dg.STT_MODEL, "tts": dg.TTS_MODEL,
                            "keyterms": len(keyterms), "voice_clients": len(voice.sockets),
                            "mode": "pi" if pi_devices else "browser"},

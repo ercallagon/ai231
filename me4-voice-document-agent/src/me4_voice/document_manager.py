@@ -17,15 +17,16 @@ MAX_DOCUMENT_BYTES = 100 * 1024 * 1024
 class DocumentManager:
     """Add or forget individual files while keeping the current index queryable."""
 
-    def __init__(self, db_path, bge_model=None, tessdata=None):
+    def __init__(self, db_path, bge_model=None, tessdata=None, *, read_only=False):
         self.db_path = Path(db_path).resolve()
         self.bge_model = Path(bge_model).resolve() if bge_model else None
         self.tessdata = Path(tessdata).resolve() if tessdata else None
+        self.read_only = read_only
         self._lock = threading.RLock()
         self._task = {"state": "idle", "operation": None, "name": None, "error": None}
-        with closing(sqlite3.connect(self.db_path)) as db:
+        with closing(sqlite3.connect(self.db_path.as_uri() + "?mode=ro", uri=True, timeout=.3)) as db:
             if not progressive.enabled(db):
-                raise ValueError("Per-file management requires a progressive index.")
+                raise ValueError("Document inventory requires a progressive index.")
             self.root = Path(dict(db.execute("SELECT key, value FROM progressive_config"))["root"]).resolve()
 
     def _begin(self, operation, name):
@@ -54,7 +55,7 @@ class DocumentManager:
             raise ValueError("Choose one supported document with a simple file name.")
         if request.content_length is not None and request.content_length > MAX_DOCUMENT_BYTES:
             raise ValueError("Documents must be 100 MiB or smaller.")
-        if not self.bge_model or not self.tessdata:
+        if self.read_only or not self.bge_model or not self.tessdata:
             raise ValueError("Document additions are not enabled on this server.")
         self._begin("add", name)
         target = self.root / name
@@ -83,6 +84,8 @@ class DocumentManager:
         return self.snapshot()
 
     def remove(self, name):
+        if self.read_only:
+            raise ValueError("Files in an archive are read-only.")
         relative = Path(name)
         if (not name or relative.is_absolute() or "\\" in name
                 or relative.suffix.lower() not in index.SUFFIXES
@@ -101,8 +104,8 @@ class DocumentManager:
         self._begin("remove", name)
         trash = self.root / f".swift-remove-{uuid4().hex}.tmp"
         try:
-            source.rename(trash)
             with progressive.writer(self.db_path) as db:
+                source.rename(trash)
                 row = db.execute("SELECT 1 FROM progressive_sources WHERE path=?", (str(source),)).fetchone()
                 if row:
                     with db:
@@ -118,8 +121,9 @@ class DocumentManager:
 
     def snapshot(self):
         try:
-            with closing(sqlite3.connect(self.db_path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            with closing(sqlite3.connect(self.db_path.as_uri() + "?mode=ro", uri=True, timeout=.3)) as db:
                 db.row_factory = sqlite3.Row
+                db.execute("BEGIN")
                 state = progressive.status(db)
                 rows = db.execute(
                     "SELECT s.path, s.ocr_done, s.native_error, s.ocr_error, "
@@ -136,7 +140,8 @@ class DocumentManager:
                 except OSError:
                     size = None
                 text_ready = bool(row["passages"] and not row["native_error"])
-                hybrid_ready = bool(row["ocr_done"] and not row["native_error"] and not row["ocr_error"]
+                hybrid_ready = bool(self.bge_model and text_ready and row["embeddable"]
+                                    and row["ocr_done"] and not row["ocr_error"]
                                     and row["vectors"] >= row["embeddable"])
                 if row["native_error"]:
                     label = "Error"
@@ -146,10 +151,12 @@ class DocumentManager:
                     label = "Text ready · OCR pending" if text_ready else "OCR pending"
                 elif not text_ready:
                     label = "No searchable text"
-                elif hybrid_ready and row["embeddable"]:
-                    label = "Hybrid ready"
                 elif hybrid_ready:
+                    label = "Hybrid ready"
+                elif not row["embeddable"]:
                     label = "Text ready · no vector passages"
+                elif not self.bge_model:
+                    label = "Text ready · hybrid unavailable"
                 else:
                     label = "Text ready · hybrid indexing"
                 files.append({"name": path.relative_to(self.root).as_posix(), "size": size,
@@ -157,20 +164,25 @@ class DocumentManager:
                               "embeddable": row["embeddable"], "text_ready": text_ready,
                               "hybrid_ready": hybrid_ready, "status": label,
                               "error": row["native_error"] or row["ocr_error"]})
-            for path in index.input_files(self.root):
-                if path not in known:
-                    files.append({"name": path.relative_to(self.root).as_posix(), "size": path.stat().st_size,
+            if not self.read_only or state["native_pending"]:
+                for path in index.input_files(self.root):
+                    if path in known:
+                        continue
+                    try:
+                        size = path.stat().st_size
+                    except OSError:
+                        continue
+                    files.append({"name": path.relative_to(self.root).as_posix(), "size": size,
                                   "passages": 0, "vectors": 0, "embeddable": 0,
                                   "text_ready": False, "hybrid_ready": False,
                                   "status": "Not indexed", "error": None})
             files.sort(key=lambda file: file["name"].casefold())
             embeddable = state["embeddable"]
-            hybrid_ready = (state["state"] == "ready" and state["vectors"] >= embeddable
-                            and state["ocr_pending"] == 0)
+            hybrid_ready = bool(self.bge_model and state["state"] == "ready" and progressive.dense_ready(state))
             with self._lock:
                 task = dict(self._task)
-            return {"available": True, "can_add": bool(self.bge_model and self.tessdata),
-                    "root": str(self.root), "files": files,
+            return {"available": True, "can_add": not self.read_only and bool(self.bge_model and self.tessdata),
+                    "can_remove": not self.read_only, "files": files,
                     "summary": {**state, "text_ready": state["passages"] > 0,
                                 "hybrid_ready": hybrid_ready,
                                 "native_done": max(0, state["native_total"] - state["native_pending"]),

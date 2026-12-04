@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Show the active ZIP inventory and respect explicit embedding model changes (2026-12-04)
+
+The Documents view reads the inventory from the same active index that answers use during a ZIP switch. ZIP files are read-only in the dashboard. Use ZIP intake to replace an archive and keep per-file mutations on the standalone progressive corpus. An identical ZIP can reuse the active index only when the extraction recipe and embedding fingerprint match. After a model change, keep the previous index searchable until a new upload publishes searchable text under the selected model.
+
 ## Verify current claims against publisher evidence and keep event dates separate (2026-12-04)
 
 Start past-week research with a filtered search. Try another search only when the first pass cannot establish an answer. Use the general index for named domains so publisher logs can surface. Aim latest-version searches at official download and release records. Prefer the publisher's current listing and reject a version that its cited page explicitly says was superseded. Keep publication and event dates separately in citation data. A fresh page cannot verify an out-of-window event explicitly dated in its quote.

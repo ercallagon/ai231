@@ -146,10 +146,9 @@
           <ul class="format-list"><li>PDF</li><li>PPTX</li><li>DOCX</li><li>XLSX</li><li>CSV</li><li>Markdown</li><li>TXT</li><li>PNG/JPEG</li></ul>
           <p class="muted">Spreadsheet and CSV tables also answer exact totals, averages and counts, cited by sheet and row. Photos and scans (PNG, JPEG, image-only PDF pages and slides) are read with OCR. Images inside DOCX are indexed by their alt text only.</p>
         </section>
-        <section class="panel document-manager" aria-labelledby="manage-documents-title">
-          <div class="section-head"><div><h2 id="manage-documents-title">Indexed documents</h2>
-            <p class="muted">Add one document at a time. Existing indexed files keep their passages and vectors.</p></div></div>
-          <div class="document-add">
+        <section class="panel document-manager" id="document-manager" aria-labelledby="manage-documents-title" hidden>
+          <div class="section-head"><h2 id="manage-documents-title">Document inventory</h2></div>
+          <div class="document-add" id="document-add" hidden>
             <input id="document-file" type="file" accept=".txt,.md,.pdf,.pptx,.docx,.csv,.xlsx,.png,.jpg,.jpeg">
             <button class="button primary" id="add-document" type="button" disabled>Add and index</button>
           </div>
@@ -158,7 +157,7 @@
           <p id="document-manager-error" class="error" role="alert"></p>
           <div class="document-table-wrap">
             <table class="document-table">
-              <thead><tr><th scope="col">Document</th><th scope="col">Size</th><th scope="col">Readiness</th><th scope="col">Action</th></tr></thead>
+              <thead><tr><th scope="col">Document</th><th scope="col">Size</th><th scope="col">Readiness</th><th scope="col" id="document-action">Action</th></tr></thead>
               <tbody id="document-list"><tr><td colspan="4" class="muted">Loading…</td></tr></tbody>
             </table>
           </div>
