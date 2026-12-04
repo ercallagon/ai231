@@ -115,6 +115,7 @@ def validate_request(request):
     return {"goal": goal, "repository": repository, "visibility": visibility, "publish": bool(request.get("publish")),
             "base_task": base, **({"source_repository": source} if source else {}),
             **({"evidence": evidence} if evidence else {}),
+            **({"gaps": gaps} if evidence and (gaps := site_evidence.disclosures(request.get("gaps"))) else {}),
             **({"authorized": True} if request.get("authorized") is True else {}),
             **({"conversation_id": conversation} if conversation else {})}
 
@@ -458,7 +459,7 @@ class Handler:
         built = steps.run("generate", lambda: self.generator(goal, existing), done_event="generated",
                           detail=lambda v: {"files": len(v["files"])})
         if evidence:
-            built = built | {"files": checked_files(site_evidence.add_sources(built["files"], evidence))}
+            built = built | {"files": checked_files(site_evidence.add_sources(built["files"], evidence, request.get("gaps", ())))}
         report = steps.run("test", lambda: run_tests(steps.job_id, built["files"], self.chromium,
                                                      built.get("checks"), present),
                            done_event="tested", detail=lambda v: {"passed": v["passed"]})
@@ -467,7 +468,7 @@ class Handler:
             built = steps.run("repair", lambda: self.generator(
                 goal, site_evidence.without_sources(built["files"]) if evidence else built["files"], report["failures"]))
             if evidence:
-                built = built | {"files": checked_files(site_evidence.add_sources(built["files"], evidence))}
+                built = built | {"files": checked_files(site_evidence.add_sources(built["files"], evidence, request.get("gaps", ())))}
             # The repair is judged by the original checks: a model must not relax the tests it failed.
             report = steps.run("retest", lambda: run_tests(steps.job_id, built["files"], self.chromium, report_checks,
                                                            present))
@@ -491,7 +492,7 @@ class Handler:
                     goal, site_evidence.without_sources(built["files"]),
                     ["The independent factual review found claims the sources do not support. Remove or correct "
                      "exactly these, and state nothing the excerpts do not: " + audit["issues"]]))
-                built = built | {"files": checked_files(site_evidence.add_sources(built["files"], evidence))}
+                built = built | {"files": checked_files(site_evidence.add_sources(built["files"], evidence, request.get("gaps", ())))}
                 report = steps.run("retest_evidence", lambda: run_tests(steps.job_id, built["files"], self.chromium,
                                                                         checks, present))
                 if not report["passed"]:

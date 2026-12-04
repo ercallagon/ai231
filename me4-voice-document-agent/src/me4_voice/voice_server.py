@@ -894,7 +894,7 @@ def submit_task(jobs_db, conversation, task, origin="voice", *, request_id=None)
         if conversation:
             request["conversation_id"] = conversation
         if task.get("evidence"):
-            request["evidence"] = task["evidence"]
+            request |= {"evidence": task["evidence"], "gaps": task.get("gaps", [])}
         return jobs.get(jobs_db, jobs.submit_task(jobs_db, github_task.KIND, request)) | {"origin": origin}
     return submit_site_task(jobs_db, conversation, task, origin)
 
@@ -903,7 +903,7 @@ def submit_site_task(jobs_db, conversation, task, origin="voice"):
     """Start a site task for the agent. An edit continues the latest finished site of this conversation."""
     request, base = {"goal": task["goal"], "publish": task["publish"]}, None
     if task.get("evidence"):
-        request["evidence"] = task["evidence"]
+        request |= {"evidence": task["evidence"], "gaps": task.get("gaps", [])}
     if conversation:
         request["conversation_id"] = conversation
     if task.get("repository"):  # an existing GitHub repository: read, rebuild, test, then push only the changes
@@ -919,6 +919,7 @@ def submit_site_task(jobs_db, conversation, task, origin="voice"):
                         "visibility": base[1]["visibility"]}
             if base[1].get("evidence"):
                 request["evidence"] = [*base[1]["evidence"], *request.get("evidence", ())]
+                request["gaps"] = [*base[1].get("gaps", ()), *request.get("gaps", ())]
         elif made := (jobs.conversation_repositories(jobs_db, conversation)
                       if conversation and not site_task.LOCAL_ONLY.search(task.get("instruction") or "") else []):
             request["source_repository"] = made[0]  # no stored site to build on: read the repository it produced

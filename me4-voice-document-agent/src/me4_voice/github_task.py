@@ -103,6 +103,8 @@ def validate_request(request):
            "context_repositories": context}
     if evidence := site_evidence.snapshot(request.get("evidence", ())):
         out["evidence"] = evidence
+        if gaps := site_evidence.disclosures(request.get("gaps")):
+            out["gaps"] = gaps
     if request.get("conversation_id"):
         out["conversation_id"] = text(request["conversation_id"], 64)
     return out
@@ -592,7 +594,7 @@ class Handler:
                               detail=lambda v: {"repositories": len(v["repositories"])})
             written = None
             if evidence := request.get("evidence"):
-                written = report.build(steps, request["instruction"], evidence)
+                written = report.build(steps, request["instruction"], evidence, request.get("gaps", ()))
                 facts = facts | {"report": {"verified": True, "excerpts": written["excerpts"]}}
             proposed = steps.run("plan", lambda: self.planner(request, facts), done_event="planned")
             try:

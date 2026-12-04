@@ -30,7 +30,13 @@ STATE_TOOLS = {"device_action", "start_site_task", "start_github_task", "task_st
 EVIDENCE_TOOLS = {"search_documents", "table_calculation", "web_research"}
 WORD = re.compile(r"[^\W_]+(?:[.,'-][^\W_]+)*")
 STOP = agent.STOP_WORDS | {"this", "these", "those", "there", "our", "your", "their", "all", "each", "if", "not"}
-NUMBER = re.compile(r"(?<![\w.])-?\d+(?:,\d{3})*(?:\.\d+)?(?![\w])")
+# The lookahead also stops a backtrack from "5.1m" to a bare "5".
+NUMBER = re.compile(r"(?<![\w.])-?\d+(?:,\d{3})*(?:\.\d+)?(?![\w]|\.\d+[A-Za-z]{1,3}(?!\w))")
+# A number written against letters: any decimal ("5.1m", "9.6kg") is read whole; a bare integer only with a magnitude
+# ("999m", "12k"). Live 2026-12-04: "EUR 5.1M" was read as an unsupported 5, and "999m" was not read at all.
+ATTACHED = re.compile(r"(?<![\w.])(-?\d+(?:,\d{3})*(?:\.\d+(?=[A-Za-z]{1,3}(?!\w))|(?=(?:[kKmMB]|mn|bn)(?!\w))))"
+                      r"([A-Za-z]{1,3})")
+SCALED = re.compile(r"(?<![\w.])(-?\d+(?:,\d{3})*(?:\.\d+)?)(?:\s*(thousand|billion)\b|(k|K|bn|B)(?!\w))", re.I)
 # A comma followed by one or two digits is a decimal comma (French, German, Spanish reports: "9,6 kgCO2eq"); a
 # thousands separator is always followed by three. Held-out energy 2026-12-02: "9.6" was refused against "9,6".
 DECIMAL_COMMA = re.compile(r"(?<![\w.,])-?\d+,\d{1,2}(?![\w,.])")
@@ -157,7 +163,23 @@ def figures(text):
         out |= {str(int(part)) for part in match.groups() if part}
     for match in DECIMAL_COMMA.findall(text or ""):
         out.add(format(Decimal(match.replace(",", ".")).normalize(), "f"))
+    for number, suffix in ATTACHED.findall(text or ""):
+        value = Decimal(number.replace(",", ""))
+        # "12k" and "5.1bn" state a scale the evidence must state too; "m" (million or metres) reads like the words
+        # beside it, as "5.1 million" does.
+        if suffix in {"k", "K"}:
+            value *= 1000
+        elif suffix in {"bn", "B"}:
+            value *= 10 ** 9
+        out.add(format(value.normalize(), "f"))
     return out
+
+
+def magnitudes(text):
+    """Whole values of "12 thousand", "5.1 billion", "12k" and "5.1bn", for evidence only."""
+    return {format((Decimal(number.replace(",", "")) * (1000 if (word or short).lower() in {"thousand", "k"}
+                                                       else 10 ** 9)).normalize(), "f")
+            for number, word, short in SCALED.findall(text or "")}
 
 
 def support_figures(text):
@@ -216,10 +238,10 @@ class Loop:
 
     def ground(self, *texts):
         for text in texts:
-            self.grounded |= figures(text)
+            self.grounded |= figures(text) | magnitudes(text)
 
     def unverified(self, text, question):
-        return figures(text) - with_conversions(self.grounded | figures(question))
+        return figures(text) - with_conversions(self.grounded | figures(question) | magnitudes(question))
 
     def github_goal_facts(self, goal):
         """Exclude the exact spelling of verified repository identifiers from the task's figure check."""
@@ -318,6 +340,7 @@ class Loop:
             task = {"goal": goal, "publish": bool(args.get("publish")), "edit": bool(args.get("edit")),
                     "instruction": question,
                     "evidence": [source for source in self.sources if source.get("quote")]}
+            task["gaps"] = report.unread_visuals(self.db_path, task["evidence"])
             if repository := str(args.get("repository") or "").strip().removesuffix(".git"):
                 if not agent.REPOSITORY_RE.fullmatch(repository):
                     return {"error": "Refused: that is not a repository name."}
@@ -340,6 +363,7 @@ class Loop:
                 if not evidence:
                     return {"error": "Refused: search the documents first, so the report has verified excerpts."}
                 task["evidence"] = evidence[:12]
+                task["gaps"] = report.unread_visuals(self.db_path, evidence[:12])
             result = agent.start_github_task(task, self.submit)
             if queued := result.get("task"):
                 self.task, self.github_task_id = queued, queued["id"]

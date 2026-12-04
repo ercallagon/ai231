@@ -1,9 +1,13 @@
 """Cited reports committed by a GitHub task (offline: loopback GitHub double, scripted model replies)."""
 
+from contextlib import closing
 import json
+import sqlite3
+from zipfile import ZipFile
 from unittest.mock import patch
 
 from me4_voice import agent, github_task, jobs, openrouter, report
+from me4_voice.agent_loop import figures, magnitudes, with_conversions
 from test_github_task import GitHubTaskTests, Planner
 
 EVIDENCE = [{"id": "E-1", "path": "/private/originals/plan.md", "locator": "lines 4–4",
@@ -67,3 +71,44 @@ def test_building_a_website_after_a_document_lookup_needs_no_web_source():
     assert agent.site_dependencies(ask) == {"documents"}
     assert agent.site_dependencies("Check the vendor website, then build a page.") == set()
     assert "web" in agent.site_dependencies("Search the web for prices, then build a website.")
+
+
+def test_abbreviated_and_decimal_quantities_are_verified_whole():
+    def unverified(claim, evidence="Atlas 4.2 | 5.1 (EUR million). Wren 2.3. Staff 5. Budget 12 thousand. Fund 7.5 billion."):
+        return figures(claim) - with_conversions(figures(evidence) | magnitudes(evidence))
+    for claim in ("EUR 5.1M", "5.1m EUR", "2.3mn", "5.1 million", "12k", "12,000", "7.5bn", "7.5 billion", "5.1kg"):
+        assert unverified(claim) == set(), claim
+    # Negative controls: another value, a truncated decimal, an unread integer, or a scale the evidence never states.
+    for claim in ("5.9m", "999m", "51m", "5.1bn", "5.1k", "4.20001m", "12bn", "7.5k", "5.7kg"):
+        assert unverified(claim), claim
+    assert figures("version 1.2.3") == figures("version 1.2.3 ")  and "5" not in figures("5.1m")
+
+
+def test_section_headings_and_evaluative_wording_are_enforced():
+    rows = [{"path": "/d/plan.md", "locator": "Plan / Risks (lines 7-8)", "quote": "The office still has four unfilled roles."},
+            {"path": "/d/deck.pptx", "locator": "slide 4", "quote": "Score Nordics: 87"}]
+    assert report.section(rows[0]) == "Risks" and report.section(rows[1]) == ""
+    bad = "Satisfaction remains strong [2].\nThe roles are not labeled as a risk by the source [1]."
+    assert len(report.wording_issues(bad, rows)) == 3
+    good = ("Four roles are unfilled, a stated risk [1].\nNo action for this risk is covered by these excerpts [1].\n"
+            "Nordics scored 87 [2].")
+    assert report.wording_issues(good, rows) == []
+    assert report.wording_issues("Results were strong [2].", [rows[1] | {"quote": "A strong quarter"}]) == []
+
+
+def test_unread_pictures_are_disclosed_in_the_published_report(tmp_path):
+    deck, other = tmp_path / "deck.pptx", tmp_path / "chart.png"
+    with ZipFile(deck, "w") as z:
+        z.writestr("ppt/slides/_rels/slide5.xml.rels", '<R Type="http://x/relationships/image"/>')
+        z.writestr("ppt/slides/_rels/slide4.xml.rels", '<R Type="http://x/relationships/chart"/>')
+    other.write_bytes(b"x")
+    db = tmp_path / "d.sqlite"
+    with closing(sqlite3.connect(db)) as c:
+        c.execute("CREATE TABLE evidence(path, locator, text)")
+        c.execute("INSERT INTO evidence VALUES (?, 'slide 5', 'Defect rate by month')", (str(deck),))
+        c.commit()
+    gaps = report.unread_visuals(db, [{"path": str(deck), "quote": "q"}])
+    assert gaps == ["deck.pptx · slide 5 (Defect rate by month): contains a picture whose contents were not read.",
+                    "chart.png: this image file was not read."]
+    page = report.with_sources("T [1].", [{"path": str(deck), "locator": "slide 5", "quote": "q"}], gaps)
+    assert "## Visual evidence not read" in page and "slide 5 (Defect rate" in page and str(tmp_path) not in page
