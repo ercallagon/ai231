@@ -1,12 +1,39 @@
 # Submission checkpoint
 
-## Pi ingestion performance: length-ordered embedding batches (2026-12-04, WSL, $0)
+## Pi hybrid indexing: model precision finding and length-bucketing revert (2026-12-04, WSL, $0)
+
+**Finding.** The deployed BGE artifact (`model_optimized.onnx`, sha256 `51f1bd0a…`, pinned in `deploy/pi/setup.py`) stores **FP16** weights (149 FP16 initializers, float `MatMul`/`Attention`, no integer kernels). Earlier notes calling it "ONNX int8" are wrong. On x86 the runtime pays casts (an FP32 copy of the same weights is 1.06× faster with identical vectors). On the Pi's Cortex-A76, FP16 may run natively or through casts; only a Pi run can say.
+
+**INT8 screen (WSL, 328 matched passages, three threads, length-sorted batches).**
+
+| Model | Embedding | Speed | Cosine to production min / mean |
+| --- | --- | --- | --- |
+| Production FP16 | 41.2 s | 1.00× | 1 / 1 |
+| Same weights FP32 | 39.0 s | 1.06× | 1.0000 / 1.00000 |
+| Dynamic INT8, default (incl. QAttention) | 33.8 s | 1.22× | 0.866 / 0.972 (rejected) |
+| Dynamic INT8, per-channel, MatMul only | 31.9 s | 1.29× | 0.967 / 0.987 |
+
+Held-out-sentence proxy (167 queries, dense only): FP16 R@1 0.323, R@6 0.557, MRR 0.443; per-channel INT8 0.317, 0.587, 0.436; 88% top-6 overlap. Not lossless, and below the 20–30% target on x86. Not adopted; it needs the Pi screen and the held-out paraphrase gate that rejected Arctic.
+
+**Length bucketing (`7623e7d`) reverted.** Full matched ingest, production CLI:
+
+| Run | Hybrid ready | BGE stage | Half vectors | Peak PSS |
+| --- | --- | --- | --- | --- |
+| Baseline (`87a6252`) | 176.0 / 184.8 s | 65.5 / 67.4 s | 46.0 / 49.4 s | 1,116 / 1,103 MiB |
+| Ascending length in 256 blocks (`7623e7d`) | 170.9 s | 57.6 s | 46.2 s | 1,262 MiB |
+| Descending length (memory test) | 194.3 s | 77.8 s | 85.1 s | 1,114 MiB |
+
+Bucketing saves 3–8% of hybrid time for about +150 MiB peak memory, reproduced twice. The large Pi run already peaked at 1,750 MiB against a 2 GiB gate, so the trade is not accepted. First searchable was unchanged (1.5–1.8 s). Vectors were byte-identical in every ordering.
+
+**Pi screen prepared (not run).** Ignored `scratch/ingest-perf/pi-screen/` holds the 328 passages, the per-channel INT8 model, `screen.py` (vectors/s, peak RSS, saved vectors) and `compare.py`. It needs no new dependencies on the Pi.
+
+## Pi ingestion performance: length-ordered embedding batches (2026-12-04, WSL, $0; reverted, see above)
 
 **Existing Pi traces.** Large tier (514 MB): full hybrid ready 3,121 s, all vectors at 2,945 s; embedding and the page-by-page picture check (5,048 pages, 11 OCR attempts) alternate in one worker. Medium (104 MB): first searchable 17 s, lexical 66 s, hybrid 708 s. Embedding is the dominant Pi cost.
 
 **WSL profile** (4 PDFs/MD plus fixtures and a 600 KB CSV; 1,041 passages, 328 vectors, 170 pages, 89 OCR attempts). Baseline 177.6/177.8/176.0 s: OCR about 108 s, BGE 65.5 s, native 1.1 s. `OMP_THREAD_LIMIT=1` changed nothing. BGE batches padded 1.42 tokens per real token.
 
-**Kept:** batches are ordered by length inside fixed blocks of 256 passages of the index order.
+**Kept at the time, later reverted for memory:** batches are ordered by length inside fixed blocks of 256 passages of the index order.
 
 | Measure | Before | After |
 | --- | --- | --- |

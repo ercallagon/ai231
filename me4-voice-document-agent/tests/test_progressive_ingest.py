@@ -1,5 +1,4 @@
 from contextlib import closing
-import numpy as np
 import json
 from pathlib import Path
 import sqlite3
@@ -629,36 +628,3 @@ def test_a_question_naming_only_a_table_file_skips_the_router(tmp_path):
         assert (agent.fast_documents(db_path, question, []) or {}).get("kind") != "data", question
     assert agent.fast_documents(db_path, "And the South budget in the Harbor capital plan?",
                                 [{"user": "x", "swift": "y"}]) is None  # a follow-up keeps the router path
-
-
-def test_length_batches_embed_every_passage_once_and_keep_early_passages_first(tmp_path):
-    """Batches are length-ordered inside a bounded window; each vector still lands on its own passage."""
-    lengths = [900, 5, 700, 8, 600, 11] * 60  # more than one window
-    (tmp_path / "docs").mkdir()
-    db = sqlite3.connect(tmp_path / "i.sqlite")
-    db.row_factory = sqlite3.Row
-    db.execute("CREATE TABLE evidence(id, path, locator, digest, text)")
-    db.execute("CREATE TABLE progressive_passages(id, fts, embed)")
-    db.execute("CREATE TABLE progressive_vectors(id PRIMARY KEY, vector)")
-    db.execute("CREATE TABLE progressive_progress(key PRIMARY KEY, value)")
-    for n, size in enumerate(lengths, 1):
-        db.execute("INSERT INTO evidence(rowid, id, text) VALUES (?, ?, ?)", (n, str(n), "x" * size))
-        db.execute("INSERT INTO progressive_passages VALUES (?, ?, 1)", (str(n), n))
-    batches = []
-
-    class Model:
-        def passage_embed(self, texts, batch_size):
-            batches.append([len(t) for t in texts])
-            return [np.full(progressive.DIMENSIONS, len(t), dtype="<f4") for t in texts]
-
-    assert progressive.enrich_bge(db, None, first_batch=True, get_model=Model) == progressive.BATCH_SIZE
-    assert max(int(row[0]) for row in db.execute("SELECT id FROM progressive_vectors")) <= progressive.LENGTH_WINDOW
-    done = progressive.BATCH_SIZE
-    while done < progressive.LENGTH_WINDOW:  # one batch at a time, as between OCR ranges
-        done += progressive.enrich_bge(db, None, first_batch=True, get_model=Model)
-    assert {int(row[0]) for row in db.execute("SELECT id FROM progressive_vectors")} == set(
-        range(1, progressive.LENGTH_WINDOW + 1)), "the first block finishes before the next starts"
-    assert progressive.enrich_bge(db, None, get_model=Model) == len(lengths) - done
-    for identity, blob in db.execute("SELECT id, vector FROM progressive_vectors"):
-        assert np.frombuffer(blob, dtype="<f4")[0] == lengths[int(identity) - 1]
-    assert sum(max(b) - min(b) == 0 for b in batches) > len(batches) / 2
