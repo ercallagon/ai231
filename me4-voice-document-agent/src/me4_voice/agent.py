@@ -940,7 +940,8 @@ def start_task(task, submit):
         task.pop("new_repository", None)
     else:
         task["publish"] = bool(task["publish"] and site_task.ASKS_TO_PUBLISH.search(instruction))
-        if task["publish"] and (named := site_repository_mentions(instruction)):
+        named = site_repository_mentions(instruction) if task["publish"] else []
+        if named:
             if len(named) != 1:
                 return outcome("abstained", "Which repository should receive the site?", "publication_scope_unclear")
             target = named[0]
@@ -949,7 +950,7 @@ def start_task(task, submit):
                                "publication_scope_unclear")
             task["repository"] = target
             task.pop("new_repository", None)
-        for field in ("repository", "new_repository"):
+        for field in () if named else ("repository", "new_repository"):
             if (repo := task.get(field)) and not (
                 creates_repository(instruction, repo)
                 or ((task["publish"] or re.search(r"\b(?:edit|change|modify|update|add)\b", instruction, re.I))

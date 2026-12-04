@@ -53,7 +53,7 @@ class DatasetTask(unittest.TestCase):
         self.assertIn("2 computed rows", job["result"]["answer"])
         stored = self.fake.blobs[self.fake.files_at("swift-test/depot-costs")["costs.csv"]]
         stored = stored.decode() if isinstance(stored, bytes) else stored
-        rows = {r["joined.Region"]: int(r["Parcels"]) for r in csv.DictReader(io.StringIO(stored))}
+        rows = {r["Region (depots.csv)"]: int(r["Parcels"]) for r in csv.DictReader(io.StringIO(stored))}
         self.assertEqual(rows, {"upland": 100, "coast": 50})
 
     def test_a_planner_written_table_is_refused_and_nothing_changes(self):
