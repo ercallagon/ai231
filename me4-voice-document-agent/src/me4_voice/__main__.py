@@ -260,7 +260,7 @@ def retrieve_evidence(db, question, bge_model=None, *, visual_hints=True, visual
 
 
 VISUAL_QUESTION = re.compile(
-    r"\b(charts?|graphs?|plots?|diagrams?|figures?|photos?|pictures?|images?|drawings?|maps?|screenshots?|"
+    r"\b(charts?|flow[- ]?charts?|graphs?|plots?|diagrams?|figures?|photos?|pictures?|images?|drawings?|maps?|screenshots?|"
     r"illustrations?|engravings?|engraved|frontispieces?|(?:satellite|survey|illustrated)\s+plates?|"
     r"colou?rs?|look(?:s)? like|shown|depict\w*|visible|arrows?|bars?|trend|lines? on|pie|axis|legend|"
     r"shapes?|circles?|squares?(?![ \t-]+brackets?\b)|diamonds?|triangles?|hexagons?|slide\s+[1-9][0-9]*)\b", re.I)
@@ -429,6 +429,11 @@ def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False
                     elapsed = round((perf_counter() - started) * 1_000, 3)
                     return abstain("source_changed_reingest") | {"timings": {
                         "retrieval_ms": elapsed, "model_ms": None, "answer_ms": elapsed}}
+    diagrams = (visual.diagram_rows(question, evidence[:4])
+                if visual_answers and not agreement and targeted is None and not scoped_evidence else [])
+    if diagrams:
+        # Connectors and their directions are drawn, not written: the page's text is a bag of box labels.
+        visual_rows = diagrams
     if (visual_answers and not agreement and not visual_rows and targeted is None and evidence
             and NUMERIC_QUESTION.search(question) and raster_ocr(evidence[0])):
         # Corvane 2026-12-02: a slide's raster bar chart OCRs to "60 51 50 47 40 38 ... Q1 Q2 Q3 Q4", which ties no
@@ -449,7 +454,11 @@ def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False
         else:
             pixel_prepare_ms = (perf_counter() - render_started) * 1_000
             if images:
+                related = bool(visual.diagram_rows(question, [row for row, _ in images.values()]))
+                # An "organization chart" or "flowchart" has no data series for the chart-label check to bind.
+                chart = chart and not (related and not years)
                 data, model_ms = (complete_visual(question, images, years=years, chart=True) if chart else
+                                  complete_visual(question, images, relations=True) if related else
                                   complete_visual(question, images))
                 result = verify_visual(data, images, years=years, question=question, chart=chart)
                 metadata = {field: data.get(field) for field in ("id", "model", "provider", "usage")}

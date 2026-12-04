@@ -405,7 +405,98 @@ def has_figure(page):
 
     area = abs(page.rect)
     return (any(abs(pymupdf.Rect(item["bbox"]) & page.rect) >= area * IMAGE_COVERAGE
-                for item in page.get_image_info()) or vector_figure(page, area))
+                for item in page.get_image_info()) or vector_figure(page, area) or bool(diagram_labels(page)))
+
+
+# Questions about how named things are joined. Used only together with a retrieved page whose drawn connectors join
+# a box the question names, so the wording alone never sends a page to vision.
+RELATION_QUESTION = re.compile(
+    r"\b(?:report(?:s|ing)?\s+(?:\w+\s+)?(?:to|into)|manag\w*|supervis\w*|oversee\w*|depend\w*|requir\w*|"
+    r"upstream|downstream|connect\w*|link(?:s|ed)?|feed\w*|flows?|lead(?:s|ing)?\s+to|path|route[sd]?|reach\w*|"
+    r"after|before|next|previous|between|above|below|under|hierarchy|relationship|affect\w*|goes|happens)\b", re.I)
+MAX_CONNECTOR_SEGMENTS = 400
+
+
+def diagram_labels(page):
+    """Labels of the boxes a native vector page joins with drawn connectors, or an empty list. At least three separate
+    labelled shapes must be joined, whatever else is on the page, so prose beside a diagram does not hide it. Table
+    cells share edges and ruled lines join no separate boxes, so neither counts."""
+    import pymupdf
+
+    area = abs(page.rect)
+    boxes, segments = [], []
+    for path in page.get_cdrawings():
+        items = path.get("items") or []
+        rect = pymupdf.Rect(path["rect"]) if path.get("rect") else None
+        lines = [(pymupdf.Point(item[1]), pymupdf.Point(item[-1])) for item in items if item[0] in ("l", "c")]
+        shapes = [pymupdf.Rect(item[1]) for item in items if item[0] == "re"]
+        shapes += [pymupdf.Quad(item[1]).rect for item in items if item[0] == "qu"]  # four-sided outlines
+        closed = len(lines) >= 3 and (path.get("closePath") or abs(lines[0][0] - lines[-1][1]) <= 1)
+        if closed and rect is not None:  # a rounded box or a decision diamond
+            shapes, lines = [*shapes, rect], []
+        for shape in shapes:
+            if shape.width >= 20 and shape.height >= 12 and abs(shape) <= area / 4:
+                if not any(max(abs(a - b) for a, b in zip(shape, other)) <= 1 for other in boxes):
+                    boxes.append(shape)
+            elif min(shape.width, shape.height) <= 2 < max(shape.width, shape.height):  # a line drawn as a thin bar
+                lines.append((shape.tl, shape.br))
+        segments.extend(lines)
+        if len(segments) > MAX_CONNECTOR_SEGMENTS or len(boxes) > MAX_CONNECTOR_SEGMENTS:
+            return []
+    if len(boxes) < 3 or len(segments) < 2:
+        return []
+    boxes = [box for box in boxes
+             if not any(other is not box and (box + (-1.5, -1.5, 1.5, 1.5)).intersects(other) for other in boxes)]
+
+    def touches(point, a, b):
+        span = b - a
+        length = span.x * span.x + span.y * span.y
+        along = max(0, min(1, ((point - a).x * span.x + (point - a).y * span.y) / length)) if length else 0
+        return abs(point - (a + span * along)) <= 2.5
+
+    group = list(range(len(segments)))
+
+    def find(index):
+        while group[index] != index:
+            group[index] = index = group[group[index]]
+        return index
+
+    for first, (a, b) in enumerate(segments):
+        for second in range(first + 1, len(segments)):
+            c, d = segments[second]
+            if touches(a, c, d) or touches(b, c, d) or touches(c, a, b) or touches(d, a, b):
+                group[find(second)] = find(first)
+    reached = {}
+    for index, ends in enumerate(segments):
+        for point in ends:
+            for number, box in enumerate(boxes):
+                if (box + (-8, -8, 8, 8)).contains(point):
+                    reached.setdefault(find(index), set()).add(number)
+    joined = set().union(*(members for members in reached.values() if len(members) > 1))
+    labels = [" ".join(page.get_textbox(boxes[number]).split()) for number in sorted(joined)]
+    labels = [label for label in labels if label]
+    return labels if len(labels) >= 3 else []
+
+
+def diagram_rows(question, rows, limit=MAX_ANSWER_IMAGES):
+    """Retrieved PDF pages whose drawn connectors join a box that a relationship question names."""
+    if not RELATION_QUESTION.search(question):
+        return []
+    query, out = f" {source_words(question)} ", []
+    for row in rows:
+        if Path(row["path"]).suffix.lower() != ".pdf":
+            continue
+        try:
+            position = position_for(row["locator"], "page")
+            with verified_pdf(row) as pdf:
+                labels = diagram_labels(pdf[position])
+        except (OSError, ValueError, RuntimeError, IndexError):
+            continue
+        if any(len(words := source_words(label)) >= 3 and f" {words} " in query for label in labels):
+            out.append(row)
+        if len(out) == limit:
+            break
+    return out
 
 
 FIGURE_CAPTION = re.compile(r"^\s*(?:Figure|Chart|Graph|Exhibit)\s+[0-9][0-9A-Za-z.\-]*[.:]?\s", re.M)
