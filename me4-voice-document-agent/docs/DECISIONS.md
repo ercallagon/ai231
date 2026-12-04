@@ -1,5 +1,10 @@
 # Architecture decisions
 
+## Use active table and conversation evidence in the existing router (2026-12-04)
+
+Promote matched numeric headers into the existing table summary while keeping row values out of the routing payload. A historical question needs a measure match and an independently corroborating row reference before the existing local-source correction can redirect it from web to data. Ask for a source when several tables fit. Preserve explicit public research and standalone conversation. Use the bounded prior user questions for elliptical data follow-ups, and use the existing verified quote anchor for a dependent document lookup. Retain the same router and table planner call budgets.
+
+
 ## Treat cumulative table values as dated observations (2026-12-04)
 
 Use the latest matching date or year for a requested endpoint and cite that observation's row. This handles downward corrections and unsorted data. Recognize explicit cumulative headers such as `RunningTotal` and `YTDOutput`, and keep ordinary period totals and increments additive. For a request about what had been recorded by a deadline, the answer can report the dated observation even if the header only names the measure. A bare `Total` label does not establish cumulative semantics. Ask for clarification when a cumulative sum spans periods or the endpoint does not identify a unique, numeric observation per period. Preserve explicitly requested extrema, changes, and same-period sums across entities.

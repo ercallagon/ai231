@@ -88,6 +88,57 @@ class AgentTurnTests(unittest.TestCase):
         self.assertEqual((result["route"], result["answer"], calls.call_count), ("documents", WAIT, 2))
         self.assertEqual(result["sources"][0]["path"], str(self.original))
 
+    def test_historical_measure_uses_the_index_when_the_router_proposes_web(self):
+        original = self.original.parent / "series.csv"
+        columns = [f"other_{i}" for i in range(30)]
+        original.write_text(
+            f"Plant,FiscalYear,{','.join(columns)},solar_share_elec\n"
+            f"Alder,2021,{','.join(['0'] * 30)},14\nAlder,2022,{','.join(['0'] * 30)},18\n"
+        )
+        with closing(sqlite3.connect(self.db)) as db:
+            ingest(db, self.original.parent)
+            table, = agent.tables.catalog(db)
+        question = "Compare Alder's solar share of electricity in 2021 and 2022."
+        seen = []
+
+        def provider(_, content, name, __, **kwargs):
+            payload = json.loads(content)
+            seen.append(name)
+            if name == "swift_route":
+                offered, = payload["indexed_tables"]
+                self.assertEqual(offered["matched_measures"], ["solar_share_elec"])
+                self.assertIn("solar_share_elec", offered["columns"])
+                return route("web", web=1), 1
+            self.assertEqual(payload["question"], question)
+            return completion({"table": table["id"], "abstain": False, "operation": "list", "column": "solar_share_elec",
+                               "filters": [{"column": "FiscalYear", "op": "eq", "value": year}
+                                           for year in ("2021", "2022")],
+                               "group_by": "", "compare_column": "", "across": []}), 1
+
+        with patch.object(agent.openrouter, "request_completion", side_effect=provider):
+            result = agent.turn(self.db, question)
+        self.assertEqual((result["route"], seen), ("data", ["swift_route", "table_query"]))
+        self.assertEqual(result["sources"][0]["path"], str(original))
+        self.assertEqual(result["calculation"]["results"][0]["value"], [(2, "14"), (3, "18")])
+        self.search.assert_not_called()
+
+        for followup, extra in (("And in 2020?", {}), ("What about Birch?", {}),
+                                ("Search online for the 2021 figures.", {"external": True})):
+            history = [{"user": question, "status": "answered", "route": "data"},
+                       {"user": "And in 2019?", "status": "answered", "route": "data"}]
+            with patch.object(agent.openrouter, "request_completion", return_value=(route("web", web=1), 1)), \
+                    patch.object(agent, "public_research", return_value={"status": "answered", "answer": PUBLIC}) as web, \
+                    patch.object(agent, "data_answer", return_value=result) as data:
+                reply = agent.turn(self.db, followup, history=history)
+            if extra:
+                self.assertEqual(reply["route"], "web")
+                web.assert_called_once_with(followup, None)
+                data.assert_not_called()
+            else:
+                self.assertEqual(reply["route"], "data")
+                self.assertEqual(data.call_args[0][1], f"Prior question: {question}\nAnd in 2019?\nCurrent question: {followup}")
+                web.assert_not_called()
+
     def test_short_document_followup_prefers_the_unique_original_that_supplied_the_prior_quote(self):
         self.original.write_text(f"# Restart\n\n{WAIT}\nThe coordinator is Priya Moss.\n")
         other = self.original.parent / "Other beacon.md"
@@ -656,7 +707,7 @@ class RoutingContextAndCapabilityTests(unittest.TestCase):
     def test_ambiguous_router_can_still_ground_a_document_followup(self):
         prior = {"user": DOCUMENT_QUESTION, "swift": WAIT, "status": "answered", "route": "documents"}
         question = "Can you repeat how long to wait before restarting it?"
-        for choice in (route("clarify", answer="Which one?"), route("direct", answer="12 seconds.")):
+        for choice in (route("clarify", answer="Which one?"), route("direct", answer="12 seconds."), route("web", web=1)):
             with self.subTest(choice=choice):
                 voiced = []
                 result, payloads = self.run_turn(question, choice, self.cited(), history=[prior],
@@ -666,6 +717,7 @@ class RoutingContextAndCapabilityTests(unittest.TestCase):
                 self.assertIn(question, payloads[1][1]["question"])
                 self.assertIn(DOCUMENT_QUESTION, payloads[1][1]["question"])
                 self.assertEqual(voiced, [], "the unchecked direct reply never reaches audio")
+                self.search.assert_not_called()
 
     def test_without_web_credentials_swift_reports_the_limit_or_answers_from_cited_documents(self):
         self.web.return_value = False

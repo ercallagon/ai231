@@ -92,6 +92,10 @@ ROUTE_PROMPT = (
     "rows matching conditions. Use data for a row count plus an aggregate with the same filters. Write the "
     "standalone question in document_query, preserving every requested measure and filter. Use agent when "
     "independent table results must be compared or combined. "
+    "When a table's matched_measures name the requested statistic and a document match corroborates the "
+    "scope, use data for the historical lookup or comparison unless the user asks for public sources. "
+    "An elliptical follow-up to an answered data turn keeps the same measure and scope except for what "
+    "the user changes. Standalone questions are independent of earlier turns. "
     "Use task for a standalone build, edit or publish request for a website, web page, small browser app or game. "
     "If it needs document or public evidence first, use agent. Set task_goal to a standalone description of what to build or "
     "change, resolving references from recent_turns; set task_edit true when it changes the site Swift "
@@ -464,7 +468,11 @@ def anchored_followup(db_path, question, previous):
         return []
     try:
         with open_index(db_path) as db:
-            return followup_evidence(db, question, str(previous.get("swift") or ""))
+            quote = str(previous.get("swift") or "")
+            evidence = followup_evidence(db, question, quote)
+            if not evidence and re.search(r"\b(?:it|its|that|them|they|those|these)\b", question, re.I):
+                evidence = followup_evidence(db, f"{question} {previous.get('user') or ''}", quote)
+            return evidence
     except (OSError, sqlite3.Error, ValueError):
         return []
 
@@ -521,9 +529,16 @@ def document_probe(db_path, question):
 # Corvane on the Pi 2026-12-02: "... in the 2024 USGS earthquake file" went to web research in 2 of 3 runs, and "In the
 # scanned Origin of Species ..." got clarify, although each names an uploaded file. The probe matches passage text, not
 # file names. A question that names an indexed file and asks for nothing external stays with the local evidence.
-EXTERNAL_REQUEST = re.compile(r"\b(?:online|internet|web(?:sites?)?|search(?:es|ing)?|google|look (?:it |this |that )?up|"
-                              r"public sources?|news|latest|newest|most recent|current(?:ly)?|today|right now|"
+PUBLIC_REQUEST = re.compile(r"\b(?:online|internet|web(?:sites?)?|search(?:es|ing)?|google|look (?:it |this |that )?up|"
+                            r"public sources?|news)\b", re.I)
+EXTERNAL_REQUEST = re.compile(PUBLIC_REQUEST.pattern + r"|\b(?:latest|newest|most recent|current(?:ly)?|today|right now|"
                               r"this (?:week|month|year))\b", re.I)
+LOCAL_TABLE = re.compile(r"\b(?:in|from|within|according to)\s+(?:(?:my|our|the|this|that|these|those)\s+)?"
+                         r"(?:uploaded\s+|indexed\s+)?(?:tables?|spreadsheets?|workbooks?|data(?:sets?)?)\b", re.I)
+DATA_CONTINUATION = re.compile(r"^(?:(?:and |or )?(?:what|how) about |(?:and|or) )"
+                               r"(?:(?:in|for|during) )?(?:\d{4}|(?:the )?[A-Z][\w’-]*"
+                               r"(?: [A-Z][\w’-]*){0,3})[?.!]*$")
+HISTORICAL_PERIOD = re.compile(r"\b(?:18|19|20)\d{2}\b")
 NAME_NOISE = STOP_WORDS | {"pdf", "docx", "pptx", "xlsx", "csv", "tsv", "txt", "md", "png", "jpg", "jpeg", "tif", "tiff",
                            "file", "files", "document", "the", "of", "and"}
 
@@ -715,12 +730,48 @@ def public_research(question, authority_question=None, *, subject=None):
     return result
 
 
-def table_summary(db_path):
+def table_summary(db_path, question=""):
     try:
         with open_index(db_path) as db:
-            return tables.router_summary(db)
+            return tables.router_summary(db, question=question)
     except sqlite3.Error:
         return []
+
+
+def matching_tables(question, probe, indexed):
+    """Confirm a historical measure with a row-scope word from the same file's lexical matches."""
+    explicit = LOCAL_TABLE.search(question)
+    if not explicit and not HISTORICAL_PERIOD.search(question):
+        return []
+    # A broad measure name alone is not source intent. A historical question also needs an asked row identifier.
+    qualifiers = {s.casefold() for s in tables.specific_terms(question)}
+    matches = []
+    for table in indexed:
+        for measure in table.get("matched_measures", ()):
+            terms = tables.measure_terms(measure)
+            if explicit or (len(terms) >= 2 and any(
+                    hit["file"] == table["file"] and (not table["sheet"] or hit["locator"].startswith(
+                        f"sheet {table['sheet']},")) and qualifiers.intersection(hit.get("matched_words", ())) - terms
+                    for hit in probe)):
+                matches.append(table)
+                break
+    return matches
+
+
+def data_context(question, history):
+    """Keep the original data question and any short changes of year or entity that follow it."""
+    def fragment(text):
+        return text and DATA_CONTINUATION.fullmatch(text[0].lower() + text[1:])
+
+    if fragment(question):
+        prior = []
+        for turn in reversed(recent_context(history)):
+            if turn.get("route") != "data" or turn["status"] != "answered":
+                break
+            prior.append(turn["user"])
+            if not fragment(turn["user"]):
+                return list(reversed(prior))
+    return []
 
 
 def data_answer(db_path, question):
@@ -941,6 +992,9 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             clauses[joined] = f"{str(history[-1]['user']).strip()[:MAX_QUESTION]} {question}"
         probe = document_probe(db_path, question)
         last = history[-1] if history else {}
+        external = bool(scoped_web or PUBLIC_REQUEST.search(question)
+                        or (EXTERNAL_REQUEST.search(question) and not LOCAL_TABLE.search(question)))
+        prior_data = data_context(question, history) if not external else []
         continued_document = (continues(question) and last.get("route") in EVIDENCE_ROUTES and last.get("user")
                               and last.get("status") == "answered")
         prior_question = str(last["user"]).strip()[:MAX_QUESTION] if continued_document else ""
@@ -954,7 +1008,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             str(last.get("swift") or "").strip()[:CONTEXT_ANSWER_CHARS]
             if last.get("route") == "direct" and last.get("status") == "answered" and continues(question) else ""
         )
-        indexed_tables = table_summary(db_path)
+        indexed_tables = table_summary(db_path, " ".join([*prior_data, question]))
         request = (ROUTE_PROMPT, json.dumps({
             "question": question, "recent_turns": recent_context(history), "document_matches": probe,
             "web_research_available": web, "web_clauses": clauses, "indexed_tables": indexed_tables,
@@ -966,7 +1020,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
         } | ({"indexed_visuals_available": True} if visuals else {})
           | ({"public_subject_candidate": public_subject_candidate} if public_subject_candidate else {}),
             ensure_ascii=False), "swift_route", ROUTE_SCHEMA)
-        if on_text is None or local_followup or scoped_web or COMPUTED.search(question):
+        if on_text is None or local_followup or prior_data or scoped_web or COMPUTED.search(question):
             completion, routing_ms = openrouter.request_completion(*request, max_tokens=ROUTE_MAX_TOKENS, effort=ROUTE_EFFORT)
         else:
             streamed = ["", False]
@@ -979,23 +1033,37 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
 
             completion, routing_ms = openrouter.stream_completion(*request, arrived, max_tokens=ROUTE_MAX_TOKENS, effort=ROUTE_EFFORT)
         routing_usage, routed_by = completion.get("usage"), completion.get("provider")  # AI Studio or its fallback
-        route, answer, doc, web_query, task = decision(
+        selected = decision(
             completion, clauses, bool(COMPUTED.search(question)), public_subject_candidate=public_subject_candidate
-        ) or (
+        )
+        route, answer, doc, web_query, task = selected or (
             # Overnight 2026-12-04 (D10): an unusable router reply turned "Where can I see FastAPI's interactive API
             # documentation ..." into "I could not choose a reliable source" although one indexed file matched four
             # of its words. With strong local matches and no external request, the cited document path decides.
             ("documents", "", question, "", None) if strong_local_match(probe, question, completion) else
             ("clarify", "I could not choose a reliable source. Try naming the document or public topic.", "", "", None))
-        fallback_followup = route in {"clarify", "direct"} and local_followup
+        scope = anchored_followup(db_path, question, last) if route == "web" and local_followup and not external else []
+        fallback_followup = not external and local_followup and (route in {"clarify", "direct"} or bool(scope))
         if fallback_followup:
             # Follow-ups to a cited answer must verify it again instead of repeating an uncited fact from history.
             route, doc = "documents", f"Prior question: {prior_question}\nCurrent question: {question}"
-        local_only = bool(route in {"web", "clarify", "agent"} and not scoped_web and not EXTERNAL_REQUEST.search(question)
-                          and (named := named_sources(db_path, question)))
-        if local_only and route in {"web", "clarify"}:
-            tabular = all(Path(name).suffix.casefold() in TABULAR for name in named)
-            route, doc = ("data" if tabular else "documents"), question
+        local_only = False
+        if not external and (route in {"data", "web", "clarify", "agent"} or prior_data or selected is None):
+            named = named_sources(db_path, question) if route in {"web", "clarify", "agent"} else []
+            local_only = bool(named or prior_data)
+            if named and route in {"web", "clarify"}:
+                tabular = all(Path(name).suffix.casefold() in TABULAR for name in named)
+                route, doc = ("data" if tabular else "documents"), question
+            elif prior_data and (route in {"web", "clarify", "direct"} or selected is None):
+                earlier = "\n".join(prior_data)
+                route, doc = "data", f"Prior question: {earlier}\nCurrent question: {question}"
+            elif not local_only:
+                matches = matching_tables(question, probe, indexed_tables)
+                local_only = bool(matches)
+                if len(matches) == 1 and (route in {"web", "clarify"} or selected is None):
+                    route, doc = "data", question
+                elif len(matches) > 1 and (route in {"web", "data"} or selected is None):
+                    route, answer = "clarify", "Which indexed table should I use for that statistic?"
         if (route == "web" and joined and web_query == question and continues(question)):
             # Live 2026-11-24, router only: for "And when is the launch planned?" and "What about 2018?" after a
             # web question, 9 of 12 replies chose the bare clause, which names no subject to search for.
@@ -1021,7 +1089,8 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             result = fast  # the fast path already asked exactly this and abstained; asking again would repeat it
         elif route == "documents":
             # A standalone request needs no rewrite. Keep explicit document names and qualifiers intact.
-            scope = anchored_followup(db_path, question, last) if local_followup else []
+            if local_followup and not scope:
+                scope = anchored_followup(db_path, question, last)
             scoped_question = doc if fallback_followup else question
             result = (ask_sync(db_path, scoped_question, bge_model, scoped_evidence=scope)
                       | {"followup_scope": "prior_source"}
@@ -1036,7 +1105,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
                 result = fallback(result["reason"]) or result
         elif route == "web" and not web:
             # Report the capability truthfully; a question about indexed files may still have a cited answer.
-            result = (not scoped_web and probe and fallback("web_unavailable")) or outcome(
+            result = (not scoped_web and not PUBLIC_REQUEST.search(question) and probe and fallback("web_unavailable")) or outcome(
                 "abstained", WEB_UNAVAILABLE, "web_unavailable")
         elif route == "web":
             head, _, tail = web_query.partition(": ")
@@ -1045,7 +1114,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
                 not research.SYNTHESIS.search(web_query) else None)
             result = public_research(web_query, question if scoped_web else None,
                                      **({"subject": subject} if subject else {}))
-            if result["status"] != "answered" and probe and not scoped_web and not subject:
+            if result["status"] != "answered" and probe and not scoped_web and not subject and not PUBLIC_REQUEST.search(question):
                 result = fallback("web_" + str(result["reason"])) or result
         elif route == "combined" and not web:
             # Live round 5 f04: "When did the FDA approve Syndros? Do the documents agree?" was routed to combined
@@ -1083,7 +1152,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             result = outcome("abstained", answer, "route_uncertain")
         if route in ESCALATE and result["status"] != "answered" and result.get("reason") in ESCALATE[route]:
             announce("agent")
-            escalated = compose(db_path, bge_model, question, history, web, tasks, devices, desk, operation_id,
+            escalated = compose(db_path, bge_model, question, history, web and not local_only, tasks, devices, desk, operation_id,
                                 cancelled, reads, probe, services)
             if escalated["status"] == "answered":  # else keep the single route's more specific abstention
                 route, result = "agent", escalated | {"escalated_from": route, "usage": {

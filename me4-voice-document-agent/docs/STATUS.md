@@ -1,5 +1,14 @@
 # Submission checkpoint
 
+## Context-aware table and document routing (2026-12-04, WSL)
+
+The existing router now sees requested numeric columns beyond the old 30-header preview. A historical measure and corroborating row reference in one active table can keep an otherwise web-routed lookup local. Replaying the overnight France–UK misroute returned 65.195 and 13.879 with original CSV rows. Fresh matched replay improved from 4/7 to 7/7 routes and 3/6 to 6/6 end-to-end answers, with the explicit overlapping web request scored for routing only. The three recovered fresh cases covered a table comparison, a year follow-up and an implicit reference to a cited manual.
+
+The compact matched live panel passed 3/3 in both arms with live OpenRouter and a replayed first-party web excerpt. Wall times in one draw were 3.33 → 2.20 s for the table comparison, 1.84 → 1.87 s for web and 1.02 → 1.03 s for general conversation. Both arms cited Python.org. The full-width baseline also answered the comparison correctly. A conservative reservation stopped the next full-width planner request before transport. Total billed was $0.012255 across 13 OpenRouter calls, with no unsettled requests and no paid search. Focused tests cover routing, tables, web and visuals. Evidence is in ignored `scratch/context-routing/`.
+
+The existing table plan still executes one measure at a time. The overnight multi-measure request needs a separate end-to-end qualification. The routing change was exercised on WSL with the retained index and compact fixtures.
+
+
 ## Cumulative table calculations (2026-12-04, WSL)
 
 Based on `4e8d037`, which includes the overnight candidate `626425f`. Offline reconstruction of V05 on the retained medium index reproduced both overnight plan shapes. `sum` returned 2,941,607 across 710 rows and `max` returned 32,394. Both now read the December 31, 2021 observation directly and cite row 157383 (32,394). The date selection also works when a revision makes the latest observation smaller than an earlier one.
