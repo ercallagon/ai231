@@ -8,7 +8,8 @@
 | Raspberry Pi 5, 8 GB | Same | Expected to work: the same software, with more memory headroom. Not tested. |
 | Raspberry Pi 4, 4 or 8 GB, 64-bit OS | Same | **Expected to work, not tested.** See [Raspberry Pi 4](#raspberry-pi-4). |
 | Raspberry Pi 4, 2 GB or less; any 32-bit OS | — | Not supported. The service memory limits assume 4 GB, and the lock has aarch64 wheels only. |
-| Linux x86_64 and Windows WSL2 | Development, tests, release bundles | Tested (WSL2) |
+| Windows WSL2, x86_64 | Development, tests and release bundles | Tested in WSL2 |
+| Native Linux x86_64 | Development, tests and release bundles | Pinned x86_64 dependencies are provided; not separately hardware-qualified in the recorded evidence |
 | macOS | Development and tests | Expected for the pure-Python parts. Not tested. Audio and GPIO need a Pi. |
 | Native Windows | Opening the dashboard only | The tests and installer use POSIX features (`fcntl`, file modes). Use WSL2. |
 | Any current desktop or mobile browser | Opening the dashboard | Desktop and mobile layouts tested in Chromium. Others not tested. |
@@ -148,16 +149,18 @@ A missing optional service never stops Swift. `swift doctor` and the dashboard's
 | Visual answers from photo pixels | `--set ME4_VISUAL_ANSWERS=1` (sends those pixels to the vision model) | `pi-lan.env.example` |
 | Weather and time zone | `--set ME4_WEATHER_LOCATION=...`, `--set ME4_TIMEZONE=...` | `pi-lan.env.example` |
 
-## Development computer (Linux, WSL2; macOS untested)
+## Development computer (WSL2 tested; Linux x86_64 lock provided; macOS untested)
 
 ```bash
 git clone --filter=blob:none --sparse https://github.com/ercallagon/ai231.git && cd ai231
 git sparse-checkout set me4-voice-document-agent && cd me4-voice-document-agent
-python3.13 -m venv .venv && .venv/bin/python -m pip install -r requirements-test.txt
+python3.13 -m venv .venv
+.venv/bin/python -m pip install --require-hashes -r deploy/pi/requirements-x86_64.lock
+.venv/bin/python -m pip install -r requirements-test.txt
 PYTHONPATH=src .venv/bin/python -m pytest -q
 ```
 
-The suite makes no provider calls; a socket guard refuses any non-loopback connection. Tests that need optional local assets skip without them:
+Reuse an existing qualified Python 3.13 environment when available by pointing `PYTHONPATH` at this checkout's `src`; do not create another environment. The suite makes no provider calls; a socket guard refuses any non-loopback connection. Tests that need optional local assets skip without them:
 
 | Variable | Asset |
 | --- | --- |

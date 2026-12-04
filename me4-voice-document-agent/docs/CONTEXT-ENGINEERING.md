@@ -166,7 +166,7 @@ The 200-character answer cut keeps stale facts from being repeated uncited. It c
 | Parallelism | tools serial; document searches in one step prefetched, 4 at most | Visual questions stay serial |
 | Repeats | answered search reused within a turn; the same refusal twice ends the turn | Repeated *web* queries are not deduplicated |
 | One task per turn | second site or GitHub task refused or returned | |
-| Tool exposure | 8 built-in tools, withheld when the backend is absent; GitHub reads chosen by request; matching MCP services | [Schemas](PROMPT-REGISTRY.md#agent-tool-schemas-agent_looptools) |
+| Tool exposure | 8 built-in tools, withheld when the backend is absent; GitHub reads chosen by request; matching MCP services | [Prompt registry and schemas](PROMPT-REGISTRY.md) |
 | Tool-result retention | full results stay in the message list until the turn ends; next turn sees only the 200-character answer | No in-turn compaction |
 | Final check | unsupported figures get one correction, then abstention | |
 
@@ -297,7 +297,7 @@ The reply is requested as text and parsed. With the provider's schema-constraine
 
 | Format | Read | Exact queries | Not read |
 | --- | --- | --- | --- |
-| XLSX | cell values, shared strings, dates, formulas, native charts (title, series, categories, values); first 20 visible sheets, 200 columns, 50,000 rows | SQLite table engine, one table per query | images, macros, pivot caches, defined names, external links |
+| XLSX | cell values, shared strings, dates, bounded formulas, native charts (title, series, categories, values); first 20 visible sheets, 200 columns, 50,000 rows | SQLite table engine, one table per query | images, macros, pivot caches, defined names, external links |
 | CSV | rows; scalar aggregates over larger files by streaming | same | |
 | DOCX | headings, paragraphs, tables (header repeated in every 25-row group), image alt text | none: table figures reach answers as retrieved text | native charts, footnotes, headers and footers |
 | ZIP | the supported formats; hidden files, `__MACOSX`, `~$` lock files, `Thumbs.db`, `desktop.ini` skipped | | nested archives |
@@ -313,7 +313,25 @@ The table engine is SQLite; there is no DuckDB in this project.
 | computed | no usable saved result; computed by `xlsx_formula` | "computed by Swift" |
 | unavailable | unsupported, circular, over budget, an error, a blank or text used in arithmetic, or a saved result that disagrees with Swift's | "unavailable"; a query that needs it abstains and names the rows |
 
-A zero saved by a writer that set `fullCalcOnLoad` is treated as no result. Supported: `+ - * / ^ & %` and comparisons; SUM, AVERAGE, MIN, MAX, COUNT, COUNTA, ABS, ROUND, ROUNDUP, ROUNDDOWN, IF, IFERROR, AND, OR, NOT, SUMIF(S), COUNTIF(S), AVERAGEIF(S), MINIFS, MAXIFS, SUMPRODUCT, VLOOKUP and MATCH (exact only), XLOOKUP, INDEX, DATE, YEAR, MONTH, DAY; same-workbook sheet references, ranges, whole columns and shared formulas. Not supported: wildcards, array and data-table formulas, names, structured references, TODAY/NOW, text functions. The evaluator is Swift's own bounded parser (no code execution, 4,000,000 steps per workbook). It has not been compared against Excel or LibreOffice. A stale saved result for a formula Swift cannot compute cannot be detected. If a sheet is cut at a limit, nothing is computed for that workbook.
+A zero saved by a writer that set `fullCalcOnLoad` is treated as no result. The bounded evaluator supports `+ - * / ^ & %` and comparisons; SUM, AVERAGE, MIN, MAX, COUNT, COUNTA, ABS, ROUND, ROUNDUP, ROUNDDOWN, IF, IFERROR, AND, OR, NOT, SUMIF(S), COUNTIF(S), AVERAGEIF(S), MINIFS, MAXIFS, SUMPRODUCT, exact VLOOKUP, XLOOKUP, MATCH and INDEX, DATE, ISO DATEVALUE, numeric VALUE, limited numeric/date TEXT formats, YEAR, MONTH, DAY, and ascending/descending RANK/RANK.EQ. TODAY/NOW require the explicit evaluation timestamp supplied while parsing the workbook; volatile saved caches are recalculated against that timestamp. Same-workbook sheet references, ranges, whole columns and shared formulas are supported.
+
+Wildcards, array and data-table formulas, names, structured references, external references, macros, unsupported text formats/locales and unlisted functions remain unavailable. The evaluator is a bounded parser, not a formula execution engine: no code is executed; limits are 4,000,000 evaluation steps per workbook, 60,000 cells per range, 60 nested cell references and 2,000 characters per formula. Known spreadsheet errors propagate and IFERROR handles them; missing, unsupported or inconsistent values remain unavailable rather than becoming zero or blank. Supported saved results must agree with Swift's result; otherwise the formula is unavailable. A stale saved cache for a formula Swift cannot compute cannot be detected. If a sheet is cut at an import limit, no formula result is offered for the truncated workbook.
+
+**Independent check (synthetic workbook, WSL, 2026-12-04).** The implementation was compared with separately hand-calculated expected results for arithmetic and power association; conditional aggregations; exact lookups; cross-sheet references; leap-day and date-serial arithmetic; ISO date, numeric and restricted text conversion; ranks in both orders; volatile TODAY/NOW at a fixed evaluation timestamp; and error propagation/IFERROR. See the dated [STATUS.md](STATUS.md) record. This qualifies the listed cases only. It does not establish compatibility with Excel or LibreOffice across their full function sets, locales, or file edge cases.
+
+## 16. Current limit semantics at the freeze candidate
+
+The preceding tables distinguish three different mechanisms that should not be called interchangeable "token limits":
+
+| Control | Current behavior | Enforcement |
+| --- | --- | --- |
+| Provider `max_tokens` | Per-request output cap set by each route; provider may stop earlier. Some models count reasoning against the same cap. | Sent with the request |
+| Agent loop, 80,000 tokens | Counts provider-reported total tokens across agent model calls; checked before a subsequent model call. Also limited to 8 model rounds, 12 tools and 90 seconds. | Application guard; not a provider input-window limit |
+| Interactive turn, 60 seconds | `ME4_TURN_DEADLINE_S` (default 60; 0 disables) bounds OpenRouter and Tavily requests by remaining turn time. Background tasks do not inherit it. | Deadline enforced on those provider requests |
+| OpenRouter input thresholds, 24,000 per call / 60,000 per turn | Compared with reported input-token usage and exposed in the turn's context report. No input is removed or rejected when exceeded. | Advisory telemetry only |
+| Evidence/context report | Reports provider-reported input token totals, largest call, request bytes and per-call records for successful measured calls. | Observational; failed calls are absent |
+
+Thus model context capacity is not an application limit, character counts are not token counts, the 24k/60k thresholds are advisory, and the 80k agent budget is a separate application guard. There is no general pre-dispatch tokenizer that predicts input tokens or trims context to the advisory thresholds. These values are implementation settings, not qualified safe maxima for every provider or workload.
 
 ## Reproducing the figures
 
