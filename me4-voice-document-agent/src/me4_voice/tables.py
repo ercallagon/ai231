@@ -1060,6 +1060,22 @@ def row_labels(db, table, index):
 
 
 def answer(db, question):
+    from . import analysis  # imports this module
+
+    cued = bool(analysis.CUES.search(question))
+    if cued:  # joins, ranking and top-N are beyond a single-table plan
+        found = analysis.answer(db, question)
+        if found["status"] == "answered":
+            return found
+    result = single_table_answer(db, question)
+    if not cued and result.get("reason") == "plan_refused" and len(catalog(db)) > 1:
+        found = analysis.answer(db, question)
+        if found["status"] == "answered":
+            return found
+    return result
+
+
+def single_table_answer(db, question):
     started = perf_counter()
     tables = relevant(catalog(db), question)
     if not tables:
