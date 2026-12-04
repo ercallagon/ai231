@@ -1,5 +1,26 @@
 # Submission checkpoint
 
+## Pi ingestion performance: length-ordered embedding batches (2026-12-04, WSL, $0)
+
+**Existing Pi traces.** Large tier (514 MB): full hybrid ready 3,121 s, all vectors at 2,945 s; embedding and the page-by-page picture check (5,048 pages, 11 OCR attempts) alternate in one worker. Medium (104 MB): first searchable 17 s, lexical 66 s, hybrid 708 s. Embedding is the dominant Pi cost.
+
+**WSL profile** (4 PDFs/MD plus fixtures and a 600 KB CSV; 1,041 passages, 328 vectors, 170 pages, 89 OCR attempts). Baseline 177.6/177.8/176.0 s: OCR about 108 s, BGE 65.5 s, native 1.1 s. `OMP_THREAD_LIMIT=1` changed nothing. BGE batches padded 1.42 tokens per real token.
+
+**Kept:** batches are ordered by length inside fixed blocks of 256 passages of the index order.
+
+| Measure | Before | After |
+| --- | --- | --- |
+| Padded / real tokens | 1.42 | 1.16 (final code) |
+| Embedding 328 passages, standalone | 61.0 s | 47.8 s (final code) |
+| Full ingest: BGE stage; hybrid ready | 65.5 s; 176.0 s | 56.3 s; 169.2 s (sliding-window version, before block alignment) |
+| Full ingest: first searchable; peak PSS | 1.5 s; 1,116 MiB | 1.8 s; 1,223 MiB (same earlier version, one run) |
+
+The final code's vectors are byte-identical to the baseline's (328/328). The earlier version's whole index matched too: evidence rows and order, locators, tables, 17,808 table rows and OCR coverage. Final-code focused tests: 29 passed, 1 skipped. The final code was not rerun as a full ingest. Standalone peak RSS was 764 MiB in index order and 777 MiB sorted, so the 107 MiB in-ingest difference is unexplained.
+
+**Not kept:** OCR in a second process overlapping embedding. Its run was cut off at 150 s with 163/170 pages, so it showed no clear gain; the code was removed.
+
+**Pi (not measured).** The vector format and index are unchanged, so no migration. Gain depends on how much passage length varies. Check embedding rate, peak memory and time to hybrid on the Pi before deploying. **Next, if the Pi gain is insufficient:** run the picture check and OCR concurrently with embedding as a properly measured change; it needs a memory and responsiveness check.
+
 ## Natural-language website correction (2026-12-04, WSL): PASS after one fix and resume; phase closed
 
 Hard ceiling $0.03; OpenRouter billed $0.014106 (12 calls). From `dbd467a`.

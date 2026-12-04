@@ -35,6 +35,10 @@ PRIORITY_OCR_PAGES = 16
 PRIORITY_OCR_SECONDS = 12
 OCR_NATIVE_WORDS = 40
 BATCH_SIZE = 16
+# A batch is padded to its longest passage. Passages are batched by length inside a bounded run of the index order
+# (WSL 2026-12-04: padded/real tokens 1.42 -> about 1.1, vectors bit-identical), so early files are still embedded first.
+LENGTH_WINDOW = 16 * BATCH_SIZE
+MAX_INPUT_CHARS = 2_000  # about BGE's 512 tokens: longer passages pad alike
 MAX_TOKENS = 512  # BGE-small's input length, special tokens included
 NATIVE_BGE_HEAD_START = 4  # batches after priority OCR before sharing the worker with the regular OCR queue
 DIMENSIONS = 384
@@ -451,31 +455,39 @@ def load_model(path, *, ingestion=False):
 def enrich_bge(db, model_path, *, first_batch=False, max_batches=None, get_model=None):
     count, after, batches = 0, 0, 0
     model = None
-    while rows := db.execute(
+    while window := db.execute(
         f"SELECT p.fts, e.id, {embedding_text(db)} AS text FROM progressive_passages p "
         "JOIN evidence e ON e.rowid=p.fts LEFT JOIN progressive_vectors v ON p.id=v.id "
-        "WHERE p.fts>? AND v.id IS NULL AND p.embed ORDER BY p.fts LIMIT ?", (after, BATCH_SIZE)
+        "WHERE p.fts>? AND v.id IS NULL AND p.embed ORDER BY p.fts LIMIT ?", (after, LENGTH_WINDOW)
     ).fetchall():
         if model is None:
             import numpy as np
 
             model = get_model() if get_model is not None else load_model(model_path)
-        vectors = np.asarray(list(model.passage_embed(
-            [" ".join(row["text"].split()) for row in rows], batch_size=BATCH_SIZE,
-        )), dtype="<f4")
-        if vectors.shape != (len(rows), DIMENSIONS) or not np.isfinite(vectors).all():
-            raise ValueError("BGE returned invalid passage vectors.")
-        with db:
-            db.executemany("INSERT INTO progressive_vectors VALUES (?, ?)", (
-                (row["id"], vector.tobytes()) for row, vector in zip(rows, vectors, strict=True)
-            ))
-            db.execute("INSERT INTO progressive_progress VALUES ('vector_revision', 1) "
-                       "ON CONFLICT(key) DO UPDATE SET value=value+1")
-        count += len(rows)
-        batches += 1
-        if first_batch or batches == max_batches:
-            break
-        after = rows[-1]["fts"]
+        # Fixed blocks of the index order: a long early passage waits for its own block only, even when the caller
+        # takes one batch at a time and shorter passages keep arriving.
+        block = (window[0]["fts"] - 1) // LENGTH_WINDOW
+        window = [row for row in window if (row["fts"] - 1) // LENGTH_WINDOW == block]
+        ordered = sorted(((row, " ".join(row["text"].split())) for row in window),
+                         key=lambda item: min(len(item[1]), MAX_INPUT_CHARS))
+        for start in range(0, len(ordered), BATCH_SIZE):
+            rows = ordered[start:start + BATCH_SIZE]
+            vectors = np.asarray(list(model.passage_embed(
+                [text for _, text in rows], batch_size=BATCH_SIZE,
+            )), dtype="<f4")
+            if vectors.shape != (len(rows), DIMENSIONS) or not np.isfinite(vectors).all():
+                raise ValueError("BGE returned invalid passage vectors.")
+            with db:
+                db.executemany("INSERT INTO progressive_vectors VALUES (?, ?)", (
+                    (row["id"], vector.tobytes()) for (row, _), vector in zip(rows, vectors, strict=True)
+                ))
+                db.execute("INSERT INTO progressive_progress VALUES ('vector_revision', 1) "
+                           "ON CONFLICT(key) DO UPDATE SET value=value+1")
+            count += len(rows)
+            batches += 1
+            if first_batch or batches == max_batches:
+                return count
+        after = max(row["fts"] for row in window)
     return count
 
 
