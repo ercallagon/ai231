@@ -400,14 +400,16 @@ class SiteTaskTests(unittest.TestCase):
     def test_a_follow_up_correction_changes_only_the_page(self):
         kept, readme = REPORT_MARKER + "\n# Verified report\n", "# Original readme\n"
         self.seed("notes-report", [{"path": "report.md", "content": kept}, {"path": "README.md", "content": readme}])
+        self.fake.repos["swift-test/notes-report"]["private"] = False
         extra = [{"path": "report.md", "content": "# Other"}, {"path": "README.md", "content": "# Rewritten"},
                  {"path": "SUMMARY.md", "content": "# Unasked"}]
         first = self.submit(goal="Build a page that links to report.md".replace("report.md", "the report"),
                             source_repository="swift-test/notes-report", publish=True, authorized=True)
         self.run_worker(site_task.Handler(generator=Generator([*FILES, *extra]), poll_s=0, polls=2))
         jobs_before = len(jobs.recent(self.db, 50))
+        # As Swift queues it: the base read its repository, so its stored request names no visibility.
         follow = self.submit(goal="Correct the page wording", base_task=first, repository="notes-report",
-                             publish=True, authorized=True, visibility="public")
+                             publish=True, authorized=True)
         changed = [{"path": "index.html", "content": FILES[0]["content"] + "<!-- corrected -->"}, *FILES[1:], *extra]
         generator = Generator(changed)
         self.run_worker(site_task.Handler(generator=generator, poll_s=0, polls=2))
@@ -415,6 +417,8 @@ class SiteTaskTests(unittest.TestCase):
         tree = self.fake.files_at("swift-test/notes-report")
         self.assertEqual(self.fake.blobs[tree["report.md"]], kept.encode(), job["error"])
         self.assertEqual(self.fake.blobs[tree["README.md"]], readme.encode())
+        self.assertEqual(job["status"], "completed", job["error"])
+        self.assertIn(b"corrected", self.fake.blobs[tree["index.html"]])
         self.assertNotIn("SUMMARY.md", tree)
         self.assertEqual(len(jobs.recent(self.db, 50)), jobs_before + 1)
 

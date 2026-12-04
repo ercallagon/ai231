@@ -407,6 +407,11 @@ class Handler:
         result = (base or {}).get("result") or {}
         return result.get("kept") or (result.get("source") or {}).get("kept") or ()
 
+    def base_visibility(self, steps, base_task):
+        base = jobs.get(steps.worker.path, base_task) if base_task else None
+        private = ((((base or {}).get("result") or {}).get("receipts") or {}).get("repository") or {}).get("private")
+        return None if private is None else "private" if private else "public"
+
     def read_repository(self, request):
         """Read an existing repository's editable files at its branch head (read-only; no approval needed)."""
         github = self.github_factory()
@@ -453,6 +458,11 @@ class Handler:
         present = source["kept"] if source else self.base_kept(steps, request.get("base_task"))
 
         rebuild = bool(source or request.get("base_task"))
+
+        if published := self.base_visibility(steps, request.get("base_task")):
+            # Live 2026-12-04: a follow-up on a site read from a public repository defaulted to private and could not
+            # publish. The follow-up expects the visibility its base actually published to; nothing is changed.
+            request = request | {"visibility": published}
 
         def site_only(files):
             # Live 2026-12-04: the model returned its own report.md and the push overwrote the verified report. A
