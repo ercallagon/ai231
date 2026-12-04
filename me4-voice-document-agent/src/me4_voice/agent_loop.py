@@ -360,6 +360,8 @@ class Loop:
                 return {"error": f"Refused: the request has figures no tool returned ({', '.join(sorted(extra))}). "
                                  "Gather them with a tool first, or leave them out."}
             # Only the current user instruction crosses the worker's authorization boundary.
+            if agent.BUILD_SITE.search(question) and not report.COMMITS.search(question):
+                return {"error": "Refused: this request asks for a website. Use start_site_task only."}
             task = {"kind": "github_task", "instruction": question}
             evidence = [s for s in self.sources if s.get("quote") and s.get("path")]
             if report.ASKED.search(question) and (evidence or report.OWN_DOCUMENTS.search(question)):
