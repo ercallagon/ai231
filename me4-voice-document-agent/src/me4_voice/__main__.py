@@ -393,7 +393,7 @@ def followup_evidence(db, question, previous_quote, limit=6):
     return [row for row, _ in lexical_scored(db, tokens, limit, path=path) if row["digest"] == digest]
 
 
-def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False, scoped_evidence=()):
+def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False, scoped_evidence=(), pages=()):
     started = perf_counter()
     agreement = bool(AGREEMENT.search(question.rpartition("Current question:")[2]))
     visual_question, deep = bool(VISUAL_QUESTION.search(question)), agreement or in_depth(question)
@@ -405,6 +405,8 @@ def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False
             return abstain("source_changed_reingest") | {"timings": {
                 "retrieval_ms": round((perf_counter() - started) * 1_000, 3), "model_ms": None,
                 "answer_ms": round((perf_counter() - started) * 1_000, 3)}}
+    if pages and visual_answers:
+        targeted = list(pages)  # the caller already resolved which original pages must be read
     if scoped_evidence:
         evidence, index, visual_rows = scoped_evidence, None, []
     elif targeted is None:

@@ -1074,6 +1074,8 @@ def row_labels(db, table, index):
 def answer(db, question):
     from . import analysis  # imports this module
 
+    if (proof := analysis.formula_provenance(db, question)) is not None:
+        return proof
     if (comparison := analysis.product_comparison(db, question)) is not None:
         return comparison
     offered = catalog(db)

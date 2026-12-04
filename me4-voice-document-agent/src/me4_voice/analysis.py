@@ -832,6 +832,97 @@ def check_computation(plan, offered, question):
                 raise Refused("The requested multiplier is not a verified column in the returned calculation.")
 
 
+FORMULA_PROVENANCE = re.compile(
+    r"\b(?:component (?:cells?|quantities|values)|original (?:formula|operand cells?)|formula operands?)\b", re.I)
+FORMULA_KEY = re.compile(
+    r"\b(sku|item code|product code|part number|record id)\s*[:#]?\s+([\w.-]{2,80})(?![\w.-])", re.I)
+CELL_BINARY = re.compile(r"\s*=?\s*(\$?[A-Z]+\$?\d+)\s*([+*/-])\s*(\$?[A-Z]+\$?\d+)\s*")
+
+
+def cell_ref(column, row):
+    label = ""
+    column += 1
+    while column:
+        column, digit = divmod(column - 1, 26)
+        label = chr(65 + digit) + label
+    return f"{label}{row}"
+
+
+def formula_provenance(db, question):
+    """Prove a two-cell same-row formula from a digest-verified workbook and its exact indexed row. Once a workbook
+    row's formula proof is asked for, an unproven formula refuses here and never reaches a model calculation."""
+    if not FORMULA_PROVENANCE.search(question):
+        return None
+    from xml.etree.ElementTree import ParseError
+    from zipfile import BadZipFile
+
+    catalog = tables.catalog(db)
+    named = named_paths(catalog, question)
+    sheets = [t for t in catalog if str(t["path"]).lower().endswith(".xlsx") and t["sheet"]
+              and (not named or t["path"] in named)]
+    key = FORMULA_KEY.search(question)
+    if not sheets or not (key or named):
+        return None  # no indexed workbook row is being asked about
+    refuse = lambda message: tables.outcome("abstained", message, "formula_provenance_unavailable")
+    if not key:
+        return refuse("Name one row by its SKU, item code, product code, part number or record ID.")
+    words = " " + field_words(question) + " "
+    candidates = []
+    for table in sheets:
+        columns = table["columns"]
+        keys = [c["name"] for c in columns if field_words(c["name"]) == field_words(key[1])]
+        # A column whose every saved result was rejected carries no formula mark, so match it by name alone.
+        targets = [i for i, c in enumerate(columns) if (c.get("formula") or c["type"] == "empty")
+                   and f" {field_words(c['name'])} " in words]
+        if len(keys) != 1 or len(targets) != 1 or table["truncated"]:
+            continue
+        matches = [(n, row) for n, row in load(db, table) if key_of(row[keys[0]]) == key_of(key[2])]
+        candidates.extend((table, targets[0], n, row) for n, row in matches)
+    if not candidates:
+        return refuse("I could not find exactly that formula column and row in an indexed workbook, so I won't "
+                      "calculate it.")
+    if len(candidates) != 1:
+        return refuse("Name the exact workbook and sheet. More than one indexed formula row matches.")
+    table, column, n, row = candidates[0]
+    result_ref = cell_ref(column, n)
+    path = Path(table["path"])
+    try:
+        source = path.read_bytes()
+        if path.resolve(strict=True) != path or sha256(source).hexdigest() != table["digest"]:
+            return refuse("The workbook has changed. Reindex before verifying its formula.")
+        formula = ooxml.original_formula(source, table["sheet"], result_ref)
+    except (OSError, BadZipFile, ParseError, ValueError):
+        return refuse("I could not reopen the original formula cell.")
+    if not formula or not (operation := CELL_BINARY.fullmatch(formula)):
+        return refuse("I can verify two-cell same-row formulas here. This formula needs a different proof.")
+    left, op, right = operation.groups()
+    refs = [value.replace("$", "") for value in (left, right)]
+    operands = []
+    for ref in refs:
+        at = ooxml.column_index(ref)
+        if int(re.search(r"\d+$", ref)[0]) != n or at >= len(table["columns"]):
+            return refuse("The formula refers to a different row or an unknown column.")
+        column_name = table["columns"][at]["name"]
+        value = tables.number(row.get(column_name))
+        if value is None:
+            return refuse(f"The source component {ref} has no verifiable numerical value.")
+        operands.append((column_name, value))
+    a, b = [value for _, value in operands]
+    if op == "/" and not b:
+        return refuse("The original formula divides by zero.")
+    with localcontext(ooxml.PRECISION):
+        calculated = a + b if op == "+" else a - b if op == "-" else a * b if op == "*" else a / b
+    field = table["columns"][column]["name"]
+    if calculated != tables.number(row[field]):
+        return refuse("The original operands do not reproduce a trustworthy saved result (stale or unverified "
+                      "formula). Recalculate and save the workbook, then reindex.")
+    shown = [f"{ref} ({name}) = {tables.show(value)}" for ref, (name, value) in zip(refs, operands)]
+    original = "=" + formula.strip().lstrip("=")
+    answer = f"{field}: {tables.show(calculated)}. Formula at {result_ref}: {original}. Components: {'; '.join(shown)}."
+    return tables.outcome("answered", answer, sources=[{"path": str(path),
+        "locator": f"sheet {table['sheet']}, cells {result_ref}, {', '.join(refs)}", "quote": original}])
+
+
 def check_sources(used):
     for table in used:
         try:

@@ -1,5 +1,6 @@
 """Questions answered by following indexed relationships to closure: no model call, every link cited."""
 
+from pathlib import Path
 import re
 import sqlite3
 
@@ -12,8 +13,9 @@ CODE = re.compile(r"\b[A-Z]{2,5} ?\d{2,4}[A-Z]?\b")
 HEADER = re.compile(r"pre-?requisit", re.I)
 
 
-def records(text):
-    """(code, requirement cell, quote) rows of a requirement table, piped or one cell per line."""
+def records(text, *, titled=False):
+    """(code, requirement cell, quote) rows of a requirement table, piped or one cell per line. titled also accepts a
+    piped first cell that opens with the code and continues with the course title."""
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     column = None
     for i, line in enumerate(lines):
@@ -21,8 +23,9 @@ def records(text):
         if len(cells) > 1:
             if found := [n for n, c in enumerate(cells) if HEADER.search(c)]:
                 column = found[0]
-            elif column is not None and column < len(cells) and CODE.fullmatch(cells[0]):
-                yield cells[0], cells[column], line
+            elif column is not None and column < len(cells) and (
+                    found := (CODE.match if titled else CODE.fullmatch)(cells[0])):
+                yield found[0], cells[column], line
         elif CODE.fullmatch(line):
             for j in range(i + 2, min(i + 5, len(lines) - 1)):  # title line(s), then the units, then the requirement
                 if re.fullmatch(r"\d{1,2}", lines[j]):
@@ -86,6 +89,88 @@ def prerequisite_chain(db, question):
     return tables.outcome("answered", "\n".join([head, *lines])) | {"sources": sources}
 
 
+SCHEDULE = re.compile(r"\b(?:semester|term|year|scheduled?s?|when)\b", re.I)
+DIAGRAM = re.compile(r"flow[- _]?chart|diagram", re.I)
+BOTH_SOURCES = re.compile(r"\b(?:curriculum|both)\b", re.I)
+PLACEMENT = re.compile(r"\b(?:semester|term)\b", re.I)
+VISUAL_FILES = {".pdf", ".pptx", ".png", ".jpg", ".jpeg", ".tif", ".tiff"}
+
+
+def mixed_request(question):
+    """The course code of a question that wants its diagram placement and its written prerequisite, else None."""
+    codes = set(CODE.findall(question))
+    if (len(codes) == 1 and DIAGRAM.search(question) and BOTH_SOURCES.search(question) and SCHEDULE.search(question)
+            and re.search(r"pre-?requisit", question, re.I)):
+        return codes.pop()
+    return None
+
+
+def placement_and_prerequisite(db, question, read_diagram):
+    """Resolve the diagram placement and the written prerequisite separately; only both together are an answer.
+    read_diagram(question, pages) is the original-pixel verifier. None when the question or the index does not fit."""
+    if (code := mixed_request(question)) is None:
+        return None
+    cursor = db.execute("SELECT * FROM evidence ORDER BY rowid")
+    names = [c[0] for c in cursor.description]
+    rows = [dict(zip(names, values)) for values in cursor]
+    words = lambda text: set(re.findall(r"[^\W_]+", text.casefold()))
+    drawings = {r["path"] for r in rows if Path(r["path"]).suffix.casefold() in VISUAL_FILES
+                and DIAGRAM.search(Path(r["path"]).stem)}
+    if not drawings:
+        return None
+    score = {path: len(words(Path(path).stem) & words(question)) for path in drawings}
+    best = [path for path in drawings if score[path] == max(score.values())]
+    if len(best) != 1:
+        return tables.outcome("abstained", "More than one indexed diagram fits. Name the diagram file.",
+                              "incomplete_mixed_evidence")
+    drawing, = best
+
+    found = {}
+    pages = {}
+    for row in rows:
+        if row["path"] != drawing and Path(row["path"]).suffix.casefold() not in {".xlsx", ".csv"}:
+            pages.setdefault((row["path"], row["locator"]), []).append(row)
+    for (path, locator), group in pages.items():
+        text = "\n".join(r["text"] for r in group)
+        if HEADER.search(text):
+            for listed, cell, quote in records(text, titled=True):
+                if listed.replace(" ", "") == code.replace(" ", ""):
+                    found.setdefault(path, {})[cell] = (locator, quote, group[0])
+    if preferred := {p: v for p, v in found.items() if re.search(r"curriculum|pre-?requisit", Path(p).stem, re.I)}:
+        found = preferred
+    written = None
+    if len(found) == 1:
+        (path, cells), = found.items()
+        if len(cells) == 1:
+            (cell, (locator, quote, row)), = cells.items()
+            if source_current(row):
+                written = (cell, {"path": path, "locator": locator, "quote": quote})
+
+    sheets = {}
+    for row in rows:
+        if row["path"] == drawing and re.fullmatch(r"(?:page|slide) [1-9]\d*", row["locator"]):
+            sheets.setdefault(row["locator"], row)
+    mentioned = [row for row in sheets.values() if code.replace(" ", "") in row["text"].replace(" ", "")]
+    seen = read_diagram(f"In the {Path(drawing).name} diagram only, in which year and semester or term is course "
+                        f"{code} placed?", (mentioned or list(sheets.values()))[:2])
+    pixels = [s for s in seen.get("sources", []) if s.get("evidence_kind") == "pixels" and s.get("path") == drawing]
+    placed = seen.get("status") == "answered" and pixels and PLACEMENT.search(seen.get("answer") or "")
+    spent = {key: seen[key] for key in ("usage", "model", "timings") if seen.get(key)}
+    stated = None
+    if written:
+        cell, source = written
+        value = "none" if cell.casefold() == "none" else cell
+        stated = f"{Path(source['path']).name} lists the prerequisite for {code} as: {value}."
+    if placed and written:
+        return tables.outcome("answered", f"{Path(drawing).name}: {seen['answer'].rstrip('.')}. {stated}",
+                              sources=[*pixels, written[1]]) | spent
+    missing = " and ".join(name for name, ok in (("the diagram placement", placed),
+                                                  ("the written prerequisite", written)) if not ok)
+    known = f" Verified so far: {stated}" if written else ""
+    return tables.outcome("abstained", f"This answer needs both sources, and I could not verify {missing}.{known}",
+                          "incomplete_mixed_evidence") | spent
+
+
 DIRECTORY_FIELDS = {
     "code": (re.compile(r"\b(?:store|branch|location|site) code\b", re.I),
              {"store code", "branch code", "location code", "site code"}),
@@ -99,7 +184,6 @@ DIRECTORY_KEY = {"branch name", "store name", "location name", "site name"}
 def directory_lookup(db, question):
     """Read an exact named row from an original Word directory, with no inferred relationships."""
     from hashlib import sha256
-    from pathlib import Path
     from xml.etree.ElementTree import ParseError
     from zipfile import BadZipFile
 

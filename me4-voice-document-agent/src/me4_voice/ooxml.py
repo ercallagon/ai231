@@ -155,6 +155,26 @@ def date_format(code):
     return bool(re.search(r"[dmyhs]", code)) and "general" not in code
 
 
+def original_formula(data, sheet_name, reference):
+    """Read an explicit cell formula in its own worksheet. Shared or array formulas need separate provenance."""
+    with ZipFile(BytesIO(data)) as archive:
+        source = "xl/workbook.xml"
+        workbook = part(archive, source, 4 * MIB)
+        sheet_id = next((attribute(element, "id") for element in elements(workbook) if local(element.tag) == "sheet"
+                         and element.get("name") == sheet_name), None) if workbook else None
+        path = relationships(archive, source).get(sheet_id) if sheet_id else None
+        data = part(archive, path) if path else None
+        if data is None:
+            return None
+        for cell in elements(data):
+            if local(cell.tag) == "c" and cell.get("r") == reference:
+                item = next((item for item in cell if local(item.tag) == "f"), None)
+                if item is not None and item.get("t", "normal") == "normal":
+                    return item.text
+                return None
+    return None
+
+
 def excel_date(serial, epoch_1904):
     base = datetime(1904, 1, 1) if epoch_1904 else datetime(1899, 12, 30)
     moment = base + timedelta(days=float(serial))

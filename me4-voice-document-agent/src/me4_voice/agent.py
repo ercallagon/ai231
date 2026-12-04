@@ -386,23 +386,33 @@ def visual_answers_enabled():
     return os.environ.get("ME4_VISUAL_ANSWERS", "").strip() == "1"
 
 
-def ask_sync(db_path, question, bge_model, *, scoped_evidence=()):
+def ask_sync(db_path, question, bge_model, *, scoped_evidence=(), pages=()):
     if not Path(db_path).is_file():
         return outcome("abstained", "No document corpus is searchable yet. Upload a ZIP in Documents.",
                        "index_unavailable")
     with open_index(db_path) as db:
         return ask(db, question, bge_model, visual_answers=visual_answers_enabled(),
-                   **({"scoped_evidence": scoped_evidence} if scoped_evidence else {}))
+                   **({"scoped_evidence": scoped_evidence} if scoped_evidence else {}),
+                   **({"pages": pages} if pages else {}))
 
 
-def visual_document_answer(db_path, question, bge_model):
+def visual_document_answer(db_path, question, bge_model, pages=()):
     """Use the shared original-pixel verifier for visual document questions; OCR text alone cannot pair a chart."""
-    result = ask_sync(db_path, question, bge_model)
+    result = ask_sync(db_path, question, bge_model, **({"pages": pages} if pages else {}))
     if (result.get("status") == "answered"
             and not any(source.get("evidence_kind") == "pixels" for source in result.get("sources", []))):
         return result | {"status": "abstained", "answer": "I couldn't verify this visual answer from the original page.",
                          "sources": [], "reason": "visual_evidence_required"}
     return result
+
+
+def mixed_documents(db_path, question, bge_model):
+    try:
+        with open_index(db_path) as db:
+            return relations.placement_and_prerequisite(
+                db, question, lambda sub, pages: visual_document_answer(db_path, sub, bge_model, pages))
+    except (OSError, sqlite3.Error):
+        return None
 
 
 def names_visual_source(db_path, question):
@@ -834,13 +844,16 @@ def planned_analysis(db_path, question):
             return None
     export, local = analysis.wants_workbook(question), analysis.wants_local_csv(question)
     structured = analysis.structured_request(question)
-    if PUBLIC_REQUEST.search(question) or not (analysis.CROSS_SOURCE.search(question) or export or local or structured
+    provenance = analysis.FORMULA_PROVENANCE.search(question)
+    if PUBLIC_REQUEST.search(question) or not (analysis.CROSS_SOURCE.search(question) or export or local or structured or provenance
                                                or analysis.UNIT_COMPARISON.search(question)):
         return None
     try:
         with open_index(db_path) as db:
             catalog = tables.catalog(db)
             named = analysis.named_paths(catalog, question)
+            if provenance and (proof := analysis.formula_provenance(db, question)) is not None:
+                return proof
             if (comparison := analysis.product_comparison(db, question)) is not None:
                 return comparison
             if (export or (local or structured and not analysis.streamed_count_request(catalog, question)) and named
@@ -1192,6 +1205,9 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
           and explicit_site_publication(question)):
         route = "task"
         result = start_task({"goal": question, "publish": True, "edit": False, "instruction": question}, tasks)
+    elif (not scoped_web and not PUBLIC_REQUEST.search(question) and relations.mixed_request(question)
+          and not BUILD_SITE.search(question) and (mixed := mixed_documents(db_path, question, bge_model)) is not None):
+        route, result = "documents", mixed
     elif named_visual or (is_visual_question and (LOCAL_VISUAL.search(question) or visuals or visual_text)):
         # G18: a failed table plan escalated chart OCR to the general agent, bypassing G15's original-pixel
         # verifier. Route local visual questions, including calculated ones, through G15 before any agent route.
