@@ -397,6 +397,27 @@ class SiteTaskTests(unittest.TestCase):
         tree = self.fake.files_at("swift-test/notes-report")
         self.assertEqual(self.fake.blobs[tree["report.md"]], kept.encode(), job["error"])
 
+    def test_a_follow_up_correction_changes_only_the_page(self):
+        kept, readme = REPORT_MARKER + "\n# Verified report\n", "# Original readme\n"
+        self.seed("notes-report", [{"path": "report.md", "content": kept}, {"path": "README.md", "content": readme}])
+        extra = [{"path": "report.md", "content": "# Other"}, {"path": "README.md", "content": "# Rewritten"},
+                 {"path": "SUMMARY.md", "content": "# Unasked"}]
+        first = self.submit(goal="Build a page that links to report.md".replace("report.md", "the report"),
+                            source_repository="swift-test/notes-report", publish=True, authorized=True)
+        self.run_worker(site_task.Handler(generator=Generator([*FILES, *extra]), poll_s=0, polls=2))
+        jobs_before = len(jobs.recent(self.db, 50))
+        follow = self.submit(goal="Correct the page wording", base_task=first, repository="notes-report",
+                             publish=True, authorized=True, visibility="public")
+        changed = [{"path": "index.html", "content": FILES[0]["content"] + "<!-- corrected -->"}, *FILES[1:], *extra]
+        generator = Generator(changed)
+        self.run_worker(site_task.Handler(generator=generator, poll_s=0, polls=2))
+        job = jobs.get(self.db, follow)
+        tree = self.fake.files_at("swift-test/notes-report")
+        self.assertEqual(self.fake.blobs[tree["report.md"]], kept.encode(), job["error"])
+        self.assertEqual(self.fake.blobs[tree["README.md"]], readme.encode())
+        self.assertNotIn("SUMMARY.md", tree)
+        self.assertEqual(len(jobs.recent(self.db, 50)), jobs_before + 1)
+
     def test_existing_repository_is_read_edited_and_pushed_only_where_changed(self):
         notes = ('<!doctype html><html lang="en"><head><title>Notes</title><link rel="stylesheet" href="css/site.css">'
                  '</head><body><h1>Notes</h1><img src="img/logo.png" alt="logo"><script src="js/app.js"></script>'

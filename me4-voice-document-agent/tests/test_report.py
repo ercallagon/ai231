@@ -6,7 +6,7 @@ import sqlite3
 from zipfile import ZipFile
 from unittest.mock import patch
 
-from me4_voice import agent, github_task, jobs, openrouter, report
+from me4_voice import agent, agent_loop, github_task, jobs, openrouter, report
 from me4_voice.agent_loop import figures, magnitudes, with_conversions
 from test_github_task import GitHubTaskTests, Planner
 
@@ -117,3 +117,33 @@ def test_unread_pictures_are_disclosed_in_the_published_report(tmp_path):
                     "chart.png: this image file was not read."]
     page = report.with_sources("T [1].", [{"path": str(deck), "locator": "slide 5", "quote": "q"}], gaps)
     assert "## Visual evidence not read" in page and "slide 5 (Defect rate" in page and str(tmp_path) not in page
+
+
+def test_planned_work_is_not_reported_as_under_way_or_done():
+    rows = [{"path": "/d/ops.md", "locator": "Ops / Next steps (lines 2-3)",
+             "quote": "Replace the north pump seals before June.\nHire two night-shift technicians."},
+            {"path": "/d/ops.md", "locator": "Ops / Progress (lines 7-8)",
+             "quote": "The warehouse roof repair is underway. Crews completed the dock lighting upgrade in March."},
+            {"path": "/d/it.md", "locator": "page 2", "quote": "The billing system migration will move to the new vendor."}]
+    for claim in ("We are replacing the north pump seals.", "Replacement of the north pump seals is underway.",
+                  "The north pump seals were replaced.", "The team is hiring two night-shift technicians.",
+                  "Hiring of night-shift technicians has been completed.",
+                  "The billing system migration to the new vendor is in progress."):
+        assert report.status_issues(claim, rows), claim
+    for claim in ("Planned: replace the north pump seals before June.", "The plan is to hire two night-shift technicians.",
+                  "The warehouse roof repair is underway.", "Crews completed the dock lighting upgrade.",
+                  "The north pump seals have not been replaced.", "The billing system migration will move vendors.",
+                  "The company is targeting a new vendor for billing system migration."):
+        assert report.status_issues(claim, rows) == [], claim
+
+
+def test_the_same_refusal_twice_ends_the_turn_but_a_changed_one_does_not():
+    loop = agent_loop.Loop("unused.sqlite", submit=lambda task: None)
+    ask = "Correct the website wording and keep report.md."
+    loop.use("start_site_task", {"goal": "Show 41 units.", "publish": True, "edit": True, "repository": ""}, ask)
+    loop.use("start_site_task", {"goal": "Show 57 units.", "publish": True, "edit": True, "repository": ""}, ask)
+    assert not loop.stalled
+    assert "website" in loop.use("start_github_task", {"goal": "x"}, ask)["error"]
+    assert not loop.stalled
+    loop.use("start_github_task", {"goal": "x again"}, ask)
+    assert loop.stalled

@@ -36,7 +36,9 @@ PROMPT = (
     "synthetic or invented, say so at the top. Do not write a source list: Swift appends it. When review_issues are "
     "given, fix exactly those in the previous draft."
 )
-SECTIONS = (" An excerpt's section field is its heading in the source: everything under a Risks section is a stated "
+STATUS = (" Keep planned, ongoing and completed activities distinct: an action, target or plan is stated as "
+          "planned unless an excerpt says it has started or finished.")
+SECTIONS = (STATUS + " An excerpt's section field is its heading in the source: everything under a Risks section is a stated "
             "risk, even when its sentence does not use that word. Evaluative wording (strong, robust, healthy, mixed, "
             "significant and the like) is unsupported unless an excerpt uses it. unread_visuals lists pictures nobody "
             "read: never describe their contents or say the data does not exist.")
@@ -45,6 +47,63 @@ EVALUATIVE = re.compile(r"\b(strong(?:ly|er)?|robust(?:ly)?|solid(?:ly)?|healthy
                         r"encouraging|promising|momentum|mixed|well[- ]positioned|remains?)\b", re.I)
 DENIES_RISK = re.compile(r"\b(?:not|never)\s+(?:(?:explicitly\s+)?(?:label\w*|stated|listed|identified|described|classified|"
                          r"considered|flagged)\s+)?(?:as\s+)?(?:a\s+)?risk\b", re.I)
+
+
+# Planned, ongoing and completed are different facts. A plan reported as under way or done is refused.
+PLAN_SECTION = re.compile(r"\b(?:actions?|plans?|next steps?|roadmap|targets?|goals?|proposals?|milestones?|to[- ]dos?)\b", re.I)
+PLANNED = re.compile(r"\b(?:will|shall|plan(?:s|ned)? to|aims? to|intends? to|scheduled|proposed|expected to|to be \w+ed)\b",
+                     re.I)
+ONGOING = re.compile(r"\b(?:is|are|am|we're|they're|currently|now|actively)\s+(?:\w+ly\s+)?"
+                     r"(?!(?:planning|targeting|aiming|seeking|considering|intending|expecting|according|remaining)\b)"
+                     r"\w{3,}ing\b|\b(?:under ?way|in progress|ongoing)\b|"
+                     r"\b(?:has|have)\s+(?:already\s+)?(?:begun|started)\b", re.I)
+COMPLETED = re.compile(r"\b(?:completed|finished|accomplished|implemented|delivered)\b", re.I)
+NEGATED = re.compile(r"\b(?:not|no|never|nor|whether|if)\b", re.I)
+UNITS = re.compile(r"(?<=[.!?;])\s+|\n+")
+
+
+def stems(text):
+    return {word[:5] for word in re.findall(r"[a-z]{4,}", text.casefold())} - {"that", "this", "with", "from", "have",
+                                                                              "been", "their", "which", "will"}
+
+
+def done_forms(unit):
+    """"Qualify a supplier" reported as "qualified": the past forms of a planned unit's opening verb."""
+    first = re.match(r"\W*([A-Za-z]{4,})", unit)
+    if not first:
+        return None
+    verb = first[1].casefold()
+    forms = {verb + "ed", verb + "d", *({verb[:-1] + "ied"} if verb.endswith("y") else ())}
+    return re.compile(rf"\b(?:{'|'.join(sorted(forms))})\b", re.I)
+
+
+def status_issues(body, evidence):
+    """Claims that an activity is under way or done when the closest source wording only plans it."""
+    units = []
+    for row in evidence:
+        heading = section(row)
+        for unit in UNITS.split(str(row.get("quote") or "")):
+            if unit.strip():
+                units.append((unit, stems(unit), bool(PLAN_SECTION.search(heading) or PLANNED.search(unit))))
+    issues = []
+    for claim in UNITS.split(body):
+        if NEGATED.search(claim):
+            continue
+        words = stems(claim)
+        near = [(len(words & found), unit, planned) for unit, found, planned in units if len(words & found) >= 2]
+        for status, marker in (("under way", ONGOING), ("completed", COMPLETED)):
+            said = marker.search(claim)
+            if status == "completed" and not said:
+                said = next((hit for _, unit, planned in near if planned and (forms := done_forms(unit))
+                             and (hit := forms.search(claim))), None)
+            if not said or any(marker.search(unit) for _, unit, _ in near):
+                continue
+            planned = max((count for count, _, is_plan in near if is_plan), default=0)
+            if planned and planned >= max((count for count, _, is_plan in near if not is_plan), default=0):
+                issues.append(f"This says a planned activity is {status} ('{said[0]}'); the source only plans it. "
+                              f"State it as planned: {claim.strip()[:200]}")
+                break
+    return issues
 
 
 def section(row):
@@ -67,7 +126,7 @@ def wording_issues(body, evidence, request=""):
         if cited & risky and DENIES_RISK.search(line):
             issues.append("This line denies a risk although its excerpt sits under the source's Risks heading: "
                           + line.strip()[:200])
-    return issues
+    return issues + status_issues(body, evidence)
 
 
 def unread_visuals(db_path, evidence):

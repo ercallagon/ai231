@@ -36,6 +36,14 @@ def disclosures(rows):
     return list(dict.fromkeys(str(row)[:300] for row in rows or () if str(row).strip()))[:12]
 
 
+def visible_text(html):
+    """The page's words, one line per block element."""
+    html = re.sub(r"(?is)<(script|style|head)\b.*?</\1\s*>", " ", html)
+    html = re.sub(r"\s+", " ", html)
+    html = re.sub(r"(?i)</?(?:p|div|li|ul|ol|h[1-6]|tr|table|section|br|header|footer|main|body|blockquote)\b[^>]*>", "\n", html)
+    return re.sub(r"<[^>]+>", " ", html)
+
+
 def public_labels(records):
     return [{**row, "path": Path(row["path"]).name} if "path" in row else row for row in records]
 
@@ -83,8 +91,7 @@ def audit(files, evidence):
         raise jobs.TaskError("artifact_evidence_too_large", "The artifact exceeds the factual review limit.")
     from . import report
 
-    visible = " ".join(re.sub(r"(?s)<(script|style)\b.*?</\1\s*>|<[^>]+>", " ", row["content"])
-                       for row in relevant if Path(row["path"]).suffix == ".html")
+    visible = "\n".join(visible_text(row["content"]) for row in relevant if Path(row["path"]).suffix == ".html")
     if wording := report.wording_issues(visible, evidence):
         raise jobs.TaskError("artifact_evidence_unsupported", " ".join(wording[:3])[:600])
     payload = {"sources": [{**row, **({"section": report.section(row)} if report.section(row) else {})}
@@ -94,7 +101,7 @@ def audit(files, evidence):
         "Identify every factual claim shown to the reader that is not directly supported by a source excerpt. "
         "Check names, dates, figures, scope, and event status. Approval or a schedule is not completion. "
         "A source's section is its heading: what sits under Risks is a stated risk. Evaluative wording no source uses "
-        "is unsupported. "
+        "is unsupported. A listed action, target or plan shown as under way or done is unsupported. "
         "Ignore decorative styling and non-factual headings. Return an empty issues list only if all claims "
         "are supported. Report the exact unsupported statement or status in each issue.",
         json.dumps(payload, ensure_ascii=False), "artifact_grounding", SCHEMA, max_tokens=1000, effort="minimal")

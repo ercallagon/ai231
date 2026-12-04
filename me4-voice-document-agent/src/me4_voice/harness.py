@@ -32,6 +32,10 @@ class Interrupted(Exception):
     """The user interrupted the turn: nothing further may run."""
 
 
+class Stalled(Exception):
+    """Swift refused the same call the same way twice."""
+
+
 class OutOfTime(Exception):
     """The turn's wall-clock or token budget is spent."""
 
@@ -47,6 +51,8 @@ class SwiftGuards(AgentMiddleware):
             raise Interrupted
         if perf_counter() - self.started > MAX_SECONDS or self.spend["tokens"] > MAX_TOKENS:
             raise OutOfTime
+        if self.state.stalled:  # no further paid step for a call Swift has already refused the same way
+            raise Stalled
 
     @hook_config(can_jump_to=["model"])
     def after_model(self, agent_state, runtime):
@@ -120,6 +126,8 @@ def run(state: agent_loop.Loop, question):
                                  {"max_concurrency": 1, "recursion_limit": 8 * MAX_ROUNDS + 4 * MAX_TOOL_CALLS})
     except Interrupted:
         return state.interrupted(started, usage, spend["model_ms"], spend["rounds"])
+    except Stalled:
+        return finish("abstained", "I stopped: Swift refused the same step twice.", "repeated_refusal")
     except (OutOfTime, ModelCallLimitExceededError):
         return finish("abstained", "I couldn't finish that within my step limit, so I won't guess.", "step_limit")
     except MODEL_FAILURES:

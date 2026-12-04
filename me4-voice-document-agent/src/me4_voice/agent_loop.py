@@ -49,6 +49,8 @@ ORDERED_LIST_MARK = re.compile(r"(?m)(^|(?<=[.!?:;])\s+)[1-9][.)]\s+(?=[^\W\d_])
 UNIT_CONSTANTS = {str(n) for n in range(13)} | {"24", "60", "100", "1000", "365", "366"}
 ISO_DATETIME = re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?")
 SITE_NOUN = re.compile(r"\b(?:site|website|web ?page|page|pages|app|game|dashboard)\b", re.I)
+SITE_CHANGE = re.compile(r"\b(?:correct|fix|change|edit|update|revise|reword|rewrite)\b[^.!?]{0,60}"
+                         r"\b(?:web ?site|web ?page|site|home ?page)\b(?!\s+repo)", re.I)
 PROMPT = (
     "You are Swift, a voice assistant. Today's UTC date is {today}. Use the tools for every fact about the user's "
     "documents, tables, the public web, devices or tasks, and state only what the tools returned. Compute every "
@@ -232,6 +234,7 @@ class Loop:
         self.task = self.action = None
         self.github_task_id = None
         self.tool_usage = []  # what the tools themselves spent (quote selection, table plans, research)
+        self.refused, self.stalled = set(), False
         self.verified_authority = False
         self.authority_domains = None
         self.evidence_kinds = set()
@@ -288,6 +291,16 @@ class Loop:
         return None
 
     def use(self, name, args, question):
+        """Run one tool, and remember refusals: the same refusal twice means nothing was corrected."""
+        output = self.attempt(name, args, question)
+        error = str(output.get("error") or "") if isinstance(output, dict) else ""
+        if error.startswith("Refused"):
+            if (name, error) in self.refused:
+                self.stalled = True
+            self.refused.add((name, error))
+        return output
+
+    def attempt(self, name, args, question):
         """Run one tool; returns what the model sees. Errors are reported to the model, never raised."""
         if name == "search_documents":
             result = agent.ask_sync(self.db_path, str(args["query"]), self.bge_model)
@@ -362,6 +375,10 @@ class Loop:
             # Only the current user instruction crosses the worker's authorization boundary.
             if agent.BUILD_SITE.search(question) and not report.COMMITS.search(question):
                 return {"error": "Refused: this request asks for a website. Use start_site_task only."}
+            if SITE_CHANGE.search(question) and not report.COMMITS.search(question):
+                return {"error": "Refused: this request changes a website. Use start_site_task only."}
+            if self.task and not self.github_task_id and not report.COMMITS.search(question):
+                return {"error": "Refused: this turn already queued its task."}
             task = {"kind": "github_task", "instruction": question}
             evidence = [s for s in self.sources if s.get("quote") and s.get("path")]
             if report.ASKED.search(question) and (evidence or report.OWN_DOCUMENTS.search(question)):
