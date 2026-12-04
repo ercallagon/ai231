@@ -873,13 +873,13 @@ class SpeechMCPTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_spoken_session_controls_and_idle_reset(self):
         s = await self.scripted_session()
-        self.transcripts = [DOCUMENT_QUESTION, "Stop.", "Goodbye!", DOCUMENT_QUESTION]
+        self.transcripts = [DOCUMENT_QUESTION, "Stop.", "Okay. Stop. Goodbye.", DOCUMENT_QUESTION]
         await s.feed(b"W")
         wake = await s.receive("pi_handsfree", reason="wake_detected")
         await s.feed(b"U")
         await s.finished_turn(DOCUMENT_QUESTION)
         spoken = len(self.spoken)
-        for text, control in (("Stop.", "Stopped."), ("Goodbye!", "Session ended.")):
+        for text, control in (("Stop.", "Stopped."), ("Okay. Stop. Goodbye.", "Session ended.")):
             await s.feed(b"U")
             endpoint = await s.receive("pi_handsfree", reason="vad_endpoint", session_id=wake["session_id"])
             await s.receive("pi_answering")

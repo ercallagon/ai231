@@ -26,7 +26,7 @@ AUTHORITY_REQUEST = re.compile(r"\b(?:official(?:ly)?|first[- ]party|primary sou
                                r"(?:manufacturer|publisher)(?:['’]s)? (?:guidance|instructions|recommendations?|docs?|"
                                r"advice|manuals?|website)|[\w.-]+['’]s\s+(?:own\s+)?(?:website|site))\b", re.I)
 HOST = r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}"
-EXPLICIT_HOST = re.compile(rf"\b(https?://|site:|(?:from|on|domain|use|check|at|only)\s+)({HOST})(?![a-z0-9-]|\.[a-z0-9-])", re.I)
+EXPLICIT_HOST = re.compile(rf"\b(https?://|site:|(?:from|on|domain|use|check|at|only|official)\s+)({HOST})(?![a-z0-9-]|\.[a-z0-9-])", re.I)
 SYNTHESIS = re.compile(r"\b(?:summari[sz]\w*|roundup|standings|headlines|top\s+(?:\d+|two|three|four|five))\b", re.I)
 SECOND_LEVEL = {"ac", "co", "com", "edu", "gov", "net", "org"}
 AUTHORITY_SCHEMA = {

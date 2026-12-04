@@ -328,13 +328,19 @@ def words(text):
 
 
 def relevant(tables, question, limit=3):
+    from .analysis import named_paths
+
+    explicit = named_paths(tables, question)
+    if explicit:
+        tables = [t for t in tables if t["path"] in explicit]
     wanted = words(question)
     scored = []
     for table in tables:
         names = " ".join([table["path"].rsplit("/", 1)[-1], table["sheet"] or "",
                           *(c["name"] for c in table["columns"]),
                           *(e for c in table["columns"] if c["type"] in {"text", "mixed"} for e in c["examples"])])
-        if score := len(wanted & words(names)):
+        score = len(wanted & words(names))
+        if score or explicit:
             scored.append((score, table))
     return [t for _, t in sorted(scored, key=lambda pair: -pair[0])[:limit]]
 
@@ -1062,6 +1068,8 @@ def row_labels(db, table, index):
 def answer(db, question):
     from . import analysis  # imports this module
 
+    if analysis.wants_workbook(question) or len(analysis.cross_sources(catalog(db), question)) >= 2:
+        return analysis.answer(db, question)
     cued = bool(analysis.CUES.search(question))
     if cued:  # joins, ranking and top-N are beyond a single-table plan
         found = analysis.answer(db, question)

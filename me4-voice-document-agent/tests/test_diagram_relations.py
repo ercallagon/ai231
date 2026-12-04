@@ -1,6 +1,7 @@
 """Native vector diagrams are found from their connectors, and only relationship questions about them use pixels."""
 
 from contextlib import closing
+from hashlib import sha256
 import json
 import sqlite3
 
@@ -86,3 +87,29 @@ def test_relationship_questions_send_only_the_named_diagram_page(tmp_path, monke
         assert [(s["locator"], s["evidence_kind"]) for s in result["sources"]] == [("page 2", "pixels")]
     else:
         assert not sent
+
+
+def test_native_prerequisite_query_follows_curves_and_explicit_empty_incoming_edges(tmp_path):
+    path = tmp_path / "workshop-flowchart.pdf"
+    with pymupdf.open() as document:
+        page = document.new_page()
+        page.insert_text((50, 45), "Arrow A -> B: A must be completed before B.")
+        box(page, 60, 100, "WB 101")
+        box(page, 235, 100, "WB 105")
+        box(page, 235, 155, "WB 106")
+        stroke = page.new_shape()
+        stroke.draw_bezier((161, 116), (190, 116), (200, 171), (234, 171))
+        stroke.finish(color=(0, 0, 0), closePath=False)
+        stroke.commit()
+        head = page.new_shape()
+        head.draw_polyline([(234, 171), (227, 168), (227, 174), (234, 171)])
+        head.finish(color=None, fill=(0, 0, 0))
+        head.commit()
+        document.save(path)
+    row = {"id": "test", "path": str(path), "digest": sha256(path.read_bytes()).hexdigest(), "locator": "page 1"}
+    absent = visual.dependency_answer("What prerequisites does WB 105 have in the flowchart?", [row])
+    positive = visual.dependency_answer("Which is the direct prerequisite of WB 106?", [row])
+    assert "no incoming" in absent["answer"]
+    assert "WB 101" in positive["answer"] and "WB 105" not in positive["answer"]
+    assert positive["sources"][0]["locator"] == "page 1"
+    assert visual.dependency_answer("What is the full prerequisite chain for WB 106?", [row]) is None

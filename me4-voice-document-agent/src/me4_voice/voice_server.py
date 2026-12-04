@@ -59,7 +59,8 @@ SECURITY_HEADERS = {
 }
 ANSWER_FIELDS = ("status", "answer", "reason", "sources", "timings", "model", "usage")
 TURN_FIELDS = ANSWER_FIELDS + ("context", "route", "routing_usage", "fallback", "document_matches", "web_available", "task",
-                               "tools", "escalated_from", "cost_usd", "search_credits", "model_errors", "routing_provider")
+                               "tools", "escalated_from", "cost_usd", "search_credits", "model_errors", "routing_provider",
+                               "analysis_csv", "analysis_workbook")
 # ME3's spoken session controls, matched on the whole finalized hands-free transcript.
 SESSION_CONTROLS = {
     "end": ({"end session", "goodbye", "end conversation", "that's all", "stop listening"},
@@ -69,7 +70,11 @@ SESSION_CONTROLS = {
 
 
 def session_control(transcript):
-    phrase = re.sub(r"\s+", " ", transcript.casefold().replace("’", "'")).strip(" .,!?;:")
+    phrase = re.sub(r"[\s.,!?;:]+", " ", transcript.casefold().replace("’", "'")).strip()
+    phrase = re.sub(r"^(?:(?:okay|ok|please|thanks|thank you) )+", "", phrase)
+    phrase = re.sub(r" (?:please|thanks|thank you)$", "", phrase)
+    if phrase.startswith("stop ") and phrase[5:] in SESSION_CONTROLS["end"][0]:
+        return "end"
     return next((name for name, (phrases, _) in SESSION_CONTROLS.items() if phrase in phrases), None)
 TOKEN_NAME = "ME4_VOICE_TOKEN"
 COOKIE = "me4_voice_token"
@@ -282,6 +287,8 @@ def spoken(result):
     citations = list(dict.fromkeys(citations))  # two quotes from one page are one source when spoken
     # Only cited answers (verbatim quotes, never streamed): a direct answer's text must match what already streamed.
     # A long written answer is shown whole; its verified lead and any disclosed gap are spoken (cited.spoken).
+    if result.get("analysis_csv") or result.get("analysis_workbook"):
+        return speakable_quote(result["spoken_answer"])
     answer = speakable_quote(result.get("spoken_answer") or result["answer"]) if result.get("sources") else result["answer"]
     if citations and answer and answer[-1] not in ".!?":
         answer += "."
@@ -495,11 +502,12 @@ class VoiceApp:
         history = self.conversations.history(conversation) if conversation else None
         jobs_db = getattr(self, "jobs_db", None)
         request_id = request_id or uuid4().hex  # also the device action's idempotency key
+        document_db = self.document_db()
         tasks = (lambda task: submit_task(jobs_db, conversation, task, origin, request_id=request_id,
-                                          document_db=self.document_db())) if jobs_db else None
+                                          document_db=document_db)) if jobs_db else None
         cancelled = threading.Event()  # a cancelled await leaves the thread running; this stops the agent loop
         try:
-            result = await asyncio.to_thread(agent.turn, self.document_db(), question, self.bge_model,
+            result = await asyncio.to_thread(agent.turn, document_db, question, self.bge_model,
                                              previous_question=previous, history=history, tasks=tasks,
                                              devices=getattr(self, "devices", None), operation_id=request_id,
                                              desk=task_status.Desk(jobs_db, conversation) if jobs_db else None,
@@ -810,7 +818,8 @@ class VoiceApp:
             result = {"status": "no_speech", "answer": "I did not catch a question.", "sources": []}
         text = spoken(result)
         answer = {k: result.get(k) for k in TURN_FIELDS}
-        record.update(result=answer, spoken_text=text)
+        record.update(result={k: v for k, v in answer.items() if k not in {"analysis_csv", "analysis_workbook"}},
+                      spoken_text=text)
         await ws.send_json({"type": "answer", "result": answer, "spoken_text": text,
                             "qa_ms": timings.get("qa_ms"), **trace})
         tts_start = perf_counter()
@@ -906,9 +915,8 @@ def submit_task(jobs_db, conversation, task, origin="voice", *, request_id=None,
             request["conversation_id"] = conversation
         if task.get("evidence"):
             request |= {"evidence": task["evidence"], "gaps": task.get("gaps", [])}
-        if document_db:  # recorded before the job is queued, so the worker can compute from the current index
-            jobs.set_document_index(jobs_db, Path(document_db).resolve())
-        return jobs.get(jobs_db, jobs.submit_task(jobs_db, github_task.KIND, request)) | {"origin": origin}
+        job_id = jobs.submit_task(jobs_db, github_task.KIND, request, document_db=document_db)
+        return jobs.get(jobs_db, job_id) | {"origin": origin}
     return submit_site_task(jobs_db, conversation, task, origin)
 
 

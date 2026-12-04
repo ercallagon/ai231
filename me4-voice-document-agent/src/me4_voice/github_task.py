@@ -552,8 +552,9 @@ def summary_of(repo):
     return {k: repo.get(k) for k in keep}
 
 
-def computed_dataset(jobs_path, instruction):
-    if not (index := jobs.document_index(jobs_path)):
+def computed_dataset(jobs_path, instruction, document_index=None):
+    index = document_index or jobs.document_index(jobs_path)
+    if not index:
         raise jobs.TaskError("no_document_index", "Nothing was changed: no document index is available to analyze.",
                              retryable=True)
     try:
@@ -615,7 +616,8 @@ class Handler:
                 facts = facts | {"report": {"verified": True, "excerpts": written["excerpts"]}}
             data = None
             if wants_data:
-                data = steps.run("analysis", lambda: computed_dataset(steps.worker.path, request["instruction"]),
+                data = steps.run("analysis", lambda: computed_dataset(
+                    steps.worker.path, request["instruction"], request.get("document_index")),
                                  done_event="analysis_computed", detail=lambda v: {"rows": v["rows"]})
                 facts = facts | {"dataset": {"computed": True, "rows": data["rows"], "columns": data["columns"]}}
             proposed = steps.run("plan", lambda: self.planner(request, facts), done_event="planned")

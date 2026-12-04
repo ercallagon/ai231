@@ -1,5 +1,13 @@
 # Architecture decisions
 
+## Keep the targeted demonstration fixes (2026-12-04)
+
+Require both named workbook sources and a measured matching key for cross-workbook set and row comparisons. Use exact, case-insensitive set matching and validated Decimal arithmetic. Return a short spoken summary and complete bounded downloads. Pin each new GitHub analytical task to the index selected for its originating turn.
+
+Use native PDF connectors for a single direct prerequisite on a supported vector diagram with a printed arrow convention. Preserve the existing vision path for other diagrams. Retain Gemini Flash Lite for planning and vision and the configured GLM answer profile. The matched synthetic Gemini Pro comparison added cost and time without improving the connector answer.
+
+Use the existing Pi GPIO backend and durable device database. Keep the active upload's original files and index in place, retain the manual lifecycle and echo cancellation, and preserve Swift 1.3.15 for rollback.
+
 ## Keep Pi dashboard access tied to the hostname, with live DHCP reporting (2026-12-04)
 
 Use the Pi's existing mDNS name (`rpi5.local` on the qualified device) as the stable browser origin, and report current IPv4 addresses for hotspot fallback from `swift start` and `swift status`. The dashboard keeps same-origin relative API and WebSocket endpoints. Before a manual start, refresh only the leaf certificate's SAN for current addresses under the existing local CA; retain its key, credentials, settings, corpus index and pinned model. Do not rename the Pi, add a network dependency, enable automatic startup or require reinstall/configuration after a network change. The owner can discover the current address from the hotspot's connected-device list if mDNS does not resolve.

@@ -30,6 +30,12 @@ class FirstPartyTest(TestCase):
         self.assertEqual([row["url"] for row in model.call_args.args[1]], [valid])
         self.assertEqual(result["sources"][0]["url"], valid)
 
+    def test_official_before_explicit_host_uses_the_host_without_inference(self):
+        with patch.object(research.openrouter, "request_completion", side_effect=AssertionError("called model")):
+            self.assertEqual(research.authority_domains("Check the official example.org downloads page."),
+                             (("example.org",), None))
+        self.assertEqual(research.explicit_domains("Read the official handbook.pdf."), ())
+
     def test_unresolved_scope_stops_without_searching(self):
         with patch.object(research.openrouter, "request_completion", return_value=(
                 completion({"issuer": "", "domain": ""}), 1)), patch.object(research, "search") as search:

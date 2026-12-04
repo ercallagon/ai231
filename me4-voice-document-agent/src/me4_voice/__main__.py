@@ -448,13 +448,18 @@ def ask(db, question, bge_model=None, *, visual_hints=True, visual_answers=False
     if visual_rows:
         render_started = perf_counter()
         try:
-            images = visual.prepare(visual_rows[:visual.MAX_ANSWER_IMAGES])
+            native_answer = visual.dependency_answer(question, visual_rows)
+            images = {} if native_answer else visual.prepare(visual_rows[:visual.MAX_ANSWER_IMAGES])
         except visual.SourceChanged:
             result = abstain("source_changed_reingest")
         else:
             pixel_prepare_ms = (perf_counter() - render_started) * 1_000
-            if images:
-                related = bool(visual.diagram_rows(question, [row for row, _ in images.values()]))
+            if native_answer:
+                result = native_answer
+            elif images:
+                related = bool((visual.EXPLICIT_RELATION_DIAGRAM.search(question)
+                                and visual.RELATION_QUESTION.search(question))
+                               or visual.diagram_rows(question, [row for row, _ in images.values()]))
                 # An "organization chart" or "flowchart" has no data series for the chart-label check to bind.
                 chart = chart and not (related and not years)
                 data, model_ms = (complete_visual(question, images, years=years, chart=True) if chart else

@@ -143,7 +143,7 @@ function assistantTurn(source) {
 function statusText(kind, status) {
   if (status === "answered") {
     if (kind === "web") return "Verified web answer";
-    if (kind === "data") return "Calculated from the table";
+    if (kind === "data") return "Calculated from the source data";
     return kind === "direct" || kind === "utility" ? "Answered" : "Verified answer";
   }
   if (status === "abstained") return kind === "web" ? "No verified web answer" : "No verified answer";
@@ -169,15 +169,38 @@ function webCitation(source) {
     el("div", { class: "ids", text: when }), el("blockquote", { text: source.quote }));
 }
 
+function analysisDownload(label, filename, makeBlob) {
+  const button = el("button", { class: "button", type: "button", text: label });
+  button.addEventListener("click", () => {
+    const url = URL.createObjectURL(makeBlob());
+    const link = el("a", { href: url, download: filename });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+  return button;
+}
+
 function renderAnswer(turn, kind, result) {
   kind = result.route || kind;
   turn.li.dataset.source = kind;
   turn.pill.textContent = SOURCE_LABELS[kind] || "Swift";
   turn.status.className = `status ${result.status}`;
-  turn.status.textContent = statusText(kind, result.status);
+  turn.status.textContent = result.status === "answered" && result.sources?.some(source => source.evidence_kind === "pixels")
+    ? "Read from the original image" : statusText(kind, result.status);
   turn.answer.textContent = result.answer || "";
   turn.sources.replaceChildren(...(result.sources || []).map((source) =>
     source.url ? webCitation(source) : docCitation(source)).filter(Boolean));
+  if (result.analysis_csv) {
+    turn.sources.append(analysisDownload("Download complete CSV", "swift-analysis.csv",
+      () => new Blob([result.analysis_csv], { type: "text/csv;charset=utf-8" })));
+  }
+  if (result.analysis_workbook) {
+    turn.sources.append(analysisDownload("Download Excel workbook", "swift-analysis.xlsx",
+      () => new Blob([Uint8Array.from(atob(result.analysis_workbook), c => c.charCodeAt(0))],
+        { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" })));
+  }
   if (result.task) {
     turn.sources.append(el("div", { class: "cite" }, el("a", { href: "#tasks", text: `Follow task ${result.task.id} in Tasks` })));
     if (result.task.kind === "web_research") watchResearch(turn, result.task);

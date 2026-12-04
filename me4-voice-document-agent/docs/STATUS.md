@@ -1,5 +1,13 @@
 # Submission checkpoint
 
+## Swift 1.3.16 demonstration qualification (2026-12-04)
+
+- The authenticated Pi turn path used two complete indexed sheets for natural-language overlap and price-ranking requests. An independently generated synthetic pair returned every shared item, and a forced one-sided plan was rejected. The absolute-price check distinguished directionless gaps from explicitly directional comparisons.
+- A 25-row synthetic derived-data request returned matching CSV and Excel results. Every computed value was checked independently. The Pi also built and served a synthetic document-grounded website from the durable worker. Its single Chromium run passed all three checks.
+- The owner-authorized live corpus was independently checked on the Pi, covering direct QA, a follow-up, spreadsheet counts and aggregation, overlap, directional and absolute price ranking, hierarchy, direct prerequisites and a cross-document prose synthesis. Raw replies and all corpus-derived measurements stay in private ignored evidence.
+- The existing voice control now recognizes compound end commands such as “Okay. Stop. Goodbye.” The injected speech-pipeline test verifies the return to wake mode. The owner's physical confirmation remains open.
+- Current public-source research succeeded on the Pi. A combined document/web trial initially failed at the web provider, then required an explicit host parsing correction. Its final synthetic and public-source turn returned both citations. Official GitHub MCP exercised synthetic publication against the loopback test double. The live website artifact was local.
+
 ## Published 1.3.14 and Pi network follow-up (2026-12-04)
 
 **Source and artifacts.** The Pi-qualified capability candidate is `a971b6ef13046d2109032964b8f8f68bee09c9da`. The DHCP-safe deployment follow-up is source commit `0da9eae2b8d9cf171cd0db9ff1587c56a7c40aed`, tag `me4-capability-rc-0da9eae2b8d9`, version 1.3.14. The code-only ARM64 bundle matched across two builds and a fresh checkout (SHA-256 `7ea2f0bcb888dd00533876f9adfacad9c127332c6f9003a3f50eb4e2fdaf87f6`). The full bundle matched across two builds (SHA-256 `25ce896f3797868c92af6af9ddaf8f7c2bc101b1fec86738831cf94d7e99abe8`); all 140 reused ARM64 wheels matched the existing Python 3.13 lock and the bundle's `SHA256SUMS` verified. Requirements were unchanged. The source and updater manifest are on GitHub `main`; no wheel bundle, model, or release binary was published.

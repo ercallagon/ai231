@@ -294,8 +294,11 @@ RELATION_PROMPT = (
     "saying what that direction means. In a hierarchy without arrowheads, the upper joined box is the parent. For an "
     "indirect relationship, trace every connector hop by hop; answer must name the whole chain of boxes, also "
     "after a yes. If asked "
-    "whether a relationship exists and no connected path runs in the required direction, answer that the diagram "
-    "shows none. If the question asks for something the diagram does not express, such as a cost, date, reason or "
+    "for direct prerequisites or immediate parents, enumerate only connectors terminating or originating at the "
+    "target as required by the diagram's legend. Do not infer prerequisites from adjacent boxes or semesters. "
+    "If there is no matching connector, say the diagram shows no such link, and mention any printed note that "
+    "directs the reader to another source for non-diagram requirements. If the question asks for something the "
+    "diagram does not express, such as a cost, date, reason or "
     "an unlisted box, abstain."
 )
 

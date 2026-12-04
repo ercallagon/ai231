@@ -12,7 +12,7 @@ import sqlite3
 from time import perf_counter
 from uuid import uuid4
 
-from . import devices, jobs, openrouter, profile, progressive, research, tables, task_status, visual
+from . import analysis, devices, jobs, openrouter, profile, progressive, research, tables, task_status, visual
 from .__main__ import AGREEMENT, VISUAL_QUESTION, ask, chart_years, followup_evidence, in_depth, retrieve_evidence
 from .devices import fast_command
 from .index import STOP_WORDS, retrieve, source_current, table_exists
@@ -90,8 +90,10 @@ ROUTE_PROMPT = (
     "indexed_tables lists spreadsheet and CSV tables (file, sheet, columns, row count). Use data for exact "
     "calculations or lookups over those tables: totals, averages, counts, minimums, maximums, or values in "
     "rows matching conditions. Use data for a row count plus an aggregate with the same filters. Write the "
-    "standalone question in document_query, preserving every requested measure and filter. Use agent when "
-    "independent table results must be compared or combined. "
+    "standalone question in document_query, preserving every requested measure and filter. Use data for records "
+    "found in both tables, for comparing values on matching spreadsheet rows, and to compute and export "
+    "a workbook or CSV for download from the dashboard. Use agent when independent "
+    "aggregates must be compared and cannot be computed by matching rows. "
     "When a table's matched_measures name the requested statistic and a document match corroborates the "
     "scope, use data for the historical lookup or comparison unless the user asks for public sources. "
     "An elliptical follow-up to an answered data turn keeps the same measure and scope except for what "
@@ -103,7 +105,7 @@ ROUTE_PROMPT = (
     "(GitHub, GitHub Pages, online, live, push, commit). Publishing always waits for the user's approval. "
     "Set task_repository only when the user asks to change an existing GitHub repository they name: the "
     "repository as owner/name or name, exactly as said; otherwise leave it empty. "
-    "Use action when the user asks Swift to control its light (on, off, colour, brightness), set, list or cancel "
+    "Use action when the user asks Swift to control or check its light (on, off, status, colour, brightness), set, list or cancel "
     "timers and alarms, save or list reminders, check the weather for a place, control music (play, "
     "play a named song, artist or playlist, pause, next, previous, volume), or call or message a contact. Set action to the one matching action name and "
     "action_value to the spoken value it needs (colour, brightness percent, duration, alarm time, which timer "
@@ -776,6 +778,17 @@ def data_context(question, history):
     return []
 
 
+def planned_analysis(db_path, question):
+    if PUBLIC_REQUEST.search(question) or not (analysis.CROSS_SOURCE.search(question) or analysis.wants_workbook(question)):
+        return None
+    try:
+        with open_index(db_path) as db:
+            if analysis.wants_workbook(question) or len(analysis.cross_sources(tables.catalog(db), question)) >= 2:
+                return analysis.answer(db, question)
+    except (OSError, sqlite3.Error):
+        return None
+
+
 def data_answer(db_path, question):
     with open_index(db_path) as db:
         return tables.answer(db, question)
@@ -1050,6 +1063,8 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
                   if cancelled is not None and cancelled.is_set() else
                   compose(db_path, bge_model, question, history, web and not local_only, tasks, devices, desk,
                           operation_id, cancelled, reads, probe, services))
+    elif (table_plan := planned_analysis(db_path, question)) is not None:
+        route, result = "data", table_plan
     elif ((fast_match := fast_documents(db_path, question, history)) is not None
           and announce(fast_match["kind"])
           and (fast := fast_answer(db_path, bge_model, question, fast_match["kind"])) is not None

@@ -63,6 +63,48 @@ class Analysis(unittest.TestCase):
         with self.assertRaisesRegex(analysis.Refused, "Unknown column"):
             analysis.run(self.db, self.catalog, plan(group_by=["Region; DROP TABLE data_rows"]))
 
+    def test_natural_two_source_request_requires_both_and_keeps_complete_intersection(self):
+        db = database({
+            "3-8 Market Inventory.csv": ["Item,Cost", "Rare,4", "Rare,5", "Tea,3", "Apple,4"],
+            "Cedar Shop.csv": ["Item,Cost", "rare,7", "RARE,9", "Tea,1", "Orange,4"],
+        })
+        question = "Which items are sold by both Three Eight and Cedar Shop?"
+        catalog = tables.catalog(db)
+        self.assertEqual(len(analysis.cross_sources(catalog, question)), 2)
+        by_file = {Path(t["path"]).name: t["id"] for t in catalog}
+        base, other = by_file["3-8 Market Inventory.csv"], by_file["Cedar Shop.csv"]
+        match = plan(table=base, join={"table": other, "column": "Item", "other_column": "Item",
+                     "type": "intersection"}, columns=["Item"], group_by=[], measures=[], derived=[], sort=[])
+        unilateral = match | {"join": {"table": "", "column": "", "other_column": "", "type": "inner"}}
+
+        def response(value):
+            return ({"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(value)}}],
+                     "usage": {"cost": 0.001}}, 1.0)
+
+        with patch.object(openrouter, "request_completion",
+                          side_effect=[response(unilateral), response(match)]) as planner:
+            answer = tables.answer(db, question)
+        self.assertIn("both named workbooks", planner.call_args.args[1])
+        self.assertEqual(answer["status"], "answered")
+        self.assertEqual(answer["analysis_csv"], "Item\nRare\nTea\n")
+        self.assertEqual(len(answer["sources"]), 2)
+        self.assertNotIn("Rare", answer["spoken_answer"])
+        self.assertEqual(answer["usage"]["cost"], 0.002)
+        with patch.object(openrouter, "request_completion", return_value=response(unilateral)):
+            refusal = tables.answer(db, question)
+        self.assertEqual(refusal["reason"], "analysis_refused")
+        self.assertEqual(refusal["usage"]["cost"], 0.002)
+
+    def test_truthful_empty_intersection(self):
+        db = database({"cedar.csv": ["Item,Cost", "A,1", "B,2"], "birch.csv": ["Item,Cost", "C,3", "D,4"]})
+        catalog = tables.catalog(db)
+        candidate = analysis.join_candidates(db, catalog, cross_file=True, intersection=True)[0]
+        self.assertEqual(candidate["shared_values"], 0)
+        chosen = plan(table="cedar.csvtable:", join={"table": "birch.csvtable:", "column": "Item",
+                      "other_column": "Item", "type": "intersection"},
+                      columns=["Item"], group_by=[], measures=[], derived=[], sort=[])
+        self.assertEqual(analysis.run(db, catalog, chosen)["rows"], [])
+
     def test_complete_export_keeps_every_row_and_value(self):
         wanted = plan(join={"table": "", "column": "", "other_column": "", "type": "inner"}, group_by=[], measures=[],
                       derived=[{"name": "Cost", "left": "Weight", "op": "multiply", "right": "Rate"},
@@ -75,6 +117,22 @@ class Analysis(unittest.TestCase):
                          {f"P{i:03d}": (i * ((i % 5) + 1), (i % 28) + 1 - 4) for i in range(1, 201)})
         self.assertEqual([int(r["Cost"]) for r in rows], sorted(int(r["Cost"]) for r in rows))
         self.assertEqual(analysis.to_csv({"columns": ["a"], "rows": [["=1+1"], ["-5"]]}), "a\n'=1+1\n-5\n")
+
+    def test_excel_export_preserves_literal_text_and_numeric_result_types(self):
+        from xml.etree import ElementTree
+        from zipfile import ZipFile
+
+        payload = analysis.to_workbook({"columns": ["Name", "Difference"], "numeric_columns": [1],
+                                        "rows": [["=A1+1", "3.25"], ["0042", "1234567891234567"]]})
+        ns = {"sheet": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+        with ZipFile(io.BytesIO(payload)) as export:
+            sheet = ElementTree.fromstring(export.read("xl/worksheets/sheet1.xml"))
+            strings = ElementTree.fromstring(export.read("xl/sharedStrings.xml"))
+        self.assertEqual(sheet.find(".//sheet:c[@r='B2']/sheet:v", ns).text, "3.25")
+        self.assertEqual(sheet.find(".//sheet:c[@r='B3']", ns).get("t"), "s")
+        self.assertIsNone(sheet.find(".//sheet:f", ns))
+        self.assertIn("=A1+1", "".join(strings.itertext()))
+        self.assertIn("0042", "".join(strings.itertext()))
 
     def test_planned_answer_and_ordinary_questions_keep_the_single_table_path(self):
         reply = ({"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(plan(limit=1))}}]}, 1.0)

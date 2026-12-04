@@ -412,8 +412,10 @@ def has_figure(page):
 # a box the question names, so the wording alone never sends a page to vision.
 RELATION_QUESTION = re.compile(
     r"\b(?:report(?:s|ing)?\s+(?:\w+\s+)?(?:to|into)|manag\w*|supervis\w*|oversee\w*|depend\w*|requir\w*|"
-    r"upstream|downstream|connect\w*|link(?:s|ed)?|feed\w*|flows?|lead(?:s|ing)?\s+to|path|route[sd]?|reach\w*|"
+    r"prerequisit\w*|upstream|downstream|connect\w*|link(?:s|ed)?|feed\w*|flows?|lead(?:s|ing)?\s+to|path|route[sd]?|reach\w*|"
     r"after|before|next|previous|between|above|below|under|hierarchy|relationship|affect\w*|goes|happens)\b", re.I)
+EXPLICIT_RELATION_DIAGRAM = re.compile(
+    r"\b(?:flow[- ]?charts?|(?:org|organizational|organisation(?:al)?) charts?|dependency (?:graphs?|diagrams?))\b", re.I)
 MAX_CONNECTOR_SEGMENTS = 400
 
 
@@ -476,6 +478,95 @@ def diagram_labels(page):
     labels = [" ".join(page.get_textbox(boxes[number]).split()) for number in sorted(joined)]
     labels = [label for label in labels if label]
     return labels if len(labels) >= 3 else []
+
+
+# Native dependency flowcharts can carry both an explicit arrow legend and numbered node labels.
+# For a single direct-prerequisite query over that format, read the connected paths, including the case
+# where the target is printed but no arrow reaches it. Free-form diagrams still use the vision path.
+PREREQUISITE = re.compile(r"\bprerequisites?\b", re.I)
+NODE_CODE = re.compile(r"\b[A-Z]{1,6}[ -]?\d{2,5}[A-Z]?\b", re.I)
+ARROW_LEGEND = re.compile(
+    r"\b[A-Z]\s*(?:->|→)\s*[A-Z]\s*[:=].{0,60}\b(?:before|prerequisite)\b", re.I)
+
+
+def dependency_answer(question, rows):
+    if not PREREQUISITE.search(question) or re.search(r"\b(?:chain|indirect|transitive|all the way)\b", question, re.I):
+        return None
+
+    def code(text):
+        return re.sub(r"[ -]", "", text).upper()
+
+    asked = {code(m[0]) for m in NODE_CODE.finditer(question)}
+    if len(asked) != 1 or not re.search(r"\b(?:what|which)\b", question, re.I):
+        return None
+    target_code, = asked
+    for row in rows:
+        if Path(row["path"]).suffix.casefold() != ".pdf":
+            continue
+        with verified_pdf(row) as pdf:
+            page = pdf[position_for(row["locator"], "page")]
+            text = " ".join(page.get_text().split())
+            if not ARROW_LEGEND.search(text):
+                continue
+            if found := dependency_edges(page, code, target_code):
+                target, prerequisites = found
+                answer = (f"The flowchart shows {', '.join(prerequisites)} as "
+                          f"{'a direct prerequisite' if len(prerequisites) == 1 else 'direct prerequisites'} for {target}."
+                          if prerequisites else f"The flowchart shows no incoming prerequisite arrow for {target}.")
+                if not prerequisites and re.search(r"non[- ]course prerequisites?.{0,100}curriculum tables?", text, re.I):
+                    answer += " Its legend directs readers to the curriculum tables for non-course prerequisites."
+                source = {key: row[key] for key in ("id", "path", "locator")} | {"evidence_kind": "pixels"}
+                return {"status": "answered", "answer": answer, "sources": [source], "reason": None,
+                        "model": "local PDF connectors"}
+    return None
+
+
+def dependency_edges(page, normalize, target_code):
+    """Read arrowed native paths between non-overlapping labelled nodes in a vector-only PDF page."""
+    paths = page.get_drawings()
+    if page.get_image_info() or len(paths) > 3 * MAX_CONNECTOR_SEGMENTS:
+        return None
+    nodes, strokes, arrowheads = {}, [], []
+    textpage = page.get_textpage()
+    for path in paths:
+        items, rect = path["items"], path["rect"]
+        if (path["type"] in {"s", "fs", "f"} and rect.width >= 22 and rect.height >= 12
+                and (path.get("closePath") or len(items) == 1 and items[0][0] == "re"
+                     or len(items) >= 3 and items[0][1] == items[-1][-1])):
+            if label := NODE_CODE.match(page.get_textbox(rect, textpage=textpage).lstrip()):
+                key = normalize(label[0])
+                if key in nodes and nodes[key][1] != rect:
+                    return None
+                nodes[key] = (label[0], rect)
+        elif path["type"] == "s" and items and all(i[0] in {"l", "c"} for i in items):
+            strokes.append((items[0][1], items[-1][-1]))
+        elif path["type"] == "f" and len(items) in {2, 3} and all(i[0] == "l" for i in items):
+            arrowheads.append(rect)
+    if target_code not in nodes or len(nodes) < 3:
+        return None
+
+    def within(point, rect, tolerance):
+        return (rect.x0 - tolerance <= point.x <= rect.x1 + tolerance
+                and rect.y0 - tolerance <= point.y <= rect.y1 + tolerance)
+
+    def near(point):
+        matches = [key for key, (_, rect) in nodes.items() if within(point, rect, 3)]
+        return matches[0] if len(matches) == 1 else None
+
+    edges = set()
+    for start, end in strokes:
+        left, right = near(start), near(end)
+        if left and right and left != right:
+            head_at_start = any(within(start, rect, 2) for rect in arrowheads)
+            head_at_end = any(within(end, rect, 2) for rect in arrowheads)
+            if head_at_start != head_at_end:
+                edges.add((left, right) if head_at_end else (right, left))
+                continue
+        if target_code in {left, right} and left != right:
+            return None
+    if not edges:
+        return None
+    return nodes[target_code][0], sorted(nodes[left][0] for left, right in edges if right == target_code)
 
 
 def diagram_rows(question, rows, limit=MAX_ANSWER_IMAGES):

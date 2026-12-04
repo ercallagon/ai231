@@ -36,7 +36,7 @@ COLORS = {
 }
 SEGMENTS = (0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F)
 ACTIONS = {
-    "light_on": "Turn on the light", "light_off": "Turn off the light", "set_color": "Change the light colour",
+    "light_on": "Turn on the light", "light_off": "Turn off the light", "light_status": "Read the light status", "set_color": "Change the light colour",
     "set_brightness": "Set brightness", "set_timer": "Set a timer", "set_alarm": "Set an alarm",
     "cancel_schedule": "Cancel a timer or alarm", "list_schedules": "List timers and alarms",
     "create_reminder": "Save a reminder", "list_reminders": "List reminders", "get_weather": "Check the weather",
@@ -363,6 +363,8 @@ class Devices:
         self.media = media or Spotify()
         self.clock = clock
         self.state = {"on": False, "color": "white", "brightness": 100} | self.load_state()
+        if self.state["on"] and self.output.available:
+            self.apply_light(self.state)
         self.events = []  # (at, kind, text): fired timers and alarms for the dashboard
         self.missed = self.recover()
 
@@ -397,13 +399,14 @@ class Devices:
         return dict(row) if row else None
 
     # ----- light and display -----
-    def apply_light(self):
-        rgb = COLORS[self.state["color"]] if self.state["on"] else (0, 0, 0)
-        scale = self.state["brightness"] / 100
+    def apply_light(self, state):
+        rgb = COLORS[state["color"]] if state["on"] else (0, 0, 0)
+        scale = state["brightness"] / 100
         self.output.led(tuple(c * scale for c in rgb))
         with self.lock, self.db:
             self.db.executemany("INSERT OR REPLACE INTO device_state VALUES (?,?)",
-                                [(k, json.dumps(v)) for k, v in self.state.items()])
+                                [(k, json.dumps(v)) for k, v in state.items()])
+        self.state = state
 
     def light_text(self):
         sim = " (simulated)" if self.output.target == "simulated" else ""
@@ -481,20 +484,25 @@ class Devices:
 
     def perform(self, action, value):
         now = self.clock()
+        if action == "light_status":
+            if not self.output.available:
+                raise ActionError("The Pi light is unavailable.")
+            return self.light_text()
         if action in {"light_on", "light_off", "set_color", "set_brightness"}:
+            state = self.state.copy()
             if action == "set_color":
                 color = value.casefold().removesuffix(" light").strip()
                 if color not in COLORS:
                     raise ActionError(f"I can't make the light {value or 'that colour'}. Try {', '.join(list(COLORS)[:6])}.")
-                self.state.update(color=color, on=True)
+                state.update(color=color, on=True)
             elif action == "set_brightness":
                 match = re.search(r"\d{1,3}", value)
                 if not match or not 0 <= int(match[0]) <= 100:
                     raise ActionError("Give a brightness from 0 to 100 percent.")
-                self.state.update(brightness=int(match[0]), on=int(match[0]) > 0)
+                state.update(brightness=int(match[0]), on=int(match[0]) > 0)
             else:
-                self.state["on"] = action == "light_on"
-            self.apply_light()
+                state["on"] = action == "light_on"
+            self.apply_light(state)
             return self.light_text()
         if action == "set_timer":
             seconds = duration(value)
@@ -606,6 +614,8 @@ class Devices:
 FAST = [
     (r"^(?:please\s+)?(?:turn|switch)\s+(on|off)\s+the\s+(?:light|lamp)s?$|^(?:turn|switch)\s+the\s+(?:light|lamp)s?\s+(on|off)$",
      lambda m: ("light_on" if (m[1] or m[2]).casefold() == "on" else "light_off", None)),
+    (r"^(?:is the (?:light|lamp) (?:on|off)|(?:what is|what's|show)(?: the)? (?:light|lamp) status)$",
+     lambda m: ("light_status", None)),
     (r"^(?:set|make|change|turn)\s+the\s+(?:light|lamp)s?\s+(?:to\s+)?([a-z ]+)$", lambda m: ("set_color", m[1])),
     (r"^(?:set\s+)?(?:the\s+)?brightness\s+(?:to\s+)?(\d{1,3})\s*(?:%|percent)?$", lambda m: ("set_brightness", m[1])),
     (r"^(?:cancel|stop|delete)\s+(?:the|my)\s+(.*(?:timer|alarm))$", lambda m: ("cancel_schedule", m[1])),

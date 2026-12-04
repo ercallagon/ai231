@@ -145,11 +145,13 @@ def document_index(path):
     return row[0] if row else None
 
 
-def submit_task(path, kind, request):
+def submit_task(path, kind, request, *, document_db=None):
     if kind not in KINDS:
         raise ValueError(f"Unknown task kind: {kind}")
     prefix, validate = KINDS[kind]
     request = validate(request)
+    if document_db is not None:
+        request["document_index"] = str(Path(document_db).resolve())
     job_id = f"{prefix}-{uuid.uuid4().hex[:16]}"
     now = time()
     with connect(path) as db:
