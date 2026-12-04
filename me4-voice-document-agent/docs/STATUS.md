@@ -1,5 +1,13 @@
 # Submission checkpoint
 
+## Swift 1.3.22 installed (2026-12-05 about 07:00 +08)
+
+Installed `0c73032eff1a` (tag `me4-capability-rc-0c73032eff1a`). The Pi's code-only build from GitHub matched the laptop digest; one cached full bundle (140 wheels) passed the hash-locked ARM64 dry run. Rollback: `swift rollback` (backup `20261205-065851-before-0c73032eff1a`, previous release 1.3.21 `2e6b1df226e4`). Swift is running, boot start off.
+
+Installed acceptance, injected text through the installed code on synthetic indexes: basket, derived profit, net-profit abstention, formula proof, stale-formula refusal, two diagram/curriculum pairs (synthetic pixels), verified local Markdown report and exact CSV passed. 6 provider calls, $0.0042. On the active corpus without provider or pixel egress: Q20 returned the total with both components; Q39 verified the written prerequisite, selected two diagram pages and abstained with the pixel reader stubbed out. **The Q39 diagram placement on the private flowchart is unverified.**
+
+Dashboard returned 401 without or with a wrong token and 200 with the owner token. Active corpus ready (6 files, 266 passages). Environment settings other than the code path, credential and TLS hashes unchanged. Wake listening, echo-cancel service active, GPIO toggle and restore and a 3 s timer passed on the live backend. Physical microphone, speaker and barge-in checks remain for rehearsal.
+
 ## Swift 1.3.22 critical closure (2026-12-05)
 
 Formula proof requests are answered from the digest-verified workbook's own cells. Stale or unverifiable formulas, unknown rows and unsupported formula shapes refuse without a model call. A question that wants both a diagram placement and a written prerequisite resolves each source separately and abstains unless both verify.
