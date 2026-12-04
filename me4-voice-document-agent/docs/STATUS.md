@@ -1,5 +1,22 @@
 # Submission checkpoint
 
+## Natural-language website correction (2026-12-04, WSL): PASS after one fix and resume; phase closed
+
+Hard ceiling $0.03; OpenRouter billed $0.014106 (12 calls). From `dbd467a`.
+
+- One typed request through Swift queued one site task. The page now reads "Planned actions include ..."; the diff of visible text is that one line. Commit `29f38d6` changed only `index.html`; the served page matched the tested file; `report.md` (repository and served) is byte-identical to the corrected `2e91bdb`; `README.md` unchanged; one new task, one branch, no issues or releases.
+- The first publication was refused at the repository step: a follow-up on a site read from a public repository was queued as private. Fixed (`f71f05e`) and the same task resumed with no model call.
+- The agent also attempted two report rewrites during the turn; both were refused and nothing was queued.
+- `7cdf0fa`: planned work may not be reported as under way or done (reports and sites); rebuilds write no unnamed Markdown or kept file; a website change queues no GitHub task; the same refusal twice ends the turn.
+- Focused tests on the final code: 139 passed, 40 skipped (official MCP binary not configured). Full suite not run. Nothing pushed; the Pi untouched.
+
+**Remaining limitations**
+- The status rule is lexical: progressive or "under way" phrasing, completion words and the past of a planned verb. Paraphrases ("secured a second supplier") depend on the model review. It flagged the old page on replay; the live generator worded the correction correctly, so the rule did not have to refuse anything live.
+- The follow-up took the general agent route and spent most of its calls on a fresh document search, GitHub reads and the refused rewrites.
+- The report/website guards on queued tasks are word-based.
+- The page is written in the company's voice and states "synthetic" only inside source labels.
+- Still open from earlier runs: GitHub task goals refused for locator figures; the router call has no total deadline; pictures are disclosed, not read.
+
 ## Report correction and live GitHub Pages (2026-12-04, WSL): Pages published; follow-up not run
 
 Hard ceiling $0.05; OpenRouter billed $0.044574 (31 calls). Today's three integrated runs total $0.111338 and are in the shared spend ledger.
