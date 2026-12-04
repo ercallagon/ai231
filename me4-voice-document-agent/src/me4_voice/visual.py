@@ -411,11 +411,11 @@ def has_figure(page):
 # Questions about how named things are joined. Used only together with a retrieved page whose drawn connectors join
 # a box the question names, so the wording alone never sends a page to vision.
 RELATION_QUESTION = re.compile(
-    r"\b(?:report(?:s|ing)?\s+(?:\w+\s+)?(?:to|into)|manag\w*|supervis\w*|oversee\w*|depend\w*|requir\w*|"
+    r"\b(?:report(?:s|ing)?\s+(?:\w+\s+)?(?:to|into)|reporting\s+(?:line|chain|structure)|chain\s+of\s+command|manag\w*|supervis\w*|oversee\w*|depend\w*|requir\w*|"
     r"prerequisit\w*|upstream|downstream|connect\w*|link(?:s|ed)?|feed\w*|flows?|lead(?:s|ing)?\s+to|path|route[sd]?|reach\w*|"
     r"after|before|next|previous|between|above|below|under|hierarchy|relationship|affect\w*|goes|happens)\b", re.I)
 EXPLICIT_RELATION_DIAGRAM = re.compile(
-    r"\b(?:flow[- ]?charts?|(?:org|organizational|organisation(?:al)?) charts?|dependency (?:graphs?|diagrams?))\b", re.I)
+    r"\b(?:flow[- ]?charts?|(?:org|organi[sz]ation(?:al)?) charts?|dependency (?:graphs?|diagrams?))\b", re.I)
 MAX_CONNECTOR_SEGMENTS = 400
 
 
@@ -569,11 +569,23 @@ def dependency_edges(page, normalize, target_code):
     return nodes[target_code][0], sorted(nodes[left][0] for left, right in edges if right == target_code)
 
 
+def names_box(label, query):
+    """The question names a box: its whole label, or the three words its label opens with. Boxes often carry a title
+    followed by a person and credentials that nobody repeats ("Dean, School of X Dr. ... Ph.D. ...")."""
+    words = source_words(label)
+    if len(words) >= 3 and f" {words} " in f" {source_words(query)} ":
+        return True
+    filler = {"of", "the", "a", "an", "and", "for"}
+    title = [w for w in words.split() if w not in filler][:3]
+    asked = [w for w in source_words(query).split() if w not in filler]
+    return len(title) == 3 and f" {' '.join(title)} " in f" {' '.join(asked)} "
+
+
 def diagram_rows(question, rows, limit=MAX_ANSWER_IMAGES):
     """Retrieved PDF pages whose drawn connectors join a box that a relationship question names."""
     if not RELATION_QUESTION.search(question):
         return []
-    query, out = f" {source_words(question)} ", []
+    out = []
     for row in rows:
         if Path(row["path"]).suffix.lower() != ".pdf":
             continue
@@ -583,7 +595,7 @@ def diagram_rows(question, rows, limit=MAX_ANSWER_IMAGES):
                 labels = diagram_labels(pdf[position])
         except (OSError, ValueError, RuntimeError, IndexError):
             continue
-        if any(len(words := source_words(label)) >= 3 and f" {words} " in query for label in labels):
+        if any(names_box(label, question) for label in labels):
             out.append(row)
         if len(out) == limit:
             break

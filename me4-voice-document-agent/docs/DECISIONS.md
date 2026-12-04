@@ -829,3 +829,9 @@ A structured-output version would change only the format, and JSON per-point out
 **Not measured.** Learned sparse retrieval (Granite 30M sparse, SPLADE): torch is unavailable and the weight download stalled. It also needs a full second encoding pass at ingest, so qualify its Pi cold-ingest cost first.
 
 **Next.** A small fresh real dev sample to find new systemic weaknesses, measured against the frozen dev1 baseline. Details are in ignored `scratch/proximity/RESULTS.md`.
+
+## Qualification fixes without a model upgrade (2026-12-04, Swift 1.3.17)
+
+**Decision.** Keep the current models. Fix the demonstrated table and diagram failures in code and planner instructions: blank-cell filters, either-value filters on one column in analysis, conditions between columns and "highest total" sent to the analysis planner, "both stores" resolved when exactly two workbooks are indexed, boxes matched by the words their label opens with, and the "organization chart" spelling.
+
+**Why.** On identical questions and evidence the same Flash Lite planner answered correctly once the plan could express the request. The earlier failures included silently dropped conditions that produced confident wrong results.

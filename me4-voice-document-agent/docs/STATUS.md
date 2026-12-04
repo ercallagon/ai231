@@ -1,5 +1,11 @@
 # Submission checkpoint
 
+## Swift 1.3.17 intelligence qualification (2026-12-04)
+
+- Injected questions through the authenticated Pi turn API exposed wrong or missing answers for a cross-workbook overlap asked as "both stores", derived-column and blank-cell conditions, a two-item price basket, a filtered CSV export that wrote every row, and organization-chart reporting lines. The fixes passed on a loopback candidate on the Pi, checked against values computed independently from the originals. Corpus-derived evidence stays private and ignored.
+- Still open: provider timeouts that add 20 to 60 s to some turns, combined document and web answers, full prerequisite chains that cross curriculum pages, multi-measure comparison reports routed to document text, and some basket wordings that abstain. Physical voice acceptance was not tested. No live GitHub publication was run.
+- Tests: 87 focused table, analysis and visual tests plus 4 new synthetic regression tests passed. No full regression.
+
 ## Swift 1.3.16 demonstration qualification (2026-12-04)
 
 - Published runtime `cb70efccf32f` and installed it with the standard verified updater and Pi installer. The installed API passed the complete cross-workbook overlap smoke against independent originals. Existing uploads, indexes, credentials and TLS identity were retained. The dashboard and worker share the authoritative upload index, boot startup remains off, echo cancellation is enabled, and Swift 1.3.15 is retained for rollback.

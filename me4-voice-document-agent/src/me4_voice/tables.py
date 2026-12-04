@@ -95,6 +95,9 @@ PLAN_PROMPT = (
     "For min or max without group_by, when the question also asks which record holds that value (which, where, "
     "when, who, what name), put up to five exact column names describing that record in return_columns; "
     "otherwise leave it empty. "
+    "To test for a blank cell, filter eq with an empty value (ne with an empty value for filled cells). "
+    "A plan cannot do arithmetic between columns inside a condition, compare one column with another, or sum "
+    "per group and then pick the top group: set abstain=true for those instead of dropping the condition. "
     "If the tables cannot answer it exactly, set abstain=true. Leave unused text fields empty."
 )
 
@@ -617,6 +620,8 @@ def row_change(table, plan, picked):
 
 
 def matches(value, column_type, op, wanted):
+    if wanted == "" and op in {"eq", "ne"}:  # an empty value tests for a blank cell
+        return (value is None or not value.strip()) == (op == "eq")
     if value is None:
         return op == "ne"
     if column_type in {"number", "mixed"} and number(wanted) is not None and number(value) is not None:
@@ -1070,7 +1075,7 @@ def answer(db, question):
 
     if analysis.wants_workbook(question) or len(analysis.cross_sources(catalog(db), question)) >= 2:
         return analysis.answer(db, question)
-    cued = bool(analysis.CUES.search(question))
+    cued = bool(analysis.CUES.search(question) or analysis.COMPUTED.search(question))
     if cued:  # joins, ranking and top-N are beyond a single-table plan
         found = analysis.answer(db, question)
         if found["status"] == "answered":

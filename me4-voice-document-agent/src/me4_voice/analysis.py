@@ -44,6 +44,14 @@ SOURCE_GENERIC = {"data", "table", "report", "summary", "inventory", "export", "
 NUMBER_WORDS = dict(zip("zero one two three four five six seven eight nine ten eleven twelve".split(), map(str, range(13))))
 
 
+# Conditions between columns and "which group is highest by total" need derived columns or sorted groups.
+COMPUTED = re.compile(r"\b(?:plus|minus|multiplied by|divided by|(?:below|above|under|exceeds?|less than|more than) "
+                      r"(?:their|its|the) (?!\d)|(?:which|what) \w+(?: \w+){0,4} has the (?:highest|lowest|largest|smallest|most) "
+                      r"total)\b", re.I)
+# "Both stores" names two files without naming them; it resolves only when exactly two workbooks are indexed.
+BOTH_SOURCES = re.compile(r"\b(?:both|the two)\s+(?:stores?|shops?|workbooks?|spreadsheets?|inventor(?:y|ies)|files?)\b|\bwhich (?:store|shop) is (?:cheaper|more expensive)\b", re.I)
+
+
 def source_tokens(value):
     return [NUMBER_WORDS.get(word, word) for word in re.findall(r"[^\W_]+", value.casefold())]
 
@@ -70,7 +78,12 @@ def named_paths(catalog, question):
 def cross_sources(catalog, question):
     if not CROSS_SOURCE.search(question) or (INDEPENDENT_AGGREGATE.search(question) and not ROW_MATCH.search(question)):
         return set()
-    return named_paths(catalog, question)
+    named = named_paths(catalog, question)
+    if not named and BOTH_SOURCES.search(question):
+        books = {t["path"] for t in catalog}
+        if len(books) == 2:
+            return books
+    return named
 
 
 MEASURES = ("sum", "average", "min", "max", "count", "count_distinct")
@@ -113,6 +126,11 @@ PLAN_PROMPT = (
     "(one row overall if group_by is empty); count with an empty column counts rows. Without measures, columns lists "
     "the output columns (empty means all). sort refers to output columns or measure names; limit keeps the first N "
     "rows after sorting, 0 keeps all. If the tables cannot answer exactly, set abstain=true."
+    " To keep rows where one column is below or above another, or where one workbook is cheaper, derive "
+    "difference = first subtract second and filter difference lt 0 (first is smaller) or gt 0 (first is larger). "
+    "Check the direction: 'cheaper at B than at A' means B price minus A price is lt 0. "
+    "For a total over several named items, filter the name with one eq per item and use sum measures. "
+    "To test for a blank cell, filter eq with an empty value."
     " Ignore the parts of the request about files, repositories or publishing; plan only the data it asks for.")
 
 
@@ -337,7 +355,12 @@ def run(db, catalog, plan, today=None):
         name = known(f["column"])
         if any(r[name] == ooxml.UNAVAILABLE for _, r in rows):
             raise Refused(f"{name} has rows without a trustworthy value.")
-        rows = [(n, r) for n, r in rows if tables.matches(r[name], types[name], f["op"], f["value"])]
+    either = tables.alternatives(plan["filters"])  # two eq values on one column mean either, as in single tables
+    rows = [(n, r) for n, r in rows if all(
+        tables.matches(r[f["column"]], types[f["column"]], f["op"], f["value"])
+        for f in plan["filters"] if f["op"] != "eq" or f["column"] not in either) and all(
+        any(tables.matches(r[column], types[column], "eq", value) for value in values)
+        for column, values in either.items())]
     if plan["measures"]:
         keys = [known(k) for k in plan["group_by"]]
         names = keys + [m["name"] for m in plan["measures"]]
@@ -362,12 +385,14 @@ def run(db, catalog, plan, today=None):
     result = ordered(result, plan["sort"])
     total = len(result)
     if plan["limit"] > 0 and total > plan["limit"]:
+        cut_value = result[plan["limit"]][plan["sort"][0]["column"]] if plan["sort"] else None
         result = result[:plan["limit"]]
         notes.append(f"Showing the first {plan['limit']} of {total} rows after sorting, as requested.")
         if plan["sort"]:
             last, name = result[-1], plan["sort"][0]["column"]
-            tied = sum(r[name] == last[name] for r in ordered([dict(r) for r in result], plan["sort"]))
-            notes.append(f"{tied} returned row(s) share the boundary value of {name}; ties beyond the limit are cut "
+            tied = sum(r[name] == last[name] for r in result)
+            if cut_value == last[name]:
+                notes.append(f"{tied} returned row(s) share the boundary value of {name}; ties beyond the limit are cut "
                          "in source order.")
     notes += [f"{what}: {n}." for what, n in counted.items() if n]
     referenced = {*plan["group_by"], *plan["columns"], *(m["column"] for m in plan["measures"]),
