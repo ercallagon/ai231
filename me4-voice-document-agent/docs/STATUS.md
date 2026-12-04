@@ -1,5 +1,31 @@
 # Submission checkpoint
 
+## INT8 BGE integrated as an opt-in model; matched Pi cold ingestion (2026-12-04)
+
+**Integrated (`2c1aa3f`).** `deploy/pi/build_int8_bge.py` rebuilds the qualified file byte for byte (`f542c865…`) from the pinned FP16 weights (onnx 1.23.2, onnxruntime 1.32.0, WSL). `setup.py install --int8-model FILE` verifies it into `bge-int8` beside the FP16 folder. Indexes already fingerprint their model; queries now load whichever of the two folders built the index, and extending an index with the other model is still refused. New uploads under INT8 reuse neither vectors nor OCR from FP16 indexes. `spend.py` reads both cost shapes and charges the reservation for any unpriced answer.
+
+**Matched cold ingestion** (Pi 5, 11 files of the medium corpus, 64 MB, production ingest scope MemoryHigh 1G / 1536M, installed release `626425f` ingest code, one run each, FP16 first):
+
+| Measure | FP16 | INT8 |
+| --- | --- | --- |
+| First searchable | 2.0 s | 2.0 s |
+| First vectors | 12.6 s | 8.0 s |
+| Half of vectors | 304.7 s | 199.9 s |
+| Hybrid ready | 720.5 s (600.6 + 119.9 resumed) | 466.4 s |
+| Peak PSS / cgroup peak | 1,077 / 1,025 MiB | 1,078 / 1,026 MiB |
+| Temperature start / max | 50.2 / 73.8 °C | 54.0 / 72.7 °C |
+| Passages / vectors / pages examined / OCR attempts | 2,998 / 998 / 840 / 268 | same |
+
+Hybrid ready improved **35%**. The FP16 run hit the harness's 600 s unit limit at 938/998 vectors and was resumed; against the unfinished 600.6 s alone the lower bound is 22%. No throttling or OOM. Both sat at MemoryHigh (INT8: 441 `high` events; FP16's first segment recorded none because the unit was stopped). INT8 BGE stage 293 s, OCR 166 s.
+
+**Retrieval** (both indexes queried on the Pi with the candidate code configured for `bge-int8`, so FP16 resolved through the sibling): 22 saved questions: all expected keys in the evidence for 19 each, 33/38 keys, MRR 0.797 each. 12 fresh paraphrases: 11/12 each, MRR 0.639 FP16 vs 0.583 INT8 (two Pro Git probes rank 1→2 and 3→6, both still retrieved). Same evidence set on 24/34.
+
+**Answers** (14 paired questions, installed profile, web recovery off): all expected keys in the answer FP16 10/14, INT8 11/14; all keys in cited quotes from the expected file 11/14 each. The one INT8-only miss (a $400-expense paraphrase) stated the figure in 2 of 4 attempts under both models. Both miss the housing summary question.
+
+**Not done.** No production deploy; the full `install --int8-model` path was not run on the Pi (the verification function was, with real pins); one run per model; the full 104 MB and 514 MB tiers were not re-timed; full regression suite not run. Production FP16 model, demo index and release unchanged; temporary Pi files removed.
+
+**Spend** $0.0090 of $0.02 (34 answers, all priced; provider key delta $0.0080).
+
 ## Pi INT8 BGE experiment (2026-12-04, Pi 5, isolated; production unchanged)
 
 **Candidate.** Per-channel, MatMul-only dynamic INT8 of the deployed BGE weights (via FP32), `model_optimized.onnx` sha256 `f542c865…`, ignored `scratch/ingest-perf/pi-screen/int8pc/`.
