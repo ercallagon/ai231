@@ -1,5 +1,23 @@
 # Submission checkpoint
 
+## Report correction and live GitHub Pages (2026-12-04, WSL): Pages published; follow-up not run
+
+Hard ceiling $0.05; OpenRouter billed $0.044574 (31 calls). Today's three integrated runs total $0.111338 and are in the shared spend ledger.
+
+| Step | Result |
+| --- | --- |
+| Offline fixes (`c795b11`) | Decimals and abbreviated quantities read whole, with negative controls; a risk under a Risks heading cannot be denied; unused evaluative words refused; unread pictures disclosed. Replay on the earlier published report caught all its defects |
+| Report correction by conversation | **PASS after one refusal.** The review returned a correct total as an issue (`44e34b4`); resume committed `2e91bdb`, checked against the deck and plan: figures, risks and actions correct, unread slide 5 chart disclosed. Wording "supply chain and staffing challenges ... mitigation plans" is mildly interpretive |
+| Unasked website task | The correction turn also queued a publish-authorized site build; its checks failed, nothing was written. Now refused (`44e34b4`) |
+| Website and Pages | **PASS for publication.** https://ercallagon.github.io/swift-me4-demo-qualification/ returned 200 and matched the tested `index.html`; 3/3 browser checks after one repair, evidence review passed. One resume was needed after the run's spend guard stopped the repair; its site output reservation was lowered to 3,200 tokens |
+| Website accuracy | **Defect.** The page says the planned actions are under way ("We are working to qualify ... and are expanding"); the sources only list them, and the review passed it. Written in the company's voice |
+| Report preservation | **FAIL, then manually recovered.** The site build pushed its own 626-byte uncited `report.md` over the verified one (`69eb1cf`). The exact `2e91bdb` bytes were restored in `3c9d76a` with Swift's GitHub client, outside agent execution; repository and served copies match. Fixed offline: a rebuild drops model files that collide with kept files |
+| Natural-language follow-up update | **Not run:** $0.0054 remained, below the reservation for another turn and build |
+
+**Routing delay (earlier run, from existing traces).** The 31,979 ms is one `swift_route` provider call (reserve to settle 31.98 s, normal finish, ordinary cost); other route calls took 1.4–3.8 s. The same turn's answer call took 12.9 s. Retrieval was 2 ms, and no spend-guard wait is inside the timed call. The traces do not separate connection, queueing and generation. For later: the route call has a 30 s socket timeout but no total deadline.
+
+**Open:** unsupported status wording on the site; agent tool steps spent calls on refused retries (locator figures in GitHub goals; repeated GitHub calls during a website request).
+
 ## Staged report-then-Pages qualification (2026-12-04, WSL): Stage 1 PASS with defects, Stage 2 FAIL
 
 New hard ceiling $0.05; OpenRouter billed $0.041398 on two synthetic documents through the turn API and durable worker.

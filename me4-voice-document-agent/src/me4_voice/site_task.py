@@ -449,6 +449,12 @@ class Handler:
             request = request | {"visibility": "private" if source["private"] else "public", "base_commit":
                                  source["commit"]}
         present = source["kept"] if source else self.base_kept(steps, request.get("base_task"))
+
+        def site_only(files):
+            # Live 2026-12-04: the model returned its own report.md and the push overwrote the verified report.
+            return [f for f in files if f["path"] not in present]
+        if existing:
+            existing = site_only(existing)
         evidence = request.get("evidence") or ()
         goal = request["goal"]
         if evidence:
@@ -459,6 +465,7 @@ class Handler:
                 existing = site_evidence.without_sources(existing)
         built = steps.run("generate", lambda: self.generator(goal, existing), done_event="generated",
                           detail=lambda v: {"files": len(v["files"])})
+        built = built | {"files": site_only(built["files"])}
         if evidence:
             built = built | {"files": checked_files(site_evidence.add_sources(built["files"], evidence, request.get("gaps", ())))}
         report = steps.run("test", lambda: run_tests(steps.job_id, built["files"], self.chromium,
@@ -468,6 +475,7 @@ class Handler:
             report_checks = built.get("checks")
             built = steps.run("repair", lambda: self.generator(
                 goal, site_evidence.without_sources(built["files"]) if evidence else built["files"], report["failures"]))
+            built = built | {"files": site_only(built["files"])}
             if evidence:
                 built = built | {"files": checked_files(site_evidence.add_sources(built["files"], evidence, request.get("gaps", ())))}
             # The repair is judged by the original checks: a model must not relax the tests it failed.
@@ -493,7 +501,8 @@ class Handler:
                     goal, site_evidence.without_sources(built["files"]),
                     ["The independent factual review found claims the sources do not support. Remove or correct "
                      "exactly these, and state nothing the excerpts do not: " + audit["issues"]]))
-                built = built | {"files": checked_files(site_evidence.add_sources(built["files"], evidence, request.get("gaps", ())))}
+                built = built | {"files": checked_files(site_evidence.add_sources(site_only(built["files"]), evidence,
+                                                                                  request.get("gaps", ())))}
                 report = steps.run("retest_evidence", lambda: run_tests(steps.job_id, built["files"], self.chromium,
                                                                         checks, present))
                 if not report["passed"]:

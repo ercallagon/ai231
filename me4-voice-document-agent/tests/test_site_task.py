@@ -13,6 +13,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from github_doubles import TOKEN, FakeGitHub  # noqa: E402
+from me4_voice.report import MARKER as REPORT_MARKER  # noqa: E402
 from me4_voice import github as gh, jobs, site_task  # noqa: E402
 
 DOUBLE = Path(__file__).resolve().parent / "github_doubles.py"
@@ -382,6 +383,19 @@ class SiteTaskTests(unittest.TestCase):
             self.fake.route("POST", "/user/repos", None, {"name": name, "auto_init": True})
         gh.GitHub(TOKEN, api=os.environ["ME4_GITHUB_API"], mcp_command="").push_files(
             "swift-test", name, "main", files, message)
+
+    def test_a_rebuild_never_overwrites_a_kept_report_even_when_the_model_returns_one(self):
+        kept = REPORT_MARKER + "\n# Verified report\n"
+        self.seed("notes-report", [{"path": "report.md", "content": kept}])
+        job_id = self.submit(goal="Build a page that links to report.md", source_repository="swift-test/notes-report",
+                             publish=True, authorized=True)
+        generator = Generator([*FILES, {"path": "report.md", "content": "# Invented replacement"}])
+        self.run_worker(site_task.Handler(generator=generator, poll_s=0, polls=2))
+        job = jobs.get(self.db, job_id)
+        self.assertNotIn("report.md", [f["path"] for f in generator.calls[0]["existing"] or []])
+        self.assertNotIn("report.md", [m["path"] for m in job["result"]["manifest"]])
+        tree = self.fake.files_at("swift-test/notes-report")
+        self.assertEqual(self.fake.blobs[tree["report.md"]], kept.encode(), job["error"])
 
     def test_existing_repository_is_read_edited_and_pushed_only_where_changed(self):
         notes = ('<!doctype html><html lang="en"><head><title>Notes</title><link rel="stylesheet" href="css/site.css">'
