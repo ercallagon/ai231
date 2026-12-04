@@ -28,6 +28,7 @@ from datetime import datetime
 import getpass
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -37,6 +38,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import tarfile
 import time
 
@@ -944,6 +946,7 @@ def start_swift(wait_s=60, stop_on_failure=True, report=True, mode=None):
         write_private(override, f"ME4_START_MODE={mode}\n")
     else:
         override.unlink(missing_ok=True)
+    refresh_dashboard_certificate()
     started_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     clock = time.monotonic()
     say("Starting Swift: loading models, connecting speech and MCP services, checking audio ...")
@@ -959,12 +962,8 @@ def start_swift(wait_s=60, stop_on_failure=True, report=True, mode=None):
         return 1 if report else problem
     if report:
         say(f"Swift is ready ({time.monotonic() - clock:.1f} s). {readiness()}")
-        try:
-            host = lan_address(None)
-        except SystemExit:
-            host = f"{platform.node().split('.')[0]}.local"
-        say(f"Dashboard: https://{host}:8765/  Stop it with: "
-            f"{hint('stop')}")
+        report_dashboard_addresses()
+        say(f"Stop it with: {hint('stop')}")
         return 0
     return None
 
@@ -1016,7 +1015,77 @@ def status_swift():
         say(f"Readiness: {line}")
     say(f"Boot start: {boot_state()}. Keeps running after logout (linger): {'yes' if lingering() else 'no'}.")
     say(f"Temperature: {temperature()}")
+    report_dashboard_addresses()
     return 0
+
+
+def network_ipv4s():
+    """Current non-loopback IPv4 addresses, read at use time so DHCP changes need no reconfiguration."""
+    result = run(["hostname", "-I"], check=False, capture_output=True)
+    addresses = []
+    for value in result.stdout.split():
+        try:
+            address = ipaddress.ip_address(value)
+        except ValueError:
+            continue
+        if address.version == 4 and not address.is_loopback and value not in addresses:
+            addresses.append(value)
+    return addresses
+
+
+def dashboard_hostname():
+    """Use the Pi's existing Avahi hostname; do not change its system hostname or network services."""
+    name = platform.node().split(".")[0]
+    return f"{name}.local" if name else ""
+
+
+def report_dashboard_addresses():
+    name = dashboard_hostname()
+    addresses = network_ipv4s()
+    if name:
+        say(f"Dashboard URL (hostname): https://{name}:8765/")
+    say(f"Current network IPv4: {', '.join(addresses) if addresses else 'none detected'}")
+    if addresses:
+        say(f"Dashboard URL (IP fallback): https://{addresses[0]}:8765/")
+
+
+def refresh_dashboard_certificate():
+    """Add current DHCP addresses to the leaf certificate while retaining its key and trusted local CA."""
+    cert, key, ca, ca_key = (TLS / name for name in ("server.pem", "server.key", "ca.pem", "ca.key"))
+    addresses = network_ipv4s()
+    if not addresses or not all(path.is_file() for path in (cert, key, ca, ca_key)):
+        return False
+    try:
+        current = run(["openssl", "x509", "-in", str(cert), "-noout", "-ext", "subjectAltName"],
+                      check=True, capture_output=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    missing = [address for address in addresses if f"IP Address:{address}" not in current]
+    if not missing:
+        return False
+    name = dashboard_hostname()
+    if name and not re.fullmatch(r"[A-Za-z0-9-]+\.local", name):
+        name = ""
+    try:
+        with tempfile.TemporaryDirectory(prefix="swift-tls-", dir=TLS) as temporary:
+            temp = Path(temporary)
+            ext, csr, signed = temp / "server.ext", temp / "server.csr", temp / "server.pem"
+            serial = temp / "ca.srl"
+            sans = ([f"DNS:{name}"] if name else []) + [f"IP:{address}" for address in addresses]
+            ext.write_text("basicConstraints = critical,CA:FALSE\nkeyUsage = critical,digitalSignature\n"
+                           "extendedKeyUsage = serverAuth\nsubjectAltName = " + ",".join(sans) + "\n")
+            run(["openssl", "req", "-new", "-key", str(key), "-out", str(csr), "-subj",
+                 f"/CN={name or 'Swift ME4'}"], check=True, capture_output=True)
+            run(["openssl", "x509", "-req", "-in", str(csr), "-CA", str(ca), "-CAkey", str(ca_key),
+                 "-CAserial", str(serial), "-CAcreateserial", "-days", "90", "-extfile", str(ext),
+                 "-out", str(signed)], check=True, capture_output=True)
+            os.chmod(signed, 0o644)
+            os.replace(signed, cert)
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    say("Dashboard TLS certificate refreshed for the current network address; the trusted CA and sign-in token "
+        "were kept.")
+    return True
 
 
 def boot(on):

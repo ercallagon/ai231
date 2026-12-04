@@ -4,7 +4,7 @@
 
 | Platform | Role | Status |
 | --- | --- | --- |
-| Raspberry Pi 5, 4 GB, 64-bit Raspberry Pi OS or Debian 13 (aarch64), Python 3.13 | The whole runtime: dashboard, voice, agent, documents, worker | **Physically tested** (reference device) through Baseline 2 (`57e7ecf`). Later candidates are qualified on the laptop and wait for the Pi. |
+| Raspberry Pi 5, 4 GB, 64-bit Raspberry Pi OS or Debian 13 (aarch64), Python 3.13 | The whole runtime: dashboard, voice, agent, documents, worker | **Software-qualified** on the reference Pi (`a971b6e`, 2026-12-04), including synthetic mixed-format ingestion, citations, calculations, recovery and lifecycle. Physical microphone and speaker acceptance for this candidate remains outstanding. |
 | Raspberry Pi 5, 8 GB | Same | Expected to work: the same software, with more memory headroom. Not tested. |
 | Raspberry Pi 4, 4 or 8 GB, 64-bit OS | Same | **Expected to work, not tested.** See [Raspberry Pi 4](#raspberry-pi-4). |
 | Raspberry Pi 4, 2 GB or less; any 32-bit OS | — | Not supported. The service memory limits assume 4 GB, and the lock has aarch64 wheels only. |
@@ -101,6 +101,8 @@ journalctl --user -b -u me4-pi-lan -u me4-pi-lan-jobs   # logs (no document text
 ```
 
 **The dashboard is optional.** Open the address `start` prints (`https://<pi-address>:8765/`) from a laptop or phone on the same network and sign in with the token that setup printed at its end; each browser remembers it for 30 days. The certificate warning is expected; to remove it, import `var/config/tls/ca.pem` on that device once. A fresh installation has no documents yet; upload a ZIP of your documents in the dashboard's Documents view.
+
+**Network changes and dashboard address.** The Pi listens on all network interfaces and the dashboard uses same-origin API and WebSocket paths. `swift start` and `swift status` print the current hostname URL and IPv4 address. Use the Pi's existing mDNS name (`rpi5.local` on the qualified device) as the steady address; its TLS certificate and browser sign-in stay valid as DHCP assigns a different IP. On a phone hotspot, if `.local` does not resolve, open the hotspot's connected-device list and use the current IPv4 shown for the Pi (hostname `rpi5`); the same address is also printed by `swift status` on the Pi. If Swift was already running when the network changed, run `swift restart` once so its certificate includes the new address. This refresh keeps the existing local CA, token, settings and index. No reinstall or reconfiguration is needed. Browser sign-in is remembered for the same browser and origin; changing from the hostname to an IP is a different origin and may require signing in once there. Swift remains manually started, with boot start off.
 
 **Start** returns when the dashboard reports ready. It prints, for example, `Ready in 6.2 s; voice: listening for Hey Swift; everything configured is connected`, or names what needs attention: `speech` (Deepgram), `documents`, `github_reads`, `mcp_services` or `audio`. A part that is not configured is reported, never hidden, and typed questions keep working without voice. If Swift is not healthy within 60 s, `start` stops it again and prints the log command.
 

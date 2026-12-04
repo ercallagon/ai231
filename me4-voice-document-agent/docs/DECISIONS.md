@@ -1,5 +1,13 @@
 # Architecture decisions
 
+## Keep Pi dashboard access tied to the hostname, with live DHCP reporting (2026-12-04)
+
+Use the Pi's existing mDNS name (`rpi5.local` on the qualified device) as the stable browser origin, and report current IPv4 addresses for hotspot fallback from `swift start` and `swift status`. The dashboard keeps same-origin relative API and WebSocket endpoints. Before a manual start, refresh only the leaf certificate's SAN for current addresses under the existing local CA; retain its key, credentials, settings, corpus index and pinned model. Do not rename the Pi, add a network dependency, enable automatic startup or require reinstall/configuration after a network change. The owner can discover the current address from the hotspot's connected-device list if mDNS does not resolve.
+
+## Publish the Pi-qualified source through the standard updater (2026-12-04)
+
+The owner authorized publication of the consolidated ME4 source to `main` and a standard `swift update`. Publish the tagged source and manifest on a fast-forward from the existing repository history. Do not attach the ARM64 wheel bundle: the dependency review identifies redistribution terms that need separate clearance. The Pi reuses its hash-verified Python environment and receives a code-only bundle because the lock is unchanged. Preserve manual startup, boot-off state, rollback and all existing owner data. Physical voice acceptance remains an owner-run check.
+
 ## Preserve the integrated candidate for controlled Pi qualification (2026-12-04)
 
 The reproduced failures came from the test environment. Preserve the runtime from `c84e81f` and run the release gate as the normal user in a loopback-only WSL network namespace with the existing Python 3.13 environment, official GitHub MCP binary and headless Chromium. A passing complete suite and verified ARM64 artifacts from the same tagged revision permit controlled, owner-operated Pi qualification. Publication stays gated on the Pi and separately authorized live checks.

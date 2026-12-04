@@ -103,6 +103,8 @@ class PiSetupTests(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         h = self.home
+        self.runtime = h / "runtime"
+        self.runtime.mkdir(mode=0o700)
         # Today's deployment: code and credentials scattered in scratch folders, as found on the Pi.
         old = h / "ai231/me4/scratch/run.x"
         (old / "src").mkdir(parents=True)
@@ -187,7 +189,8 @@ class PiSetupTests(unittest.TestCase):
         result = subprocess.run(
             [sys.executable, str(self.release / "deploy/pi/setup.py"), *args], input=stdin, text=True,
             capture_output=True, cwd=self.home, timeout=300, start_new_session=True,  # no tty: getpass reads stdin
-            env={"HOME": str(self.home), "PATH": f"{self.bin}:/usr/bin:/bin", "LANG": "C.UTF-8"} | env)
+            env={"HOME": str(self.home), "PATH": f"{self.bin}:/usr/bin:/bin", "LANG": "C.UTF-8",
+                 "XDG_RUNTIME_DIR": str(self.runtime)} | env)
         output = result.stdout + result.stderr
         for secret in SECRETS.values():
             self.assertNotIn(secret, output, "a secret was printed")
