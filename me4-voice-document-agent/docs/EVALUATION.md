@@ -49,6 +49,43 @@ The candidate's focused offline suite recorded 182 passing tests, 22 skips and 1
 
 The accepted report was published to [the public qualification repository](https://github.com/ercallagon/swift-weekly-research-qualification-20261204/blob/c51ecac70ebc346b8b4da60518a8220311b479d6/reports/weekly.md). The remote branch head, report bytes and citations were read back; the file is absent from the default branch. This verifies that workflow, not an aggregate benchmark success rate.
 
+## Six-document corpus acceptance on Raspberry Pi (2026-12-05)
+
+The frozen 1.3.21 conversational handler answered typed requests through authenticated HTTP in an isolated process on the demonstration Pi. It used the active six-document professor index and a separate task database and workspace. The 50 cases and their expected results were frozen before the first turn. Independent checks read original workbook cell XML, evaluated formulas with Decimal arithmetic, parsed directory tables from Word XML, and extracted PDF text independently. The chart title check used one owner-approved crop. Five cases remained untested because the required image or private mixed-source step was outside the approved evaluation path.
+
+| Level | Planned | PASS | PARTIAL | FAIL | UNTESTED | Pass / scored |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Direct retrieval | 8 | 7 | 0 | 0 | 1 | 7/7 |
+| Contextual reasoning | 6 | 4 | 1 | 1 | 0 | 4/6 |
+| Intermediate analytics | 8 | 5 | 2 | 1 | 0 | 5/8 |
+| Advanced analytics | 10 | 2 | 6 | 2 | 0 | 2/10 |
+| Complex reasoning | 8 | 5 | 2 | 0 | 1 | 5/7 |
+| Autonomous execution | 6 | 3 | 0 | 2 | 1 | 3/5 |
+| Reliability boundaries | 4 | 0 | 1 | 1 | 2 | 0/2 |
+| **Total** | **50** | **26** | **12** | **7** | **5** | **26/45 (57.8%)** |
+
+A pass required the requested facts and sources, the complete verified artifact, or appropriate abstention or clarification. The checks covered source identity and expected answer elements. They did not separately judge entailment of every sentence. The measured panel covered 45/50 planned cases. The pass rate over all 50 planned cases was 52%. The closed local website job is included in first-attempt completion from its original instruction.
+
+- The two actual adjacent chart roles were returned as distinct title and person pairs. The direct prerequisite and full prerequisite chain checks passed.
+- The filtered CSV and analytical XLSX matched their expected headers and every row. The local website passed its browser check and authenticated byte read-back. Independent review confirmed all four required facts and an original source block. The local Markdown request was sent to the GitHub queue and did not deliver the requested local file. That queued task was not executed.
+- Three false refusals occurred in 43 scored answerable cases. Two materially unsupported calculations were released in 45 scored cases (4.4%). One compared a single store as if it supplied a two-store result. The other reported net profit without the requested expenses. Two text-only boundary rechecks passed, while two answerable cases still required visual evidence. These rechecks retain their own results.
+- An isolated local candidate passed four exact-prompt rechecks for basket quantity notation, both-store profit and gap, bulk literal fill, and refusal of unsupported net profit. The fill artifact matched all expected rows and columns. Tests for fresh variations and control cases ran offline. The fixes are separate from the installed score.
+- For scored conversational turns, median latency was 2.92 s, p90 was 7.22 s, and maximum was 28.09 s. The local HTML worker took another 4.87 s. These timings measure software execution without voice capture, speech synthesis, or queue wait in the demonstration service.
+
+### Fresh public web and operational checks
+
+| Check | Result |
+| --- | --- |
+| Runtime clock and relative dates | The clock returned the Pi's local date, time and UTC+08:00. The seven-day news request stayed within its window, with two reports covering the same event. |
+| Contextual web follow-up | Three topical, dated items were returned. Publisher dates and the related event or paper were independently checked. |
+| Latest event without a year | The official source supported the launch date. The answer did not explicitly name the mission. |
+| Timestamped market data | The first quote lacked adequate timestamp and session labels. The follow-up returned unrelated earnings data. The local quote routing correction passed a fixture test. Both live direct-feed rechecks abstained with search disabled, so market-source availability remains open. |
+| Mixed document and web | The fresh synthetic case refused on the first route. The rephrased request reached the combined route and encountered provider rate limiting. The existing offline test verified the distinct timeout fallback once on identical evidence. |
+| Publication and task state | The new ambiguous request asked for a destination and queued nothing. Offline checks exercised scoped approval, exact destination, interrupted recovery and truthful status. The previously approved public research artifact was read back at its immutable commit with five citation URLs. |
+| Running Pi | Signed dashboard and IP fallback returned 200, and the unsigned API returned 401. The active collection, credential and TLS fingerprints matched the installed qualification snapshot. The installed checksum and prerequisites passed Swift doctor. Echo cancellation, wake listener readiness, timer history, rollback availability and manual startup were verified by inspection. The earlier installed GPIO and timer actions remain the hardware evidence. |
+
+The corpus, fresh web, and candidate checks together used **$0.19862 billed OpenRouter spend** with **$0.20621 accounted** including an unsettled reservation, and **12 Tavily credits**. The submission includes aggregate evaluation evidence. The corpus prompts, values, traces and private artifacts remain local. This panel measures the chosen six documents and the frozen release path. The WSL benchmark below used a separate matched public dataset. Unseen generalization, the full class-v1 protocol and live room acoustics remain open.
+
 ## Pre-install live web and publication qualification
 
 These compact live checks were run on a release-shaped pre-install candidate on 2026-12-04. They are workflow evidence, not an unseen benchmark and not a second installed 1.3.21 run. Their full scope and provider accounting are in [STATUS.md](STATUS.md#isolated-web-and-execution-qualification-2026-12-04).

@@ -67,7 +67,7 @@ Data flow for one turn: input → deterministic fast paths → structured router
 
 **Fallback policy**
 
-- Gemini may move between two Google hosts. GLM is pinned to one host. A GLM outage fails written answers, and `ME4_ANSWER_MODEL=gemini` is a manual restart-level switch. There is no automatic cross-model fallback.
+- Gemini may move between two Google hosts. GLM is pinned to one host. A GLM outage fails written answers, and `ME4_ANSWER_MODEL=gemini` is a manual restart-level switch. This audit snapshot predates the restricted mixed-answer timeout fallback documented in the 1.3.21 addendum.
 - Only timeouts are retried, once. Refusals, HTTP errors and malformed replies are not. A stream that has delivered text is never repeated.
 - A router that times out twice, or returns an unusable reply, falls back to local rules: strong document matches take the cited document path, otherwise Swift asks or reports that the model is slow.
 - Failed `data` and `documents` routes escalate to the agent for listed reasons (`agent.ESCALATE`).

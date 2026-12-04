@@ -1,5 +1,9 @@
 # Submission checkpoint
 
+## Final demonstration qualification (2026-12-05)
+
+The protected Swift 1.3.21 runtime ran a predeclared 50-case panel on the six-document Pi corpus. It scored 26 PASS, 12 PARTIAL, 7 FAIL and 5 UNTESTED. Exact CSV, XLSX and local HTML artifacts were verified. Two materially unsupported calculations and incomplete advanced answers limit the demonstration to rehearsed cases. An isolated local correction passed four exact corpus rechecks. The live Pi reported the authenticated dashboard and IP fallback ready, boot start off and protected configuration fingerprints matching the previous snapshot. Full benchmark and room voice checks remain open. [Final corpus and web results](EVALUATION.md#six-document-corpus-acceptance-on-raspberry-pi-2026-12-05)
+
 ## Frozen 1.3.21 WSL benchmark subset (2026-12-05)
 
 The recovered laptop environment ran the exact `2e6b1df226e4` adapter. Offline warm hybrid retrieval matched all 533 prior top-10 lists, with pooled nDCG@10 of 56.31% and Recall@10 of 60.62%. On 24 predeclared matched development IDs per answer mode, 1.3.21 scored 21/24 Gold and 16/24 end to end, against 20/24 and 13/24 in the original baseline. End-to-end p50 and p90 were 3.95 s and 6.05 s. OpenRouter spend was $0.16901 including the CRB judge. The full official class-v1 run and CRAG remain open. [Results and method](EVALUATION.md#frozen-1321-benchmark-subset-on-wsl-2026-12-05)

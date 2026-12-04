@@ -164,7 +164,7 @@ The suite uses synthetic fixtures, local sockets and doubles. Its egress guard r
 ## Known limitations
 
 - **Physical voice:** the current release's latest acceptance did not measure wake accuracy, WER, speech latency, audible timer output, or acoustic barge-in. The listener configuration and readiness are verified; physical checks require the owner and the demonstration hardware. Text injected through the API is not voice qualification.
-- **Official benchmark:** the 1.3.21 class-v1 score has not been measured. Earlier retrieval and answer scores belong to their recorded revisions and cohorts; see [docs/EVALUATION.md](docs/EVALUATION.md).
+- **Evaluation:** Swift 1.3.21 has a scored WSL benchmark subset and a separate 50-case Pi corpus acceptance panel. The full class-v1 score and unseen generalization remain open. See [docs/EVALUATION.md](docs/EVALUATION.md).
 - **Market data:** a live Nasdaq quote passed on the demonstration Pi, but external feed availability can vary. The web snapshot fallback labels its timestamp and freshness limits and does not claim a live quote when freshness is unverified.
 - **Latency:** historical physical first-audio measurements missed the 2.5 s direct and 4.5 s cited targets. No new physical latency measurement was made for 1.3.21.
 - **Hardware and optional services:** Raspberry Pi 4 is untested. Spotify and Home Assistant remain unqualified with live credentials. GPIO acceptance is limited to the recorded Pi action; the current-cycle LED/display visual and acoustic observations were not made.
