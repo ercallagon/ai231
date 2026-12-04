@@ -33,7 +33,7 @@ DATASET = (re.compile(r"\bcsv\b", re.I), re.compile(
     r"\b(?:analy[sz]\w*|join\w*|calculat\w*|comput\w*|export\w*|compar\w*|rank\w*|aggregat\w*|filter\w*|top \d+|bottom \d+)\b|\bcsv(?:\s+file)?\s+(?:of|listing)\s+(?:all|every|the)\b", re.I))
 CROSS_SOURCE = re.compile(
     r"\b(?:both|overlap\w*|in common|shared|match\w*|compar\w*|difference\w*|versus|vs|cheaper|"
-    r"more expensive|join\w*|cross[- ]referenc\w*)\b", re.I)
+    r"more expensive|gap|join\w*|cross[- ]referenc\w*)\b", re.I)
 LARGEST_GAP = re.compile(r"\b(?:largest|biggest|greatest|widest)\s+(?:absolute\s+)?(?:price\s+)?"
                          r"(?:difference|gap)s?\b", re.I)
 INTERSECTION = re.compile(r"\b(?:both|overlap\w*|in common|shared)\b", re.I)
@@ -41,6 +41,8 @@ INDEPENDENT_AGGREGATE = re.compile(r"\b(?:total|sum|average|mean|median|number o
 ROW_MATCH = re.compile(r"\b(?:overlap\w*|in common|shared|match\w*|sold by both|present in both|"
                        r"appear\w* in both|found in both|listed in both|join\w*)\b", re.I)
 SOURCE_GENERIC = {"data", "table", "report", "summary", "inventory", "export", "sales", "store", "list"}
+PER_STORE_GAP = re.compile(r"\b(?:at|in|for)\s+each\s+(?:store|shop)\b"
+                           r"[^.!?]{0,80}\b(?:gap|difference)\b", re.I)
 NUMBER_WORDS = dict(zip("zero one two three four five six seven eight nine ten eleven twelve".split(), map(str, range(13))))
 
 
@@ -82,6 +84,12 @@ def cross_sources(catalog, question):
     if not CROSS_SOURCE.search(question) or (INDEPENDENT_AGGREGATE.search(question) and not ROW_MATCH.search(question)):
         return set()
     named = named_paths(catalog, question)
+    if len(named) < 2 and PER_STORE_GAP.search(question):
+        price_books = {t["path"] for t in catalog if any("price" in source_tokens(c["name"])
+                       for c in t["columns"]) and any(
+                           {"product", "item"} & set(source_tokens(c["name"])) for c in t["columns"])}
+        if len(price_books) == 2 and named <= price_books:
+            return price_books
     if not named and BOTH_SOURCES.search(question):
         books = {t["path"] for t in catalog}
         if len(books) == 2:
@@ -503,7 +511,7 @@ def wants_local_csv(question):
 
 BASKET = re.compile(r"\bcheap(?:er|est)\b|\bsaving\w*\b|\bbasket\b", re.I)
 QUANTITY = {"a": 1, "an": 1} | {word: int(n) for word, n in NUMBER_WORDS.items() if n != "0"}
-GAP = re.compile(r"(?:\s|,|&|\b(?:and|plus|also|with|x|of|the|\d+|" + "|".join(QUANTITY) + r")\b)*")
+GAP = re.compile(r"(?:\s|,|&|×|\b(?:and|plus|also|with|x|of|the|\d+|" + "|".join(QUANTITY) + r")\b)*")
 ANOTHER = re.compile(r"\s*,?\s*(?:and|plus|&)\s+(?!(?:what|how|which|by|the|tell|give|show|is|does|do)\b)\w")
 
 
@@ -557,7 +565,7 @@ def basket(db, question):
         return None
     spans.sort()
     before, after = text[:spans[0][0]], text[spans[-1][1]:]
-    quantity = r"(?:\b(\d{1,4}|" + "|".join(QUANTITY) + r")\s+(?:x\s+|of\s+(?:the\s+)?)?)?$"
+    quantity = r"(?:\b(\d{1,4}|" + "|".join(QUANTITY) + r")(?:\s*[x×]\s*|\s+of\s+(?:the\s+)?|\s+))?$"
     if (any(not GAP.fullmatch(text[a[1]:b[0]]) for a, b in zip(spans, spans[1:])) or ANOTHER.match(after)
             or re.search(r"\b(?:for|buy)\b[^.?!]*\w\s*(?:,|\band\b|\bplus\b)\s*" + quantity, before)):
         return tables.outcome("abstained", "I couldn't match every item you named to the workbooks, so I won't "
@@ -618,6 +626,19 @@ def validate_scope(plan, offered, required, candidates, question):
     pair = {(plan["table"], join["column"]), (join["table"], join["other_column"])}
     if not any(pair == {(c["table"], c["column"]), (c["other_table"], c["other_column"])} for c in candidates):
         raise Refused("Choose one of the measured matching column pairs.")
+    if PER_STORE_GAP.search(question):
+        groups = {JOINED + c["name"]: {1} for t in offered if t["id"] == join["table"] for c in t["columns"]}
+        groups.update({c["name"]: {0} for t in offered if t["id"] == plan["table"] for c in t["columns"]})
+        balanced_gaps = set()
+        for item in plan["derived"]:
+            lhs, rhs = (groups.get(item[side], set()) for side in ("left", "right"))
+            groups[item["name"]] = lhs | rhs
+            if item["op"] in {"subtract", "absolute_difference"} and (lhs, rhs) in [({0}, {1}), ({1}, {0})]:
+                balanced_gaps.add(item["name"])
+        shown = {m["column"] for m in plan["measures"]} if plan["measures"] else set(plan["columns"] or groups)
+        if not (balanced_gaps & shown and {0} in [groups.get(c) for c in shown]
+                and {1} in [groups.get(c) for c in shown]):
+            raise Refused("Return the separate values for both stores and the difference computed from those values.")
     if LARGEST_GAP.search(question):
         gaps = {item["name"] for item in plan["derived"] if item["op"] == "absolute_difference"
                 and item["left"].startswith(JOINED) != item["right"].startswith(JOINED)}
@@ -645,16 +666,73 @@ def check_fills(plan, question):
         return
     if not match:
         raise Refused("Use only a replacement value the user explicitly requested for blank cells.")
-    literal = re.split(r"\s+(?:and|then)\s+(?:export|download|output|save|write|give|show|keep|include)\b",
-                       match[1], maxsplit=1, flags=re.I)[0].strip().rstrip(".,").strip("\"'“”‘’")
+    value = re.sub(r"^(?:the\s+)?literal\s+", "", match[1].strip(), flags=re.I)
+    quotes = {'"': '"', "'": "'", "“": "”", "‘": "’"}
+    end = value.find(quotes[value[0]], 1) if value and value[0] in quotes else -1
+    if end > 0:
+        literal = value[1:end]
+    else:
+        literal = re.split(
+            r"\s+(?:and|then)\s+(?:export|download|output|save|write|give|show|include|"
+            r"(?:preserve|keep|leave)\s+(?:all\s+)?(?:existing|non[- ]?blank|other))\b",
+            value, maxsplit=1, flags=re.I)[0].strip().rstrip(".,")
     target = question[match.start():match.start(1)]
     for fill in fills:
         column = fill["column"]
-        if not literal or fill["value"].casefold() != literal.casefold():
+        if not literal or fill["value"] != literal:
             raise Refused("Use only the exact replacement value the user requested for blank cells.")
         if not re.search(rf"(?<!\w){re.escape(column)}(?!\w)", target, re.I) and not re.search(
                 r"\ball\s+(?:blank|empty|missing|null)\w*\b", target, re.I):
             raise Refused("Fill only the column the user named in the replacement instruction.")
+
+
+NET_EXPENSES = re.compile(
+    r"\bnet\s+profit\b[^.!?]{0,60}?\bafter\s+(?:deducting\s+|subtracting\s+|accounting\s+for\s+)?"
+    r"([^.!?]+?)(?=\s+for\s+(?:both|each|all)\b|[.!?]|$)", re.I)
+
+
+def check_net_expenses(plan, offered, question):
+    """An explicitly requested expense must be subtracted in a reported calculation."""
+    match = NET_EXPENSES.search(question)
+    if not match or not isinstance(plan, dict) or plan.get("abstain"):
+        return
+    expenses = [source_tokens(x) for x in re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+", match[1], flags=re.I)]
+    if len(expenses) < 2 or any(not terms for terms in expenses):
+        return
+    join = plan["join"]["table"]
+    schema = {
+        (JOINED if t["id"] == join else "") + c["name"]: set(source_tokens(c["name"]))
+        for t in offered if t["id"] in {plan["table"], join}
+        for c in t["columns"] if c["type"] == "number"
+    }
+    derived = {item["name"]: item for item in plan["derived"]}
+    def trace(name, used_expenses, sign=1, seen=frozenset()):
+        if name in seen:
+            return
+        if name in schema:
+            if sign == -1:
+                used_expenses.add(name)
+        elif (item := derived.get(name)) and item["op"] in {"add", "subtract"}:
+            seen = seen | {name}
+            trace(item["left"], used_expenses, sign, seen)
+            trace(item["right"], used_expenses, -sign if item["op"] == "subtract" else sign, seen)
+
+    outputs = [(m["name"], m["column"]) for m in plan["measures"]]
+    if not outputs:
+        outputs = [(column, column) for column in plan["columns"] or derived]
+    profit = [column for label, column in outputs if "profit" in source_tokens(label)]
+    if not profit and len(outputs) == 1:
+        profit = [outputs[0][1]]
+    for column in profit:
+        deducted = set()
+        trace(column, deducted)
+        if any(not any(set(terms) <= schema[c] for c in deducted) for terms in expenses):
+            break
+    else:
+        if profit:
+            return
+    raise Refused("The exact net profit needs evidence for every requested expense and a calculation that "
+                  "subtracts them. A product margin is not net profit.")
 
 
 def analyze(db, question):
@@ -695,6 +773,7 @@ def analyze(db, question):
             validate_scope(plan, offered, required, candidates, question)
             check_condition(plan, question)
             check_fills(plan, question)
+            check_net_expenses(plan, offered, question)
             result = run(db, offered, plan)
             used = {s["path"] for s in result["sources"]}
             check_sources(t for t in offered if t["path"] in used)

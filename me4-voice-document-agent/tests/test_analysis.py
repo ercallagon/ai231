@@ -163,3 +163,59 @@ class Analysis(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_literal_fill_preserves_quoted_data_and_remaining_cells():
+    proposed = plan(fill_missing=[{"column": "Notes", "value": "Not recorded"}])
+    analysis.check_fills(proposed, "Fill empty Notes with the literal Not recorded and preserve all existing Notes.")
+    analysis.check_fills(proposed, 'Fill blank Notes with "Not recorded" and keep the original CSV order.')
+    bad_case = plan(fill_missing=[{"column": "Notes", "value": "not recorded"}])
+    with unittest.TestCase().assertRaises(analysis.Refused):
+        analysis.check_fills(bad_case, "Fill empty Notes with the literal Not recorded and preserve all existing Notes.")
+
+
+def test_named_expenses_are_required_for_net_profit():
+    catalog = [{"id": "ledger", "columns": [
+        {"name": c, "type": "number"} for c in ("Sales", "Unit Cost", "Storage Fees", "Wages", "Insurance")]}]
+    derived = [
+        {"name": "Gross", "op": "subtract", "left": "Sales", "right": "Unit Cost"},
+        {"name": "Expenses", "op": "add", "left": "Storage Fees", "right": "Wages"},
+        {"name": "All Expenses", "op": "add", "left": "Expenses", "right": "Insurance"},
+        {"name": "Net Profit", "op": "subtract", "left": "Gross", "right": "All Expenses"},
+    ]
+    query = "Calculate net profit after storage fees, wages, and insurance."
+    good = plan(table="ledger", join={"table": ""}, derived=derived, measures=[], columns=["Net Profit"])
+    analysis.check_net_expenses(good, catalog, query)
+    bad = good | {"derived": derived[:1], "columns": ["Gross"]}
+    with unittest.TestCase().assertRaisesRegex(analysis.Refused, "requested expense"):
+        analysis.check_net_expenses(bad, catalog, query)
+    analysis.check_net_expenses(bad, catalog, "Calculate gross profit from sales minus unit cost.")
+    with unittest.TestCase().assertRaises(analysis.Refused):
+        analysis.check_net_expenses(good, catalog, "Calculate net profit after storage fees and delivery fees.")
+
+
+def test_each_store_gap_requires_both_measures_and_their_difference():
+    db = database({
+        "North Depot.csv": ["Product Name,Unit Price,Unit Cost", "North Depot Tea,8,2", "Cedar Tea,7,2"],
+        "South Depot.csv": ["Product Name,Unit Price,Unit Cost", "North Depot Tea,6,3", "Cedar Tea,7,2"],
+        "Unrelated.csv": ["Station,Quantity", "North,2"],
+    })
+    query = "Using unit price minus unit cost, calculate profit per unit for North Depot Tea at each store and the gap between them."
+    catalog = tables.catalog(db)
+    required = analysis.cross_sources(catalog, query)
+    assert {Path(path).name for path in required} == {"North Depot.csv", "South Depot.csv"}
+    assert analysis.cross_sources(catalog, "What is the stock at North Depot?") == set()
+    offered = [t for t in catalog if t["path"] in required]
+    ids = {Path(t["path"]).stem: t["id"] for t in offered}
+    match = plan(table=ids["North Depot"], join={"table": ids["South Depot"],
+        "column": "Product Name", "other_column": "Product Name", "type": "inner"}, group_by=[], measures=[], sort=[],
+        filters=[{"column":"Product Name","op":"eq","value":"North Depot Tea"}],
+        columns=["North Profit", "South Profit", "Profit Gap"], derived=[
+            {"name": "North Profit", "left": "Unit Price", "op": "subtract", "right": "Unit Cost"},
+            {"name": "South Profit", "left": "joined.Unit Price", "op": "subtract", "right": "joined.Unit Cost"},
+            {"name": "Profit Gap", "left": "North Profit", "op": "absolute_difference", "right": "South Profit"}])
+    candidates = analysis.join_candidates(db, offered, cross_file=True)
+    analysis.validate_scope(match, offered, required, candidates, query)
+    assert analysis.run(db, offered, match)["rows"] == [["6", "3", "3"]]
+    with unittest.TestCase().assertRaisesRegex(analysis.Refused, "both stores"):
+        analysis.validate_scope(match | {"columns": ["Profit Gap"]}, offered, required, candidates, query)

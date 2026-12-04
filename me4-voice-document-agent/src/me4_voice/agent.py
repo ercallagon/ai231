@@ -1072,7 +1072,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
         if item.get("route") != "web":
             break
         previous = item.get("user") or ""
-        if previous and not market.FOLLOWUP.fullmatch(previous):
+        if previous and not market.followup_subject(previous):
             prior_web = previous
             break
 

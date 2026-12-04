@@ -54,3 +54,31 @@ def test_answer_timeout_fallback_uses_the_same_evidence_once():
         ("z-ai/glm-5.3-flash", 20), (openrouter.MODEL, 12)]
     assert attempts[0][0]["messages"] == attempts[1][0]["messages"]
     assert attempts[0][0]["response_format"] == attempts[1][0]["response_format"]
+
+
+def test_quote_route_accepts_named_symbol_and_elliptical_followup(tmp_path):
+    from me4_voice import index
+    import sqlite3
+
+    db = tmp_path / "empty.sqlite"
+    (tmp_path / "maintenance.md").write_text("# Maintenance\nA technician tightens the fixture bolt.")
+    with sqlite3.connect(db) as connection:
+        index.ingest(connection, tmp_path)
+    first = "What is the latest available Northwind (NWD) share price? Include the timestamp and session status."
+    attempts = []
+
+    def quote(subject, _now):
+        attempts.append(subject)
+        return {"status": "answered", "answer": "verified test quote", "sources": []}
+
+    with patch.object(market, "lookup", quote):
+        head = agent.routed_turn(db, first, web=True)
+        follow = agent.routed_turn(db, "And Woodford?", web=True, history=[
+            {"user": first, "route": "web", "status": "answered"}])
+        second = agent.routed_turn(db, "And Pinebridge?", web=True, history=[
+            {"user": first, "route": "web", "status": "answered"},
+            {"user": "And Woodford?", "route": "web", "status": "answered"}])
+    assert head["route"] == follow["route"] == second["route"] == "web"
+    assert attempts == ["NWD", "Woodford", "Pinebridge"]
+    assert market.subject("And can you stop the timer?", first) is None
+    assert market.subject("And Woodford?", "What is the population of Northwind?") is None

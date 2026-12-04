@@ -16,7 +16,14 @@ QUOTE = re.compile(
     r"(?P<before>[^?.,;]+?)(?:['’]s)? (?:stock|share) price)"
     r"(?:\s*[?.!]|$)", re.I)
 FOLLOWUP = re.compile(r"(?:and\s+)?(?:what|how) about ([\w.$ -]{1,60})[?!.]?", re.I)
+BARE_FOLLOWUP = re.compile(r"(?i:and)\s+(\$?[A-Z][\w.-]*(?:\s+(?:[A-Z][\w.-]*|&)){0,4})\s*\?")
 SYMBOL = re.compile(r"[A-Z][A-Z0-9.-]{0,9}")
+NAMED_SYMBOL = re.compile(r"[\w.& -]+\s+\(\$?([A-Z][A-Z0-9.-]{0,9})\)")
+
+
+def followup_subject(question):
+    match = FOLLOWUP.fullmatch(question) or BARE_FOLLOWUP.fullmatch(question)
+    return match[1] if match else None
 PRICE = re.compile(r"\$(\d[\d,]*\.\d{2,4})")
 EASTERN = ZoneInfo("America/New_York")
 
@@ -30,11 +37,13 @@ def subject(question, prior=""):
         return None
     if match := QUOTE.match(question):
         name = match["before"] or match["after"]
-    elif (followup := FOLLOWUP.fullmatch(question)) and QUOTE.match(prior):
-        name = followup[1]
+    elif QUOTE.match(prior) and (followup := followup_subject(question)):
+        name = followup
     else:
         return None
     name = name.strip().lstrip("$")
+    if explicit := NAMED_SYMBOL.fullmatch(name):
+        return explicit[1]
     return name if re.fullmatch(r"[\w.& -]{1,60}", name) else None
 
 

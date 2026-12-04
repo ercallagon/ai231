@@ -96,3 +96,14 @@ def test_a_third_store_with_the_same_items_asks_which_two(shops, tmp_path):
     assert analysis.basket(shops, ASK)["reason"] == "basket_workbooks_unclear"
     named = analysis.basket(shops, "Comparing North Depot and South Depot, " + ASK)
     assert "saving 1.5" in named["answer"]
+
+
+@pytest.mark.parametrize("question", [
+    "Price a basket of 2 × Cedar Soap 90g, 1 × Oak Tea 25s separately at North Depot and South Depot.",
+    "Compare the basket of 2× Cedar Soap 90g plus 1× Oak Tea 25s at North Depot and South Depot.",
+])
+def test_quantity_multiplication_sign_preserves_exact_basket(shops, question):
+    result = analysis.basket(shops, question)
+    assert result["status"] == "answered"
+    assert "24.5 at North Depot.csv, 23 at South Depot.csv" in result["answer"]
+    assert "saving 1.5" in result["answer"]
