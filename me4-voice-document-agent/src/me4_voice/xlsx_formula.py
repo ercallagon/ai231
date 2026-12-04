@@ -154,6 +154,34 @@ def number(value):
     raise Unavailable("text used as a number")  # a spreadsheet may coerce it, so IFERROR must not take its fallback
 
 
+ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def operand(value):
+    """An arithmetic operand: a spreadsheet converts an unambiguous ISO date held as text. No other text is converted."""
+    if isinstance(value, str) and ISO_DATE.fullmatch(value):
+        try:
+            serial = (date.fromisoformat(value) - EPOCH).days
+        except ValueError:
+            serial = 0
+        if serial >= 61:
+            return Decimal(serial)
+    return number(value)
+
+
+def ordered(a, b, op):
+    """Excel ordering. Text is never converted in a comparison: it sorts above numbers and below TRUE/FALSE."""
+    if a is None or b is None:
+        raise Unavailable("blank cell compared")
+    if isinstance(a, str) or isinstance(b, str):
+        rank = lambda v: 2 if isinstance(v, bool) else 1 if isinstance(v, str) else 0
+        a, b = ((rank(a), a.casefold() if isinstance(a, str) else 0),
+                (rank(b), b.casefold() if isinstance(b, str) else 0))
+    else:
+        a, b = number(a), number(b)
+    return {"<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b}[op]
+
+
 def same(a, b):
     if isinstance(a, str) and isinstance(b, str):
         return a.casefold() == b.casefold()
@@ -191,6 +219,7 @@ class Workbook:
         self.sheets = {name.casefold(): name for name in cells}
         self.extent = {name: max((r for r, _ in found), default=0) for name, found in cells.items()}
         self.done, self.active, self.steps = {}, set(), 0
+        self.ranges, self.stack, self.text_dates = {}, [], set()  # text_dates: formulas that compared a text date
 
     def spend(self, amount=1):
         self.steps += amount
@@ -229,6 +258,7 @@ class Workbook:
         if key in self.active or len(self.active) >= MAX_DEPTH:
             raise Unavailable("circular or too deep")
         self.active.add(key)
+        self.stack.append(key)
         try:
             value = self.value(parse(self.formulas[key]), key[0])
             if isinstance(value, Range) or value is None:
@@ -240,6 +270,7 @@ class Workbook:
             raise self.done[key] from None
         finally:
             self.active.discard(key)
+            self.stack.pop()
 
     def cell(self, sheet, row, column):
         self.spend()
@@ -272,7 +303,14 @@ class Workbook:
             return self.cell(current, top, left)
         if (bottom - top + 1) * (right - left + 1) > MAX_RANGE:
             raise Unavailable("range too large")
-        return Range([self.cell(current, r, c) for c in range(left, right + 1)] for r in range(top, bottom + 1))
+        span = (current, top, bottom, left, right)
+        if span not in self.ranges:  # repeated lookups over one table read it once; only complete ranges are kept
+            self.ranges[span] = Range([self.cell(current, r, c) for c in range(left, right + 1)]
+                                      for r in range(top, bottom + 1))
+        found = self.ranges[span]
+        found.text_dated = any((current, r, c) in self.text_dates for r in range(top, bottom + 1)
+                               for c in range(left, right + 1)) if left == right else False
+        return found
 
     def value(self, node, sheet):
         self.spend()
@@ -282,7 +320,7 @@ class Workbook:
         if kind == "ref":
             return self.reference(node[1], sheet)
         if kind == "neg":
-            return -number(self.value(node[1], sheet))
+            return -operand(self.value(node[1], sheet))
         if kind == "call":
             return self.call(node[1], node[2], sheet)
         op, a, b = node[1], self.value(node[2], sheet), self.value(node[3], sheet)
@@ -293,12 +331,17 @@ class Workbook:
                 raise Unavailable("blank cell joined")
             return "".join(format(v, "f") if isinstance(v, Decimal) else str(v) for v in (a, b))
         if op in ("=", "<>"):
+            if a is None and b == "" or b is None and a == "":  # a blank cell equals empty text
+                return op == "="
             if a is None or b is None:
                 raise Unavailable("blank cell compared")
             return same(a, b) == (op == "=")
-        a, b = number(a), number(b)
         if op in ("<", ">", "<=", ">="):
-            return {"<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b}[op]
+            if self.stack and any(isinstance(x, str) and ISO_DATE.fullmatch(x) and not isinstance(y, str)
+                                  for x, y in ((a, b), (b, a))):
+                self.text_dates.add(self.stack[-1])
+            return ordered(a, b, op)
+        a, b = operand(a), operand(b)
         with localcontext() as context:
             context.prec = 28
             if op == "/":
@@ -334,7 +377,12 @@ class Workbook:
         def matching(pairs, size):
             keep = [True] * size
             for cells, spec in pairs:
-                values, test = column(cells), criterion(get(spec))
+                found = get(cells)
+                if getattr(found, "text_dated", False) and self.stack:  # a count over such results inherits the note
+                    self.text_dates.add(self.stack[-1])
+                if not isinstance(found, Range):
+                    raise Unavailable("a range is required")
+                values, test = found.flat(), criterion(get(spec))
                 if len(values) != size:
                     raise Unavailable("ranges differ in size")
                 keep = [k and test(v) for k, v in zip(keep, values)]
@@ -361,6 +409,14 @@ class Workbook:
             if not found:
                 raise Unavailable("nothing to compare")
             return (min if name == "MIN" else max)(found)
+        if name in ("LARGE", "SMALL") and count == 2:
+            found = get(0)
+            values = [v for v in (found.flat() if isinstance(found, Range) else [found]) if isinstance(v, Decimal)]
+            self.spend(len(values))
+            k = number(get(1))
+            if k != k.to_integral_value() or not 1 <= k <= len(values):
+                raise SheetError("#NUM!")
+            return sorted(values, reverse=name == "LARGE")[int(k) - 1]
         if name == "COUNT":
             return Decimal(len(numbers()))
         if name == "COUNTA":
@@ -415,8 +471,8 @@ class Workbook:
             sum_ = Decimal(0)
             for row in zip(*columns):
                 product = Decimal(1)
-                for v in row:
-                    product *= number(v)
+                for v in row:  # SUMPRODUCT counts non-numeric entries (a header, a blank) as zero
+                    product *= v if isinstance(v, Decimal) else Decimal(0)
                 sum_ += product
             return sum_
         if name == "VLOOKUP" and count == 4 and not number(get(3)):  # exact match only
