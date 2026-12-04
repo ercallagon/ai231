@@ -1,5 +1,21 @@
 # Submission checkpoint
 
+## Integrated document-to-GitHub qualification (2026-12-04, WSL): FAIL, nothing published
+
+Live run through the conversational turn API and the durable worker, from `3712a28`, on two synthetic Harbourline documents. OpenRouter billed $0.025366 of a hard $0.03 ceiling (22 calls).
+
+| Step | Result |
+| --- | --- |
+| Cited document analysis | **PASS.** Correct revenue and risk figures with slide and line citations |
+| Publish request with five lookups | **FAIL.** `start_site_task` was refused once (reason not logged); the next step ended with finish `length` at 1,024 tokens |
+| Narrower publish request | **PASS to queued.** One goal was refused for unverified figures (line numbers); the corrected call queued the task with seven cited excerpts |
+| Durable build | First claim stopped by the run's spend guard while the turn still held a reservation; retry resumed the same task |
+| Detailed cited `report.md` | Generated locally, short rather than detailed, with file and location citations |
+| Browser checks | **FAIL.** A generated check clicked the `report.md` link; leaving the page blanked every later check, so the repair got no usable feedback |
+| Evidence audit, repository, commit, Pages, public verification, follow-up update | **Not run.** `swift-me4-demo-qualification` was read back as absent |
+
+Fixes, local only: the agent's tool step now allows 2,048 tokens (`4385f51`), and a browser check no longer follows a link to another document. The first has focused offline tests and one live turn that queued; the second has a regression test and an offline replay of the failed page, but no live rerun. Site tests: 47 passed, 1 skipped. A rerun needs a new budget: this run's remaining $0.0046 could not reserve another turn. Evidence is in the primary checkout's ignored `scratch/integrated-qualification/`.
+
 ## GitHub Pages publication qualification (2026-12-04, WSL)
 
 The recorded Pages failure was GitHub REST `POST /repos/{owner}/{repo}/pages` returning HTTP 403, with `pages=write,administration=write` in the accepted-permissions header. The account had already exercised Administration write and Pages read. Repository creation, artifact generation, browser tests and the commit succeeded before the denial. The official MCP server handles supported repository operations, while this Pages setting is handled by REST.

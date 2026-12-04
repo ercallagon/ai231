@@ -506,6 +506,17 @@ class SiteTaskTests(unittest.TestCase):
         self.assertEqual(bad["failures"], ['Check 2 failed: #t shows "High tide 06:40", not "18:55"'])
 
     @unittest.skipUnless(CHROME.exists(), "headless Chromium not available")
+    def test_a_check_that_clicks_a_link_to_another_file_stays_on_the_page(self):
+        files = site_task.checked_files([
+            {"path": "index.html", "content": "<!doctype html><title>x</title><body><p>142 employees</p>"
+             '<a href="report.md"><b>Report</b></a><a href="#more">More</a><p id="more">more</p></body>'},
+            {"path": "report.md", "content": "# Report"}])
+        report = site_task.run_tests("st-0123456789abcdec", files, str(CHROME), [
+            {"click": "a b", "expect": "body", "contains": "142 employees"},
+            {"click": 'a[href="#more"]', "expect": "#more", "contains": "more"}])
+        self.assertEqual((report["failures"], report["checks_passed"]), ([], 2))
+
+    @unittest.skipUnless(CHROME.exists(), "headless Chromium not available")
     def test_browser_checks_leave_no_profile_or_process_behind(self):
         scratch = Path(self.tmp.name) / "tmp"
         scratch.mkdir()

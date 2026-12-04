@@ -224,7 +224,16 @@ CHECK_SCRIPT = """(async (check) => {
   if (check.click) {
     const target = document.querySelector(check.click);
     if (!target) return `no element matches ${check.click}`;
+    // Live 2026-12-04: a check clicked the page's link to report.md. Leaving the page destroyed the script and
+    // every later check saw an empty body, so a link to another document is clicked without being followed.
+    const stay = (event) => {
+      const link = event.target.closest && event.target.closest("a[href]");
+      if (link && link.protocol !== "javascript:" && link.href.split("#")[0] !== location.href.split("#")[0])
+        event.preventDefault();
+    };
+    window.addEventListener("click", stay, {once: true});
     target.click();
+    window.removeEventListener("click", stay);
     await wait(250);
   }
   const found = document.querySelector(check.expect);
