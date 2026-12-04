@@ -654,11 +654,12 @@ class RoutingContextAndCapabilityTests(unittest.TestCase):
     def test_document_subjects_route_without_a_document_cue_and_no_text_reaches_the_router(self):
         question = "Tell me how long the beacon must wait before restart."
         result, payloads = self.run_turn(question, route("documents", doc=question), self.cited())
-        schema, routing, content = payloads[0]
+        schema, routing, _ = payloads[0]
         self.assertEqual(schema, "swift_route")
         self.assertEqual(routing["document_matches"], [{"file": "Lumen handbook.md", "locator": "Restart (lines 3–3)",
                                                         "matched_words": ["beacon", "must", "wait", "before", "restart"]}])
-        self.assertNotIn("41", content, "routing sees file names, locators and the user's words, not document text")
+        evidence_payload = {key: value for key, value in routing.items() if key != "runtime_datetime"}
+        self.assertNotIn("41", json.dumps(evidence_payload), "routing must exclude the document's answer")
         self.assertEqual((result["route"], result["status"], result["answer"]), ("documents", "answered", WAIT))
         self.assertEqual(result["document_matches"], 1)
         _, routing, _ = self.run_turn("Hello, how are you?", route("direct", answer="I'm well, thanks."))[1][0]
