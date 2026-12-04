@@ -825,20 +825,36 @@ _MODELS = {}
 _MODELS_LOCK = threading.Lock()
 
 
+# The two qualified BGE model folders sit side by side (the Pi installer: data/models/bge is the FP16 model, bge-int8
+# the INT8 one). Their vectors are not interchangeable, so an index is always read with the model that built it.
+MODEL_FOLDERS = ("bge", "bge-int8")
+
+
 def indexed_model(db, model_path):
+    """The loaded model whose files match this index's fingerprint: the configured folder, or its qualified sibling,
+    so an index built by the other model stays searchable after the configured model changes."""
     model_path = model_path.resolve(strict=True)
     expected = db.execute("SELECT value FROM progressive_config WHERE key='model'").fetchone()[0]
-    files = tuple((name, (model_path / name).stat().st_size, (model_path / name).stat().st_mtime_ns)
-                  for name in MODEL_FILES)
+    folders = [model_path]
+    if model_path.name in MODEL_FOLDERS:
+        folders += [model_path.with_name(name) for name in MODEL_FOLDERS if name != model_path.name]
     with _MODELS_LOCK:
-        cached = _MODELS.get(model_path)
-        if cached is None or cached[0] != files:
-            cached = _MODELS[model_path] = (files, asset_digest(model_path, MODEL_FILES), None)
-        if cached[1] != expected:
-            raise ValueError("BGE model files differ from the model used by this index.")
-        if cached[2] is None:
-            cached = _MODELS[model_path] = (files, cached[1], load_model(model_path))
-        return cached[2]
+        for folder in folders:
+            try:
+                files = tuple((name, (folder / name).stat().st_size, (folder / name).stat().st_mtime_ns)
+                              for name in MODEL_FILES)
+            except OSError:
+                if folder == model_path:
+                    raise
+                continue  # no usable sibling here
+            cached = _MODELS.get(folder)
+            if cached is None or cached[0] != files:
+                cached = _MODELS[folder] = (files, asset_digest(folder, MODEL_FILES), None)
+            if cached[1] == expected:
+                if cached[2] is None:
+                    cached = _MODELS[folder] = (files, cached[1], load_model(folder))
+                return cached[2]
+    raise ValueError("BGE model files differ from the model used by this index.")
 
 
 def visual_page_count(path, data):

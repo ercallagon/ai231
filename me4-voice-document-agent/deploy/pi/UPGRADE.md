@@ -120,6 +120,15 @@ The run, in order:
 
 With `--start`, it then starts Swift and checks health within 60 s: both services active (the dashboard only after its warm start), the dashboard answering `401` at `https://localhost:8765/` (up and refusing unauthenticated use), and no traceback in the journal. On failure it rolls back automatically, restarting the previous release only if it was running before the install.
 
+### Optional: the INT8 embedding model
+
+The default stays the FP16 BGE file. To make new indexes with the faster INT8 file:
+
+1. On a build machine with `onnx==1.23.2` and `onnxruntime==1.32.0`, run `python deploy/pi/build_int8_bge.py <data/models/bge/model_optimized.onnx> bge-int8.onnx`. It writes only the pinned result.
+2. Copy the file to the Pi and add `--int8-model <file>` to the `install` command. Setup verifies it, creates `var/runtime/data/models/bge-int8` beside the FP16 folder and points `ME4_BGE_MODEL` at it.
+
+Existing indexes are not converted. Each index records its model and is searched with that model, from either folder. New uploads embed with INT8; they do not reuse vectors or OCR from an FP16 index, so the first upload is a full cold import. A rollback restores the old settings. An older release cannot search an INT8 index, so re-activate an FP16 upload after rolling back past this release.
+
 ## 4. Rollback
 
 ```bash

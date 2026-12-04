@@ -717,5 +717,42 @@ class CredentialCheckTests(unittest.TestCase):
         self.assertTrue(all(data is None for _, data in seen), "only GET requests")
 
 
+class Int8ModelTests(unittest.TestCase):
+    """install_int8 keeps only pinned bytes and leaves the FP16 folder untouched (stand-in files and pins)."""
+
+    def setUp(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("pi_setup_int8", PROJECT / "deploy/pi/setup.py")
+        self.setup = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.setup)
+        self.models = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (self.models / "bge").mkdir()
+        pins = {}
+        for key in self.setup.ASSETS:
+            if key.startswith("bge-small/"):
+                name = key.split("/", 1)[1]
+                (self.models / "bge" / name).write_text(f"fp16 {name}")
+                pins[key] = hashlib.sha256(f"fp16 {name}".encode()).hexdigest()
+        self.built = self.models / "built.onnx"
+        self.built.write_text("int8 weights")
+        self.enterContext(patch.dict(self.setup.ASSETS, pins))
+        self.enterContext(patch.object(self.setup, "INT8_ONNX_SHA256", hashlib.sha256(b"int8 weights").hexdigest()))
+        self.enterContext(patch.object(self.setup, "say", lambda *a: None))
+
+    def test_pinned_files_make_a_sibling_folder_and_keep_fp16(self):
+        target = self.setup.install_int8(self.built, self.models)
+        self.assertEqual(target, self.models / "bge-int8")
+        self.assertEqual((target / "model_optimized.onnx").read_text(), "int8 weights")
+        self.assertEqual((target / "tokenizer.json").read_text(), "fp16 tokenizer.json")
+        self.assertEqual((self.models / "bge/model_optimized.onnx").read_text(), "fp16 model_optimized.onnx")
+
+    def test_a_wrong_file_installs_nothing(self):
+        self.built.write_text("some other build")
+        with self.assertRaises(SystemExit):
+            self.setup.install_int8(self.built, self.models)
+        self.assertFalse((self.models / "bge-int8").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

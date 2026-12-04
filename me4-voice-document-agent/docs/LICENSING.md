@@ -22,7 +22,7 @@ Licence metadata was read from the installed wheels (`importlib.metadata`, 2026-
 
 | Asset | Source (pinned in `deploy/pi/setup.py`, hashes in `PI-ASSETS.sha256`) | Terms |
 | --- | --- | --- |
-| BGE small en v1.5, ONNX int8 | `Qdrant/bge-small-en-v1.5-onnx-Q` at a fixed revision, a quantisation of BAAI's model | BAAI publishes BGE under MIT; check the Qdrant model card at that revision |
+| BGE small en v1.5, ONNX (FP16 weights; the optional INT8 file is built from it by `deploy/pi/build_int8_bge.py`) | `Qdrant/bge-small-en-v1.5-onnx-Q` at a fixed revision, a quantisation of BAAI's model | BAAI publishes BGE under MIT; check the Qdrant model card at that revision |
 | Tesseract `eng.traineddata` (fast) | `tesseract-ocr/tessdata_fast` 4.1.0 | Apache-2.0 |
 | "Hey Swift" keyword spotter (optional hands-free) | ME3's Sherpa-ONNX GigaSpeech Zipformer KWS | k2-fsa releases are Apache-2.0. The model was trained on GigaSpeech, which has its own dataset terms. |
 | Silero VAD (optional hands-free) | The Sherpa-ONNX export ME3 used | MIT |

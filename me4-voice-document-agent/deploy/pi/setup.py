@@ -88,6 +88,11 @@ ASSETS = {
 }
 
 
+# The optional faster embedding model: what deploy/pi/build_int8_bge.py makes from the pinned FP16 file above. It
+# lives beside it in bge-int8/; an index keeps using the model that built it (progressive.indexed_model).
+INT8_ONNX_SHA256 = "f542c8659a170c8ef433da82141f4109f81a8396fe6c729e74ea8ec6105f77ac"
+
+
 # Hands-free models (wake phrase and voice activity), from their official releases, checked file by file. The same
 # bytes the Pi's room acceptance qualified (2026-11-24).
 WAKE_ARCHIVE = ("https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/"
@@ -782,6 +787,8 @@ def install(args):
     if not args.no_wake and not any(plan_["current"].get(key) for key in WAKE_KEYS):
         plan_["settings"] = fetch_wake(ROOT / "data" / "wake") | plan_["settings"]  # --set still wins
     plan_["settings"] = with_defaults(plan_["current"], qualified(folder), plan_["settings"])
+    if getattr(args, "int8_model", None):  # opt-in; rollback restores the previous settings, and the FP16 folder stays in place
+        plan_["settings"]["ME4_BGE_MODEL"] = str(install_int8(args.int8_model, ROOT / "data" / "models"))
     gate_env = next_env(folder, venv, plan_)  # the data is copied only once Swift is stopped
     plan_["settings"] = {key: value for key, (_, _, value) in plan_["data_moves"].items()} | plan_["settings"]
     env_text = next_env(folder, venv, plan_)
@@ -1141,6 +1148,28 @@ def fetch_assets(data, source):
     say(f"Models verified in {data}.")
 
 
+def install_int8(source, models):
+    """models/bge-int8 from a built INT8 file and the FP16 folder's tokenizer files, each kept only if its SHA-256
+    matches. The FP16 folder is read, never changed. Returns the new folder."""
+    pins = {name.split("/", 1)[1]: digest for name, digest in ASSETS.items() if name.startswith("bge-small/")}
+    pins["model_optimized.onnx"] = INT8_ONNX_SHA256
+    bodies = {}
+    for name, digest in pins.items():
+        path = Path(source) if name == "model_optimized.onnx" else models / "bge" / name
+        body = path.read_bytes() if path.is_file() else b""
+        if hashlib.sha256(body).hexdigest() != digest:
+            raise SystemExit(f"INT8 model: {path} is missing or does not match its pinned SHA-256. Nothing was changed.")
+        bodies[name] = body
+    target = models / "bge-int8"
+    target.mkdir(parents=True, exist_ok=True)
+    for name, body in bodies.items():
+        partial = target / f".{name}.partial"
+        partial.write_bytes(body)
+        os.replace(partial, target / name)
+    say(f"INT8 embedding model verified in {target}.")
+    return target
+
+
 def fetch_wake(folder, source=None):
     """The hands-free models in folder (gigaspeech/, silero_vad.onnx, hey-swift-keywords.txt): copied from
     source/wake/ or downloaded once, each kept only if its SHA-256 matches. Returns the three settings."""
@@ -1261,6 +1290,8 @@ def main(argv=None):
         command.add_argument("--health-wait", type=int, default=60, help="seconds to wait for healthy services")
         command.add_argument("--run-tests", action="store_true",
                              help="developers: also run the regression tests (qualification-tests.txt) on this device")
+        command.add_argument("--int8-model", metavar="FILE",
+                             help="install only: use this INT8 BGE file (deploy/pi/build_int8_bge.py) for new indexes")
         command.add_argument("--set", action="append", metavar="KEY=VALUE",
                              help="a non-secret ME4_ setting for this release (repeatable), e.g. hands-free assets")
         command.add_argument("--start", action="store_true",

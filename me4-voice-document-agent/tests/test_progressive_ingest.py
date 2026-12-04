@@ -234,6 +234,52 @@ class ProgressiveRetrievalTest(unittest.TestCase):
         self.assertEqual(result["sources"], [])
 
 
+class ModelFingerprintTest(unittest.TestCase):
+    """The FP16 and INT8 folders: an index is read and extended only with the model that built it."""
+
+    def setUp(self):
+        self.base = Path(self.enterContext(TemporaryDirectory())).resolve()
+        for folder in progressive.MODEL_FOLDERS:
+            (self.base / folder).mkdir()
+            for name in progressive.MODEL_FILES:
+                (self.base / folder / name).write_text(f"{folder}:{name}" if name.endswith("onnx") else name)
+        self.digests = {folder: progressive.asset_digest(self.base / folder, progressive.MODEL_FILES)
+                        for folder in progressive.MODEL_FOLDERS}
+        self.enterContext(patch.dict(progressive._MODELS, clear=True))
+        self.enterContext(patch.object(progressive, "load_model", lambda folder: folder.name))
+
+    def index(self, model):
+        db = self.enterContext(closing(sqlite3.connect(":memory:")))
+        db.execute("CREATE TABLE progressive_config (key TEXT PRIMARY KEY, value TEXT)")
+        db.execute("INSERT INTO progressive_config VALUES ('model', ?)", (model,))
+        return db
+
+    def test_each_index_is_read_with_the_model_that_built_it(self):
+        self.assertNotEqual(self.digests["bge"], self.digests["bge-int8"])
+        for configured in progressive.MODEL_FOLDERS:
+            for built in progressive.MODEL_FOLDERS:
+                self.assertEqual(progressive.indexed_model(self.index(self.digests[built]), self.base / configured),
+                                 built)
+
+    def test_an_unknown_or_altered_model_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "differ"):
+            progressive.indexed_model(self.index("another model"), self.base / "bge")
+        (self.base / "bge-int8" / "model_optimized.onnx").write_text("tampered")
+        with self.assertRaisesRegex(ValueError, "differ"):
+            progressive.indexed_model(self.index(self.digests["bge-int8"]), self.base / "bge")
+
+    def test_an_index_cannot_be_extended_with_the_other_model(self):
+        root = self.base / "originals"
+        root.mkdir()
+        (root / "note.txt").write_text("Pump restart waits 40 s.")
+        db = self.enterContext(closing(sqlite3.connect(self.base / "index.sqlite")))
+        db.row_factory = sqlite3.Row
+        settings = {"root": str(root), "version": progressive.VERSION, "ocr": "o"}
+        publish_native(db, root, settings | {"model": self.digests["bge"]})
+        with self.assertRaisesRegex(ValueError, "settings changed"):
+            publish_native(db, root, settings | {"model": self.digests["bge-int8"]})
+
+
 class ProgressiveEnrichmentTest(unittest.TestCase):
     def test_native_semantic_search_and_page_checkpoints_during_ocr(self):
         import os
