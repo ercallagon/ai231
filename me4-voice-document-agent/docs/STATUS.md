@@ -36,6 +36,12 @@ The active collection pointer and credential, TLS, wake, echo and storage finger
 
 One fresh synthetic original-pixel chart request through the release-shaped HTTP turn returned two adjacent wrapped chair titles separately in 2.18 s. The actual professor chart was not sent for vision inference. Additional inference across candidate and installed checks billed $0.019257650, 18 settled OpenRouter requests and no outstanding reservations. Tavily used 10 searches and 11 credits. No model benchmark was run. The candidate focused run passed 182 tests and 108 subtests, with 22 skips and zero external connections. GO for the existing demonstration. Full benchmark, physical wake and paid market feed qualification remain separate.
 
+## Targeted reliability candidate (2026-12-05)
+
+On the isolated candidate, 17 of the 19 scored non-passing cases from the frozen 50-case panel passed on the latest recheck. Two stayed partial. Six passing controls and the text-only false-premise check passed on their latest recheck. One image-gated boundary remained untested. The intermediate directory control had two quote refusals before its verified Word-row path passed. The latest selected results contain no observed unsupported numerical answer or false refusal. These results do not replace the installed 1.3.21 baseline or extend its academic benchmark.
+
+Exact private CSV and Markdown contents were verified. The Markdown report now computes the recognized row-count and unit-price sections from the verified workbook data, and requires both sections to finish before committing the local artifact. Additional provider spend was $0.114585 across 71 settled requests. No release or manifest change was made.
+
 ## Swift 1.3.21 candidate qualification (2026-12-04)
 
 Release-shaped x86 HTTP checks returned publisher-timestamped NVIDIA and AMD snapshots in 2.07 s and 1.66 s. Their sessions and regular closes were kept separate and reported with explicit freshness limits. Nasdaq is unqualified as a reliable Pi feed. The focused space-news recheck increased from one item to three in 9.83 s using the bounded alternate query. Synthetic CSV blank fill returned the three expected rows in 1.84 s, filled one blank with explicit zero and preserved an unrelated blank. The first attempt uncovered a greedy matcher that consumed the export clause instead of the replacement. The candidate separates those clauses and requires the requested literal and column.

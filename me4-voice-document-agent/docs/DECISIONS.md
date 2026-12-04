@@ -5,6 +5,12 @@
 Keep installed code `2e6b1df226e4` and its 1.3.20 rollback. The focused installed acceptance passed the named document, web, quote, mixed-source, publication, timer and GPIO checks; no current acceptance regression justified a runtime patch. The WSL benchmark follow-up scored the frozen release on all 533 retrieval questions and a matched development panel. The full class-v1 score and physical voice metrics remain open. Reuse the existing evidence in [EVALUATION.md](EVALUATION.md), label its test classes, and perform any remaining official or physical qualification separately. Do not promote optional exports or other experiments into the demonstration release without a measured need and the owner-operated release procedure.
 
 
+## Require proof for the requested calculation and local artifact
+
+Keep the structured planner for explicit arithmetic and multiple measures. Validate supplied operands, preserve named aggregation fields, and refuse a partial aggregate over derived values. Use exact set, price and row-count comparisons within their supported scopes. Keep full-file CSV streaming for count and sum beyond the indexed prefix. Preserve Word source digests when resolving an exact directory row.
+
+Separate local Markdown work from publication using the existing durable queue. The recognized count-and-price report requires both verified sections and stores the complete Markdown and its manifest atomically. Other evidence-backed local reports use the existing draft and review stages with a completeness check. Keep publication consent independent. Candidate evidence supports continued qualification, with no production promotion until the remaining partial answers and fresh reliability controls are addressed.
+
 ## Preserve GitHub targets and verify generated artifact bytes (2026-12-04)
 
 Resolve the intended owner, repository and branch before writes. Any shared repository content write needs an explicit owner/name, a write instruction and GitHub-reported push permission at planning and execution. The existing credential and GitHub branch rules still apply. A new repository defaults to private and may be public when requested explicitly.
