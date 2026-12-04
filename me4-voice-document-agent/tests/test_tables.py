@@ -302,6 +302,15 @@ class IngestTests(Corpus):
 
 
 class AnswerTests(Corpus):
+    def test_unambiguous_unfiltered_aggregate_skips_the_planner_call(self):
+        with patch.object(tables.openrouter, "request_completion", side_effect=AssertionError("planner called")) as model, \
+                closing(sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)) as db:
+            result = tables.answer(db, "sum Revenue")
+        self.assertEqual(result["status"], "answered")
+        self.assertEqual(result["calculation"]["results"][0]["value"], "1200.8")
+        self.assertEqual(Path(result["sources"][0]["path"]).name, "sales.xlsx")
+        model.assert_not_called()
+
     def test_exact_totals_with_filters_nulls_and_non_numeric_values(self):
         ledger = self.table_id("ledger.csv")
         result = self.ask("How many units did North order?", table=ledger, column="units",

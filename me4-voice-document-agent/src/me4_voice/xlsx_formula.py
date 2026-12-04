@@ -3,7 +3,7 @@ formula is tokenised and parsed here, and only the listed functions run on Decim
 function, a name, an external or structured reference, a blank used in arithmetic, a cycle, a budget overrun) makes
 the value unavailable; it is never replaced by zero or a guess."""
 
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP, ROUND_DOWN, ROUND_UP, localcontext
 import re
 
@@ -93,7 +93,7 @@ def parse(formula):
         node = expression(level + 1)
         while peek()[0] == "op" and peek()[1] in levels[level]:
             op = take()[1]
-            node = ("op", op, node, expression(level + 1))
+            node = ("op", op, node, expression(level if op == "^" else level + 1))
         depth -= 1
         return node
 
@@ -185,8 +185,9 @@ class Workbook:
     """cells: {sheet: {(row, column): value}} with Decimal, str, bool or None; formulas: {(sheet, row, column): text}.
     saved: {key: value} the file's own formula results, used when this evaluator cannot compute."""
 
-    def __init__(self, cells, formulas, saved):
+    def __init__(self, cells, formulas, saved, evaluation_datetime=None):
         self.cells, self.formulas, self.saved = cells, formulas, saved
+        self.evaluation_datetime = evaluation_datetime
         self.sheets = {name.casefold(): name for name in cells}
         self.extent = {name: max((r for r, _ in found), default=0) for name, found in cells.items()}
         self.done, self.active, self.steps = {}, set(), 0
@@ -206,13 +207,18 @@ class Workbook:
             return "unavailable", None
         except (Unavailable, ArithmeticError, RecursionError):
             return ("cached", saved) if saved is not None else ("unavailable", None)
-        if saved is None:
+        if saved is None or self.volatile(parse(self.formulas[key])):
             return "computed", value
         if isinstance(saved, Decimal) and isinstance(value, Decimal):
             agree = abs(saved - value) <= max(abs(value) * Decimal("1e-9"), Decimal("1e-9"))
         else:
             agree = same(saved, value)
         return ("cached", saved) if agree else ("unavailable", None)
+
+    def volatile(self, node):
+        if node[0] == "call":
+            return node[1] in {"TODAY", "NOW"} or any(self.volatile(arg) for arg in node[2])
+        return any(self.volatile(child) for child in node[1:] if isinstance(child, tuple))
 
     def evaluate(self, key):
         if key in self.done:
@@ -241,6 +247,9 @@ class Workbook:
         if key in self.formulas:
             state, value = self.result(key)
             if state == "unavailable":
+                error = self.done.get(key)
+                if isinstance(error, SheetError):
+                    raise error
                 raise Unavailable("depends on an unavailable value")
             return value
         return self.cells[sheet].get((row, column))
@@ -447,10 +456,68 @@ class Workbook:
             if not (1 <= row <= len(table) and 1 <= col <= len(table[0])):
                 raise SheetError("#REF!")
             return table[row - 1][col - 1]
+        if name in {"TODAY", "NOW"} and count == 0:
+            if self.evaluation_datetime is None:
+                raise Unavailable("volatile formula needs an explicit evaluation datetime")
+            moment = self.evaluation_datetime
+            if isinstance(moment, date) and not isinstance(moment, datetime):
+                moment = datetime.combine(moment, time())
+            day = (moment.date() - EPOCH).days
+            fraction = (Decimal(moment.hour * 3600 + moment.minute * 60 + moment.second)
+                        + Decimal(moment.microsecond) / Decimal(1_000_000)) / Decimal(86400)
+            return Decimal(day) + (fraction if name == "NOW" else Decimal(0))
         if name == "DATE" and count == 3:
             year, month, day = (int(number(get(i))) for i in range(3))
             year, month = year + (month - 1) // 12, (month - 1) % 12 + 1
             return Decimal((date(year, month, 1) + timedelta(days=day - 1) - EPOCH).days)
+        if name == "DATEVALUE" and count == 1:
+            value = get(0)
+            if not isinstance(value, str):
+                raise SheetError("#VALUE!")
+            try:
+                return Decimal((date.fromisoformat(value.strip()) - EPOCH).days)
+            except ValueError:
+                raise SheetError("#VALUE!") from None
+        if name == "VALUE" and count == 1:
+            value = get(0)
+            if isinstance(value, Decimal):
+                return value
+            if not isinstance(value, str):
+                raise SheetError("#VALUE!")
+            text = value.strip()
+            if re.fullmatch(r"[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?", text):
+                percent = text.endswith("%")
+                parsed = Decimal(text.removesuffix("%").replace(",", ""))
+                return parsed / 100 if percent else parsed
+            raise SheetError("#VALUE!")
+        if name == "TEXT" and count == 2:
+            value, pattern = get(0), get(1)
+            if not isinstance(pattern, str) or not isinstance(value, Decimal):
+                raise Unavailable("TEXT needs a numeric value and text format")
+            fmt = pattern.casefold()
+            if fmt in {"yyyy-mm-dd", "mm/dd/yyyy", "m/d/yyyy"}:
+                if value < 61:
+                    raise Unavailable("date before March 1900")
+                day = EPOCH + timedelta(days=int(value))
+                return day.strftime("%Y-%m-%d" if fmt == "yyyy-mm-dd" else
+                                    "%m/%d/%Y" if fmt == "mm/dd/yyyy" else "%-m/%-d/%Y")
+            match = re.fullmatch(r"(#,##0|0)(?:\.(0+))?(%)?", pattern)
+            if not match:
+                raise Unavailable("unsupported TEXT format")
+            places, percent = len(match[2] or ""), bool(match[3])
+            shown = value * (100 if percent else 1)
+            rounded = shown.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
+            result = f"{rounded:,.{places}f}" if match[1].startswith("#,") else f"{rounded:.{places}f}"
+            return result + ("%" if percent else "")
+        if name in {"RANK", "RANK.EQ"} and count in (2, 3):
+            value, values = number(get(0)), column(1)
+            order = int(number(get(2))) if count == 3 else 0
+            if order not in (0, 1):
+                raise Unavailable("RANK order must be zero or one")
+            numeric = [v for v in values if isinstance(v, Decimal)]
+            if not any(v == value for v in numeric):
+                raise SheetError("#N/A")
+            return Decimal(1 + sum(v > value if order == 0 else v < value for v in numeric))
         if name in ("YEAR", "MONTH", "DAY") and count == 1:
             serial = number(get(0))
             if serial < 61:

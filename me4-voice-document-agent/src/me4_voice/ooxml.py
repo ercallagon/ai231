@@ -233,7 +233,7 @@ def read_sheet(sheet, shared, max_rows, max_columns):
     return rows, truncated
 
 
-def xlsx_sheets(data, max_rows, max_columns, notes=None):
+def xlsx_sheets(data, max_rows, max_columns, notes=None, *, evaluation_datetime=None):
     """Yield (sheet name, rows, truncated): rows are (sheet row number, [cell text or None]). A formula or error cell
     without a trustworthy value reads as UNAVAILABLE. notes, when given, receives "states" {sheet: {(row, column):
     "cached", "computed" or "unavailable"}} for formula cells and "charts" [(sheet, number, text)]."""
@@ -308,7 +308,7 @@ def xlsx_sheets(data, max_rows, max_columns, notes=None):
                     # A zero saved by a writer that asked for recalculation is a placeholder, not a result.
                     if value is not None and not (full_calculation and value == 0):
                         saved[name, row, column] = value
-        book = xlsx_formula.Workbook(cells, formulas, saved)
+        book = xlsx_formula.Workbook(cells, formulas, saved, evaluation_datetime=evaluation_datetime)
         results = {}
         for key in formulas:
             if cut_anywhere:  # inputs may lie past the limit: only the file's own results can be used

@@ -2023,3 +2023,11 @@ Work returned to the laptop with laptop-side credentials and monitored budgets; 
 The professor's archive remains unknown. Rehearse boot through browser upload and citation using a representative demo-size archive.
 
 [Pi setup](../deploy/pi/README-lan.md) · [ZIP intake](ZIP-INTAKE.md) · [Architecture decisions](DECISIONS.md)
+
+## Spreadsheet calculation correctness and planner bypass (2026-12-04, WSL)
+
+The bounded XLSX evaluator now matches an independent hand-calculated oracle across a synthetic workbook: arithmetic and right-associated powers; `SUMIF`, `COUNTIF`, `SUMIFS`, `AVERAGEIF`, `COUNTIFS` and `MAXIFS`; exact `VLOOKUP` and `INDEX/MATCH`; cross-sheet references; date serials and leap day; ISO `DATEVALUE`; numeric `VALUE`; common numeric/date `TEXT` formats; and ascending/descending `RANK`/`RANK.EQ`. Referenced formula errors now propagate, `IFERROR` catches known spreadsheet errors across cells, and missing/error/unsupported values remain unavailable. `TODAY` and `NOW` use the explicit evaluation timestamp supplied at workbook parsing; stale saved caches for those formulas are recalculated. Unsupported formats, locales, functions and references still fail closed.
+
+For one unambiguous table and exact numeric column, plain unfiltered sums, averages, minima and maxima now use the structured query engine directly. Exact row counts also use it when the table is named. Filters, grouping, ambiguous tables and other plans still use the existing planner. A local mock latency comparison (12 runs per arm, 50 ms simulated planner delay, no network) measured median query time of 50.912 ms with the planner versus 0.196 ms on the direct path; 12 planner requests were avoided across 12 direct runs. This measures the local mock path, not a live provider.
+
+Focused offline checks: 12 passed, 1 skipped. The skipped harness integration check needs LangChain, which is not installed in this WSL runtime. A separate test confirms the tool marks a definitive formula gap terminal and does not recalculate it. LibreOffice and independent Python spreadsheet packages are also absent; the workbook oracle uses Python `Decimal` and `date`, with expected arithmetic calculated outside the evaluator. Provider spend: $0. The broader table suite could not be run here because `python-pptx` is missing.

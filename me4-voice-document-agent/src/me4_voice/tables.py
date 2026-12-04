@@ -7,6 +7,7 @@ original file, sheet and row numbers. A table cut at the row limit never gets an
 """
 
 import csv
+from datetime import datetime
 from decimal import Decimal, InvalidOperation, localcontext
 from hashlib import file_digest
 import io
@@ -220,7 +221,8 @@ def file_tables(path, data):
     if path.suffix.lower() == ".csv":
         return csv_tables(data)
     notes, found = {}, []
-    for name, rows, cut in ooxml.xlsx_sheets(data, MAX_ROWS + 1, MAX_COLUMNS, notes):
+    for name, rows, cut in ooxml.xlsx_sheets(data, MAX_ROWS + 1, MAX_COLUMNS, notes,
+                                             evaluation_datetime=datetime.now()):
         if table := build_table(rows[:MAX_ROWS + 1], cut or len(rows) > MAX_ROWS + 1, name):
             states = notes["states"].get(name) or {}
             for index, column in enumerate(table["columns"]):
@@ -999,6 +1001,40 @@ def sentence(plan, results, group_count):
     return f"{subject}{condition} is {value_text(result)} ({result['rows']} matching row{'s' * (result['rows'] != 1)}{notes(result)})."
 
 
+def simple_plan(question, offered):
+    """Build a safe count or unfiltered aggregate plan when one table and column are named exactly."""
+    if len(offered) != 1:
+        return None
+    table = offered[0]
+    names = {Path(table["path"]).name.casefold()}
+    if table.get("sheet"):
+        names.add(str(table["sheet"]).casefold())
+    source = r"(?: (?:in|from)(?: the)?(?: table| file)?(?: " + "|".join(
+        re.escape(name) for name in sorted(names, key=len, reverse=True)) + r")?)?"
+    prefix = r"(?:what is |what's |calculate |compute |give me |please )?(?:the )?"
+    tail = r"[?!. ]*"
+    if re.fullmatch(prefix + r"(?:how many rows(?: are there)?|count rows)" + source + tail,
+                    question.strip(), re.I):
+        op, column = "count", ""
+    else:
+        choices = (("sum", r"sum|total"), ("average", r"average|mean"),
+                   ("min", r"minimum|min|lowest|smallest"), ("max", r"maximum|max|highest|largest"))
+        matches = []
+        for operation, cue in choices:
+            for col in table["columns"]:
+                if col["type"] not in {"number", "mixed"}:
+                    continue
+                pattern = prefix + rf"(?:{cue}) (?:of )?{re.escape(col['name'])}" + source + tail
+                if re.fullmatch(pattern, question.strip(), re.I):
+                    matches.append((operation, col["name"]))
+        if len(matches) != 1:
+            return None
+        op, column = matches[0]
+    return {"abstain": False, "table": table["id"], "operation": op, "column": column, "filters": [],
+            "group_by": "", "compare_column": "", "across": [], "with_row_count": False,
+            "return_columns": []}
+
+
 LABELS = 40  # every row label of a statement-sized table (examples keep the first 8 values)
 
 
@@ -1040,12 +1076,15 @@ def answer(db, question):
             plan.setdefault("return_columns", [])
         return completion, model_ms, plan if isinstance(plan, dict) and set(plan) == set(PLAN_SCHEMA["required"]) else None
 
-    completion, model_ms, plan = planned()
-    if plan is None:  # one retry for an unusable reply (Pi overnight 2026-12-04: 4 of 45 turns)
-        first = completion
-        completion, retry_ms, plan = planned("Your previous reply was not a valid plan. Reply with the JSON plan only.")
-        model_ms += retry_ms
-        completion = completion | {"usage": merged_usage(first.get("usage"), completion.get("usage"))}
+    plan = simple_plan(question, tables)
+    completion, model_ms = {"usage": None}, 0.0
+    if plan is None:
+        completion, model_ms, plan = planned()
+        if plan is None:  # one retry for an unusable reply (Pi overnight 2026-12-04: 4 of 45 turns)
+            first = completion
+            completion, retry_ms, plan = planned("Your previous reply was not a valid plan. Reply with the JSON plan only.")
+            model_ms += retry_ms
+            completion = completion | {"usage": merged_usage(first.get("usage"), completion.get("usage"))}
     timings = {"model_ms": round(model_ms, 1)}
     if plan is None:
         finish = next(iter(completion.get("choices") or []), {}).get("finish_reason") if isinstance(

@@ -244,6 +244,7 @@ class Loop:
         self.authority_domains = None
         self.evidence_kinds = set()
         self.required_evidence = set()
+        self.definitive_unavailable = None
 
     def prefetch(self, queries):
         """Run one step's document searches side by side. Only the read-only search itself runs early; its result is
@@ -324,7 +325,11 @@ class Loop:
 
     def use(self, name, args, question):
         """Run one tool, and remember refusals: the same refusal twice means nothing was corrected."""
+        if self.definitive_unavailable:
+            return self.definitive_unavailable
         output = self.attempt(name, args, question)
+        if name == "table_calculation" and isinstance(output, dict) and output.get("reason") == "formula_unavailable":
+            self.definitive_unavailable = output
         error = str(output.get("error") or "") if isinstance(output, dict) else ""
         if error.startswith("Refused"):
             if (name, error) in self.refused:

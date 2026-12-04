@@ -40,6 +40,10 @@ class OutOfTime(Exception):
     """The turn's wall-clock or token budget is spent."""
 
 
+class DefinitiveUnavailable(Exception):
+    """A required spreadsheet value is missing and cannot be recovered by another model step."""
+
+
 class SwiftGuards(AgentMiddleware):
     def __init__(self, state, question, started, spend):
         super().__init__()
@@ -87,6 +91,8 @@ class SwiftGuards(AgentMiddleware):
             output = {"error": f"The {call['name']} tool failed ({type(error).__name__}); it was not verified."}
         else:
             self.state.calls.append({"name": call["name"], "ok": "error" not in json.loads(result.content)})
+            if self.state.definitive_unavailable:
+                raise DefinitiveUnavailable
             return result
         self.state.calls.append({"name": call["name"], "ok": False})
         return ToolMessage(json.dumps(output, ensure_ascii=False), tool_call_id=call["id"], name=call["name"])
@@ -132,6 +138,9 @@ def run(state: agent_loop.Loop, question):
         return state.interrupted(started, usage, spend["model_ms"], spend["rounds"])
     except Stalled:
         return finish("abstained", "I stopped: Swift refused the same step twice.", "repeated_refusal")
+    except DefinitiveUnavailable:
+        result = state.definitive_unavailable
+        return finish("abstained", result["answer"], result["reason"])
     except (OutOfTime, ModelCallLimitExceededError):
         return finish("abstained", "I couldn't finish that within my step limit, so I won't guess.", "step_limit")
     except MODEL_FAILURES:
