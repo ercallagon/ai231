@@ -1,5 +1,7 @@
 """Failures seen in the 2026-12-04 qualification pass, rebuilt on synthetic data."""
 
+import pytest
+
 from me4_voice import analysis, tables, visual
 
 
@@ -29,3 +31,11 @@ def test_a_box_is_named_by_the_words_its_label_opens_with():
     assert not visual.names_box(label, "Which school offers forestry?")
     assert visual.RELATION_QUESTION.search("Give the reporting line for that chair.")
     assert visual.EXPLICIT_RELATION_DIAGRAM.search("According to the organization chart, who leads?")
+
+
+def test_a_plan_that_drops_a_stated_condition_is_refused():
+    question = "Export the items whose stock is below the reorder level"
+    with pytest.raises(analysis.Refused):
+        analysis.check_condition({"abstain": False, "filters": []}, question)
+    analysis.check_condition({"abstain": False, "filters": [{"column": "gap"}]}, question)
+    analysis.check_condition({"abstain": False, "filters": []}, "List every item with its stock")

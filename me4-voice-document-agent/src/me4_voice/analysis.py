@@ -48,6 +48,9 @@ NUMBER_WORDS = dict(zip("zero one two three four five six seven eight nine ten e
 COMPUTED = re.compile(r"\b(?:plus|minus|multiplied by|divided by|(?:below|above|under|exceeds?|less than|more than) "
                       r"(?:their|its|the) (?!\d)|(?:which|what) \w+(?: \w+){0,4} has the (?:highest|lowest|largest|smallest|most) "
                       r"total)\b", re.I)
+# A stated threshold against another column must survive as a filter, or every row looks like it qualifies.
+CONDITION = re.compile(r"\b(?:below|above|under|exceeds?|less than|more than|greater than|fewer than)\s+"
+                       r"(?:their|its|the)\s+(?!\d)", re.I)
 # "Both stores" names two files without naming them; it resolves only when exactly two workbooks are indexed.
 BOTH_SOURCES = re.compile(r"\b(?:both|the two)\s+(?:stores?|shops?|workbooks?|spreadsheets?|inventor(?:y|ies)|files?)\b|\bwhich (?:store|shop) is (?:cheaper|more expensive)\b", re.I)
 
@@ -485,6 +488,11 @@ def validate_scope(plan, offered, required, candidates, question):
             raise Refused("Rank by the absolute difference between the two workbooks' values, largest first.")
 
 
+def check_condition(plan, question):
+    if CONDITION.search(question) and isinstance(plan, dict) and not plan.get("abstain") and not plan.get("filters"):
+        raise Refused("The request keeps only rows meeting a condition. Derive the difference and filter on it.")
+
+
 def analyze(db, question):
     """(plan, result, usage). One planning call, with one retry that states why the first plan was refused."""
     catalog = tables.catalog(db)
@@ -521,6 +529,7 @@ def analyze(db, question):
             choice = completion["choices"][0]
             plan = json.loads(choice["message"]["content"]) if choice["finish_reason"] == "stop" else None
             validate_scope(plan, offered, required, candidates, question)
+            check_condition(plan, question)
             result = run(db, offered, plan)
             used = {s["path"] for s in result["sources"]}
             check_sources(t for t in offered if t["path"] in used)
