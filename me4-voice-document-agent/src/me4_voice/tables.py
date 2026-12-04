@@ -80,6 +80,12 @@ PLAN_PROMPT = (
     "empty aggregate cell. Otherwise set with_row_count=false. Use one shared set of filters. "
     "If the question requires independently filtered or compared calculations that the plan cannot represent, "
     "set abstain=true. A CSV with an indexed prefix may still support a full-file scalar aggregate. "
+    "Cumulative measures (such as a running total or year-to-date count) already include earlier periods. "
+    "For a reported value as of a cutoff, use list and a date or year filter (le for an inclusive cutoff). "
+    "For the latest reported value, use list and keep the entity filters. Use sum for period increments or "
+    "for an explicitly requested total across entities in one period. Total alone in a header may mean "
+    "a total within each period. If a cumulative measure is requested over an interval and you cannot "
+    "express the answer as a change or a sum of increments, abstain. "
     "For min or max without group_by, when the question also asks which record holds that value (which, where, "
     "when, who, what name), put up to five exact column names describing that record in return_columns; "
     "otherwise leave it empty. "
@@ -635,7 +641,87 @@ def named_section(table, plan, picked, question):
     return {"column": derived, "op": "eq", "value": named[0]} if len(named) == 1 else None
 
 
-def execute(db, table, plan, question="", rows=None):
+CUMULATIVE = re.compile(r"\b(?:cumulative|accumulated|(?:running|rolling) totals?|to date|ytd|mtd|qtd)\b")
+INCREMENT = re.compile(r"\b(?:new|incremental|daily|weekly|monthly|quarterly|annual|per (?:day|week|month|quarter|year))\b")
+LATEST = re.compile(r"\b(?:latest|most recent|last recorded|so far|to date)\b", re.I)
+CUTOFF = re.compile(r"\b(?:as of|through|up to|at the end of)\b", re.I)
+REPORTED_BY = re.compile(r"\bhad\b[^?.]*\b(?:recorded|reported|logged)\s+by\b", re.I)
+OTHER_CALCULATION = re.compile(
+    r"\b(?:sum|add up|combined|across|mean|averag\w*|minimum|min|maximum|max|highest|lowest|peak|"
+    r"all values|each|every)\b", re.I)
+
+
+def header_label(text):
+    text = re.sub(r"([A-Z])([A-Z][a-z])", r"\1 \2", text)
+    text = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text)
+    return " ".join(re.findall(r"[^\W_]+", text.casefold()))
+
+
+def is_cumulative(label):
+    return bool(CUMULATIVE.search(label)) and "non cumulative" not in label
+
+
+def cumulative_plan(table, plan, question):
+    """Return the time axis for an endpoint lookup, or a clarification for an unsafe sum."""
+    op = plan["operation"]
+    if op == "row_sum" and any(is_cumulative(header_label(c)) for c in plan["across"]):
+        return None, "Those columns include cumulative values. Which period's value or change do you want?"
+    if op not in {"sum", "list", "max"}:
+        return None, None
+    name = plan["column"]
+    label = header_label(name)
+    cumulative = is_cumulative(label)
+    incremental = not cumulative and bool(INCREMENT.search(label))
+    axes = {c["name"]: c["type"] for c in table["columns"] if c["type"] == "date" or (
+        c["type"] == "number" and header_label(c["name"]) in {"year", "calendar year", "fiscal year"})}
+    time_filters = [f for f in plan["filters"] if f["column"] in axes]
+    constrained = {f["column"] for f in time_filters}
+    possible = constrained or axes.keys()
+    axis = next(iter(possible)) if len(possible) == 1 else None
+    bound = time_filters[0] if len(time_filters) == 1 else None
+    parse_bound = ooxml.parse_date if axis and axes[axis] == "date" else number
+    precise = bound is not None and parse_bound(bound["value"]) is not None
+    # A planner can emit equality for an explicitly inclusive cutoff. Keep the validated cutoff value.
+    explicit_cutoff = REPORTED_BY.search(question) or ((cumulative or incremental) and CUTOFF.search(question))
+    other_calculation = OTHER_CALCULATION.search(question)
+    if precise and bound["op"] == "eq" and explicit_cutoff and (
+            (incremental and op == "sum") or (not other_calculation and not plan["group_by"])):
+        bound["op"] = "le"
+    if incremental:
+        return None, None
+    single_period = precise and bound["op"] == "eq"
+    upper_cutoff = single_period or (bound and bound["op"] in {"le", "lt"})
+    # Past-perfect reporting questions can request an endpoint in tables whose header only names the measure.
+    # The answer describes the dated observation and does not classify that column as cumulative for other queries.
+    cutoff_requested = explicit_cutoff or (cumulative and upper_cutoff and re.search(r"\bby\b", question, re.I))
+    latest_requested = cumulative and LATEST.search(question)
+    point_requested = cumulative and single_period and re.search(r"\bon\b", question, re.I)
+    if axes and (cutoff_requested or latest_requested or point_requested) and not other_calculation:
+        if (axis and (upper_cutoff or (latest_requested and not cutoff_requested and not time_filters))
+                and not plan["group_by"] and not plan["with_row_count"]):
+            plan["return_columns"] = []
+            return axis, None
+        return None, (f"Which single series and period should I use for the recorded value of {name}?")
+    if cumulative and op == "sum" and not (single_period or (axis and plan["group_by"] == axis)):
+        return None, (f"{name} already includes earlier periods. Which period's value do you want, "
+                      "or are you asking for the change between two periods?")
+    return None, None
+
+
+def snapshot_result(picked, table, plan, axis):
+    columns = [c["name"] for c in table["columns"]]
+    index, target = columns.index(axis), columns.index(plan["column"])
+    parse = ooxml.parse_date if table["columns"][index]["type"] == "date" else number
+    dated = {parse(cells[index]) if cells[index] is not None else None: (n, cells) for n, cells in picked}
+    if not dated or None in dated or len(dated) != len(picked):
+        return [], [], 0
+    n, cells = dated[max(dated)]
+    if (value := number(cells[target])) is None:
+        return [], [], 0
+    return [(n, cells)], [{"group": "", "value": value, "rows": 1, "nulls": 0, "excluded": []}], 1
+
+
+def execute(db, table, plan, question="", rows=None, snapshot_axis=None):
     columns = [c["name"] for c in table["columns"]]
     types = {c["name"]: c["type"] for c in table["columns"]}
     if rows is None:
@@ -646,6 +732,8 @@ def execute(db, table, plan, question="", rows=None):
         # Live round 5 f06: "period-end total deposits" was answered for both sections, the average one first.
         plan["filters"].append(section)
         picked = [(n, cells) for n, cells in picked if cells[columns.index(section["column"])] == section["value"]]
+    if snapshot_axis:
+        return snapshot_result(picked, table, plan, snapshot_axis)
     target = columns.index(plan["column"]) if plan["column"] else None
     cell = (lambda cells: cells[target]) if target is not None else (lambda cells: "row")
     groups = {}
@@ -880,6 +968,12 @@ def answer(db, question):
                            f"({named}).", "dropped_condition", usage=completion.get("usage"), timings=timings,
                            calculation={"plan": replan or plan, "dropped": dropped})
         plan = replan
+    snapshot_axis, problem = cumulative_plan(table, plan, question)
+    if problem:
+        return outcome("abstained", problem, "ambiguous_cumulative", usage=completion.get("usage"), timings=timings,
+                       calculation={"plan": plan})
+    if snapshot_axis:
+        plan["operation"] = "snapshot"  # Internal operation. Keep the time cells on the verified full-CSV path.
     full_csv = (table["truncated"] and Path(table["path"]).suffix.casefold() == ".csv"
                 and not any(c.get("section") for c in table["columns"]))
     total_rows = table["row_count"]
@@ -893,7 +987,7 @@ def answer(db, question):
                 picked, group_count = rows, 1
                 results = [{"group": "", "value": value, "rows": len(rows), "nulls": nulls, "excluded": excluded}]
             else:
-                picked, results, group_count = execute(db, table, plan, question, rows=rows)
+                picked, results, group_count = execute(db, table, plan, question, rows=rows, snapshot_axis=snapshot_axis)
         except CSVSourceChanged:
             return outcome("abstained", "The original table changed. Reindex before calculating.",
                            "source_changed_reingest", usage=completion.get("usage"), timings=timings)
@@ -911,12 +1005,16 @@ def answer(db, question):
             return outcome("abstained", f"This table has more rows than Swift indexes ({MAX_ROWS:,}), so I can't give "
                            "an exact result.", "table_truncated", usage=completion.get("usage"), timings=timings)
         if not missing:
-            picked, results, group_count = execute(db, table, plan, question)
+            picked, results, group_count = execute(db, table, plan, question, snapshot_axis=snapshot_axis)
     if missing:
         file_name = Path(table["path"]).name
         return outcome("abstained", f"{file_name} doesn't mention {', '.join(sorted(missing))}, so it can't answer that.",
                        "subject_not_in_table", usage=completion.get("usage"), timings=timings,
                        calculation={"plan": plan, "missing": sorted(missing)})
+    if snapshot_axis and (not picked or not results):
+        return outcome("abstained", f"I need one numeric {plan['column']} observation per {snapshot_axis}. "
+                       "Which series and period should I use?", "ambiguous_cumulative", usage=completion.get("usage"),
+                       timings=timings, calculation={"plan": plan})
     if not picked and plan["filters"] and (plan["group_by"] or plan["operation"] not in {"count", "list"}):
         # Live 2026-11-24: "Variety is Rex and Variety is Nova, by Variety" matched nothing and was spoken as an
         # answer with no values. A count or lookup of zero is a result; an aggregate over no rows is not.
@@ -924,7 +1022,13 @@ def answer(db, question):
         return outcome("abstained", f"No rows in {file_name} match {describe(plan)}, so there is nothing to "
                        "calculate.", "no_matching_rows", usage=completion.get("usage"), timings=timings,
                        calculation={"plan": plan})
-    if plan["operation"] in ROW_OPERATIONS:
+    if snapshot_axis:
+        n, cells = picked[0]
+        date = cells[[c["name"] for c in table["columns"]].index(snapshot_axis)]
+        condition = describe(plan, skip={snapshot_axis})
+        scope = f" where {condition}" if condition else ""
+        text = f"The recorded value of {plan['column']}{scope} was {show(results[0]['value'])} on {date} (row {n})."
+    elif plan["operation"] in ROW_OPERATIONS:
         plan["group_by"] = ""  # each row's own result; a section only labels it
         if not (found := across_rows(table, plan, picked)):
             return outcome("abstained", f"The matching rows don't have numbers in all of {', '.join(plan['across'])}.",
@@ -967,7 +1071,8 @@ def answer(db, question):
     locator = f"{where(table)}{'rows ' + ranges(rows) if rows else 'no matching rows'}" + (
         f", column {plan['column']}" if plan["column"] else f", columns {', '.join(plan['across'])}"
         if plan["operation"] in ROW_OPERATIONS else "")
-    trace = (f"{plan['column']} - {plan['compare_column']}" if plan["operation"] == "change" else
+    trace = (f"latest({plan['column']} by {snapshot_axis})" if snapshot_axis else
+             f"{plan['column']} - {plan['compare_column']}" if plan["operation"] == "change" else
              f"{plan['operation']}({', '.join(plan['across'])})" if plan["operation"] in ROW_OPERATIONS else
              f"{plan['operation']}({plan['column'] or '*'})") + (f" where {describe(plan)}" if plan["filters"] else "") + (
         f" by {plan['group_by']}" if plan["group_by"] else "") + f" over {len(rows)} of {total_rows} rows"

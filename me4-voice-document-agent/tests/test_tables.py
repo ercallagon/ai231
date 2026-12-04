@@ -660,3 +660,56 @@ class FullCsvScalarTests(unittest.TestCase):
                 result = tables.answer(db, "What is the total v in the big table?")
             self.assertEqual(result["status"], "answered", result)
             self.assertIn("120", result["answer"])
+
+
+def test_running_totals_use_the_dated_observation_and_preserve_other_aggregates(tmp_path):
+    root = tmp_path / "documents"
+    root.mkdir()
+    path = root / "dispatch.csv"
+    path.write_text("Date,Depot,RunningTotal,Total crates,New crates\n"
+                    "2026-02-04,East,25,10,10\n"
+                    "2026-02-03,East,12,2,2\n"
+                    "2026-02-01,East,15,15,15\n"
+                    "2026-02-03,West,22,22,22\n")
+    east = {"column": "Depot", "op": "eq", "value": "East"}
+    cutoff = {"column": "Date", "op": "le", "value": "2026-02-03"}
+    day = cutoff | {"op": "eq"}
+
+    with closing(sqlite3.connect(":memory:")) as db:
+        ingest(db, root)
+        table, = tables.catalog(db)
+
+        def ask(question, op, column="RunningTotal", filters=(), **kwargs):
+            reply = plan(table=table["id"], operation=op, column=column, filters=list(filters), **kwargs)
+            with patch.object(tables.openrouter, "request_completion", return_value=reply):
+                return tables.answer(db, question)
+
+        for op in ("sum", "max", "list"):
+            result = ask("What was East's running total as of 2026-02-03?", op, filters=[east, cutoff])
+            assert result["calculation"]["results"][0]["value"] == "12"
+            assert result["calculation"]["rows"] == [3]
+            assert result["sources"][0]["locator"] == "rows 3, column RunningTotal"
+            assert "on 2026-02-03" in result["answer"]
+
+        exact = day | {"value": "2026-02-05"}  # The planner used eq for an inclusive deadline between observations.
+        result = ask("What was East's running total as of 2026-02-05?", "list", filters=[east, exact])
+        assert result["calculation"]["results"][0]["value"] == "25"
+        result = ask("How many new crates had East recorded by 2026-02-05?", "sum", "New crates", [east, exact])
+        assert result["calculation"]["results"][0]["value"] == "27"
+
+        ambiguous = ask("What was the running total as of 2026-02-03?", "sum", filters=[cutoff])
+        assert ambiguous["reason"] == "ambiguous_cumulative" and not ambiguous["sources"]
+        ambiguous = ask("Sum the running totals in dispatch.csv", "sum")
+        assert ambiguous["reason"] == "ambiguous_cumulative" and not ambiguous["sources"]
+        ambiguous = ask("Sum the running totals in dispatch.csv in February", "sum",
+                        filters=[day | {"value": "2026-02"}])
+        assert ambiguous["reason"] == "ambiguous_cumulative"
+
+        for question, op, column, filters, expected in (
+            ("Sum the running total across depots in dispatch.csv on 2026-02-03", "sum", "RunningTotal", [day], "34"),
+            ("What was the highest East running total through 2026-02-03?", "max", "RunningTotal", [east, cutoff], "15"),
+            ("What were total crates for East?", "sum", "Total crates", [east], "27"),
+            ("How many new crates had East recorded by 2026-02-03?", "sum", "New crates", [east, cutoff], "17"),
+        ):
+            result = ask(question, op, column, filters)
+            assert result["calculation"]["results"][0]["value"] == expected

@@ -1,11 +1,16 @@
 # Architecture decisions
 
+## Treat cumulative table values as dated observations (2026-12-04)
+
+Use the latest matching date or year for a requested endpoint and cite that observation's row. This handles downward corrections and unsorted data. Recognize explicit cumulative headers such as `RunningTotal` and `YTDOutput`, and keep ordinary period totals and increments additive. For a request about what had been recorded by a deadline, the answer can report the dated observation even if the header only names the measure. A bare `Total` label does not establish cumulative semantics. Ask for clarification when a cumulative sum spans periods or the endpoint does not identify a unique, numeric observation per period. Preserve explicitly requested extrema, changes, and same-period sums across entities.
+
+The guard runs after plan validation and before either indexed or verified full-CSV execution. It needs no index migration, new runtime model calls, or changes to routing. Grouped endpoints, automatic interpretation of unlabeled cumulative measures in general interval requests, and automatic interval deltas remain outside this change.
+
 ## Ship the qualified profile with every install; long-format tables are first-class (2026-12-04)
 
-Install with the five qualification flags (`setup.py install --set …`); without them the Pi scored 52% instead of
-83–90% on the same questions. Treat repeated `eq` filters on one column as alternatives, compute a `change` between
-the two rows they select when `compare_column` is empty, and read a truncated CSV from its verified original for
-every operation (bounded by `MAX_ROWS` matches and `FULL_CSV_MAX_BYTES`). Accept document-route router replies whose
+Keep the five qualification flags as release defaults (`4e8d037`). The original 52% to 86–90% matched dev gain combined profile, extraction, routing and CSV changes. In a subsequent Pi comparison with the same profile and overnight index, the overnight candidate scored 15/17 versus 6/17 for 1.3.13, including 7/7 versus 1/7 CSV. The apparent profile gain on the 11 original dev questions was at most two cases, both confounded by the newer index or router draw variance.
+
+Treat repeated `eq` filters on one column as alternatives, compute a `change` between the two rows they select when `compare_column` is empty, and read a truncated CSV from its verified original. Plain scalars keep only the target values and can exceed `MAX_ROWS` matches. Row-bearing operations retain the match cap, and both paths keep the full-file limits. Accept document-route router replies whose
 unused `answer` field is filled. Do not add a router rule for "statistics in the user's tables": it had no effect on
 the Pi (10/12 before and after, two runs each) and was reverted.
 

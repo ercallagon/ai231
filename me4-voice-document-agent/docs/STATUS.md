@@ -1,9 +1,17 @@
 # Submission checkpoint
 
+## Cumulative table calculations (2026-12-04, WSL)
+
+Based on `4e8d037`, which includes the overnight candidate `626425f`. Offline reconstruction of V05 on the retained medium index reproduced both overnight plan shapes. `sum` returned 2,941,607 across 710 rows and `max` returned 32,394. Both now read the December 31, 2021 observation directly and cite row 157383 (32,394). The date selection also works when a revision makes the latest observation smaller than an earlier one.
+
+The four fresh cases improved from 1/4 to 4/4 on the same offline plans, counting the expected clarification as correct. The first live WSL pass produced 3/5 correct including V05. The other two plans encoded inclusive cutoffs as exact-year filters. After correcting those filters, the two misses and the ambiguity control passed 3/3 live. Focused regression coverage includes same-period sums, extrema, ordinary additive measures, the full-file scalar path and the qualification profile. OpenRouter billed $0.00493675 for eight calls against the $0.02 cumulative ceiling, with no unsettled calls. Raw plans, script dry runs and receipts are under ignored `scratch/cumulative-tables/`.
+
+The table change leaves the current index format intact. Grouped cumulative endpoints and unlabeled cumulative measures without clear endpoint wording remain outside the supported cases. This run was limited to WSL and made no Pi or release changes.
+
 ## Overnight demo qualification on the Pi (2026-12-04, Pi + WSL, ≤$0.849 OpenRouter)
 
 **Finding.** The Pi ran 1.3.13 without the qualified profile (`ME4_ANSWER_MODEL=glm`, `ME4_SEMANTIC_VERIFY=1`,
-`ME4_EVIDENCE_REASONING=1`, `ME4_STRUCTURED_CRAG=0`, `ME4_WEB_RECOVERY=1`). Installs now pass them with `--set`.
+`ME4_EVIDENCE_REASONING=1`, `ME4_STRUCTURED_CRAG=0`, `ME4_WEB_RECOVERY=1`). `4e8d037` provides them as release defaults.
 
 **Independent demo dataset** (public + synthetic, downloaded and indexed on the Pi): small 23 MB, medium 103.8 MB
 (primary), large 514 MB. 45 questions with expected answers outside the corpus (28 dev, 12 validation, 5 fresh
@@ -12,6 +20,8 @@ validation).
 **Matched result** (23 dev, medium corpus, `/api/turn`): 1.3.13 as deployed 11/21 answerable (52%) → final
 `d65a069` + profile 19/21 and 18/21 over two runs. All 45 on the final build: 35/42 and 36/42 answerable (83%, 86%);
 abstention 3/3; fresh validation 3/5 and 5/5. Latency p50 2.9 s, p90 4.6 s.
+
+**Attribution.** That comparison changed both the code and the profile. A subsequent Pi comparison on the same overnight index and with the same flags scored 6/17 for 1.3.13 and 15/17 for `626425f`, including 1/7 versus 7/7 CSV. On 11 original dev cases the apparent profile gain was 3/11 → 5/11. One gain came from extraction in the shared index, and the other could be router draw variance. The comparison supports retaining the overnight code and does not establish a profile-only gain. Raw comparison in ignored `scratch/overnight-20261204/MATCHED.md`.
 
 **Fixes (local branch `overnight-20261204`, not pushed):** router replies with an unused answer field, PPTX chart
 values, captioned report charts, long-format CSV comparisons and changes, truncated CSVs read in full, an HTTP 500 on
