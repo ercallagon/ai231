@@ -1,5 +1,25 @@
 # Submission checkpoint
 
+## Swift 1.3.21 installed qualification (2026-12-04)
+
+The standard updater downloaded and checksum-verified the code-only bundle from GitHub, then installed `2e6b1df226e41bca76932cb05d09fe23dccaaa96` from `me4-capability-rc-2e6b1df226e4`. Main's release manifest is `a26a5bf282381ce1d2e4710f2b5d58c84d4de5c6`. Code-only SHA-256 `bcaf3043e99f6e57c10b1aadd203f7ae071a91497c8c3082905067f7e995d053`. The single cached full build passed the 140-wheel ARM64/cp313 hash-locked dry run with SHA-256 `826cf99474304a78082c7ccb73e1626bc8a6c561e9f825cc650164c657b7ff55`. Pi checksum review passed. Rollback stays available at `20261204-233821-before-2e6b1df226e4` for 1.3.20 `7ead610b1344`.
+
+| Installed acceptance | Result |
+| --- | --- |
+| Actual professor corpus basket | Pass in 0.06 s. Independent comparison of both totals, winning workbook, savings and two original citations. |
+| Actual professor corpus prerequisite chain | Pass in 0.04 s. All nine expected course records and citations were returned. |
+| Actual professor corpus directory lookup | Pass in 4.32 s against the original branch-manager row. Initial harness used a string where the installed model loader takes a Path, then passed on corrected harness input. |
+| Actual professor corpus filtered CSV | Pass in 2.09 s. Filter and projected column list were checked against the original table rows. |
+| Recent public news and contextual follow-up | Pass. Five deep learning stories in 3.14 s and five robotics stories in 9.47 s. The second user turn named only the new topic. |
+| NVIDIA and AMD follow-up | Pass on the actual pinned aarch64 Python 3.13.5 runtime, in 3.57 s and 4.60 s. Nasdaq returned real-time open-session USD quotes with exchange timestamps. The earlier keyless probe timed out on this Pi and Akamai denied the laptop release-shaped client. The x86 web-snapshot fallback worked for both tickers, with delayed/stale caveats and source session labels. |
+| Combined document and web | Pass in 5.19 s using the installed turn path and a synthetic local document. Verified both numeric facts and official Python support status. The reply added an unnecessary caveat about the date of the live support page. |
+| Research-to-GitHub | Pass using the previous live publication plus fresh read-back of public scope, branch head, exact file bytes and five verified citations. New recovery and branch receipts passed offline tests; no new live write was required. |
+| Wake, timer and GPIO | Wakeword configuration and listening readiness verified. A live GPIO command toggled the light and restored it. The tested three-second timer fired in 3.51 s. No physical microphone, wake trigger, audible alarm or visual observation of hardware output was performed. |
+
+The active collection pointer and credential, TLS, wake, echo and storage fingerprints were unchanged. The standard update restarted Swift because it was already running. Boot start remains off. Public research and synthetic examples were kept separate from the private corpus. Private answer artifacts stay under `var/log/qualification-1321/` on the Pi. Three known qualification records were archived in the isolated task databases with their results, progress and prior events intact.
+
+One fresh synthetic original-pixel chart request through the release-shaped HTTP turn returned two adjacent wrapped chair titles separately in 2.18 s. The actual professor chart was not sent for vision inference. Additional inference across candidate and installed checks billed $0.019257650, 18 settled OpenRouter requests and no outstanding reservations. Tavily used 10 searches and 11 credits. No model benchmark was run. The candidate focused run passed 182 tests and 108 subtests, with 22 skips and zero external connections. GO for the existing demonstration. Full benchmark, physical wake and paid market feed qualification remain separate.
+
 ## Swift 1.3.21 candidate qualification (2026-12-04)
 
 Release-shaped x86 HTTP checks returned publisher-timestamped NVIDIA and AMD snapshots in 2.07 s and 1.66 s. Their sessions and regular closes were kept separate and reported with explicit freshness limits. Nasdaq is unqualified as a reliable Pi feed. The focused space-news recheck increased from one item to three in 9.83 s using the bounded alternate query. Synthetic CSV blank fill returned the three expected rows in 1.84 s, filled one blank with explicit zero and preserved an unrelated blank. The first attempt uncovered a greedy matcher that consumed the export clause instead of the replacement. The candidate separates those clauses and requires the requested literal and column.
