@@ -151,6 +151,19 @@ class DirectBuildTests(unittest.TestCase):
         self.assertEqual((result["route"], result["status"], compose.call_count), ("agent", "answered", 1))
 
 
+class SourceReferenceTests(unittest.TestCase):
+    def test_an_exact_returned_location_is_not_a_figure_in_either_order(self):
+        state = agent_loop.Loop("unused", web=False)
+        state.sources = [{"path": "/x/docs/review.pptx", "locator": "slide 2", "quote": "Headcount reached 142."}]
+        state.ground("Headcount reached 142.")
+        for goal in ("Headcount reached 142 (review.pptx, slide 2).",
+                     "Headcount reached 142 (Source: slide 2 of /x/docs/review.pptx)."):
+            self.assertEqual(state.unverified(state.site_goal_facts(goal), ""), set(), goal)
+        for goal in ("Headcount reached 142 (slide 7 of review.pptx).", "There are 2 offices (slide 2 of review.pptx).",
+                     "Headcount reached 142 (slide 2 of other.pptx).", "Revenue was 142, up from slide 2 levels."):
+            self.assertTrue(state.unverified(state.site_goal_facts(goal), ""), goal)
+
+
 class ParallelSearchTests(unittest.TestCase):
     def loop(self):
         return agent_loop.Loop("unused", web=False)

@@ -298,6 +298,9 @@ class Loop:
                     location = re.escape(location).replace("–", "[-–—]").replace(r"\-", "[-–—]")
                     goal = re.sub(rf"(?<![\w.-]){filename}\s*[,·:(]?\s*{location}(?![\w\-–—]|\.\d)",
                                   "", goal, flags=re.I)
+                    # Live 2026-12-04: "slide 2 of /…/review.pptx" was refused as an unverified 2, twice, ending the turn.
+                    goal = re.sub(rf"(?<![\w.-]){location}\s+(?:of|in|from)\s+(?:the\s+)?(?:[^\s()]*/)?{filename}"
+                                  rf"(?![\w-]|\.\w)", "", goal, flags=re.I)
         return ORDERED_LIST_MARK.sub(r"\1", goal)
 
     def leak(self, query, question):

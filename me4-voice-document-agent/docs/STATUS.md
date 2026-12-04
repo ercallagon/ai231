@@ -1,5 +1,29 @@
 # Submission checkpoint
 
+## Conversational responsiveness: bounded provider calls and less waiting (2026-12-04, WSL)
+
+**Slow routing.** The 31.98 s `swift_route` call passed a 30 s socket timeout because that timeout restarts on every byte. Across 318 saved routing calls p50 was 1.1 s, p99 2.1 s, max 3.7 s. Every provider attempt now has a total deadline that shuts its socket: routing 6 s, then one fresh attempt of 8 s; other completions up to 2,048 tokens 20 s then 25 s; agent steps 20 s then 30 s; long writing 120 s, never repeated. Only a timeout is repeated; a stream that has delivered text is not. If routing stays slow, local evidence rules decide, else Swift says the model is slow. A fully silent provider can now take 45–50 s to fail on non-routing calls (30–45 s before). An abandoned attempt may still be billed. User interruption does not abort an in-flight call. Verified with a local mock server only; no live call was slow enough to trigger it.
+
+**Less waiting.** One agent step's document searches run side by side (4 at most; visual questions stay serial), an answered search is not repeated within a turn, a build command naming its evidence skips the routing call, and "slide 2 of file.pptx" is no longer refused as an unverified figure.
+
+**Live checks** (synthetic Harbourline documents, local progressive index, one run each):
+
+| Case | Result |
+| --- | --- |
+| Four searches, serial then side by side | 6.95 s → 1.86 s, four calls each, all answered |
+| Document question / follow-up | 1.28 s / 2.72 s, correct, cited |
+| Two-part document question | 2.45 s, both figures, 2 sources |
+| Conversation | 1.20 s, direct |
+| Web research | 4.22 s, cited; its "Python 3.14.7" is probably stale (a Pi run the same day found 3.15.2) |
+| Build from documents, before the figure fix | 11.41 s, abstained `repeated_refusal` |
+| Same, after | 6.05 s, task queued, publish false, no routing call |
+
+The previous code on the build request made a routing call (1.7 s), hit the same figure refusal once, and was stopped at 8.4 s by a harness error (jobs database not initialised), so there is no matched end-to-end baseline.
+
+**Tests.** Full suite on the final code: 673 passed, 60 skipped. GitHub was covered offline only.
+
+**Spend** $0.0184 of $0.02 (29 calls, all priced), plus one Tavily search.
+
 ## INT8 BGE integrated as an opt-in model; matched Pi cold ingestion (2026-12-04)
 
 **Integrated (`2c1aa3f`).** `deploy/pi/build_int8_bge.py` rebuilds the qualified file byte for byte (`f542c865…`) from the pinned FP16 weights (onnx 1.23.2, onnxruntime 1.32.0, WSL). `setup.py install --int8-model FILE` verifies it into `bge-int8` beside the FP16 folder. Indexes already fingerprint their model; queries now load whichever of the two folders built the index, and extending an index with the other model is still refused. New uploads under INT8 reuse neither vectors nor OCR from FP16 indexes. `spend.py` reads both cost shapes and charges the reservation for any unpriced answer.
