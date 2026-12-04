@@ -1,5 +1,11 @@
 # Submission checkpoint
 
+## Integrated release candidate checks (2026-12-04, WSL)
+
+The interrupted `overnight-20261204` run showed 17 failures. All 17 reproduced as denied loopback socket creation in the restricted sandbox. The ZIP upload stall also reproduced there and cleared in a loopback-only network namespace. The installer checks require the normal user ID. A root-mapped trial was stopped after the installer correctly refused to run, and the focused installer and upload checks both passed under the normal user ID. The previously flagged browser link check passed with the established headless Chromium. The two end-to-end fixtures passed with the official GitHub MCP binary and a local GitHub double.
+
+The full archive rehearsal on `c84e81f` produced two matching ARM64 bundles. The archive manifest passed and pip 25.3 installed all 140 locked distributions offline into an isolated ARM64/cp313 target on WSL. This verifies the wheel set and installation inputs. Executing ARM64 binaries and checking the services remain Pi qualification steps. The final revision, full regression result, bundle digests and installation logs are recorded in ignored `scratch/rc-20261204/`. Provider spend was $0.
+
 ## Relationship questions over vector diagrams (2026-12-04, WSL)
 
 **Gaps found on `252e817`.** A page with 162 words of prose beside an uncaptioned vector diagram (no raster) was not detected as a figure. Relationship questions without a chart or diagram word, and "flowchart", were answered from the page text, which is only a list of box labels. "Organization chart" questions were held to the data-chart series check.

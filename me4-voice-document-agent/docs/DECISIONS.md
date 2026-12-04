@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Preserve the integrated candidate for controlled Pi qualification (2026-12-04)
+
+The reproduced failures came from the test environment. Preserve the runtime from `c84e81f` and run the release gate as the normal user in a loopback-only WSL network namespace with the existing Python 3.13 environment, official GitHub MCP binary and headless Chromium. A passing complete suite and verified ARM64 artifacts from the same tagged revision permit controlled, owner-operated Pi qualification. Publication stays gated on the Pi and separately authorized live checks.
+
 ## Read drawn relationships only from a diagram the question names (2026-12-04)
 
 Vector diagrams are recognised from connector geometry, and a relationship question uses page pixels only when a retrieved page joins a box it names. This avoids vision on every page or on wording alone, adds no parser or framework, and keeps text, table and data-chart paths as they were. Connector extraction into a graph was not built: the existing vision model read direction and multi-step paths correctly on the synthetic checks.
