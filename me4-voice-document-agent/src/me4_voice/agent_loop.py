@@ -15,6 +15,8 @@ Live A/B (2026-11-24, same model and tools): composite requests 3/8 router alone
 for this hybrid; single-intent acceptance 9/9 router, 6/9 loop alone, so single intents keep the router.
 """
 
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from datetime import UTC, datetime
 import operator
 from decimal import Decimal, InvalidOperation, getcontext
@@ -26,6 +28,7 @@ from time import perf_counter
 from . import agent, openrouter, research, report
 
 MAX_ROUNDS, MAX_TOOL_CALLS, MAX_SECONDS, MAX_TOKENS = 8, 12, 90, 80_000
+PARALLEL_SEARCHES = 4
 STATE_TOOLS = {"device_action", "start_site_task", "start_github_task", "task_status"}
 EVIDENCE_TOOLS = {"search_documents", "table_calculation", "web_research"}
 WORD = re.compile(r"[^\W_]+(?:[.,'-][^\W_]+)*")
@@ -235,10 +238,35 @@ class Loop:
         self.github_task_id = None
         self.tool_usage = []  # what the tools themselves spent (quote selection, table plans, research)
         self.refused, self.stalled = set(), False
+        self.searched, self.ahead = {}, {}  # answered document searches of this turn, and searches already running
         self.verified_authority = False
         self.authority_domains = None
         self.evidence_kinds = set()
         self.required_evidence = set()
+
+    def prefetch(self, queries):
+        """Run one step's document searches side by side. Only the read-only search itself runs early; its result is
+        taken up by attempt() in the model's order, where every guard still sees it (agent turns on 2026-12-04 spent
+        about 9 s on seven searches run one after another)."""
+        queries = [query for query in dict.fromkeys(queries) if query not in self.searched and query not in self.ahead
+                   and not (agent.visual_answers_enabled()  # page rendering (PyMuPDF) is not thread-safe
+                            and (agent.VISUAL_QUESTION.search(query) or agent.visual.EXPLICIT_POSITION.search(query)))]
+        if len(queries) < 2:
+            return
+        pool = ThreadPoolExecutor(PARALLEL_SEARCHES)
+        for query in queries:
+            self.ahead[query] = pool.submit(copy_context().run, agent.ask_sync, self.db_path, query, self.bge_model)
+        pool.shutdown(wait=False)
+
+    def search(self, query):
+        """One answered search per distinct query in a turn: repeating it would pay for the same answer again."""
+        if query in self.searched:
+            return {key: value for key, value in self.searched[query].items() if key != "usage"}
+        ahead = self.ahead.pop(query, None)
+        result = ahead.result() if ahead else agent.ask_sync(self.db_path, query, self.bge_model)
+        if result.get("status") == "answered":
+            self.searched[query] = result
+        return result
 
     def ground(self, *texts):
         for text in texts:
@@ -303,7 +331,7 @@ class Loop:
     def attempt(self, name, args, question):
         """Run one tool; returns what the model sees. Errors are reported to the model, never raised."""
         if name == "search_documents":
-            result = agent.ask_sync(self.db_path, str(args["query"]), self.bge_model)
+            result = self.search(str(args["query"]))
             if result.get("reason") in {"no_retrieval_matches", "insufficient_evidence"}:
                 result = dict(result, answer=f"{result.get('answer') or ''} Hint: no passage answered all of that; "
                               "search again with fewer words, one topic or section at a time.".strip())

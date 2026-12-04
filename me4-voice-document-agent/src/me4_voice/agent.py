@@ -186,6 +186,7 @@ def speakable(sentence, question):
 # minimal 32/32 correct, p50 969-1010 ms, max 1.2 s, 0 reasoning tokens; low 31/32, p50 1274-1342 ms, max 2.1 s,
 # 91-100 reasoning tokens, +36% cost. Quote selection and the agent loop keep low (not re-qualified).
 ROUTE_EFFORT = "minimal"
+ROUTER_SLOW = "The language model is not responding in time. I haven't changed anything; please ask again."
 # Pi 2026-11-29 (batch 1, C03): "tell me a long story" was refused with the clarify text because a direct answer
 # over 600 characters (or one cut off by the 1,024-token limit) failed decision(). Creative direct answers may run
 # to about 250 words; the router gets room to finish one.
@@ -799,6 +800,16 @@ def site_dependencies(question):
             if pattern.search(question)} | ({"web"} if research.AUTHORITY_REQUEST.search(question) else set())
 
 
+DIRECT_BUILD = re.compile(r"^\W*(?:(?:hey swift|please|can you|could you|would you)\b[\s,]+)*"
+                          r"(?:build|create|make|generate|design|research|look up)\b", re.I)
+
+
+def direct_build(question):
+    """A command to build a site from named evidence ("Build a website from my uploaded report"). The router could
+    only send it to the agent, directly or through "task" (site_dependencies), so its call is skipped."""
+    return bool(DIRECT_BUILD.search(question) and site_dependencies(question))
+
+
 def standalone_local_build(question):
     from .site_task import LOCAL_ONLY
 
@@ -1015,6 +1026,14 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
         result = (outcome("abstained", "I can't verify a chart answer from both its original pixels and requested "
                            "public sources in one turn.", "visual_mixed_evidence_unavailable") if scoped_web else
                   visual_document_answer(db_path, question, bge_model))
+    elif direct_build(question):
+        route, probe = "agent", document_probe(db_path, question)
+        announce(route)
+        local_only = not (scoped_web or EXTERNAL_REQUEST.search(question)) and bool(named_sources(db_path, question))
+        result = (outcome("abstained", "Stopped. Nothing was changed.", "interrupted")
+                  if cancelled is not None and cancelled.is_set() else
+                  compose(db_path, bge_model, question, history, web and not local_only, tasks, devices, desk,
+                          operation_id, cancelled, reads, probe, services))
     elif ((fast_match := fast_documents(db_path, question, history)) is not None
           and announce(fast_match["kind"])
           and (fast := fast_answer(db_path, bge_model, question, fast_match["kind"])) is not None
@@ -1070,8 +1089,23 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
         } | ({"indexed_visuals_available": True} if visuals else {})
           | ({"public_subject_candidate": public_subject_candidate} if public_subject_candidate else {}),
             ensure_ascii=False), "swift_route", ROUTE_SCHEMA)
+        slow = False
+
+        def routed(call):
+            """The router's reply, or an empty one when both of its attempts ran out of time: the local evidence
+            rules below then decide what they can, and otherwise Swift says the model is slow."""
+            nonlocal slow
+            try:
+                return call()
+            except RuntimeError as error:
+                if getattr(error, "cause", None) != "timeout":
+                    raise
+                slow = True
+                return {"choices": []}, None
+
         if on_text is None or local_followup or prior_data or scoped_web or COMPUTED.search(question):
-            completion, routing_ms = openrouter.request_completion(*request, max_tokens=ROUTE_MAX_TOKENS, effort=ROUTE_EFFORT)
+            completion, routing_ms = routed(lambda: openrouter.request_completion(
+                *request, max_tokens=ROUTE_MAX_TOKENS, effort=ROUTE_EFFORT))
         else:
             streamed = ["", False]
 
@@ -1081,7 +1115,8 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
                     on_text(found[0][len(streamed[0]):], found[1])
                     streamed[:] = found
 
-            completion, routing_ms = openrouter.stream_completion(*request, arrived, max_tokens=ROUTE_MAX_TOKENS, effort=ROUTE_EFFORT)
+            completion, routing_ms = routed(lambda: openrouter.stream_completion(
+                *request, arrived, max_tokens=ROUTE_MAX_TOKENS, effort=ROUTE_EFFORT))
         routing_usage, routed_by = completion.get("usage"), completion.get("provider")  # AI Studio or its fallback
         selected = decision(
             completion, clauses, bool(COMPUTED.search(question)), public_subject_candidate=public_subject_candidate
@@ -1091,7 +1126,8 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             # documentation ..." into "I could not choose a reliable source" although one indexed file matched four
             # of its words. With strong local matches and no external request, the cited document path decides.
             ("documents", "", question, "", None) if strong_local_match(probe, question, completion) else
-            ("clarify", "I could not choose a reliable source. Try naming the document or public topic.", "", "", None))
+            ("clarify", ROUTER_SLOW if slow else
+             "I could not choose a reliable source. Try naming the document or public topic.", "", "", None))
         scope = anchored_followup(db_path, question, last) if route == "web" and local_followup and not external else []
         fallback_followup = not external and local_followup and (route in {"clarify", "direct"} or bool(scope))
         if fallback_followup:

@@ -2,12 +2,15 @@
 
 from base64 import b64encode
 from contextvars import ContextVar
+from http.client import HTTPConnection, HTTPException, HTTPSConnection
 import json
 import os
 from pathlib import Path
+import socket
+import threading
 from time import perf_counter
 from urllib.error import HTTPError, URLError
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 
 URL = "https://openrouter.ai/api/v1/chat/completions"
@@ -46,17 +49,95 @@ def failure(error):
                                                        f"http_{error.code}")
         message = f"OpenRouter returned HTTP {error.code} ({cause})."
     else:
-        cause = "timeout" if isinstance(error, TimeoutError) else "network_error" if isinstance(error, URLError) \
+        slow = isinstance(error, TimeoutError) or isinstance(getattr(error, "reason", None), TimeoutError)
+        cause = "timeout" if slow else "network_error" if isinstance(error, (OSError, HTTPException)) \
             else "invalid_response"
         message = f"OpenRouter request failed ({type(error).__name__}; {cause})."
     if (seen := FAILURES.get()) is not None:
         seen.append(cause)
-    return RuntimeError(message)
+    result = RuntimeError(message)
+    result.cause = cause
+    return result
+
+
+# Total seconds for each attempt; a second figure is the one fresh attempt after the first runs out. A socket timeout
+# alone restarts on every byte received, and one routing call on 2026-12-04 took 31.98 s against a 30 s socket timeout.
+# 318 saved routing calls: p50 1.1 s, p99 2.1 s, max 3.7 s. Other saved completions finished within 13 s.
+ROUTE_DEADLINES = (6, 8)
+SHORT_DEADLINES = (20, 25)  # routing aside, completions of up to 2,048 tokens (answers, quotes, plans)
+TOOL_DEADLINES = (20, 30)  # one agent step
+LONG_DEADLINES = (120,)  # long background writing: never repeated
+
+
+def deadlines(name, max_tokens):
+    return ROUTE_DEADLINES if name == "swift_route" else SHORT_DEADLINES if max_tokens <= 2048 else LONG_DEADLINES
+
+
+class Deadline:
+    """Shuts the request's socket when its total time is up, so the blocked read ends and nothing is left running."""
+
+    def __init__(self, seconds):
+        self.expired, self.sockets = False, []
+        self.timer = threading.Timer(seconds, self.expire)
+        self.timer.daemon = True
+
+    def __enter__(self):
+        self.timer.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.timer.cancel()
+
+    def expire(self):
+        self.expired = True
+        for sock in list(self.sockets):
+            shut(sock)
+
+    def opener(self):
+        clock = self
+
+        def watched(base):
+            class Watched(base):
+                def connect(self):
+                    super().connect()
+                    clock.sockets.append(self.sock)
+                    if clock.expired:
+                        shut(self.sock)
+
+            return Watched
+
+        class Secure(HTTPSHandler):
+            def https_open(self, request):
+                return self.do_open(watched(HTTPSConnection), request, context=self._context)
+
+        class Plain(HTTPHandler):
+            def http_open(self, request):
+                return self.do_open(watched(HTTPConnection), request)
+
+        return build_opener(NoRedirect(), Secure(), Plain())
+
+
+def shut(sock):
+    try:
+        socket.socket.shutdown(sock, socket.SHUT_RDWR)  # the raw call: leaves the TLS object to its reading thread
+    except OSError:
+        pass
+
+
+def send(body, limits, once=None):
+    """post(), repeated once with a fresh connection only when the attempt ran out of time. A completion has no side
+    effect; refusals, HTTP errors and unusable replies are never repeated."""
+    for number, limit in enumerate(limits, 1):
+        try:
+            return (once or post)(body, limit)
+        except RuntimeError as error:
+            if getattr(error, "cause", None) != "timeout" or number == len(limits):
+                raise
 MODEL = "google/gemini-3.1-flash-lite"
 ROUTE = "google-ai-studio"
 # Same model, Google only: AI Studio first (fastest); OpenRouter itself moves a refused or failed request to Vertex
-# AI. AI Studio intermittently refuses this network with "User location is not supported". Swift still sends one
-# request and never retries; no other provider can serve it.
+# AI. AI Studio intermittently refuses this network with "User location is not supported". Swift sends one
+# request and repeats it only when an attempt runs out of time (send); no other provider can serve it.
 ROUTES = (ROUTE, "google-vertex")
 
 
@@ -238,7 +319,7 @@ def completion_body(prompt, content, name, schema, max_tokens, effort="low"):
 
 def request_completion(prompt, content, name, schema, max_tokens=1024, effort="low", answer=False):
     body = completion_body(prompt, content, name, schema, max_tokens, effort)
-    return post(for_answer(body) if answer else body, timeout=30 if max_tokens <= 2048 else 120)
+    return send(for_answer(body) if answer else body, deadlines(name, max_tokens))
 
 
 def request_text(prompt, content, max_tokens=1024, effort="low", reasoning_tokens=None, answer=False, timeout=None):
@@ -248,18 +329,35 @@ def request_text(prompt, content, max_tokens=1024, effort="low", reasoning_token
     body.pop("response_format")
     if reasoning_tokens:
         body["reasoning"] = {"max_tokens": reasoning_tokens}
-    return post(for_answer(body) if answer else body, timeout=timeout or (30 if max_tokens <= 2048 else 120))
+    return send(for_answer(body) if answer else body, (timeout,) if timeout else deadlines("text", max_tokens))
 
 
 def stream_completion(prompt, content, name, schema, on_content, max_tokens=1024, effort="low"):
     """request_completion's request streamed (server-sent events): on_content(text so far) runs as text arrives.
-    Returns the same (completion, ms) shape, with the final usage (OpenRouter sends it, with cost, last)."""
-    request = Request(endpoint(), json.dumps(completion_body(prompt, content, name, schema, max_tokens, effort) | {
-        "stream": True}).encode(), {"Authorization": f"Bearer {api_key()}", "Content-Type": "application/json",
-                                    "Accept": "text/event-stream"})
+    Returns the same (completion, ms) shape, with the final usage (OpenRouter sends it, with cost, last). Each attempt
+    has a total deadline; a second attempt is made only while nothing has been handed to on_content."""
+    body = completion_body(prompt, content, name, schema, max_tokens, effort) | {"stream": True}
+    heard = []
+
+    def deliver(text):
+        heard.append(True)
+        on_content(text)
+
+    limits = deadlines(name, max_tokens)
+    for number, limit in enumerate(limits, 1):
+        try:
+            return stream_once(body, deliver, limit)
+        except RuntimeError as error:
+            if heard or getattr(error, "cause", None) != "timeout" or number == len(limits):
+                raise
+
+
+def stream_once(body, on_content, limit):
+    request = Request(endpoint(), json.dumps(body).encode(), {
+        "Authorization": f"Bearer {api_key()}", "Content-Type": "application/json", "Accept": "text/event-stream"})
     started, text, finish, usage, first, served = perf_counter(), "", None, None, None, None
     try:
-        with build_opener(NoRedirect()).open(request, timeout=30) as response:
+        with Deadline(limit) as clock, clock.opener().open(request, timeout=limit) as response:
             for raw in response:
                 line = raw.decode("utf-8").strip()
                 if not line.startswith("data:"):
@@ -278,8 +376,14 @@ def stream_completion(prompt, content, name, schema, on_content, max_tokens=1024
                         first = first or (perf_counter() - started) * 1_000
                         text += delta
                         on_content(text)
-    except (HTTPError, URLError, TimeoutError, json.JSONDecodeError, UnicodeDecodeError) as error:
-        raise failure(error) from None
+    except (OSError, HTTPException, ValueError) as error:
+        raise failure(TimeoutError() if clock.expired else error) from None
+    except RuntimeError:
+        if clock.expired:
+            raise failure(TimeoutError()) from None
+        raise
+    if clock.expired and finish is None:  # the shut socket reads as a clean end of stream
+        raise failure(TimeoutError())
     return ({"choices": [{"finish_reason": finish, "message": {"content": text}}], "usage": usage,
              "first_content_ms": first} | ({"provider": served} if served else {}), (perf_counter() - started) * 1_000)
 
@@ -287,14 +391,14 @@ def stream_completion(prompt, content, name, schema, on_content, max_tokens=1024
 def request_tools(messages, tools, max_tokens=2048):
     """One tool-calling step on the same model and provider policy (the agent route's only model call).
     Live 2026-12-04: a start_site_task call carrying gathered facts ran out at 1,024 tokens (finish "length")."""
-    return post({
+    return send({
         "model": MODEL,
         "provider": provider(),
         "messages": messages,
         "tools": tools,
         "reasoning": {"effort": "low"},
         "max_tokens": max_tokens,
-    }, timeout=45)
+    }, TOOL_DEADLINES)
 
 
 def post(body, timeout):
@@ -305,10 +409,10 @@ def post(body, timeout):
     )
     started = perf_counter()
     try:
-        with build_opener(NoRedirect()).open(request, timeout=timeout) as response:
+        with Deadline(timeout) as clock, clock.opener().open(request, timeout=timeout) as response:
             data = json.load(response)
-    except (HTTPError, URLError, TimeoutError, json.JSONDecodeError) as error:
-        raise failure(error) from None
+    except (OSError, HTTPException, ValueError) as error:
+        raise failure(TimeoutError() if clock.expired else error) from None
     if not isinstance(data, dict) or data.get("error"):
         raise RuntimeError("OpenRouter did not return a completion.")
     return data, (perf_counter() - started) * 1_000

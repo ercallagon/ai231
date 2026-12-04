@@ -58,6 +58,10 @@ class SwiftGuards(AgentMiddleware):
     def after_model(self, agent_state, runtime):
         message = agent_state["messages"][-1]
         if not isinstance(message, AIMessage) or message.tool_calls:  # tools to run (or limiter replies) first
+            if isinstance(message, AIMessage) and not self.state.stopped():
+                self.state.prefetch([str(call["args"]["query"]) for call in message.tool_calls[
+                    :max(MAX_TOOL_CALLS - len(self.state.calls), 0)]
+                    if call["name"] == "search_documents" and call["args"].get("query")])
             return None
         extra = self.state.unverified(plain(message.text), self.question)
         if extra and not self.corrected and self.spend["rounds"] < MAX_ROUNDS:  # one chance to verify or drop them

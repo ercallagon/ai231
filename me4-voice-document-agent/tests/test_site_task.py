@@ -717,7 +717,7 @@ class SiteTaskAgentTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("verified evidence", script.tool_outputs()[0]["error"])
                 self.assertEqual(search.call_count, int("web" in kinds))
                 self.assertEqual(len(script.seen), 4)
-                self.assertEqual(len(calls), 1 + len(kinds))
+                self.assertEqual(len(calls), (not agent.direct_build(question)) + len(kinds))  # a direct build is unrouted
                 self.assertEqual(len(turn["tools"]), len(kinds) + 2)
                 self.assertEqual({"web" if "url" in row else "documents" for row in turn["sources"]}, set(kinds))
                 job_id = turn["task"]["id"]
