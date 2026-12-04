@@ -37,6 +37,7 @@ from . import (agent, devices as device_actions, github_task, jobs, openrouter, 
                task_status)
 from .agent import ask_sync
 from .corpus_upload import CorpusUpload
+from .document_manager import DocumentManager
 from . import research as web_research
 from .research import research
 from .conversation import Conversations, valid as valid_conversation
@@ -851,7 +852,7 @@ async def question_request(request):
         return web.json_response({"error": "Invalid JSON request."}, status=400)
     question = body.get("question") if isinstance(body, dict) else None
     if not isinstance(question, str) or not 1 <= len(question.strip()) <= agent.MAX_QUESTION:
-        return web.json_response({"error": "Enter a question of 1–400 characters."}, status=400)
+        return web.json_response({"error": f"Enter a question of 1–{agent.MAX_QUESTION} characters."}, status=400)
     return body, question
 
 
@@ -1069,8 +1070,11 @@ def index_summary(db_path):
                 passages, files = db.execute("SELECT count(*), count(DISTINCT path) FROM evidence").fetchone()
     except (sqlite3.Error, ValueError):
         return {"available": False}
+    hybrid = bool(index and index["state"] == "ready" and index["vectors"] >= index["embeddable"]
+                  and not index["ocr_pending"])
     return {"available": True, "name": Path(db_path).name, "files": files, "passages": passages,
-            "state": index["state"] if index else "ready", "dense_ready": progressive.dense_ready(index) if index else False}
+            "state": index["state"] if index else "ready", "dense_ready": progressive.dense_ready(index) if index else False,
+            "text_ready": passages > 0, "hybrid_ready": hybrid}
 
 
 def notify(state):
@@ -1212,7 +1216,8 @@ VOICE = web.AppKey("voice", VoiceApp)
 
 
 def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None, token=None, pi_devices=None,
-              uploads=None, speech=None, wake=None, devices=None, warm_start=False, start_mode="disarmed"):
+              uploads=None, speech=None, wake=None, devices=None, warm_start=False, start_mode="disarmed",
+              document_manager=None):
     if jobs_db:
         jobs.initialize(jobs_db)
     conversations = Conversations(jobs_db)  # durable beside the jobs when configured
@@ -1283,6 +1288,41 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
     async def device_status(request):
         return web.json_response(await asyncio.to_thread(devices.snapshot))
 
+    async def documents_status(request):
+        if document_manager is None:
+            return web.json_response({"available": False, "can_add": False, "files": [],
+                                      "error": "Per-file management requires a progressive index."}, status=409)
+        return web.json_response(await asyncio.to_thread(document_manager.snapshot))
+
+    async def add_document(request):
+        if document_manager is None:
+            return web.json_response({"error": "Per-file management requires a progressive index."}, status=409)
+        try:
+            result = await document_manager.add(request)
+            return web.json_response(result, status=202)
+        except FileExistsError:
+            return web.json_response({"error": "A document with that name already exists."}, status=409)
+        except RuntimeError as error:
+            return web.json_response({"error": str(error)}, status=409)
+        except ValueError as error:
+            return web.json_response({"error": str(error)}, status=400)
+        except OSError:
+            return web.json_response({"error": "The document could not be saved."}, status=500)
+
+    async def remove_document(request):
+        if document_manager is None:
+            return web.json_response({"error": "Per-file management requires a progressive index."}, status=409)
+        try:
+            body = await request.json()
+            result = await asyncio.to_thread(document_manager.remove, body.get("name", ""))
+            return web.json_response(result)
+        except RuntimeError as error:
+            return web.json_response({"error": str(error)}, status=409)
+        except (ValueError, FileNotFoundError) as error:
+            return web.json_response({"error": str(error)}, status=404)
+        except OSError:
+            return web.json_response({"error": "The document could not be removed safely."}, status=500)
+
     async def device_action(request):
         """Dashboard controls: the same owner and receipts as voice; actions that leave the device are refused."""
         try:
@@ -1306,9 +1346,11 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
             active = uploads.active if uploads else None
             return {
                 "documents": {**documents,
-                              "retrieval": "bge" if bge_model and documents.pop("dense_ready", False) else "fts5",
+                              "retrieval": "hybrid (FTS5 + BGE vectors)" if documents.get("hybrid_ready")
+                              else "text search (FTS5)",
                               "caption_budget_usd": uploads.caption_budget if uploads else 0,
-                              "uploads_enabled": uploads is not None, "archive": active["name"] if active else None},
+                              "uploads_enabled": uploads is not None, "archive": active["name"] if active else None,
+                              "management_enabled": document_manager is not None},
                 "speech": {"provider": "Deepgram", "stt": dg.STT_MODEL, "tts": dg.TTS_MODEL,
                            "keyterms": len(keyterms), "voice_clients": len(voice.sockets),
                            "mode": "pi" if pi_devices else "browser"},
@@ -1366,6 +1408,8 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
     app.add_routes([web.get("/", voice.index), web.get("/ws", socket),
                     web.static("/static", STATIC),
                     web.get("/api/status", status), web.post("/api/ask", voice.document_query),
+                    web.get("/api/documents", documents_status), web.post("/api/documents", add_document),
+                    web.delete("/api/documents", remove_document),
                     web.post("/api/turn", voice.agent_query),
                     web.post("/api/research", research_query),
                     web.post("/api/jobs", job_routes.submit), web.get("/api/jobs", job_routes.recent),
@@ -1407,7 +1451,8 @@ def main():
                         help="durable light, timer, alarm, reminder and action receipts (simulated output unless "
                              "ME4_DEVICE_BACKEND=pi)")
     parser.add_argument("--uploads-dir", type=Path, help="private Pi directory for browser ZIP intake")
-    parser.add_argument("--tessdata", type=Path, help="qualified OCR assets for browser ZIP intake")
+    parser.add_argument("--tessdata", type=Path, default=os.getenv("ME4_TESSDATA"),
+                        help="qualified OCR assets for document intake")
     parser.add_argument("--pi-microphone", help="ALSA input, or pipewire:<node.name>, for Pi-local voice")
     parser.add_argument("--pi-speaker", help="ALSA output, or pipewire:<node.name>, for Pi-local voice")
     parser.add_argument("--pi-echo-cancel", action="store_true", default=os.getenv("ME4_PI_ECHO_CANCEL") == "1",
@@ -1480,8 +1525,17 @@ def main():
     devices = device_actions.Devices(args.device_db)
     print(f"Device actions: {devices.backend}" + (f", durable at {args.device_db}" if args.device_db else ", in memory"),
           flush=True)
+    document_manager = None
+    if args.db.is_file() and not args.uploads_dir:
+        try:
+            with closing(sqlite3.connect(args.db)) as db:
+                if progressive.enabled(db):
+                    document_manager = DocumentManager(args.db, args.bge_model, args.tessdata)
+        except (sqlite3.Error, ValueError):
+            document_manager = None
     app = build_app(args.db, args.bge_model, args.log, keyterms, args.jobs_db, token, pi_devices, uploads,
-                    wake=wake, devices=devices, warm_start=True, start_mode=start_mode)
+                    wake=wake, devices=devices, warm_start=True, start_mode=start_mode,
+                    document_manager=document_manager)
 
     def listening(message):  # aiohttp calls this once the sockets listen, after the warm start
         line = readiness_line(app[VOICE].readiness)

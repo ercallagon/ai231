@@ -17,7 +17,7 @@ from .__main__ import AGREEMENT, VISUAL_QUESTION, ask, chart_years, followup_evi
 from .devices import fast_command
 from .index import STOP_WORDS, retrieve, source_current, table_exists
 
-MAX_QUESTION = 400
+MAX_QUESTION = 2000
 CONTEXT_TURNS, CONTEXT_ANSWER_CHARS = 3, 200  # bounded conversation context sent to the router
 PROBE_FILES = 3
 LOCAL_VISUAL = re.compile(r"\b(?:uploaded|indexed|attached|in (?:my|our) (?:documents?|files?|slides?|charts?|diagrams?))\b", re.I)

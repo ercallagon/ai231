@@ -56,7 +56,7 @@
         <div class="dock">
           <form id="composer" class="composer" novalidate>
             <label class="sr-only" for="question">Question</label>
-            <textarea id="question" rows="2" maxlength="400" placeholder="Ask Swift…"></textarea>
+            <textarea id="question" rows="2" maxlength="2000" placeholder="Ask Swift…"></textarea>
             <div class="web-options" id="web-options" hidden>
               <label class="sr-only" for="domain">Limit to a domain</label>
               <input id="domain" maxlength="253" spellcheck="false" autocomplete="off" placeholder="Limit to a domain (optional)">
@@ -145,6 +145,24 @@
           <h2 id="formats-title">Supported formats</h2>
           <ul class="format-list"><li>PDF</li><li>PPTX</li><li>DOCX</li><li>XLSX</li><li>CSV</li><li>Markdown</li><li>TXT</li><li>PNG/JPEG</li></ul>
           <p class="muted">Spreadsheet and CSV tables also answer exact totals, averages and counts, cited by sheet and row. Photos and scans (PNG, JPEG, image-only PDF pages and slides) are read with OCR. Images inside DOCX are indexed by their alt text only.</p>
+        </section>
+        <section class="panel document-manager" aria-labelledby="manage-documents-title">
+          <div class="section-head"><div><h2 id="manage-documents-title">Indexed documents</h2>
+            <p class="muted">Add one document at a time. Existing indexed files keep their passages and vectors.</p></div></div>
+          <div class="document-add">
+            <input id="document-file" type="file" accept=".txt,.md,.pdf,.pptx,.docx,.csv,.xlsx,.png,.jpg,.jpeg">
+            <button class="button primary" id="add-document" type="button" disabled>Add and index</button>
+          </div>
+          <div id="document-operation" class="document-operation" role="status" aria-live="polite">Loading document status…</div>
+          <progress id="document-progress" max="100" value="0" aria-label="Document indexing progress" hidden></progress>
+          <p id="document-manager-error" class="error" role="alert"></p>
+          <div class="document-table-wrap">
+            <table class="document-table">
+              <thead><tr><th scope="col">Document</th><th scope="col">Size</th><th scope="col">Readiness</th><th scope="col">Action</th></tr></thead>
+              <tbody id="document-list"><tr><td colspan="4" class="muted">Loading…</td></tr></tbody>
+            </table>
+          </div>
+          <p class="muted document-readiness-note">Text ready means passages can be searched. Hybrid ready means OCR is complete and every eligible passage has a BGE vector. Tables with no vector passages remain available to text and table search.</p>
         </section>
       </div>
     </section>

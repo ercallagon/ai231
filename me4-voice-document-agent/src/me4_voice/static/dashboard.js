@@ -591,7 +591,8 @@ function renderStatus() {
   $("index-passages").textContent = docs.available ? docs.passages : "—";
   $("index-name").textContent = docs.available ? docs.name : "—";
   $("index-archive").textContent = docs.available ? docs.archive || "Initial index" : "—";
-  $("index-retrieval").textContent = docs.available ? docs.retrieval.toUpperCase() : "—";
+  $("index-retrieval").textContent = docs.available
+    ? `Text search: ${docs.text_ready ? "ready" : "not ready"} · Hybrid: ${docs.hybrid_ready ? "ready" : "indexing / unavailable"}` : "—";
 
   const counts = s.jobs.counts || {};
   $("services").replaceChildren(
@@ -673,10 +674,12 @@ async function refreshStatus() {
     lastDevices = await api("/api/devices").catch(() => null);
     statusCurrent = true;
     $("upload-panel").hidden = !lastStatus.documents.uploads_enabled;
+    $("document-manager").hidden = !lastStatus.documents.management_enabled;
     const captionBudget = lastStatus.documents.caption_budget_usd || 0;
     $("visual-caption-option").hidden = !captionBudget;
     $("visual-caption-budget").textContent = `$${captionBudget}`;
     if (currentView === "documents" && !uploadTimer && !uploadPolling) pollUpload();
+    if (currentView === "documents") pollManagedDocuments();
     const mode = lastStatus.speech.mode || "browser";
     handsfreeButton.hidden = mode !== "pi" || !lastStatus.speech.handsfree?.available;
     if (voiceMode === null) {
@@ -696,6 +699,141 @@ async function refreshStatus() {
 }
 $("refresh-status").addEventListener("click", () => { refreshStatus(); refreshSpeaker(); });
 $("refresh-documents").addEventListener("click", () => { refreshStatus(); pollUpload(); });
+
+/* ---------- Incremental per-file document management ---------- */
+const managedFile = $("document-file");
+let managedTimer = null, managedPolling = false, managedBusy = false;
+function formatBytes(bytes) {
+  if (bytes === null || bytes === undefined) return "Unavailable";
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KiB", "MiB", "GiB"];
+  let size = bytes, unit = -1;
+  do { size /= 1024; unit++; } while (size >= 1024 && unit < units.length - 1);
+  return `${size.toFixed(size >= 10 ? 0 : 1)} ${units[unit]}`;
+}
+
+function renderManagedDocuments(data) {
+  const files = data.files || [], task = data.task || {}, summary = data.summary || {};
+  const busy = ["receiving", "running"].includes(task.state) || managedBusy;
+  $("add-document").disabled = busy || !data.can_add || !managedFile.files.length;
+  $("document-operation").textContent = task.state === "running" || task.state === "receiving"
+    ? `${task.operation === "remove" ? "Removing" : "Indexing"} ${task.name || "documents"} · ` +
+      `native ${summary.native_done || 0}/${summary.native_total || 0} · ` +
+      `OCR ${summary.ocr_done || 0}/${summary.files || 0} complete · ` +
+      `vectors ${summary.vectors || 0}/${summary.embeddable || 0} (${summary.vector_percent || 0}%)`
+    : `${files.length} indexed file${files.length === 1 ? "" : "s"} · ` +
+      `Text search ${summary.text_ready ? "ready" : "not ready"} · ` +
+      `Hybrid search ${summary.hybrid_ready ? "ready" : "not ready"}`;
+  const progress = $("document-progress");
+  progress.hidden = !busy;
+  if (busy) {
+    const native = summary.native_total
+      ? (summary.native_total - summary.native_pending) / summary.native_total : 1;
+    const ocr = summary.files ? (summary.files - summary.ocr_pending) / summary.files : 1;
+    const vectors = (summary.vector_percent || 0) / 100;
+    progress.value = task.state === "receiving" ? 0
+      : summary.native_pending > 0 ? Math.round(33 * native)
+      : summary.ocr_pending > 0 ? Math.round(33 + 33 * ocr)
+        : Math.round(66 + 34 * vectors);
+  }
+  const taskError = task.error;
+  $("document-manager-error").textContent = taskError || "";
+  const rows = files.map((file) => {
+    const detail = file.error ? el("div", { class: "document-error", text: `Error: ${file.error}` }) : null;
+    const remove = el("button", { class: "button", type: "button", text: "Remove", disabled: busy,
+      "aria-label": `Remove ${file.name}` });
+    remove.addEventListener("click", () => removeManagedDocument(file.name));
+    return el("tr", {},
+      el("td", {}, el("strong", { text: file.name }), detail),
+      el("td", { text: formatBytes(file.size) }),
+      el("td", { text: file.status }),
+      el("td", {}, remove));
+  });
+  if (!rows.length) rows.push(el("tr", {}, el("td", { colspan: "4", class: "muted", text: "No indexed files." })));
+  $("document-list").replaceChildren(...rows);
+}
+
+async function pollManagedDocuments() {
+  if (managedPolling || currentView !== "documents") return;
+  managedPolling = true;
+  try {
+    const response = await fetch("/api/documents");
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Document list unavailable (HTTP ${response.status}).`);
+    renderManagedDocuments(data);
+    const busy = ["receiving", "running"].includes(data.task?.state);
+    clearTimeout(managedTimer);
+    managedTimer = busy ? setTimeout(pollManagedDocuments, 900) : null;
+  } catch (error) {
+    $("document-operation").textContent = "Document list unavailable.";
+    $("document-manager-error").textContent = error.message;
+    $("add-document").disabled = true;
+  } finally {
+    managedPolling = false;
+  }
+}
+
+async function removeManagedDocument(name) {
+  if (managedBusy) return;
+  if (!window.confirm(`Remove ${name} from this index and its local corpus?`)) return;
+  managedBusy = true;
+  $("add-document").disabled = true;
+  for (const button of document.querySelectorAll(".document-table button")) button.disabled = true;
+  $("document-manager-error").textContent = "";
+  try {
+    const response = await fetch("/api/documents", { method: "DELETE", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }) });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || `Remove failed (HTTP ${response.status}).`);
+    renderManagedDocuments(result);
+    refreshStatus();
+  } catch (error) {
+    $("document-manager-error").textContent = error.message;
+  } finally {
+    managedBusy = false;
+    pollManagedDocuments();
+  }
+}
+
+managedFile.addEventListener("change", () => {
+  $("add-document").disabled = !managedFile.files.length || managedBusy;
+});
+$("add-document").addEventListener("click", () => {
+  const file = managedFile.files[0];
+  if (!file || managedBusy) return;
+  managedBusy = true;
+  $("document-manager-error").textContent = "";
+  $("document-operation").textContent = `Uploading ${file.name}…`;
+  const xhr = new XMLHttpRequest();
+  xhr.upload.addEventListener("progress", (event) => {
+    if (event.lengthComputable) {
+      const bar = $("document-progress");
+      bar.hidden = false;
+      bar.value = Math.round(100 * event.loaded / event.total);
+      $("document-operation").textContent = `Uploading ${file.name} · ${formatBytes(event.loaded)} of ${formatBytes(event.total)}`;
+    }
+  });
+  xhr.addEventListener("load", () => {
+    managedBusy = false;
+    if (xhr.status < 200 || xhr.status >= 300) {
+      let error = "Document upload failed.";
+      try { error = JSON.parse(xhr.responseText).error || error; } catch { /* server returned no JSON */ }
+      $("document-manager-error").textContent = error;
+    } else {
+      managedFile.value = "";
+      refreshStatus();
+    }
+    pollManagedDocuments();
+  });
+  xhr.addEventListener("error", () => {
+    managedBusy = false;
+    $("document-manager-error").textContent = "Upload connection failed.";
+    pollManagedDocuments();
+  });
+  xhr.open("POST", "/api/documents");
+  xhr.setRequestHeader("X-Document-Name", encodeURIComponent(file.name));
+  xhr.send(file);
+});
 
 /* ---------- Professor ZIP intake ---------- */
 const zipInput = $("file-zip"), zipDrop = $("choose-zip");
