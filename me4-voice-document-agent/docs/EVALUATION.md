@@ -86,6 +86,10 @@ A pass required the requested facts and sources, the complete verified artifact,
 
 The corpus, fresh web, and candidate checks together used **$0.19862 billed OpenRouter spend** with **$0.20621 accounted** including an unsettled reservation, and **12 Tavily credits**. The submission includes aggregate evaluation evidence. The corpus prompts, values, traces and private artifacts remain local. This panel measures the chosen six documents and the frozen release path. The WSL benchmark below used a separate matched public dataset. Unseen generalization, the full class-v1 protocol and live room acoustics remain open.
 
+### Independent synthetic reliability controls
+
+A separate four-case synthetic run on the same conversational handler passed its answerable control and both unsupported requests. The false-premise case hit two provider timeouts and returned an execution error after 37.44 s. The three successful cases took 1.81–2.44 s. These results are outside the 50-case corpus panel. Total closeout spend including the synthetic run was **$0.20134 billed** and **$0.22150 accounted**, with **12 Tavily credits**.
+
 ## Pre-install live web and publication qualification
 
 These compact live checks were run on a release-shaped pre-install candidate on 2026-12-04. They are workflow evidence, not an unseen benchmark and not a second installed 1.3.21 run. Their full scope and provider accounting are in [STATUS.md](STATUS.md#isolated-web-and-execution-qualification-2026-12-04).
