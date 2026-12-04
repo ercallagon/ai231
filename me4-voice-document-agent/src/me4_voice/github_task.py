@@ -142,6 +142,35 @@ def named_in(words, name):
     return re.search(rf"(?<![A-Za-z0-9_.-]){re.escape(name)}(?![A-Za-z0-9_-])", words, re.I) is not None
 
 
+# Destinations the user spelled out. A plan may not swap them for another name, or for the default branch.
+NAME_TOKEN = r"[\"'`“‘]?([A-Za-z0-9][A-Za-z0-9_./-]{0,199})"
+STATED_REPOSITORY = re.compile(r"\b(?:repo|repository)\s+(?:(called|named)\s+)?" + NAME_TOKEN, re.I)
+STATED_BRANCH = re.compile(r"\b(?:(?:on|to|into)\s+(?:(?:the|a)\s+)?(?:new\s+)?branch\s+(?:(?:called|named)\s+)?|"
+                           r"branch\s+(?:called|named)\s+)" + NAME_TOKEN, re.I)
+BRANCH_BEFORE = re.compile(r"\b(?:on|to|into)\s+(?:the\s+)?" + NAME_TOKEN + r"[\"'`”’]?\s+branch\b", re.I)
+SOURCE_BRANCH = re.compile(r"\bfrom\s+(?:the\s+)?branch\s+" + NAME_TOKEN, re.I)
+NOT_A_NAME = {"a", "an", "the", "default", "new", "same", "that", "this", "its", "my", "called", "named", "and",
+              "of", "for", "with", "on", "in"}
+
+
+def stated_repositories(words):
+    """Repository names stated after "repository": called/named ones, and words that can only be a name."""
+    found = set()
+    for match in STATED_REPOSITORY.finditer(words):
+        name = match[2].rstrip("./-").removesuffix(".git").lower()
+        if name not in NOT_A_NAME and (match[1] or re.search(r"[-_./0-9]", name)):
+            found.add(name)
+    return found
+
+
+def stated_branches(words):
+    patterns = [STATED_BRANCH, BRANCH_BEFORE]
+    if re.search(r"\bpull request\b", words, re.I):
+        patterns.append(SOURCE_BRANCH)
+    return {name for pattern in patterns for match in pattern.finditer(words)
+            if (name := match[1].rstrip("./-")) and name.lower() not in NOT_A_NAME}
+
+
 # ---------- Plan validation (deterministic) ----------
 def full_name(repository, me):
     repository = text(repository, 200).removeprefix("https://github.com/").removesuffix(".git").strip("/")
@@ -301,6 +330,13 @@ def checked_plan(value, request, me, facts):
             created.add(f"{me}/{name}".lower())
         if op == "update_repository" and "name" in args:
             created.add(f"{owner}/{args['name']}".lower())
+        if op in EXTERNAL_CONTENT_WRITES | {"create_repository", "enable_pages"} and (stated := stated_repositories(words)):
+            allowed = stated | {f"{m[1]}/{m[2].rstrip('.').removesuffix('.git')}".lower() for m in FULL_NAME.finditer(words)}
+            if not {full.lower(), name.lower()} & allowed:
+                raise ValueError(f"the plan targets {full}, not the repository the instruction names")
+        if op in EXTERNAL_CONTENT_WRITES | {"enable_pages"} and (stated := stated_branches(words)):
+            if (args["branch"] or known.get("default_branch")) not in stated:
+                raise ValueError("the plan does not use the branch the instruction names")
         if op in EXTERNAL_CONTENT_WRITES:
             branch = args["branch"]
             if branch and branch != known.get("default_branch") and not named_in(words, branch):

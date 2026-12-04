@@ -74,3 +74,25 @@ def test_a_prerequisite_chain_is_followed_across_pages(tmp_path, monkeypatch):
 def test_a_place_name_is_not_a_drawn_shape():
     assert not VISUAL_QUESTION.search("Who manages the Ozamiz Square branch?")
     assert VISUAL_QUESTION.search("How many squares are there?") and VISUAL_QUESTION.search("Squares: how many?")
+
+
+def add_prices(db, tmp_path, name, rows):
+    source = tmp_path / f"{name}.csv"
+    source.write_text("Product Name,Unit Price\n" + rows)
+    data = source.read_bytes()
+    tables.store(db, source, analysis.sha256(data).hexdigest(), tables.file_tables(source, data), lambda *_: name)
+
+
+ASK = "Which store is cheaper for two Cedar Soap 90g plus one Oak Tea 25s, and what is the saving?"
+
+
+def test_an_unrelated_third_price_table_does_not_hand_the_basket_to_the_planner(shops, tmp_path):
+    add_prices(shops, tmp_path, "Supplier List", "Steel Nail 5kg,3\n")
+    assert "saving 1.5" in analysis.basket(shops, ASK)["answer"]
+
+
+def test_a_third_store_with_the_same_items_asks_which_two(shops, tmp_path):
+    add_prices(shops, tmp_path, "East Depot", "Cedar Soap 90g,8\n")
+    assert analysis.basket(shops, ASK)["reason"] == "basket_workbooks_unclear"
+    named = analysis.basket(shops, "Comparing North Depot and South Depot, " + ASK)
+    assert "saving 1.5" in named["answer"]

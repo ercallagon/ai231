@@ -534,10 +534,19 @@ def basket(db, question):
         path = table["path"]
         if (len(named) < 2 or path in named) and (prices := priced(db, table)):
             options.setdefault(path, []).append((table, prices))
+    text = " ".join(question.split()).casefold()
+    if len(options) > 2 and not named:  # keep the price tables that hold an item the question names
+        holding = {path: found for path, found in options.items()
+                   if any(len(name) >= 4 and re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-])", text)
+                          for _, (_, names) in found for name in names)}
+        if len(holding) > 2:
+            return tables.outcome("abstained", "More than two price tables hold those items. Name the two "
+                                  "workbooks to compare.", "basket_workbooks_unclear")
+        options = holding
     if len(options) != 2 or not named <= options.keys():
         return None
     sides = [max(options[path], key=lambda pair: len(pair[1][1])) for path in sorted(options)]
-    text, spans = " ".join(question.split()).casefold(), []
+    spans = []
     for name in sorted(set(sides[0][1][1]) | set(sides[1][1][1]), key=len, reverse=True):
         if len(name) < 4 or name not in text:
             continue

@@ -1,5 +1,7 @@
 import json
 
+import json
+
 import pytest
 
 from me4_voice import agent, analysis, github_task
@@ -44,3 +46,44 @@ def test_public_input_does_not_make_a_new_repository_public():
     request["instruction"] = "Create a public GitHub repository named fixture."
     assert github_task.checked_plan({"operations": [operation]}, request, "me", {})["operations"][0]["arguments"][
         "private"] is False
+
+
+def plan_for(instruction, *operations):
+    facts = {"repositories": {f"me/{n}": {"exists": True, "default_branch": "main"} for n in ("sales-demo", "report")}}
+    return github_task.checked_plan(
+        {"summary": "s", "operations": [{"op": o, "repository": r, "arguments": json.dumps(a)} for o, r, a in operations]},
+        github_task.validate_request({"instruction": instruction, "origin": "typed"}), "me", facts)
+
+
+def write(branch):
+    return {"branch": branch, "message": "m", "files": [{"path": "notes.md", "content": "x"}]}
+
+
+NOTES = "Commit notes.md with the weekly report to my repository sales-demo on branch review-notes."
+
+
+def test_the_stated_repository_and_branch_are_kept():
+    assert plan_for(NOTES, ("write_files", "sales-demo", write("review-notes")))["operations"]
+
+
+@pytest.mark.parametrize("operations", [
+    [("write_files", "sales-demo", write(""))],
+    [("write_files", "sales-demo", write("main"))],
+    [("write_files", "report", write("review-notes"))],
+    [("create_repository", "weekly", {"name": "weekly"}), ("write_files", "weekly", write("review-notes"))]])
+def test_a_plan_cannot_swap_the_stated_destination(operations):
+    with pytest.raises(ValueError):
+        plan_for(NOTES, *operations)
+
+
+def test_a_word_from_the_instruction_cannot_replace_the_new_repository_name():
+    with pytest.raises(ValueError):
+        plan_for("Create a repository called alpha-store and commit notes.md with the report there.",
+                 ("create_repository", "report", {"name": "report"}))
+
+
+@pytest.mark.parametrize("instruction", [
+    "Commit notes.md to the repository containing my sales-demo notes",
+    "Commit notes.md to sales-demo on the default branch"])
+def test_ordinary_wording_is_not_mistaken_for_a_destination(instruction):
+    assert plan_for(instruction, ("write_files", "sales-demo", write("")))["operations"]

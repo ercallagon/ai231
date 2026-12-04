@@ -1,5 +1,12 @@
 # Submission checkpoint
 
+## Pre-release closure after the withdrawn 1.3.19 (2026-12-04, offline)
+
+- Sol's basket fix (`7e500f6`) passes. Added: a third price table no longer hands a named basket to the planner (unrelated tables are ignored; a third store holding the same items asks which two).
+- GitHub plans can no longer swap a spelled-out repository or branch for another word or the default branch. Enforced for "repository X" (called/named, or a name containing - _ . / or a digit) and "on/to/into branch X" or "on/to the X branch".
+- Offline: routing, basket, GitHub task, dataset and end-to-end tests 77 passed; site tests 45 passed, 9 skipped; agent, analysis and table tests rerun afterwards. The earlier 812-test regression was reused, not rerun. No live calls.
+- **Release:** the next version is 1.3.20 (tag 1.3.19 exists and is withdrawn). Bump `VERSION` in `deploy/pi/swift.py`; push and tag; build the code-only bundle on installed `f79fe387d715` plus the full bundle; record both digests in `deploy/pi/release.json`; install; then check on the Pi a three-table basket, a stated-repository and stated-branch publication to the authorized synthetic repository, a prerequisite chain, the directory lookup and the filtered CSV. Roll back with `swift rollback` if any fails.
+
 ## Swift 1.3.19 qualification (2026-12-04)
 
 **Release withdrawn after installed acceptance.** The installed candidate passed the prerequisite chain, branch-directory lookup, filtered CSV and GitHub routing on the synthetic Pi turn endpoint. The basket omitted an item when an unrelated third table was present. Restore the protected 1.3.18 runtime and updater manifest. Keep the 1.3.19 tag and bundle receipts for diagnosis.
