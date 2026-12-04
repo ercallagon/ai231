@@ -156,6 +156,8 @@ def checked_files(files, words):
             raise ValueError(f"unsafe file path {path!r}")
         if parts[0] == ".git" or (path.startswith(".github/workflows/") and not says(words, ("workflow", "action"))):
             raise ValueError(f"{path} is outside what the instruction asks to change")
+        if re.search(r"\.(?:xlsx|xlsm|docx|pptx|pdf|zip|png|jpe?g|gif)$", path, re.I):
+            raise ValueError(f"{path} is a binary file, which Swift cannot publish yet; ask for CSV instead")
         if TOKEN_SHAPES.search(content):
             raise ValueError(f"{path} contains a credential")
         size += len(content.encode())

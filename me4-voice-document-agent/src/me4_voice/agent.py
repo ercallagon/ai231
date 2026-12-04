@@ -780,6 +780,8 @@ def data_context(question, history):
 
 
 def planned_analysis(db_path, question):
+    if analysis.REMOTE_WRITE.search(question):
+        return None
     if not PUBLIC_REQUEST.search(question) and (analysis.BASKET.search(question) or relations.CHAIN.search(question)):
         try:
             with open_index(db_path) as db:

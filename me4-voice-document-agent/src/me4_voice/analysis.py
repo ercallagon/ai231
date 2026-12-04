@@ -30,7 +30,7 @@ PLACEHOLDER, DATASET_MAX_BYTES = "[[SWIFT_DATASET_CSV]]", 500_000
 WORKBOOK_REQUEST = re.compile(r"\b(?:xlsx|excel (?:file|workbook|spreadsheet)|(?:as|to) (?:an? )?workbook)\b", re.I)
 EXPORT_REQUEST = re.compile(r"\b(?:generat\w*|export\w*|creat\w*|sav\w*|download\w*|build\w*|produc\w*)\b", re.I)
 DATASET = (re.compile(r"\bcsv\b", re.I), re.compile(
-    r"\b(?:analy[sz]\w*|join\w*|calculat\w*|comput\w*|export\w*|compar\w*|rank\w*|aggregat\w*|top \d+|bottom \d+)\b", re.I))
+    r"\b(?:analy[sz]\w*|join\w*|calculat\w*|comput\w*|export\w*|compar\w*|rank\w*|aggregat\w*|filter\w*|top \d+|bottom \d+)\b|\bcsv(?:\s+file)?\s+(?:of|listing)\s+(?:all|every|the)\b", re.I))
 CROSS_SOURCE = re.compile(
     r"\b(?:both|overlap\w*|in common|shared|match\w*|compar\w*|difference\w*|versus|vs|cheaper|"
     r"more expensive|join\w*|cross[- ]referenc\w*)\b", re.I)
@@ -476,10 +476,15 @@ def to_workbook(result):
     return out.getvalue()
 
 
+# An instruction that also writes somewhere remote belongs to the router and its approvals, never to a local shortcut.
+REMOTE_WRITE = re.compile(r"\b(?:github|repo|repos|repositor\w*|commit\w*|push\w*|publish\w*|deploy\w*|pull request)\b",
+                          re.I)
+
+
 def wants_local_csv(question):
     """A CSV to download here. Anything that also writes to GitHub stays with the router and its approvals."""
     return bool(re.search(r"\bcsv\b", question, re.I) and EXPORT_REQUEST.search(question)
-                and not re.search(r"\b(?:github|repo\w*|commit\w*|push\w*|publish\w*|pull request)\b", question, re.I))
+                and not REMOTE_WRITE.search(question))
 
 
 BASKET = re.compile(r"\bcheap(?:er|est)\b|\bsaving\w*\b|\bbasket\b", re.I)

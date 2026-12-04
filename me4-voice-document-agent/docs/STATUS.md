@@ -1,5 +1,12 @@
 # Submission checkpoint
 
+## GitHub workflow assessment (2026-12-04, offline, local only)
+
+- **Fixed locally:** an instruction that writes to GitHub could be answered by a local table shortcut, dropping the write (installed 1.3.18 does this for cross-workbook wording); "CSV of all ..." instructions now compute the file instead of leaving rows to the planner; binary paths are refused instead of written as text.
+- **Not supported:** XLSX or other binary publication; more than one computed dataset per task; computed XLSX in a task; a live-URL check after enabling Pages; file writes to repositories the account does not own.
+- **Tests:** `tests/test_github_task.py` and MCP tests 55 passed; end-to-end, agent, analysis and new routing tests 93 passed (official MCP binary, fake GitHub, mock models). No live GitHub call.
+- **Next:** see the handoff in this section's list: binary blobs over the Git data API (`github.py` `push_files`, `checked_files`, a second dataset placeholder using `analysis.to_workbook`); fetch the Pages URL with `public_fetch` and compare bytes; default `private` to true when the plan omits it (`checked_arguments`); verify default-branch reads live.
+
 ## Local candidate after 1.3.18 (2026-12-04, not published, bundled or installed)
 
 The Pi stays on 1.3.18. These changes are committed on local branch `claude/me4-intel-qual` and were checked on a loopback candidate on the Pi.
