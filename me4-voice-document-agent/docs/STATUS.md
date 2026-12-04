@@ -1,5 +1,12 @@
 # Submission checkpoint
 
+## Spreadsheet formulas, cross-table analysis and computed CSV (unreleased branch `claude/me4-table-analysis`)
+
+- **Formulas:** ISO text dates convert in arithmetic but, as in Excel, never in `<`/`>` comparisons; results that depend on such a comparison carry a disclosure. Added `LARGE`/`SMALL`, blank = `""`, zero for non-numeric `SUMPRODUCT` entries, and one read per complete range. Expected values are hand-worked from Excel's rules, not confirmed in Excel. Table parser 4: re-ingest to apply.
+- **Analysis:** a validated plan covers a two-table join, derived columns, filters, groups, several measures, sort and limit, computed with Decimal. Many-to-many joins are refused. Used for join/ranking wording and when the single-table planner declines across multiple tables.
+- **CSV:** `python -m me4_voice.analysis --db INDEX --csv OUT "request"` writes every row. A GitHub instruction asking for analysis and a CSV computes it in a durable step; files over 500 KB are refused.
+- **Evidence:** offline tests on synthetic data, GitHub loopback doubles with the official MCP binary, and one live planning call on synthetic tables ($0.0008) matching an independent calculation. Not run: Pi, public GitHub writes, live end-to-end routing, chat download, XLSX output, full regression.
+
 ## Integrated release candidate checks (2026-12-04, WSL)
 
 The interrupted `overnight-20261204` run showed 17 failures. All 17 reproduced as denied loopback socket creation in the restricted sandbox. The ZIP upload stall also reproduced there and cleared in a loopback-only network namespace. The installer checks require the normal user ID. A root-mapped trial was stopped after the installer correctly refused to run, and the focused installer and upload checks both passed under the normal user ID. The previously flagged browser link check passed with the established headless Chromium. The two end-to-end fixtures passed with the official GitHub MCP binary and a local GitHub double.
