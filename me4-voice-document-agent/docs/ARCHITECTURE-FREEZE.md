@@ -1,6 +1,6 @@
-# Swift ME4 architecture freeze candidate
+# Swift ME4 architecture freeze review (historical snapshot)
 
-Status: local documentation and qualification candidate from `7b000b5100c355f3c1154deef7560781be478ed0` on `overnight-20261204`. This document records the architecture reviewed for freeze; it does not claim that the remaining product, hardware, licensing, or release gates have passed.
+> **Current release:** Swift 1.3.21 (`2e6b1df226e4`) is published and installed on the demonstration Pi. This document is a historical architecture and qualification review from `7b000b5100c355f3c1154deef7560781be478ed0` on `overnight-20261204`; its candidate/release status and gate table are not current. For current release scope, use [STATUS.md](STATUS.md) and [EVALUATION.md](EVALUATION.md). The architecture descriptions remain useful where they match the released source; verify any exact setting against the named release commit.
 
 ## Product and boundary
 
@@ -72,6 +72,6 @@ The architecture is a freeze candidate only. Freeze means record and review the 
 2. Build the ARM64 code-only release bundle twice from the candidate and once from a fresh sparse checkout at the same commit. Compare archive SHA-256 values and every `SHA256SUMS` entry. A full wheel bundle needs the established pinned build tooling and package sources; this offline candidate run does not establish it.
 3. Review the release archive file list, credential scan, dependency and model notices, and the exact release manifest. Do not commit model weights, local configuration, personal profiles, documents, credentials, or raw sensitive logs.
 4. Complete the outstanding gates in [CONSOLIDATED-RELEASE-PLAN.md](CONSOLIDATED-RELEASE-PLAN.md) and [FINAL-ACCEPTANCE.md](FINAL-ACCEPTANCE.md): Pi cold ingest and rollback, physical full-duplex voice, live freshness and publication, authorized formal benchmark, and licensing decision.
-5. Only after all gates pass may an owner authorize publication and deployment. This candidate is local; no Pi contact, provider request, GitHub write, push, or public release is part of this freeze review.
+5. At that historical checkpoint, publication and deployment had not yet been authorized. This candidate was local at the time of the review; the later installed and published 1.3.21 release is documented in [STATUS.md](STATUS.md).
 
 The reproducible commands and platform support matrix are in [REPRODUCIBILITY.md](REPRODUCIBILITY.md). The established staging, rollback and publication procedure is [deploy/pi/UPGRADE.md](../deploy/pi/UPGRADE.md).

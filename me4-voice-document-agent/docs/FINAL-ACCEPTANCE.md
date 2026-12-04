@@ -1,8 +1,12 @@
-# Final release and acceptance procedure
+# Final release acceptance record
 
-The candidate on `main` is frozen. It contains the commits accepted after 1.3.10: `8ff8dc2`, `31f5781` (Codex `70c9ee0`) and `8f4ffc7`, plus documentation. Installed 1.3.10 stays the fallback until every step below passes.
+## Current status
 
-Run the steps in this order. Each one names its pass criterion; stop at the first failure and use `swift rollback`. The current state of every requirement is in [READINESS.md](READINESS.md).
+Swift 1.3.21 is the protected demonstration release, installed on the Pi from tag `me4-capability-rc-2e6b1df226e4`. The installed checks, evidence labels, rollback and open gates are recorded in [STATUS.md](STATUS.md) and [EVALUATION.md](EVALUATION.md). The official class-v1 benchmark and current-release physical voice measures have not been completed.
+
+> **Historical instructions below:** the step-by-step release and install procedure was written for Swift 1.3.11 in November 2026. Do not use its version, commit, hashes, cost estimate or install sequence as current release instructions. For a current update, use [UPGRADE.md](../deploy/pi/UPGRADE.md) and the release metadata referenced by [HANDOVER.md](HANDOVER.md). The owner performs any install/start operation.
+
+The sections below are retained as an audit trail for that earlier candidate. They are not the current 1.3.21 acceptance record.
 
 | Step | What | Cost | Time |
 | --- | --- | --- | --- |

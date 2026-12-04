@@ -1,8 +1,21 @@
 # Prompt registry
 
-Generated from the source at `90807d0` by importing each module and printing its prompt constants. The version of a prompt is the first 12 hex digits of the SHA-256 of its text; no prompt carries a version number in code. `{braces}` are fields filled at call time.
+The full prompt snapshot below was generated from source `90807d0`; it is retained as a historical snapshot, not a complete transcription of the 1.3.21 release. Prompt text is versioned by Git, not assigned an independent runtime version. The release-specific changed constants are listed first with SHA-256 prefixes computed from the exact source strings at `2e6b1df226e4`. `{braces}` are fields filled at call time.
 
 Prompts assembled inline (not constants) are listed at the end with their location.
+
+## Frozen 1.3.21 changed prompt constants
+
+| Source symbol | Characters | SHA-256 prefix |
+| --- | ---: | --- |
+| `agent.ROUTE_PROMPT` | 7,393 | `2096ba8fa977` |
+| `analysis.PLAN_PROMPT` | 2,777 | `d00b0cb9b80c` |
+| `github_task.PLAN_PROMPT` | 2,262 | `e23404a3ebcb` |
+| `openrouter.RELATION_PROMPT` | 1,182 | `4fbd6c09e464` |
+| `structured_calc.PROMPT` | 2,117 | `79b55830dc71` |
+| `tables.PLAN_PROMPT` | 3,424 | `ac53f06aff20` |
+
+These hashes cover the exact source strings after concatenating adjacent literals and resolving `report.PLACEHOLDER` in the GitHub planner. Runtime interpolation fields remain literal braces. The 1.3.21 release adds structured analysis and calculation prompts, diagram relationship guidance, and expands route selection, table planning and research-backed GitHub publication. Tool schemas live in `agent_loop.TOOLS`, `github_task.PLAN_SCHEMA` and the corresponding module schemas; inspect those symbols at the pinned release commit for the exact current interface.
 
 | Module | Constant | Characters | Version |
 | --- | --- | ---: | --- |

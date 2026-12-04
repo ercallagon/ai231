@@ -1,4 +1,22 @@
-# Handover: Swift ME4 after the first Pi live acceptance
+# Handover: Swift ME4, installed 1.3.21
+
+## Overnight closeout — 2026-12-05
+
+Keep Swift 1.3.21 (`2e6b1df226e4`) installed for the demonstration and preserve rollback to 1.3.20 (`7ead610b1344`). The report-ready evidence summary is [EVALUATION.md](EVALUATION.md). No code, release manifest, package, Pi configuration, corpus or provider credential was changed in this pass.
+
+The official class-v1 benchmark remains open. This evaluation environment lacks a runnable benchmark/runtime dependency environment, the release BGE-small asset and configured provider credentials; the official protocol's projected inference cost is above the $0.75 task ceiling before judging. No new benchmark, Tavily query or provider call was made. Historical scores remain tied to their original revisions and samples.
+
+| Next item | Reproduction and current diagnosis | Bounded next action |
+| --- | --- | --- |
+| Official class benchmark | `docs/BENCHMARK.md` defines the adapter, strata and class-v1 protocol. It has not been run for 1.3.21. This host can import the `crb` source only; it has no installed runner, Swift dependency environment, BGE-small asset or judge/provider credentials. The full run estimate is $1.1–$1.9 system inference plus about $1.90 for judging. | After the demonstration, provision the approved environment and judge key, freeze question IDs before answering, set one cumulative ledger and approved budget, then run the official protocol. Keep any representative no-judge subset labeled as such. |
+| Physical voice | The installed release's wake listener readiness, timer and GPIO action were checked; no physical wake, WER, acoustic latency, audible timer or barge-in measurement was made in the latest cycle. | Owner-run the short acceptance procedure in `deploy/pi/ACCEPTANCE.md` on the installed release. Do not call injected text a voice pass. |
+| Quote source | NVIDIA and AMD returned exchange-timestamped USD quotes on the Pi. Keyless web snapshots are an explicitly lower-confidence fallback; no market-data credential is configured. | Retain the truthful freshness/status labels. Do not add a paid feed unless separately provisioned and authorized. |
+| Mixed-source wording | Synthetic document/web facts passed. The answer added a confusing date caveat for an undated current-status page. | If it affects the demonstration, use an independent page with an explicit update date and retain separate publication, event and system-reference dates. No runtime change was justified in this pass. |
+| Diagram titles | The synthetic two-box original-pixel check returned adjacent wrapped titles separately. The professor chart pixels were not sent for inference. | Keep private and require the owner to approve any future provider egress before checking that chart. |
+| Publication recovery | The create-after-502 marker reconciliation and truthful already-existing branch receipt passed focused offline tests; prior public research publication was verified by remote read-back. | Extend fault injection for interruption immediately after branch creation and unrelated repository appearance, using test doubles and no new public repository. |
+| Rich exports and display | CSV blank filling, compact citations/source cards and reversible task archiving passed focused checks. Browser interaction of source toggles/archive and JSON/PDF/DOCX formats remain unqualified/deferred. | Do not add dependencies or release scope before a user-facing need and independent format validation. |
+
+The earlier `Luna handoff` table below records the original 2026-12-04 diagnosis. Use this closeout for current release status.
 
 ## Luna handoff — installed Swift 1.3.21 (2026-12-04)
 

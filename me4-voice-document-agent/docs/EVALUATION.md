@@ -5,6 +5,7 @@
 | Evaluation record | 2026-12-05 (Asia/Singapore) |
 | Protected release | Swift 1.3.21, code commit `2e6b1df226e41bca76932cb05d09fe23dccaaa96`, tag `me4-capability-rc-2e6b1df226e4` |
 | Release metadata commit | `a26a5bf282381ce1d2e4710f2b5d58c84d4de5c6` |
+| Installed runtime | Raspberry Pi 5, aarch64, Python 3.13.5 |
 | Audience | Project review and academic demonstration |
 
 ## Executive summary
@@ -48,6 +49,18 @@ The candidate's focused offline suite recorded 182 passing tests, 22 skips and 1
 
 The accepted report was published to [the public qualification repository](https://github.com/ercallagon/swift-weekly-research-qualification-20261204/blob/c51ecac70ebc346b8b4da60518a8220311b479d6/reports/weekly.md). The remote branch head, report bytes and citations were read back; the file is absent from the default branch. This verifies that workflow, not an aggregate benchmark success rate.
 
+## Pre-install live web and publication qualification
+
+These compact live checks were run on a release-shaped pre-install candidate on 2026-12-04. They are workflow evidence, not an unseen benchmark and not a second installed 1.3.21 run. Their full scope and provider accounting are in [STATUS.md](STATUS.md#isolated-web-and-execution-qualification-2026-12-04).
+
+| Scenario | Result | Boundary |
+| --- | --- | --- |
+| Deep-learning news in the prior seven days | Five dated items passed the source/date check on recheck. | One live candidate run; the first attempt abstained on a noisy search. |
+| Latest US Senate election results, year omitted | The query resolved the latest cycle and correctly identified control; a later recheck surfaced a complete split. | One live candidate run; this does not establish future-cycle freshness. |
+| Fresh document plus current web question | The answer joined the synthetic document fact with the current official source in 4.56 s. | Candidate path; no private document egress. |
+| Weekly research followed by GitHub publication | Completed in 28.14 s; public scope, requested branch, immutable commit, exact report bytes and five citations were verified remotely. | Public research only; artifact is linked above. |
+| Stock quote on release-shaped laptop runtime | Partial: Nasdaq returned HTTP 403 on the pinned laptop path. The later installed Pi acceptance passed NVIDIA and AMD using its actual runtime; the web snapshot fallback remains explicitly freshness-limited. | Edge availability differed by runtime/network; Python version alone was not established as the cause. |
+
 ## Historical document benchmark results
 
 These results are retained to show the measured trajectory and known failure modes. They used earlier candidates, samples and configurations; they are not scores for Swift 1.3.21.
@@ -61,6 +74,15 @@ These results are retained to show the measured trajectory and known failure mod
 | Held-out ViDoRe retrieval, rounds 1–2 | On three earlier held-out packs, reported nDCG@10 / recall@10 were Pharma 56.7 / 63.0, Finance 50.9 / 57.3, and Energy 25.2 / 32.4; query p50 was 56–94 ms by pack. | Laptop, prior retrieval code and public held-out data. Energy used French documents and English questions. Not a Pi latency estimate or class-v1 result. |
 
 The detailed protocols, revisions, baselines, negative experiments and evidence links are in [BENCHMARK.md](BENCHMARK.md), [STATUS.md](STATUS.md), and [DECISIONS.md](DECISIONS.md). The benchmark question IDs and raw answer traces remain in local ignored evidence where applicable; they are not copied into this report.
+
+## Design choices and rejected alternatives
+
+| Design decision | Evidence retained | Limit |
+| --- | --- | --- |
+| Hybrid FTS5 and BGE retrieval with selective visual hints | On one 24-site trial, lexical/semantic fusion increased target retrieval from 19/22 to 20/22; prepared visual descriptions reached 22/22. The feature stays opt-in because it sends selected page images for cloud captioning. | One small corpus; this is not a formal class score. See [DECISIONS.md](DECISIONS.md) and [STATUS.md](STATUS.md). |
+| GLM for grounded text answers; Gemini for routing, vision and planning | On 12 matched fixed-evidence cases, GLM passed 11/12 strict checks and released all 36/36 required facts; Gemini passed 4/12 and released 29/36. Recorded cost was about one tenth for GLM. | Small, fixed-evidence sample; the result does not establish broader model quality or end-to-end accuracy. |
+| Progressive local indexing and bounded spreadsheet calculation | A 1,553-file laptop fixture made the first file searchable in 0.7 s and 95% of native content searchable by 51.6 s, against 547 s with no visible content in the earlier path. A separate synthetic formula suite matched hand-calculated expected values for its listed operations. | Laptop fixture and synthetic formula coverage; no latency extrapolation to the Pi and no Excel-equivalence claim. |
+| Reject broad evidence expansion, structured CRAG and retrieval diversification | Wider evidence added one fully correct answer on 16 historical E2E questions while increasing input cost and latency; structured CRAG degraded truthfulness on an untouched subset; MMR/source refill results were mixed. | These are revision- and sample-specific screens. Details and rollback decisions are linked from [BENCHMARK.md](BENCHMARK.md), [STATUS.md](STATUS.md) and [DECISIONS.md](DECISIONS.md). |
 
 ## Official benchmark status and reproducibility
 

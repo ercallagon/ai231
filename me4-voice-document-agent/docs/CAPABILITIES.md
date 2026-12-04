@@ -1,10 +1,10 @@
 # Capabilities: ME3 to ME4
 
-This page compares what ME3 (`../../me3-voice-agent`, read-only) did with what Swift ME4 does at the current release candidate. It also lists every tool Swift can call. Each row carries the strongest evidence that exists for it:
+This page compares ME3 (`../../me3-voice-agent`, read-only) with Swift ME4 and lists its tools. Several detailed rows were last audited on earlier releases; their evidence labels and dates remain historical. Swift 1.3.21 is installed. For current release qualification, see [STATUS.md](STATUS.md) and [EVALUATION.md](EVALUATION.md); do not read a prior row as a new 1.3.21 test.
 
 | Label | Meaning |
 | --- | --- |
-| **Pi** | Measured on the reference Raspberry Pi 5 (4 GB), at the release named in [STATUS.md](STATUS.md). The current candidate has not been installed on the Pi yet. |
+| **Pi** | Measured on the reference Raspberry Pi 5 (4 GB), at the release named in [STATUS.md](STATUS.md). Swift 1.3.21 is installed; its current measured scope is in [STATUS.md](STATUS.md). |
 | **Pi replay** | Real recordings from the Pi's room microphone or echo canceller, replayed through the real code. |
 | **Live** | Real providers (OpenRouter, Deepgram, Tavily) called from the laptop. |
 | **Offline** | Automated tests with local doubles: a loopback fake GitHub API (also driven by the official GitHub MCP server binary), an MCP service double, and Spotify and Open-Meteo doubles. These prove contracts, not live behaviour. |

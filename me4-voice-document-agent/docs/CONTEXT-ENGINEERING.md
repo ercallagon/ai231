@@ -1,6 +1,6 @@
 # Swift ME4: system, prompt and context engineering
 
-Reviewed against source at `90807d0` (2026-12-04, WSL). [ARCHITECTURE.md](ARCHITECTURE.md) has the component diagram, and [PROMPT-REGISTRY.md](PROMPT-REGISTRY.md) has the full prompt text, tool schemas and content hashes.
+Initial audit snapshot: source `90807d0` (2026-12-04, WSL). The frozen 1.3.21 release addendum below is authoritative for current model routing and prompt changes. [ARCHITECTURE.md](ARCHITECTURE.md) has the component diagram, and [PROMPT-REGISTRY.md](PROMPT-REGISTRY.md) indexes prompt symbols, historical full-text snapshots and current release fingerprints.
 
 Evidence labels used here:
 
@@ -10,6 +10,25 @@ Evidence labels used here:
 - **Unmeasured**: the control exists, but no comparison supports its value.
 
 This review made no provider calls and did not contact the Pi. The only network reads were OpenRouter's public, unauthenticated model catalog.
+
+## Frozen 1.3.21 release addendum (2026-12-05)
+
+Verified against release code `2e6b1df226e41bca76932cb05d09fe23dccaaa96`. The earlier audit tables below remain useful for the measurements explicitly dated there; they must not be read as a full re-audit of every post-`90807d0` code change.
+
+| Role | Current release setting | Boundary and fallback |
+| --- | --- | --- |
+| Structured routing | `google/gemini-3.1-flash-lite`, routed through OpenRouter with Google AI Studio and Google Vertex as allowed Google providers | Bounded request deadlines; only a timeout receives one fresh attempt. Router failures can fall back to local route rules. |
+| Default text answer | `z-ai/glm-5.3-flash`, restricted to `wafer/us` | No general provider cascade. One mixed document/web answer path may use a single 12-second Gemini request after the first GLM attempt times out; HTTP errors, refusals, malformed answers and non-timeout failures do not trigger this fallback. |
+| Vision, planning and other structured calls | `google/gemini-3.1-flash-lite` | Uses the bounded Google provider policy; original pixels leave the Pi only for an enabled visual request. |
+| Speech | Deepgram `nova-3` ASR and `aura-2-thalia-en` TTS | Audio is sent only after local wake/session or push-to-talk activation. |
+| Search | Tavily | Public query clause only; selected page content is then quote-checked against its original URL and dated evidence. |
+| Retrieval | SQLite FTS5 plus FastEmbed BGE-small on ONNX Runtime; selective Tesseract OCR | Retrieval and embeddings are local to the Pi. |
+| Wake and voice activity | Sherpa-ONNX keyword spotting, Silero VAD, PipeWire echo cancellation and Pipecat | Local processing before speech session opens; current release's physical voice metrics remain unmeasured. |
+| GitHub reads and writes | Official GitHub MCP read tools and scoped GitHub REST/data operations for writes | Destination/ref/path are resolved before mutation. The resulting artifact is read back; model text alone is never a success receipt. |
+
+The release uses one cumulative task/turn context. Interactive turns retain up to the configured recent-turn window; task and document tools receive the resolved question plus current verified evidence rather than raw conversation history. Prompt text is versioned by the Git commit; Swift does not attach a prompt-version ID to each runtime trace. [PROMPT-REGISTRY.md](PROMPT-REGISTRY.md) records the changed 1.3.21 prompt fingerprints and source symbols.
+
+The installed acceptance, provider spend, source freshness limitations and exact measured latencies are summarized in [EVALUATION.md](EVALUATION.md) and [STATUS.md](STATUS.md). They are separate from the historical token and latency distributions below.
 
 ## 1. Execution boundaries and components
 
@@ -187,7 +206,7 @@ The 200-character answer cut keeps stale facts from being repeated uncited. It c
 | Tavily timeout | 20 s total per search, less when the turn has less left |
 | Spend | per-turn and daily totals recorded (60 days); no runtime spending cap found in the assistant turn path |
 
-## 9. Unresolved: live web verification
+## 9. Web verification history and current release follow-up
 
 State from the consolidated review: discovery found publisher pages for both test questions, and neither produced a verified live answer on this candidate. An offline replay of the saved packets (`scratch/final-integration-20261204/checks/packets.jsonl`, no provider calls) shows:
 
@@ -204,9 +223,9 @@ So freshness behavior is verified on fixed short excerpts (4/4, [STATUS.md](STAT
 - Selector packets over 20,000 characters keep short pages whole and, for long pages, the opening and best-matching original passages. An abstention is repeated on the full pages.
 - A "latest release/version of X" question searches X's own domain first when a model proposal's base name equals X. A quoted release older than a dated entry on the publisher's pages is re-asked once, then declined. A third-party answer says it was not confirmed on the publisher's pages. Background research jobs do not perform the domain search or add that note.
 
-## 10. Final fine-tuning candidates
+## 10. Implemented follow-ups and remaining fine-tuning candidates
 
-All three have since been implemented: A (section 9), B as a larger prose excerpt (section 6), C (section 8).
+All three items below were implemented in prior candidate work. The installed 1.3.21 evidence and remaining limitations are in the release addendum and [STATUS.md](STATUS.md); these historical proposals are not instructions to repeat the experiments.
 
 ### A. Date eligibility for canonical publisher pages (web freshness)
 

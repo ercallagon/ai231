@@ -75,7 +75,7 @@ These are settled. Each has its evidence in HISTORY and DECISIONS. Reopen one on
    ```
 4. On the Pi, follow UPGRADE.md step 1 ("From GitHub"): it fetches the tag, rebuilds, and checks that SHA-256. Then `setup.py check` and `setup.py credentials` (both read-only). The owner runs `setup.py install` (gated; Swift stays stopped) and `setup.py start`; `setup.py rollback` undoes an install.
 
-**Current:** Swift 1.3.1, tag `me4-capability-rc-3ca82a135356`, code-only bundle SHA-256 `15c54a031f3d9d71a0b9b2a2af36b85eb1413a801a79a4fcb4393cbfa35f1ad6` (full `e97f66a43cff578f5965bf37ac886069f439e2982069b65400e7de2547228818`): published and running on the Pi (2026-11-29).
+**Current:** Swift 1.3.21 is published and installed on the demonstration Pi (2026-12-04), tag `me4-capability-rc-2e6b1df226e4`, code commit `2e6b1df226e41bca76932cb05d09fe23dccaaa96`, manifest commit `a26a5bf282381ce1d2e4710f2b5d58c84d4de5c6`. The code-only and full-bundle hashes, rollback and scoped installed acceptance are recorded in [docs/STATUS.md](docs/STATUS.md).
 
 A code-only bundle refuses if any requirements file changed since the deployed revision. A first install, or new wheels, needs the full bundle (about 252 MiB, built on a Linux computer).
 
@@ -93,18 +93,12 @@ Optional assets enable more tests: `ME4_TEST_GITHUB_MCP`, `ME4_TEST_CHROMIUM`, `
 
 ## Known limitations and what is unverified
 
-- **Pi live acceptance, batch 1 (2026-11-29, 1.2.0):** 3 PASS, 6 PARTIAL, 1 software-only PASS, 0 FAIL ([docs/evidence/pi-live-batch1.json](docs/evidence/pi-live-batch1.json); gap register G1-G17 and the backlog in HANDOVER). Verified on the Pi: wake, follow-up context, barge-in (physically), local actions, background site task and status, a cited document answer and an abstention.
-- **Pi live acceptance, batch 2 (2026-11-29, 1.3.1):** 3 PASS, 5 PARTIAL, 1 FAIL ([docs/evidence/pi-live-batch2.json](docs/evidence/pi-live-batch2.json); gaps G18-G24 in HANDOVER). A chart answer gave a wrong figure with a citation (G18, release-blocking). Verified: a small unfamiliar ZIP from the owner, exact fact and table figure, abstention, barge-in, volume and mute, spoken acknowledgements.
-- **Still not qualified on the Pi:** wake rate and false wakes, WER, lifecycle resource gates, laptop-independent operation, the 1,553-file archive ingest (failed on Baseline 2; fixed on the laptop only), visual answers (failed in batch 2), publishing, physical LED and display, Spotify, Home Assistant, and the class benchmark.
-- **Not verified live:**
-  - GitHub Pages enablement (the token lacks `pages=write`);
-  - merged pull requests;
-  - voice-originated GitHub tasks;
-  - collaborator repositories;
-  - Home Assistant, Spotify, and the GPIO LED and display.
-- **Not run:** the official class benchmark, and anything on a Raspberry Pi 4.
-- **Open document weaknesses** (Round 5): cross-document contradictions and some chart questions come back partial or missing.
-- **Design limits:** calls and SMS are declined. GitHub writes beyond issues, comments, pull requests and forks stay on the connected account.
+- **Current release evidence:** Swift 1.3.21 passed selected installed document, web, stock, mixed-source, publication, timer and GPIO checks. The evidence classes and exact scopes are in [docs/EVALUATION.md](docs/EVALUATION.md); they do not establish a formal accuracy score.
+- **Physical voice:** the latest acceptance did not measure wake rate, false wakes, WER, acoustic latency, audible timer output or physical barge-in on 1.3.21. No injected-text check should be described as physical voice acceptance.
+- **Official benchmark:** the class-v1 run remains unperformed. Pi 4 support also remains untested.
+- **Document quality:** earlier independent and matched panels report omissions and mixed CRAG generalization. Do not transfer historical scores to 1.3.21; use [docs/BENCHMARK.md](docs/BENCHMARK.md) and [docs/STATUS.md](docs/STATUS.md) with the revision labels intact.
+- **Provider and optional integrations:** quote availability depends on external sources. Spotify and Home Assistant still require their own live qualification. Feature behavior and permissions vary with the connected GitHub account.
+- **Design limits:** calls and SMS are declined. Startup remains manual and boot start remains off by owner decision. The installed release and rollback hashes are recorded in [docs/STATUS.md](docs/STATUS.md).
 
 ## Pi installation contract
 

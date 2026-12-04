@@ -1,6 +1,6 @@
 # Architecture
 
-Swift ME4 runs entirely on one Raspberry Pi as two user services. A laptop or phone only opens the dashboard. Cloud providers are called from the Pi for language (OpenRouter), speech (Deepgram) and web search (Tavily).
+Swift ME4 runs entirely on one Raspberry Pi as two user services. A laptop or phone only opens the dashboard. Cloud providers are called from the Pi for language and vision through OpenRouter, speech through Deepgram, and public web search through Tavily. The frozen demo release is Swift 1.3.21; release-specific verification is in [STATUS.md](STATUS.md) and [EVALUATION.md](EVALUATION.md).
 
 ```mermaid
 flowchart LR
@@ -60,7 +60,7 @@ flowchart LR
    - recent tasks;
    - the connected GitHub reads and MCP services.
 4. **Single routes** answer directly: a cited document answer, an exact table calculation, verified web quotes, or one device action.
-   - The **agent** route runs LangChain's `create_agent` on LangGraph over the 8 core tools, the GitHub read tools the question's words select, and the matching MCP services.
+   - The **agent** route runs LangChain's `create_agent` on LangGraph over the capability-selected ME4 tools, the GitHub read tools the question selects, and the matching MCP services.
    - Middleware enforces the safeguards in every case: the private-detail leak guard on outbound queries, figures that must come from tools, action receipts instead of model claims, wall-clock and token limits, and a cancel check before each side effect.
 5. **Output.** Cited and agent answers are verified first, then spoken as one unit. Direct, tool-free answers stream sentence by sentence. A barge-in stops the output and fences stale audio.
 
@@ -77,6 +77,40 @@ flowchart LR
   - Never allowed: force-pushes, visibility changes, security settings, or credentials in file content.
 
 An optional owner profile (`profile.py`, a private local file) answers identity questions on the Pi and supplies facts to personal-website builds. See [CONTEXT-ENGINEERING.md](CONTEXT-ENGINEERING.md#12-owner-profile-personalization).
+
+## Data boundaries and generated artifacts
+
+| Data | Storage or processing | External boundary |
+| --- | --- | --- |
+| Uploaded originals, extracted text, OCR, embeddings and indexes | On the Pi, under the active application data directory | Not sent as a corpus. A grounded answer sends only the retrieved excerpts needed for that turn to the selected language model. |
+| Images for a visual answer | Selected original page images, only when visual answers are enabled and the question selects them | Sent to the configured vision model for that request; visual captioning is separately opt-in. |
+| Public research | Tavily search and fetched public pages; Swift retains verified source URLs, quotations and date provenance | Search input is a public query clause. User-document facts are checked before an outbound query and are not used as public search terms. |
+| Task artifacts | Derived from the verified turn evidence, checkpointed with the task and operation plan | GitHub writes are bounded to the resolved owner/repository/ref/path. The resulting commit and artifact bytes are read back before success is reported. |
+| Credentials and identity | Owner-only configuration on the Pi | Credentials are not placed in prompts, task artifacts or logs. |
+
+The document path indexes native text first, adds selective OCR and local embeddings, then answers against retrieved original locators. Structured table operations use a validated plan and local Decimal/SQLite execution; the language model does not generate SQL. The artifact pipeline currently produces CSV, XLSX, Markdown, HTML and text-based site assets.
+
+```mermaid
+sequenceDiagram
+  actor U as User
+  participant J as Durable task worker
+  participant W as Tavily and verified research
+  participant G as GitHub MCP/REST
+  U->>J: One research and publication instruction
+  J->>J: Resolve exact repository, visibility, branch and artifact path
+  J->>W: Search public query and verify cited pages
+  W-->>J: Dated quotes and source URLs
+  J->>J: Render report and bind plan to resolved destination
+  J->>U: Request one scoped approval when required
+  U-->>J: Approve the bound plan
+  J->>G: Create or update only the approved repository/ref/path
+  G-->>J: Commit and remote file metadata
+  J->>G: Read back requested artifact bytes
+  G-->>J: Verified remote contents
+  J-->>U: Completion receipt with remote artifact links
+```
+
+The approval digest covers the workflow plan, not each individual write. Uncertain outcomes are reconciled by reading the destination and requested artifact before retrying or reporting completion. A missing or ambiguous destination does not authorize a substitute repository.
 
 ## Where things live
 

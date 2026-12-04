@@ -1,13 +1,13 @@
 # Reproducible development and release checks
 
-This guide separates the supported Pi installation from local development. It uses Python 3.13. The current architecture-freeze candidate is a local branch revision, not a published update; do not use `swift update` to install it.
+This guide separates the supported Pi installation from local development. Swift 1.3.21 is the published and installed demonstration release; it uses Python 3.13.5 on the qualified aarch64 runtime. Use the standard updater for published releases and use the rollback recorded in [STATUS.md](STATUS.md) if needed.
 
 ## Platform status
 
-| Platform | Intended use | Evidence and current candidate status |
+| Platform | Intended use | Evidence and current release status |
 | --- | --- | --- |
-| Raspberry Pi 5, 4 GB+, 64-bit Raspberry Pi OS or Debian 13, aarch64 | Full standalone runtime | Prior releases have Pi hardware and end-to-end evidence, recorded by release in [READINESS.md](READINESS.md) and [STATUS.md](STATUS.md). This architecture-freeze candidate has not passed Pi qualification. |
-| Raspberry Pi 4, 4 GB+, 64-bit | Potential full runtime | Expected to work; not tested. Qualify separately using `deploy/pi/ACCEPTANCE.md`. |
+| Raspberry Pi 5, 4 GB+, 64-bit Raspberry Pi OS or Debian 13, aarch64 | Full standalone runtime | Swift 1.3.21 is installed. Selected document, web, GitHub publication, timer and GPIO acceptance passed; physical voice metrics and the official class benchmark remain open. See [STATUS.md](STATUS.md) and [EVALUATION.md](EVALUATION.md). |
+| Raspberry Pi 4, 4 GB+, 64-bit | Potential full runtime | Not tested. Qualify separately using `deploy/pi/ACCEPTANCE.md`. |
 | Linux x86_64 | Development, tests, release build | The x86_64 Python lock and code paths are provided. Native Linux has not been separately hardware-qualified in the recorded evidence. |
 | Windows with WSL2, Linux x86_64 | Development and tests | Tested in the established WSL2 environment. This repository does not contain that environment; an independent developer uses the pinned lock below. |
 | macOS | Pure Python development | Expected for much of the pure-Python code; not tested. Native audio, GPIO and Pi system services are not covered. |
@@ -66,7 +66,7 @@ PYTHONPATH="$PROJECT_ROOT/src" "$PYTHON_ENV/bin/python" -m pytest -q
 
 The test suite is offline by design. Optional coverage is enabled with `ME4_TEST_GITHUB_MCP`, `ME4_TEST_CHROMIUM`, `ME4_TEST_TESSDATA`, `ME4_TEST_PI_ASSETS`, and the wake-word, Silero and echo-replay paths listed in [SETUP.md](SETUP.md). Record the exact commit, Python version, test counts, skips and egress-guard output. A passing software suite does not qualify physical audio, a live provider, the Pi deployment or the formal class benchmark.
 
-For the Pi acceptance procedure, run `deploy/pi/ACCEPTANCE.md` on the specified hardware and record the results in the evidence format used by `docs/evidence/`. The official class evaluation is a distinct, authorized run described in [BENCHMARK.md](BENCHMARK.md); exploratory ViDoRe screens are not formal benchmark results.
+For the Pi acceptance procedure, run `deploy/pi/ACCEPTANCE.md` on the specified hardware and record the results in the evidence format used by `docs/evidence/`. The official class evaluation is a distinct run described in [BENCHMARK.md](BENCHMARK.md); it remains unrun for Swift 1.3.21. Exploratory ViDoRe screens are not formal class benchmark results. See [EVALUATION.md](EVALUATION.md) for the current measured scope.
 
 ## Install, update and rollback on a Pi
 

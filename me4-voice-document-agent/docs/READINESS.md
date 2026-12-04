@@ -1,5 +1,8 @@
 # ME3-to-ME4 readiness matrix (2026-12-02)
 
+> **Historical matrix:** the detailed tables below are a Swift 1.3.11 / 1.3.13 checkpoint from 2026-12-02. They are retained for audit history and are not the current 1.3.21 release gate. Use [STATUS.md](STATUS.md) and [EVALUATION.md](EVALUATION.md) for installed 1.3.21 evidence, exact current limitations and the open physical-voice/official-benchmark checks. Do not transfer older pass/fail labels to the current release.
+
+
 ## Final challenge readiness gates
 
 Installed Pi champion is 1.3.12 (`86e40b27761f`), with the earlier rollback to 1.3.11 already verified. The frozen laptop-qualified fallback is 1.3.13 (`9468bcd10784`). This branch adds two validated laptop improvements. The release manifest still points to the frozen fallback.
