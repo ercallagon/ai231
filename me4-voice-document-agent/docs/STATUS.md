@@ -1,5 +1,22 @@
 # Submission checkpoint
 
+## Web qualification on installed 1.3.20 (2026-12-04 about 23:05 +08, local note)
+
+Injected text through the installed code on the Pi with live providers. Reference facts came from separate web searches. One run each.
+
+| Case | Verdict | Observed |
+| --- | --- | --- |
+| Deep learning news, past seven days | Partial | One headline from one newsletter page dated 2026-11-27; no digest of the week |
+| Latest NVIDIA price | Fail | $152.37 "as of 2026-12-02 18:22:54" from an exchange-reseller page; no time zone; reference search gave a 2026-12-03 close of $150.57 |
+| Follow-up "And what about AMD?" | Fail | The raw follow-up was searched; a company profile came back with no price |
+| Latest US Senate results, no year | Partial | Correct election and Democratic control; "at least 54 seats" from a 2026-11-05 article, later reports give 56 |
+| Document plus current web (Python 3.9 support) | Pass | Cited the document and devguide.python.org; not supported |
+| News research then GitHub publication | Fail | The queued task receives only the instruction and cannot search; nothing was written, yet the job reads `completed` |
+
+Next, in order: rewrite elliptical web follow-ups into standalone questions (`agent.py` near `release_followup` handles release dates only); carry cited research into the GitHub task, and do not mark a zero-write publication `completed`; prefer later result pages for "latest results"; return several dated items for weekly news. A structured quote source (price, currency, exchange time) is the one new tool that looks necessary.
+
+Provider latency is a demonstration risk: model calls timed out repeatedly during acceptance and a small GLM probe took 16.5 s. Settled spend $0.034; $0.069 counting unsettled reservations, under the owner-raised $0.10 ceiling. 11 Tavily searches. Evidence: ignored `scratch/release-1.3.20/`.
+
 ## Swift 1.3.20 released and installed (2026-12-04)
 
 Installed `7ead610b1344` (tag `me4-capability-rc-7ead610b1344`). The Pi rebuilt the code-only bundle from the GitHub tag with the same digest as the laptop; one cached full bundle (140 wheels) passed the hash-locked ARM64 dry run. Rollback: `swift rollback` (backup `20261204-225827-before-7ead610b1344`, previous release `f79fe387d715`).
