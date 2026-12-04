@@ -23,7 +23,7 @@ import tempfile
 from time import sleep, time
 from urllib.parse import quote
 
-from . import github_task, jobs, openrouter, site_evidence
+from . import github_task, jobs, openrouter, site_evidence, report
 from .github import OWNER_RE, GitHub, GitHubError, REPO_RE, blob_sha, checked_pages_source
 
 KIND = "site_task"
@@ -398,6 +398,11 @@ class Handler:
             raise jobs.TaskError("base_task_unavailable", "The site to edit has no stored files.", retryable=False)
         return files
 
+    def base_kept(self, steps, base_task):
+        """Files the repository holds beside the site being edited, which the page may link to."""
+        base = jobs.get(steps.worker.path, base_task) if base_task else None
+        return (((base or {}).get("result") or {}).get("source") or {}).get("kept") or ()
+
     def read_repository(self, request):
         """Read an existing repository's editable files at its branch head (read-only; no approval needed)."""
         github = self.github_factory()
@@ -422,11 +427,14 @@ class Handler:
                 raise GitHubError("repository_too_large", f"{name} has more text files than Swift edits at once "
                                   f"({MAX_FILES} files, {MAX_BYTES // 1000} KB).")
             files = github.read_files(me, name, commit, editable)
+            # Swift's verified report is not a site file: a rebuild links to it and never rewrites it.
+            files = [f for f in files if not f["content"].startswith(report.MARKER)]
         except GitHubError as error:
             raise jobs.TaskError(error.code, github.redact(error), retryable=not error.permanent and error.code in {
                 "github_unreachable", "github_mcp_unavailable", "read_unverified"}) from None
         return {"repository": f"{me}/{name}", "private": bool(repo["private"]), "branch": branch, "commit": commit,
-                "files": files, "kept": [e["path"] for e in entries if e not in editable],
+                "files": files, "kept": [e["path"] for e in entries
+                                         if e["path"] not in {f["path"] for f in files}],
                 "backend": github.backend("get_file_contents")}
 
     def __call__(self, steps, request):
@@ -438,7 +446,7 @@ class Handler:
             existing = source["files"]
             request = request | {"visibility": "private" if source["private"] else "public", "base_commit":
                                  source["commit"]}
-        present = source["kept"] if source else ()
+        present = source["kept"] if source else self.base_kept(steps, request.get("base_task"))
         evidence = request.get("evidence") or ()
         goal = request["goal"]
         if evidence:

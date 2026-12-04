@@ -893,6 +893,8 @@ def submit_task(jobs_db, conversation, task, origin="voice", *, request_id=None)
                    else []}
         if conversation:
             request["conversation_id"] = conversation
+        if task.get("evidence"):
+            request["evidence"] = task["evidence"]
         return jobs.get(jobs_db, jobs.submit_task(jobs_db, github_task.KIND, request)) | {"origin": origin}
     return submit_site_task(jobs_db, conversation, task, origin)
 

@@ -23,7 +23,7 @@ import json
 import re
 from time import perf_counter
 
-from . import agent, openrouter, research
+from . import agent, openrouter, research, report
 
 MAX_ROUNDS, MAX_TOOL_CALLS, MAX_SECONDS, MAX_TOKENS = 8, 12, 90, 80_000
 STATE_TOOLS = {"device_action", "start_site_task", "start_github_task", "task_status"}
@@ -53,7 +53,9 @@ PROMPT = (
     "that includes the facts, exact status and qualifiers. Swift attaches the exact citations from the verified "
     "tool results. Do not rewrite their locators or URLs into the goal. Never pass just a date when the evidence says "
     "what happened or was only planned. For any other change on GitHub (repositories, files, branches, pull requests, merges, issues, "
-    "comments, releases, forks, Pages, workflows), call start_github_task once for the current request. Earlier "
+    "comments, releases, forks, Pages, workflows), call start_github_task once for the current request. For a "
+    "report from the user's documents to commit to GitHub, first search every topic it needs; Swift writes it "
+    "from those verified excerpts. Earlier "
     "turns can identify its repository; never carry unfinished actions forward. Resume a task only on an "
     "explicit request to continue it. Answer "
     "questions about GitHub with the read tools, and read a repository the user names (owner/name) with "
@@ -331,8 +333,13 @@ class Loop:
                 return {"error": f"Refused: the request has figures no tool returned ({', '.join(sorted(extra))}). "
                                  "Gather them with a tool first, or leave them out."}
             # Only the current user instruction crosses the worker's authorization boundary.
-            result = agent.start_github_task({"kind": "github_task", "instruction": question},
-                                             self.submit)
+            task = {"kind": "github_task", "instruction": question}
+            if report.ASKED.search(question) and agent.SITE_DOC_READ.search(question):
+                # The report is written by the worker from this turn's verified excerpts only.
+                if not (evidence := [s for s in self.sources if s.get("quote")]):
+                    return {"error": "Refused: search the documents first, so the report has verified excerpts."}
+                task["evidence"] = evidence[:12]
+            result = agent.start_github_task(task, self.submit)
             if queued := result.get("task"):
                 self.task, self.github_task_id = queued, queued["id"]
         elif name == "task_status":
