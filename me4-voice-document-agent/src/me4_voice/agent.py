@@ -12,7 +12,7 @@ import sqlite3
 from time import perf_counter
 from uuid import uuid4
 
-from . import devices, openrouter, progressive, research, tables, task_status, visual
+from . import devices, jobs, openrouter, progressive, research, tables, task_status, visual
 from .__main__ import AGREEMENT, VISUAL_QUESTION, ask, chart_years, followup_evidence, in_depth, retrieve_evidence
 from .devices import fast_command
 from .index import STOP_WORDS, retrieve, source_current, table_exists
@@ -804,6 +804,50 @@ def standalone_local_build(question):
         r"\b(?:previous|earlier|existing|edit|change|update|revise)\b", question, re.I))
 
 
+DEFER_RESEARCH = re.compile(
+    r"\b(?:in the background|as a background (?:task|job)|while (?:we (?:talk|chat|keep talking|keep chatting)|"
+    r"I (?:do something else|ask (?:you )?other questions))|and (?:let me know|tell me|notify me) "
+    r"(?:when|once) (?:you(?:'re| are| have|’ve|'ve)|it(?:'s| is)|the research is) (?:done|finished|ready|an answer))\b", re.I)
+RESEARCH_REQUEST = re.compile(
+    r"^(?:(?:hey swift|please|can you|could you|would you|will you|can we|I'd like you to)\b[\s,]+)*"
+    r"(?:research\b|search\b|look (?:up|into|(?:it|this|that) up)\b|find (?:out|sources)\b|investigate\b|check\b|"
+    r"(?:queue|start|run|kick off|do)\s+(?:(?:some|a|the)\s+)?(?:background\s+)?"
+    r"(?:web\s+|online\s+)?(?:research|search|lookup|investigation)\b)", re.I)
+BACKGROUND_QUEUE = re.compile(r"\b(?:queue\b|background (?:web |online )?(?:research|search|lookup|investigation))", re.I)
+
+
+def deferred_research(question):
+    """Recognize a request for public research with explicit deferral, independent of exact wording."""
+    if not (DEFER_RESEARCH.search(question) or BACKGROUND_QUEUE.search(question)):
+        return None
+    query = " ".join(DEFER_RESEARCH.sub("", question).split()).strip(" ,;.!?")
+    if not RESEARCH_REQUEST.match(query) or BUILD_SITE.search(query):
+        return None
+    # Schedule language is for the conversation; the worker searches only the subject in the user's own words.
+    query = re.sub(r"\bbackground\s+(?=(?:web\s+|online\s+)?(?:research|search|lookup|investigation)\b)",
+                   "", query, flags=re.I)
+    return query
+
+
+def start_background_research(db_path, question, submit, web):
+    if submit is None:
+        return outcome("abstained", "Background tasks aren't enabled on this Swift.", "tasks_unavailable")
+    if not web:
+        return outcome("abstained", WEB_UNAVAILABLE, "web_unavailable")
+    topic = RESEARCH_REQUEST.sub("", question, count=1).strip(" ,;.!?")
+    if (EXPLICIT_WEB_LOCAL.search(question) or SITE_DOC_READ.search(question) or LOCAL_TABLE.search(question)
+            or named_sources(db_path, question) or not topic
+            or re.fullmatch(r"(?:(?:online|on the web|on it|for me|it|this|that)[\s,.!?]*)+", topic, re.I)):
+        return outcome("abstained", "Which public topic should I research in the background?", "research_scope_unclear")
+    try:
+        job = submit({"kind": jobs.KIND, "question": question, "domains": research.explicit_domains(question),
+                      "first_party": research.requires_authority(question)})
+    except ValueError as error:
+        return outcome("abstained", str(error), "task_refused")
+    return outcome("answered", "I queued that research. We can keep talking while it runs.") | {
+        "task": {"id": job["id"], "kind": job["kind"], "status": job["status"]}}
+
+
 def creates_repository(question, repository):
     """True when the user's own words ask for a new repository with this name (the name is then the new site's,
     not an existing repository to read). Live 2026-11-29: "Create a public GitHub repository called X containing a
@@ -957,6 +1001,8 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
     elif desk is not None and (command := task_status.command(question)) and (
             answer := desk.run(*command, fast=True, question=question)) is not None:  # unknown references fall through
         route, result = "task_status", answer
+    elif (public_query := deferred_research(question)) is not None:
+        route, result = "task", start_background_research(db_path, public_query, tasks, web)
     elif named_visual or (is_visual_question and (LOCAL_VISUAL.search(question) or visuals or visual_text)):
         # G18: a failed table plan escalated chart OCR to the general agent, bypassing G15's original-pixel
         # verifier. Route local visual questions, including calculated ones, through G15 before any agent route.

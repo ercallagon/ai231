@@ -121,7 +121,8 @@ def web_research_request(request):
     question = str(request.get("question", "")).strip()
     if not question:
         raise ValueError("Enter a web research question.")
-    return {"question": question, "domains": list(request.get("domains", ()))}
+    return {"question": question, "domains": list(request.get("domains", ()))} | {
+        field: request[field] for field in ("conversation_id", "turn_request_id", "first_party") if request.get(field)}
 
 
 # kind -> (ID prefix, request validator). Workers bind each kind to a step handler.
@@ -200,6 +201,18 @@ def latest(path, kind, conversation_id, statuses=("completed",)):
                          "AND json_extract(request, '$.conversation_id')=? ORDER BY created_at DESC LIMIT 1",
                          (kind, *statuses, conversation_id)).fetchone()
     return (row["id"], json.loads(row["request"])) if row else None
+
+
+def research_turns(path, conversation_id, request_ids):
+    """Research receipts for visible conversation turns, so a reconnect keeps following them."""
+    if not request_ids:
+        return {}
+    with connect(path) as db:
+        rows = db.execute("SELECT id, kind, status, json_extract(request, '$.turn_request_id') AS turn_request_id "
+                          "FROM jobs WHERE kind=? AND json_extract(request, '$.conversation_id')=? "
+                          f"AND json_extract(request, '$.turn_request_id') IN ({','.join('?' * len(request_ids))}) "
+                          "ORDER BY created_at", (KIND, conversation_id, *request_ids)).fetchall()
+    return {row["turn_request_id"]: {key: row[key] for key in ("id", "kind", "status")} for row in rows}
 
 
 def conversation_repositories(path, conversation_id, limit=10):
@@ -456,15 +469,30 @@ class Worker:
     def web_research(self, steps, request):
         question, domains = request["question"], tuple(request["domains"])
         started = perf_counter()
+        authority_usage = None
+        first_party = request.get("first_party", False)
+
+        def require_search_key():
+            if self.gather is research.gather:
+                try:
+                    research.api_key()
+                except ValueError:
+                    raise TaskError("web_not_configured", WEB_NOT_CONFIGURED) from None
+
+        if first_party and not domains:
+            def resolve_authority():
+                require_search_key()
+                hosts, usage = research.authority_domains(question)
+                return [list(hosts), usage]
+
+            domains, authority_usage = steps.run("authority", resolve_authority)
+            if not domains:
+                return research.authority_abstention() | {"usage": {"openrouter": authority_usage}}
         legacy = steps.row["gathered"]
         if legacy and steps.stored("search") is None:  # stored by an older worker
             steps.save("search", json.loads(legacy))
         def search():
-            if self.gather is research.gather:  # the real provider: say plainly when it isn't configured
-                try:
-                    research.api_key()
-                except ValueError:
-                    raise TaskError("web_not_configured", WEB_NOT_CONFIGURED, retryable=True) from None
+            require_search_key()
             return self.gather(question, domains)
 
         gathered = steps.run("search", search, done_event="search_stored",
@@ -472,14 +500,20 @@ class Worker:
         if not legacy:
             with connect(self.path) as db:
                 update(db, steps.job_id, gathered=json.dumps(gathered, ensure_ascii=False))
-        if gathered["evidence"]:
+        evidence = gathered["evidence"]
+        if first_party:
+            evidence = [row for row in evidence if research.domain_match(row["url"], domains, secure=True)]
+        if evidence:
             result, model_ms, model_usage = steps.run(
-                "select", lambda: list(self.select(question, gathered["evidence"])))
+                "select", lambda: list(self.select(question, evidence)))
         else:  # no provider call: the selector abstains locally
-            result, model_ms, model_usage = self.select(question, gathered["evidence"])
+            result, model_ms, model_usage = self.select(question, evidence)
+        if first_party and result.get("reason") in {"no_source_text", "insufficient_evidence"}:
+            result = research.authority_abstention(domains)
         return {**result, "timing_ms": {"search": gathered["search_ms"], "model": model_ms,
                                         "worker_run": (perf_counter() - started) * 1000},
-                "usage": {"tavily": gathered["usage"], "openrouter": model_usage}}
+                "usage": {"tavily": gathered["usage"], "openrouter": research.merged(authority_usage, model_usage)
+                          if authority_usage else model_usage}}
 
     def serve(self, once=False):
         recover(self.path)

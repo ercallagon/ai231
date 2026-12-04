@@ -1,9 +1,11 @@
+import asyncio
 import json
 import os
 from pathlib import Path
 import signal
 import subprocess
 import sys
+from threading import Event
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 from types import SimpleNamespace
@@ -253,6 +255,77 @@ def request(body, **match):
 
 @unittest.skipIf(voice_server is None, "voice requirements not installed")
 class JobRouteTests(unittest.IsolatedAsyncioTestCase):
+    async def test_conversational_research_runs_durably_without_blocking_another_turn(self):
+        from aiohttp.test_utils import TestClient, TestServer
+
+        from me4_voice import agent, openrouter, research
+
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "jobs.sqlite"
+            seen, release = Event(), Event()
+            requests = []
+
+            def search(question, domains=(), **options):
+                requests.append((question, domains))
+                seen.set()
+                if not release.wait(5):
+                    raise RuntimeError("test did not release the search")
+                return {"results": [{"url": URL, "raw_content": f"Python 3.14.0\n{QUOTE}"}],
+                        "usage": {"credits": 1}}, 1.0
+
+            def provider(prompt, body, name, schema, **kwargs):
+                if name == "swift_route":
+                    value = {"route": "web", "answer": "", "document_query": "", "web_clause": 1}
+                    return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(value)}}]}, 1.0
+                self.assertEqual(name, "grounded_quotes")
+                evidence = json.loads(body)["evidence"]
+                value = {"abstain": False, "quotes": [{"id": evidence[0]["id"], "quote": QUOTE}]}
+                return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(value)}}]}, 1.0
+
+            app = voice_server.build_app(Path(tmp) / "index.sqlite", jobs_db=path)
+            async with TestClient(TestServer(app)) as client:
+                conversation = "a" * 32
+
+                async def turn(question):
+                    response = await client.post("/api/turn", json={"question": question, "conversation_id": conversation})
+                    self.assertEqual(response.status, 200)
+                    return await response.json()
+
+                with patch.object(agent, "web_available", return_value=True), patch.object(
+                        research, "api_key", return_value="offline-key"), patch.object(research, "search", side_effect=search), \
+                        patch.object(openrouter, "request_completion", side_effect=provider) as model:
+                    first = await turn("Could you look up when Python 3.14.0 was released while we keep talking? Use python.org.")
+                    job_id = first["task"]["id"]
+                    self.assertEqual(first["task"]["status"], "queued")
+                    self.assertIn("keep talking", first["answer"])
+                    self.assertEqual(requests, [])
+                    model.assert_not_called()
+                    worker = asyncio.create_task(asyncio.to_thread(jobs.Worker(path).serve, once=True))
+                    try:
+                        self.assertTrue(await asyncio.to_thread(seen.wait, 3))
+                        other = await turn("What is 9 * 7?")
+                        self.assertEqual(other["answer"], "63")
+                        self.assertIn("is running: searching", (await turn("How is the research going?"))["answer"])
+                        queued = await turn("Queue a search for the launch date of Artemis I.")
+                        self.assertIn("Cancelled", (await turn("Could you call off the Artemis research?"))["answer"])
+                        self.assertEqual(jobs.get(path, queued["task"]["id"])["status"], "cancelled")
+                        self.assertFalse(worker.done())
+                    finally:
+                        release.set()
+                        await worker
+                    finished = await turn("What did you finish?")
+                    self.assertIn("finished", finished["answer"])
+                    job = await (await client.get(f"/api/jobs/{job_id}")).json()
+                    self.assertEqual((job["status"], [s["step"] for s in job["steps"]]), ("completed", ["search", "select"]))
+                    self.assertEqual(job["result"]["sources"][0]["quote"], QUOTE)
+                    self.assertEqual(job["result"]["sources"][0]["url"], URL)
+                    turns = await (await client.get(f"/api/conversations/{conversation}")).json()
+                    self.assertEqual(turns["turns"][0]["task"], {"id": job_id, "kind": jobs.KIND, "status": "completed"})
+                    before = len(jobs.recent(path))
+                    foreground = await turn("When was Python 3.14.0 released? Use python.org.")
+                    self.assertEqual((foreground["route"], foreground["answer"], len(jobs.recent(path))), ("web", QUOTE, before))
+                    self.assertEqual(len(requests), 2)
+
     async def test_without_a_tavily_key_research_is_refused_up_front_and_the_worker_says_why(self):
         with TemporaryDirectory() as tmp:
             path = str(Path(tmp) / "jobs.sqlite")

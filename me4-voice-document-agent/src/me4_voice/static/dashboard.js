@@ -180,6 +180,7 @@ function renderAnswer(turn, kind, result) {
     source.url ? webCitation(source) : docCitation(source)).filter(Boolean));
   if (result.task) {
     turn.sources.append(el("div", { class: "cite" }, el("a", { href: "#tasks", text: `Follow task ${result.task.id} in Tasks` })));
+    if (result.task.kind === "web_research") watchResearch(turn, result.task);
     refreshJobs();
   }
 }
@@ -267,6 +268,10 @@ async function restoreConversation() {
       reply.status.textContent = turn.status === "interrupted" ? "Interrupted" : statusText(turn.route, turn.status);
       reply.answer.textContent = turn.swift || (turn.status === "interrupted" ? "Interrupted before the reply was heard." : "");
       reply.meta.textContent = "Restored from the server · follow-ups use this context";
+      if (turn.task?.kind === "web_research") {
+        watchResearch(reply, turn.task);
+        api(`/api/jobs/${encodeURIComponent(turn.task.id)}`).then((job) => followJob(reply, job)).catch(() => {});
+      }
     }
   } catch { /* the conversation starts fresh */ }
 }
@@ -357,9 +362,7 @@ $("ask-background").addEventListener("click", async () => {
   setBusy(true);
   try {
     const job = await api("/api/jobs", { question: text, domain: domain.value.trim() });
-    jobTurns.set(job.id, turn);
-    turn.li.dataset.jobRef = job.id;
-    followJob(turn, job);
+    watchResearch(turn, job);
   } catch (error) {
     turn.error(error.message);
   } finally {
@@ -368,13 +371,23 @@ $("ask-background").addEventListener("click", async () => {
   }
 });
 
+function watchResearch(turn, job) {
+  jobTurns.set(job.id, turn);
+  turn.li.dataset.jobRef = job.id;
+  followJob(turn, job);
+}
+
 function followJob(turn, job) {
+  if (job.updated_at != null) {
+    if (turn.jobUpdated >= job.updated_at) return;
+    turn.jobUpdated = job.updated_at;
+  }
   if (job.status === "completed" && job.result) {
     renderAnswer(turn, "web", job.result);
   } else {
     turn.status.className = `status ${job.status}`;
     turn.status.textContent = JOB_LABELS[job.status] || job.status;
-    turn.answer.textContent = ATTENTION.has(job.status) ? "Open Tasks to inspect or retry this job." : "";
+    if (ATTENTION.has(job.status)) turn.answer.textContent = "Open Tasks to inspect or retry this job.";
   }
   turn.meta.replaceChildren(`Background job ${job.id} · `, el("a", { href: "#tasks", text: "View in Tasks" }));
 }

@@ -484,8 +484,8 @@ class VoiceApp:
         "typed" only for an authenticated dashboard request: it authorizes the steps a task needs (github_task)."""
         history = self.conversations.history(conversation) if conversation else None
         jobs_db = getattr(self, "jobs_db", None)
-        tasks = (lambda task: submit_task(jobs_db, conversation, task, origin)) if jobs_db else None
         request_id = request_id or uuid4().hex  # also the device action's idempotency key
+        tasks = (lambda task: submit_task(jobs_db, conversation, task, origin, request_id=request_id)) if jobs_db else None
         cancelled = threading.Event()  # a cancelled await leaves the thread running; this stops the agent loop
         try:
             result = await asyncio.to_thread(agent.turn, self.document_db(), question, self.bge_model,
@@ -529,8 +529,11 @@ class VoiceApp:
         conversation = request.match_info["conversation_id"]
         if not valid_conversation(conversation):
             return web.json_response({"error": "Invalid conversation."}, status=400)
-        turns = [{k: turn[k] for k in ("user", "swift", "status", "route", "at")}
-                 for turn in self.conversations.history(conversation)]
+        history = self.conversations.history(conversation)
+        receipts = await asyncio.to_thread(jobs.research_turns, self.jobs_db, conversation,
+                                           [turn["request_id"] for turn in history]) if self.jobs_db else {}
+        turns = [{k: turn[k] for k in ("user", "swift", "status", "route", "at")} |
+                 ({"task": receipts[turn["request_id"]]} if turn["request_id"] in receipts else {}) for turn in history]
         return web.json_response({"conversation_id": conversation, "turns": turns,
                                   "context_turns": agent.CONTEXT_TURNS})
 
@@ -878,8 +881,12 @@ async def research_query(request):
     return web.json_response(result)
 
 
-def submit_task(jobs_db, conversation, task, origin="voice"):
-    """Start the agent's background task: a GitHub task, or a site task (an edit continues this conversation's)."""
+def submit_task(jobs_db, conversation, task, origin="voice", *, request_id=None):
+    """Submit a task to the existing durable queue."""
+    if task.get("kind") == jobs.KIND:
+        request = {"question": task["question"], "domains": task["domains"], "first_party": task["first_party"],
+                   "conversation_id": conversation, "turn_request_id": request_id}
+        return jobs.get(jobs_db, jobs.submit_task(jobs_db, jobs.KIND, request))
     if task.get("kind") == github_task.KIND:
         request = {"instruction": task["instruction"], "origin": origin,
                    "context_repositories": jobs.conversation_repositories(jobs_db, conversation) if conversation

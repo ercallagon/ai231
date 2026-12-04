@@ -1,5 +1,14 @@
 # Submission checkpoint
 
+## Conversational background research (2026-12-04, WSL)
+
+Overnight C13 answered inline in 4.56 s and C14 found no task. Explicitly deferred public research now returns the existing durable task receipt before any provider call. The same LangGraph worker stores search and selector checkpoints. The conversation dashboard watches the receipt and automatically displays the verified result and citations, including after reload.
+
+Offline loopback and Chromium checks exercised a real queue and worker with provider doubles. They verified prompt acknowledgment, an unrelated answer during blocked research, natural-language status and cancellation, cited completion, reload, and a foreground web turn with no job creation. Focused coverage passed 68 tests and 77 subtests.
+
+The live WSL smoke used one Tavily basic credit (2.03 s). The full result packet hit the conservative OpenRouter admission guard before transport. A separate actual worker run used the original Python.org excerpt with live OpenRouter selection and verified the October 7, 2025 release citation. Acknowledgment took 33 ms and the unrelated turn took 6 ms while the task was active. OpenRouter billed $0.00020925, plus one Tavily credit (combined at most $0.00820925 at pay-as-you-go rates). There are no unsettled requests. Full live search-to-selection in one run and unattended spoken completion are unqualified. Evidence is in ignored `scratch/background-research/`.
+
+
 ## Context-aware table and document routing (2026-12-04, WSL)
 
 The existing router now sees requested numeric columns beyond the old 30-header preview. A historical measure and corroborating row reference in one active table can keep an otherwise web-routed lookup local. Replaying the overnight France–UK misroute returned 65.195 and 13.879 with original CSV rows. Fresh matched replay improved from 4/7 to 7/7 routes and 3/6 to 6/6 end-to-end answers, with the explicit overlapping web request scored for routing only. The three recovered fresh cases covered a table comparison, a year follow-up and an implicit reference to a cited manual.

@@ -15,13 +15,14 @@ OPS = ("status", "continue", "cancel", "finished")
 STEP_WORDS = {"generate": "writing the code", "test": "testing it in a browser", "repair": "fixing a failed check",
               "retest": "re-testing the fix", "plan": "preparing the publish plan", "repository": "creating the repository",
               "push": "pushing the commit", "pages": "turning on GitHub Pages", "verify": "checking the live site",
-              "read": "reading the repository", "search": "searching", "select": "choosing sources", "answer": "writing the answer"}
+              "read": "reading the repository", "search": "searching", "select": "choosing sources",
+              "authority": "identifying the requested source", "answer": "writing the answer"}
 KIND_WORDS = {"site_task": {"website", "site", "page", "app", "game", "build", "repo", "repository"},
               "web_research": {"research", "search", "question", "lookup"}}
 GENERIC = {"task", "tasks", "job", "jobs", "the", "that", "this", "my", "last", "latest", "current", "one", "it",
            "background", "work", "thing"}
 RECENT_S = 7 * 24 * 3600
-CANCEL_VERB = re.compile(r"\b(?:stop|cancel|abort|kill|halt|terminate|scrap)\b", re.I)
+CANCEL_VERB = re.compile(r"\b(?:stop|cancel|abort|kill|halt|terminate|scrap|call off)\b", re.I)
 TASK_NOUN = re.compile(r"\b(?:task|job|build|building|website|site|page|app|game|research|search|repo|repository)s?\b",
                        re.I)
 AFFIRM = re.compile(r"(?:yes|yeah|yep|yup|sure|ok(?:ay)?|please|do it|go ahead|confirm(?:ed)?|stop it|cancel it)"
@@ -33,7 +34,8 @@ FAST = [
     (r"^(?:how'?s|how is|how are)\s+(?:the|my|that)\s+(.+?)(?:\s+(?:going|coming along|doing|getting on))?", "status", 1),
     (r"^(?:what|which)\s+(?:did|have)\s+you\s+(?:finish|finished|complete|completed|done)(?:\s+.*)?"
      r"|^what'?s\s+(?:finished|done)|^what\s+is\s+(?:finished|done)", "finished", None),
-    (r"^(?:please\s+)?(?:stop|cancel|abort|kill)\s+(?:the|that|this|my)\s+((?:last\s+|current\s+)?"
+    (r"^(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:stop|cancel|abort|kill|call off)\s+"
+     r"(?:the|that|this|my)\s+((?:last\s+|current\s+)?"
      r"(?:[\w-]+\s+){0,3}(?:task|job|build|website|site|research))", "cancel", 1),
     (r"^(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:continue|resume|retry|restart|finish)\s+"
      r"(?:the|that|this|my)\s+((?:last\s+)?"
@@ -83,6 +85,8 @@ def describe(job):
             files = f"{count} file" + ("s" if count != 1 else "")
             return f"{what} is finished: {files} built and tested{checks}. " \
                    "It is not published."
+        if job["kind"] == jobs.KIND and result.get("status") == "abstained":
+            return f"{what} finished without a verified answer."
         return f"{what} is finished; the answer is in Tasks."
     if status == "running":
         if job["cancel_requested"]:

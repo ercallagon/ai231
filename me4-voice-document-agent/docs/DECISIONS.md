@@ -1,5 +1,10 @@
 # Architecture decisions
 
+## Queue explicit conversational research with the existing worker (2026-12-04)
+
+Recognize clear deferral on public research before the ordinary foreground routes. Return a task receipt once SQLite commits and use the existing LangGraph research search and verified selector steps. Preserve first-party restrictions, resolving a named publisher as a checkpointed step only when a host was not supplied. Reuse the task desk for status and cancellation, and correlate conversation turns to research receipts using existing request IDs so the dashboard can display completed citations after reconnect. Ordinary foreground research keeps its original path.
+
+
 ## Use active table and conversation evidence in the existing router (2026-12-04)
 
 Promote matched numeric headers into the existing table summary while keeping row values out of the routing payload. A historical question needs a measure match and an independently corroborating row reference before the existing local-source correction can redirect it from web to data. Ask for a source when several tables fit. Preserve explicit public research and standalone conversation. Use the bounded prior user questions for elliptical data follow-ups, and use the existing verified quote anchor for a dependent document lookup. Retain the same router and table planner call budgets.
