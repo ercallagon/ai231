@@ -1,5 +1,16 @@
 # Submission checkpoint
 
+## Local candidate after 1.3.18 (2026-12-04, not published, bundled or installed)
+
+The Pi stays on 1.3.18. These changes are committed on local branch `claude/me4-intel-qual` and were checked on a loopback candidate on the Pi.
+
+- **Computed without a model call:** two-workbook baskets with quantities and savings (two wordings, checked against the originals; a partly matched basket is refused) and full prerequisite chains from requirement tables (two targets, checked by an independent word-layout parse).
+- **Branch directory:** two count-plus-lookup questions passed. A capitalized "Square" in a name no longer sends a question to vision, and a pure lookup that the structured-arithmetic protocol rejects now uses the ordinary verified quoting path.
+- **Still failing:** combined document and web answers (now `unsupported_figure` after one retry); filling blank cells in an export (abstains, no fill operation); organization-chart list completeness (not attempted).
+- **Integrated:** XLSX export (23 rows exact), synthetic derived-column CSV (25 rows exact) and a synthetic document-grounded website (worker completed, 3/3 browser checks) passed. GitHub: end-to-end tests with the official MCP binary against a fake GitHub with mock model replies passed (2). No live publication: no repository was authorized.
+- **Tests:** 239 focused tests passed; no full regression.
+- **Before release:** bump the version, run `tests/test_github_task.py` to completion, retest the basket, chain and directory questions after install.
+
 ## Swift 1.3.18 intelligence qualification (2026-12-04)
 
 This replaces the 1.3.17 note, which overstated the CSV and basket fixes. Questions were injected as text; expected values were computed independently from the originals. Corpus evidence stays private and ignored. Physical voice was not tested.
