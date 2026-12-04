@@ -905,6 +905,25 @@ def creates_repository(question, repository):
     return bool(named and CREATES.search(question[:named.start()]))
 
 
+SITE_REPOSITORY = re.compile(
+    r"(?:(?:\bgithub\.com/)|(?:\b(?:repo|repository)\s+(?:(?:called|named)\s+)?[\x22'‘“`]?))"
+    r"([A-Za-z0-9][A-Za-z0-9_.-]{0,99}(?:/[A-Za-z0-9][A-Za-z0-9_.-]{0,99})?)", re.I)
+SITE_REPO_GENERIC = {"a", "an", "and", "as", "assets", "contents", "files", "intact", "is", "on", "or",
+                     "settings", "structure", "the", "to", "unchanged", "with", "without"}
+
+
+def site_repository_mentions(instruction):
+    found = [match[1].rstrip(".").removesuffix(".git") for match in SITE_REPOSITORY.finditer(instruction)]
+    return list(dict.fromkeys(name.lower() for name in found if REPOSITORY_RE.fullmatch(name)
+                              and name.lower() not in SITE_REPO_GENERIC))
+
+
+def explicit_site_publication(question):
+    from .site_task import ASKS_TO_PUBLISH, LOCAL_ONLY
+
+    return bool(ASKS_TO_PUBLISH.search(question) and not LOCAL_ONLY.search(question))
+
+
 def start_task(task, submit):
     """Hand a build or publish request to the durable task worker; the reply says what happens next."""
     if submit is None:
@@ -921,13 +940,22 @@ def start_task(task, submit):
         task.pop("new_repository", None)
     else:
         task["publish"] = bool(task["publish"] and site_task.ASKS_TO_PUBLISH.search(instruction))
+        if task["publish"] and (named := site_repository_mentions(instruction)):
+            if len(named) != 1:
+                return outcome("abstained", "Which repository should receive the site?", "publication_scope_unclear")
+            target = named[0]
+            if "/" in target and creates_repository(instruction, target):
+                return outcome("abstained", "For a new site repository, name it on the connected account.",
+                               "publication_scope_unclear")
+            task["repository"] = target
+            task.pop("new_repository", None)
         for field in ("repository", "new_repository"):
             if (repo := task.get(field)) and not (
                 creates_repository(instruction, repo)
                 or ((task["publish"] or re.search(r"\b(?:edit|change|modify|update|add)\b", instruction, re.I))
                     and re.search(rf"(?<![\w./-])(?:{re.escape(repo)}|"
                                   rf"{re.escape(repo.rpartition('/')[2])}\s+repo(?:sitory)?)"
-                                  rf"(?![\w./-])", instruction, re.I))
+                                  rf"(?![\w/-]|\.[\w])", instruction, re.I))
             ):
                 task.pop(field)
         if (repo := task.get("repository")) and creates_repository(instruction, repo):
@@ -1068,6 +1096,20 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
         route, result = "task_status", answer
     elif (public_query := deferred_research(question)) is not None:
         route, result = "task", start_background_research(db_path, public_query, tasks, web)
+    elif (tasks is not None and analysis.wants_dataset(question)
+          and re.search(r"\b(?:github|repositor(?:y|ies)|repo)\b", question, re.I)
+          and re.search(r"\b(?:publish|push|commit|upload)\b", question, re.I)
+          and not re.search(r"\b(?:not|never|don't|without|instead)\b", question, re.I)
+          and ("md" in analysis.dataset_formats(question) or not re.search(r"\breport\b", question, re.I))
+          and not BUILD_SITE.search(question)):
+        # The dataset worker computes the exports from the index. Preserve the full typed or spoken instruction.
+        route = "agent"
+        result = start_github_task({"kind": "github_task", "instruction": question}, tasks)
+    elif (tasks is not None and DIRECT_BUILD.search(question) and BUILD_SITE.search(question)
+          and site_repository_mentions(question) and not site_dependencies(question)
+          and explicit_site_publication(question)):
+        route = "task"
+        result = start_task({"goal": question, "publish": True, "edit": False, "instruction": question}, tasks)
     elif named_visual or (is_visual_question and (LOCAL_VISUAL.search(question) or visuals or visual_text)):
         # G18: a failed table plan escalated chart OCR to the general agent, bypassing G15's original-pixel
         # verifier. Route local visual questions, including calculated ones, through G15 before any agent route.

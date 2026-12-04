@@ -472,6 +472,11 @@ class Handler:
                 or PurePosixPath(f["path"]).name.lower() in request["goal"].lower())]
         if existing:
             existing = [f for f in existing if f["path"] not in present]
+        retained = set(present) | {file["path"] for file in existing or ()}
+
+        def kept(files):
+            return sorted(retained - {file["path"] for file in files})
+
         evidence = request.get("evidence") or ()
         goal = request["goal"]
         if evidence:
@@ -486,7 +491,7 @@ class Handler:
         if evidence:
             built = built | {"files": checked_files(site_evidence.add_sources(built["files"], evidence, request.get("gaps", ())))}
         report = steps.run("test", lambda: run_tests(steps.job_id, built["files"], self.chromium,
-                                                     built.get("checks"), present),
+                                                     built.get("checks"), kept(built["files"])),
                            done_event="tested", detail=lambda v: {"passed": v["passed"]})
         if not report["passed"]:  # one bounded repair with the concrete failures
             report_checks = built.get("checks")
@@ -497,7 +502,7 @@ class Handler:
                 built = built | {"files": checked_files(site_evidence.add_sources(built["files"], evidence, request.get("gaps", ())))}
             # The repair is judged by the original checks: a model must not relax the tests it failed.
             report = steps.run("retest", lambda: run_tests(steps.job_id, built["files"], self.chromium, report_checks,
-                                                           present))
+                                                           kept(built["files"])))
             if not report["passed"]:
                 raise jobs.TaskError("artifact_test_failed", "; ".join(report["failures"][:3]), retryable=True)
         if evidence:
@@ -521,14 +526,14 @@ class Handler:
                 built = built | {"files": checked_files(site_evidence.add_sources(site_only(built["files"]), evidence,
                                                                                   request.get("gaps", ())))}
                 report = steps.run("retest_evidence", lambda: run_tests(steps.job_id, built["files"], self.chromium,
-                                                                        checks, present))
+                                                                        checks, kept(built["files"])))
                 if not report["passed"]:
                     raise jobs.TaskError("artifact_test_failed", "; ".join(report["failures"][:3]), retryable=True)
                 audit = steps.run("reaudit_evidence", lambda: site_evidence.audit(
                     site_evidence.without_sources(built["files"]), evidence), done_event="artifact_facts_verified")
             report = report | {"evidence": audit}
         materialize(steps.job_id, built["files"])
-        result = {**({"kept": list(present)} if present else {}),
+        result = {**({"kept": kept(built["files"])} if retained else {}),
                   "status": "answered", "summary": built["summary"], "files": built["files"],
                   "manifest": manifest(built["files"]), "tests": report,
                   "artifacts": [{"name": f["path"], "url": f"/api/jobs/{steps.job_id}/files/{f['path']}"}

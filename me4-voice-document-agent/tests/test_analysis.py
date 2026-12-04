@@ -42,6 +42,20 @@ class Analysis(unittest.TestCase):
         self.db = database({"shipments.csv": SHIPMENTS, "depots.csv": DEPOTS})
         self.catalog = tables.catalog(self.db)
 
+    def test_an_explicit_fill_changes_only_blanks_before_derivation(self):
+        db = database({"shipments.csv": ["Parcel,Units", "A,4", "B,", "C,0"]})
+        catalog = tables.catalog(db)
+        proposed = plan(join={"table": "", "column": "", "other_column": "", "type": "inner"},
+                        fill_missing=[{"column": "Units", "value": "2"}], filters=[], measures=[],
+                        derived=[{"name": "Double", "left": "Units", "op": "multiply", "right": "2"}],
+                        group_by=[], columns=["Parcel", "Units", "Double"], sort=[])
+        analysis.check_fills(proposed, "Replace blank Units with 2 and export a CSV.")
+        result = analysis.run(db, catalog, proposed)
+        self.assertEqual(result["rows"], [["A", "4", "8"], ["B", "2", "4"], ["C", "0", "0"]])
+        self.assertEqual(analysis.load(db, catalog[0])[1][1]["Units"], None)
+        with self.assertRaises(analysis.Refused):
+            analysis.check_fills(proposed, "Export the original CSV.")
+
     def test_cross_table_measures_match_an_independent_calculation(self):
         expected = {}
         for i in range(1, 201):

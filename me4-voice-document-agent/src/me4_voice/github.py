@@ -89,6 +89,13 @@ def blob_sha(content):
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
+def file_bytes(file):
+    """Decode trusted generated artifacts and encode ordinary text as UTF-8."""
+    if file.get("encoding") == "base64":
+        return base64.b64decode(file["content"], validate=True)
+    return file["content"].encode()
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -294,12 +301,26 @@ class GitHub:
                              missing_ok=True)
         return value.get("sha") if isinstance(value, dict) else None
 
+    def committed_bytes(self, owner, repo, path, commit):
+        """Fetch the blob at an immutable commit and verify the bytes against its Git object ID."""
+        sha = self.file_sha(owner, repo, path, commit)
+        if not sha:
+            raise GitHubError("push_unverified", f"{path} was missing from the committed tree.", unknown=True)
+        _, blob = self.rest("GET", f"{self.repo_path(owner, repo)}/git/blobs/{quote(sha, safe='')}")
+        try:
+            data = base64.b64decode("".join(blob["content"].split()), validate=True)
+            if blob["encoding"] == "base64" and blob_sha(data) == sha:
+                return data
+        except (ValueError, KeyError, TypeError, AttributeError):
+            pass
+        raise GitHubError("push_unverified", f"{path} did not read back as an intact blob.", unknown=True)
+
     def head(self, owner, repo, branch):
         _, value = self.rest("GET", f"/repos/{quote(owner)}/{quote(repo)}/git/ref/heads/{quote(branch)}")
         return value["object"]["sha"]
 
     def push_files(self, owner, repo, branch, files, message):
-        if self.backend("push_files") == "mcp":
+        if not any(f.get("encoding") for f in files) and self.backend("push_files") == "mcp":
             self.mcp_call("push_files", {"owner": owner, "repo": repo, "branch": branch, "message": message,
                                          "files": [{"path": f["path"], "content": f["content"]} for f in files]})
             return
@@ -309,7 +330,7 @@ class GitHub:
         tree = self.rest("GET", f"{base}/commits/{parent}")[1]["tree"]["sha"]
         entries = []
         for f in files:
-            blob = self.rest("POST", f"{base}/blobs", {"content": base64.b64encode(f["content"].encode()).decode(),
+            blob = self.rest("POST", f"{base}/blobs", {"content": base64.b64encode(file_bytes(f)).decode("ascii"),
                                                        "encoding": "base64"})[1]["sha"]
             entries.append({"path": f["path"], "mode": "100644", "type": "blob", "sha": blob})
         new_tree = self.rest("POST", f"{base}/trees", {"base_tree": tree, "tree": entries})[1]["sha"]

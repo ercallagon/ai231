@@ -453,6 +453,28 @@ class FollowUpTests(unittest.TestCase):
 
 
 class CombinedPeriodTests(unittest.TestCase):
+    def test_mixed_retry_names_the_rejected_figure_and_accepts_cited_arithmetic(self):
+        from me4_voice import grounded
+
+        doc = {"id": "D", "path": "/synthetic/report.md", "locator": "page 1", "text": "The memo counts 43 vans."}
+        page = {"id": "W", "url": "https://public.example/fleet", "text": "The bulletin counts 30 vans."}
+        base = {"abstain": False, "invalid_premise": False, "images": [],
+                "answer": "The local memo counts 43 vans and the bulletin counts 30 vans, a difference of 13.",
+                "quotes": [{"id": row["id"], "quote": row["text"]} for row in (doc, page)]}
+        rejected = base | {"calculation": ""}
+        corrected = base | {"calculation": "43 - 30"}
+        replies = [({"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(row)}}],
+                    "usage": {}}, 1) for row in (rejected, corrected)]
+        with patch.object(grounded.openrouter, "request_completion", side_effect=replies) as model, \
+                patch("me4_voice.index.source_current", return_value=True), \
+                patch.object(research, "names_year", return_value=True), \
+                patch.object(research, "citation_dates", return_value={"date": None}):
+            result, _, _ = research.synthesize("How do the fleet counts compare?", [page], {}, TODAY, documents=[doc])
+        self.assertEqual(result["status"], "answered", result)
+        self.assertIn("figures without support were 13", model.call_args.args[0])
+        self.assertIn("arithmetic in calculation", model.call_args.args[0])
+        self.assertEqual(len(result["sources"]), 2)
+
     def test_mixed_answers_keep_separate_provenance_and_the_quote_year_rule(self):
         import sqlite3
         import tempfile

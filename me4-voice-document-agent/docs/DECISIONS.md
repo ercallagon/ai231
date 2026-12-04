@@ -1,5 +1,15 @@
 # Architecture decisions
 
+## Preserve GitHub targets and verify generated artifact bytes (2026-12-04)
+
+Resolve the intended owner, repository and branch before writes. Any shared repository content write needs an explicit owner/name, a write instruction and GitHub-reported push permission at planning and execution. The existing credential and GitHub branch rules still apply. A new repository defaults to private and may be public when requested explicitly.
+
+Render dataset formats from one computed result. Checkpoint the resulting payloads and operation plan before writes. Continue to use official GitHub MCP for text operations and the Git data REST API for commits containing binary files. Verify the actual bytes at the resulting commit and provide per-file SHA-256 receipts. An unknown ref-update outcome is resolved by reading existing contents before attempting another write.
+
+Bind named site publications to the user's repository even if the model supplies another name. The first live attempt exposed a fallback to a generated repository when a fully qualified name ended a sentence. It published synthetic HTML in an unintended repository. Later attempts covered the intended target with an independent scope check. Repository settings can be verified on their own. A published site requires a built commit and anonymously fetched bytes matching the artifacts.
+
+Use exact cited operands and the existing verifier for mixed-source calculations. Feedback names figures the first attempt could not support and permits the model to supply a verifiable expression. Fill dataset blanks only with a literal replacement present in the current user's instruction.
+
 ## Keep the targeted demonstration fixes (2026-12-04)
 
 Require both named workbook sources and a measured matching key for cross-workbook set and row comparisons. Use exact, case-insensitive set matching and validated Decimal arithmetic. Return a short spoken summary and complete bounded downloads. Pin each new GitHub analytical task to the index selected for its originating turn.

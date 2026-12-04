@@ -18,15 +18,19 @@ repositories, except issues, comments, forks and pull requests on a repository t
 force-pushes, rewrites history, changes visibility, collaborators or security settings, and never runs code it reads.
 """
 
+import hashlib
 import json
 import re
 import sqlite3
 from time import sleep, time
+from urllib.parse import quote
 
 from . import analysis, jobs, openrouter, report, site_evidence
-from .github import OWNER_RE, REPO_RE, TOKEN_SHAPES, GitHub, GitHubError, blob_sha, checked_pages_source
+from .github import OWNER_RE, REPO_RE, TOKEN_SHAPES, GitHub, GitHubError, blob_sha, checked_pages_source, file_bytes
 
 KIND = "github_task"
+DATASET_SLOTS = {"csv": analysis.PLACEHOLDER, "xlsx": "[[SWIFT_DATASET_XLSX]]", "md": "[[SWIFT_DATASET_MARKDOWN]]"}
+EXTERNAL_CONTENT_WRITES = {"write_files", "create_branch"}
 MAX_TEXT, MAX_FILES, MAX_BYTES, MAX_OPERATIONS = 2_000, 12, 200_000, 10
 PATH_SEGMENT = re.compile(r"^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,99}$")
 TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,49}$")
@@ -85,10 +89,11 @@ PLAN_PROMPT = (
     "needs a website or app built, return no operations and say in summary, in one sentence, what is unclear. "
     "Otherwise summary is one sentence describing the plan. When facts.report is present, Swift has already written "
     "and verified that report: commit it with write_files, giving the file the content " + report.PLACEHOLDER +
-    " exactly and nothing else, under the path the instruction names (report.md otherwise). Never write its text. When facts.dataset is "
-    "present, Swift has already computed that CSV: commit it with write_files, giving the file the content " +
-    analysis.PLACEHOLDER + " exactly and nothing else, under the .csv path the instruction names (results.csv "
-    "otherwise). Never write its rows."
+    " exactly and nothing else, under the path the instruction names (report.md otherwise). Never write its text. "
+    "When facts.dataset is present, commit each of its formats exactly once with write_files. Use the specified "
+    "placeholder as the complete file content, and the requested path or results.<format> if unnamed. Never "
+    "write the rows or invent a binary payload. Use the default branch only when the user leaves it unspecified. "
+    "Create private repositories by default and use public only when the user asks for public."
 )
 
 
@@ -157,7 +162,8 @@ def checked_files(files, words):
         if parts[0] == ".git" or (path.startswith(".github/workflows/") and not says(words, ("workflow", "action"))):
             raise ValueError(f"{path} is outside what the instruction asks to change")
         if re.search(r"\.(?:xlsx|xlsm|docx|pptx|pdf|zip|png|jpe?g|gif)$", path, re.I):
-            raise ValueError(f"{path} is a binary file, which Swift cannot publish yet; ask for CSV instead")
+            if not (path.lower().endswith(".xlsx") and content == DATASET_SLOTS["xlsx"]):
+                raise ValueError(f"{path} requires a supported generated binary artifact")
         if TOKEN_SHAPES.search(content):
             raise ValueError(f"{path} contains a credential")
         size += len(content.encode())
@@ -172,9 +178,12 @@ def checked_arguments(op, args, words):
     if op == "create_repository":
         if not REPO_RE.fullmatch(get("name", 100)):
             raise ValueError("create_repository needs a valid name")
-        return {"name": get("name", 100), "private": bool(args.get("private")), "description": get("description", 350)}
+        return {"name": get("name", 100), "private": args.get("private", True), "description": get("description", 350)}
     if op == "write_files":
-        return {"branch": get("branch", 100), "message": get("message", 200) or "Swift: update files",
+        branch = get("branch", 100)
+        if branch and not BRANCH_RE.fullmatch(branch):
+            raise ValueError("write_files needs a valid branch name")
+        return {"branch": branch, "message": get("message", 200) or "Swift: update files",
                 "files": checked_files(args.get("files"), words)}
     if op in {"create_branch", "create_pull_request"}:
         branch = get("branch" if op == "create_branch" else "head", 100)
@@ -259,29 +268,43 @@ def checked_plan(value, request, me, facts):
         args = checked_arguments(op, args, action_words)
         owner, name = full_name(args["name"] if op == "create_repository" else raw.get("repository"), me)
         full = f"{owner}/{name}"
-        named = (named_in(words, full) or named_in(words, name) or full.lower() in in_scope)
+        named_full = named_in(words, full)
+        named_bare = re.search(rf"(?<![\w./-]){re.escape(name)}(?![\w/-]|\.[\w])", words, re.I)
+        named = named_full or full.lower() in in_scope or (owner.lower() == me.lower() and named_bare)
         if op in {"create_repository", "fork_repository"}:
             if not named_in(words, name):
                 raise ValueError(f"the instruction does not name {name}")
         elif full.lower() not in created and not named:
             raise ValueError(f"{full} is not a repository the instruction names")
+        known = next((entry for key, entry in facts.get("repositories", {}).items() if key.lower() == full.lower()), {})
         if owner.lower() != me.lower() and not external_ok:
-            raise ValueError(f"{full} belongs to another account; Swift only changes the connected account's "
-                             "repositories there with issues, comments, forks and pull requests")
+            writes = ("create", "add", "make") if op == "create_branch" else ("write", "commit", "push", "add", "update", "publish")
+            if (op not in EXTERNAL_CONTENT_WRITES or not named_full or not says(action_words, writes) or
+                    re.search(r"\b(?:do not|don't|never|without)\s+(?:write|commit|push|add|create|update|publish)\b",
+                              action_words, re.I) or (known.get("permissions") or {}).get("push") is not True):
+                raise ValueError(f"{full} belongs to another account; content writes require an explicit owner/name "
+                                 "and GitHub-reported push permission")
         if op == "delete_repository" and args["confirm_name"].lower() != name.lower():
             raise ValueError("a deletion must name the exact repository")
         if op == "create_repository":
             if owner.lower() != me.lower():
                 raise ValueError("Swift creates repositories on the connected account only")
-            visibility = "private" if args["private"] else "public"
-            if not says(words, (visibility,)) and not (visibility == "private" and not says(words, ("public",))):
+            choices = set(re.findall(r"\b(public|private)\s+(?:github\s+)?(?:repo|repository)\b", action_words, re.I))
+            choices.update(re.findall(r"\b(?:make|set|keep)\s+(?:it|the (?:repo|repository))\s+(public|private)\b",
+                                      action_words, re.I))
+            choices = {choice.lower() for choice in choices}
+            if len(choices) > 1:
                 raise ValueError("say whether the new repository is public or private")
+            args["private"] = "public" not in choices
         created.add(full.lower())
         if op == "fork_repository":
             created.add(f"{me}/{name}".lower())
         if op == "update_repository" and "name" in args:
             created.add(f"{owner}/{args['name']}".lower())
-        known = (facts.get("repositories") or {}).get(full) or {}
+        if op in EXTERNAL_CONTENT_WRITES:
+            branch = args["branch"]
+            if branch and branch != known.get("default_branch") and not named_in(words, branch):
+                raise ValueError("the requested branch is not named in the instruction")
         if op == "enable_pages":
             if re.search(r"\b(?:do not|don't|never|without)\s+(?:enable|activate|configure|turn on|set up|"
                          r"publish|deploy)\b", action_words, re.I):
@@ -370,21 +393,34 @@ class Executor:
                               "Swift will not change it.")
         return {"url": repo["html_url"], "created": created}
 
-    def write_files(self, full, args):
+    def writable_repo(self, full):
         owner, name, repo = self.repo(full)
+        if owner.lower() != self.me.lower() and (repo.get("permissions") or {}).get("push") is not True:
+            raise GitHubError("repository_push_denied", f"GitHub does not report push permission for {full}.",
+                              permanent=True)
+        return owner, name, repo
+
+    def write_files(self, full, args):
+        owner, name, repo = self.writable_repo(full)
         branch = args["branch"] or repo["default_branch"]
         stale = [f for f in args["files"] if self.github.file_sha(owner, name, f["path"], branch)
-                 != blob_sha(f["content"])]
+                 != blob_sha(file_bytes(f))]
         if stale:
             self.github.push_files(owner, name, branch, stale, args["message"])
-            if still := [f["path"] for f in args["files"] if self.github.file_sha(owner, name, f["path"], branch)
-                         != blob_sha(f["content"])]:
-                raise GitHubError("push_unverified", f"{len(still)} file(s) did not read back as pushed.", unknown=True)
-        return {"url": f"{repo['html_url']}/tree/{branch}", "commit": self.github.head(owner, name, branch),
-                "changed": [f["path"] for f in stale]}
+        commit = self.github.head(owner, name, branch)
+        verified = []
+        for file in args["files"]:
+            path = file["path"]
+            remote = self.github.committed_bytes(owner, name, path, commit)
+            if remote != file_bytes(file):
+                raise GitHubError("push_unverified", f"{path} did not read back as pushed.", unknown=True)
+            verified.append({"path": path, "sha256": hashlib.sha256(remote).hexdigest(),
+                             "url": f"{repo['html_url']}/blob/{commit}/{quote(path)}"})
+        return {"url": f"{repo['html_url']}/tree/{quote(branch)}", "commit": commit,
+                "branch": branch, "files": verified, "changed": [f["path"] for f in stale]}
 
     def create_branch(self, full, args):
-        owner, name, repo = self.repo(full)
+        owner, name, repo = self.writable_repo(full)
         source = args["from_branch"] or repo["default_branch"]
         if self.github.branch(owner, name, args["branch"]) is None:
             self.github.create_branch(owner, name, args["branch"], source)
@@ -550,7 +586,7 @@ def plan_with_model(request, facts):
 
 
 def summary_of(repo):
-    keep = ("id", "full_name", "private", "default_branch", "description", "html_url", "archived", "fork")
+    keep = ("id", "full_name", "private", "default_branch", "description", "html_url", "archived", "fork", "permissions")
     return {k: repo.get(k) for k in keep}
 
 
@@ -611,17 +647,19 @@ class Handler:
             facts = steps.run("read", lambda: self.read(github, request), done_event="repositories_read",
                               detail=lambda v: {"repositories": len(v["repositories"])})
             written = None
-            wants_data = analysis.wants_dataset(request["instruction"])
-            # Excerpts gathered while routing a data-file request are not a request for a prose report.
-            if (evidence := request.get("evidence")) and not (wants_data and "report" not in request["instruction"].lower()):
+            formats = analysis.dataset_formats(request["instruction"])
+            # Computed Markdown uses the same rows as CSV and XLSX. Other reports use verified excerpts.
+            if (evidence := request.get("evidence")) and (not formats or (
+                    "md" not in formats and "report" in request["instruction"].lower())):
                 written = report.build(steps, request["instruction"], evidence, request.get("gaps", ()))
                 facts = facts | {"report": {"verified": True, "excerpts": written["excerpts"]}}
             data = None
-            if wants_data:
+            if formats:
                 data = steps.run("analysis", lambda: computed_dataset(
                     steps.worker.path, request["instruction"], request.get("document_index")),
                                  done_event="analysis_computed", detail=lambda v: {"rows": v["rows"]})
-                facts = facts | {"dataset": {"computed": True, "rows": data["rows"], "columns": data["columns"]}}
+                facts = facts | {"dataset": {"computed": True, "rows": data["rows"], "columns": data["columns"],
+                                             "formats": {kind: DATASET_SLOTS[kind] for kind in formats}}}
             proposed = steps.run("plan", lambda: self.planner(request, facts), done_event="planned")
             try:
                 plan = checked_plan(proposed, request, facts["account"], facts)
@@ -634,14 +672,27 @@ class Handler:
                         if TOKEN_SHAPES.search(written["markdown"]):
                             raise ValueError("the report contains a credential")
                         slot["content"] = written["markdown"]
-                if data and plan["operations"]:
-                    slots = [f for o in plan["operations"] if o["op"] == "write_files" for f in o["arguments"]["files"]
-                             if f["content"].strip() == analysis.PLACEHOLDER]
-                    if len(slots) != 1 or not slots[0]["path"].lower().endswith(".csv"):
-                        raise ValueError("the plan did not commit the computed CSV exactly once to a .csv file")
-                    if TOKEN_SHAPES.search(data["csv"]):
+                for op in plan["operations"]:
+                    if op["op"] != "write_files":
+                        continue
+                    files = op["arguments"]["files"]
+                    if len({f["path"] for f in files}) != len(files):
+                        raise ValueError("the plan writes the same path more than once in a commit")
+                files = [f for op in plan["operations"] if op["op"] == "write_files" for f in op["arguments"]["files"]]
+                for kind, placeholder in DATASET_SLOTS.items():
+                    slots = [f for f in files if f["content"].strip() == placeholder]
+                    if not slots and (kind not in formats or not plan["operations"]):
+                        continue
+                    if kind not in formats or len(slots) != 1 or not slots[0]["path"].lower().endswith("." + kind):
+                        raise ValueError(f"the plan must commit the requested {kind.upper()} artifact exactly once")
+                    content = data.get(kind)
+                    if not content:
+                        raise ValueError(f"the computed {kind.upper()} artifact is unavailable")
+                    if TOKEN_SHAPES.search(content):
                         raise ValueError("the computed data contains a credential")
-                    slots[0]["content"] = data["csv"]
+                    slots[0]["content"] = content
+                    if kind == "xlsx":
+                        slots[0]["encoding"] = "base64"
             except ValueError as error:
                 raise jobs.TaskError("plan_refused", f"Nothing was changed: {error}.", retryable=False) from None
             if not plan["operations"]:
@@ -665,13 +716,14 @@ class Handler:
             raise jobs.TaskError(error.code, github.redact(error), retryable=not error.permanent and error.code not in {
                 "repository_visibility_mismatch", "name_taken", "pull_closed", "pull_missing", "issue_missing",
                 "repository_missing"}) from None
-        links = [r["url"] for r in receipts if r.get("url")]
+        links = list(dict.fromkeys([r["url"] for r in receipts if r.get("url")] +
+                                   [f["url"] for r in receipts for f in r.get("files", ())]))
         done = "; ".join(("GitHub Pages configuration verified" if r.get("publication_status") == "configuration_verified"
                           else r["action"]) + (f" ({r['url']})" if r.get("url") else "") for r in receipts)
         return {**({"report": {k: written[k] for k in ("cited", "excerpts", "revised")}} if written else {}),
                 **({"dataset": {k: data[k] for k in ("rows", "columns", "notes")}} if data else {}),
                 "status": "answered", "answer": f"Done and verified on GitHub: {done}." + (
-                    f" The CSV holds {data['rows']} computed rows. {' '.join(data['notes'])}".rstrip() if data else ""),
+                    f" The exports hold {data['rows']} computed rows. {' '.join(data['notes'])}".rstrip() if data else ""),
                 "summary": plan["summary"],
                 "receipts": receipts, "links": links,
                 "artifacts": [{"name": url.removeprefix("https://github.com/"), "url": url} for url in links],

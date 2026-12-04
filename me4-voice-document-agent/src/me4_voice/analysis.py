@@ -107,6 +107,7 @@ PLAN_SCHEMA = _object(
     join=_object(table=TEXT, column=TEXT, other_column=TEXT, type={"type": "string", "enum": ["inner", "left", "intersection"]}),
     derived=_list(_object(name=TEXT, left=TEXT, op={"type": "string", "enum": list(ARITHMETIC)}, right=TEXT)),
     filters=_list(_object(column=TEXT, op={"type": "string", "enum": list(tables.FILTER_OPS)}, value=TEXT)),
+    fill_missing=_list(_object(column=TEXT, value=TEXT)),
     group_by=_list(TEXT),
     measures=_list(_object(op={"type": "string", "enum": list(MEASURES)}, column=TEXT, name=TEXT)),
     columns=_list(TEXT),
@@ -135,7 +136,9 @@ PLAN_PROMPT = (
     "For a total over several named items, filter the name with one eq per item and use sum measures. "
     "For a basket priced in two workbooks, inner join on the item name, filter only the main table's name column, "
     "derive each row's price difference, and sum both prices and that difference so the saving is stated. "
-    "To test for a blank cell, filter eq with an empty value."
+    "To test for a blank cell, filter eq with an empty value. For an explicitly requested literal replacement "
+    "of blank cells, set fill_missing to [{column, value}], using the exact column and replacement the user gave. "
+    "This fills blank output data before derived columns and filters. Otherwise use an empty fill_missing list."
     " Examples are only a sample: filter on a name the request states even when no example shows it."
     " Ignore the parts of the request about files, repositories or publishing; plan only the data it asks for.")
 
@@ -312,7 +315,8 @@ def ordered(rows, sort):
 def run(db, catalog, plan, today=None):
     """{columns, rows, notes, sources} for a validated plan, or Refused. Every result row is returned."""
     today = today or date.today()
-    if not isinstance(plan, dict) or set(plan) != set(PLAN_SCHEMA["required"]) or plan["abstain"]:
+    required = set(PLAN_SCHEMA["required"]) - {"fill_missing"}
+    if (not isinstance(plan, dict) or set(plan) - {"fill_missing"} != required or plan["abstain"]):
         raise Refused("The indexed tables cannot answer that exactly.")
     by_id = {t["id"]: t for t in catalog}
     base, join = by_id.get(plan["table"]), plan["join"]
@@ -342,6 +346,16 @@ def run(db, catalog, plan, today=None):
         notes.append(note)
     else:
         rows = load(db, base)
+    for fill in plan.get("fill_missing", ()):
+        column, value = fill["column"], fill["value"]
+        if column not in types or not isinstance(value, str) or not value.strip() or value == ooxml.UNAVAILABLE:
+            raise Refused("A blank-cell fill requires an existing column and a nonempty literal replacement.")
+        if types[column] == "number" and tables.number(value) is None:
+            raise Refused(f"The replacement for {column} must be numeric.")
+        for _, row in rows:
+            if row[column] is None or not row[column].strip():
+                row[column] = value
+                counted[f"{column}: blank cells filled with {value}"] += 1
     for item in plan["derived"]:
         if not item["name"] or item["name"] in types:
             raise Refused("A derived column needs a new name.")
@@ -607,6 +621,23 @@ def check_condition(plan, question):
         raise Refused("The request keeps only rows meeting a condition. Derive the difference and filter on it.")
 
 
+FILL_REQUEST = re.compile(r"\b(?:fill|replace|substitute|set|populate|impute|change)\w*\b[^.!?]{0,90}"
+                          r"\b(?:blank|empty|missing|null)\w*\b[^.!?]{0,90}\b(?:with|to|as|by)\s+([^!?;\n]+)", re.I)
+
+
+def check_fills(plan, question):
+    if not isinstance(plan, dict) or plan.get("abstain"):
+        return
+    match = FILL_REQUEST.search(question)
+    fills = plan.get("fill_missing", ())
+    if match and not fills:
+        raise Refused("The request includes a blank-cell replacement. Return its column and literal value.")
+    for fill in fills:
+        value = fill["value"]
+        if not match or not value or not re.search(rf"(?<!\w){re.escape(value)}(?!\w)", match[1], re.I):
+            raise Refused("Use only a replacement value the user explicitly requested for blank cells.")
+
+
 def analyze(db, question):
     """(plan, result, usage). One planning call, with one retry that states why the first plan was refused."""
     catalog = tables.catalog(db)
@@ -644,6 +675,7 @@ def analyze(db, question):
             plan = json.loads(choice["message"]["content"]) if choice["finish_reason"] == "stop" else None
             validate_scope(plan, offered, required, candidates, question)
             check_condition(plan, question)
+            check_fills(plan, question)
             result = run(db, offered, plan)
             used = {s["path"] for s in result["sources"]}
             check_sources(t for t in offered if t["path"] in used)
@@ -657,21 +689,59 @@ def analyze(db, question):
     raise error
 
 
+def dataset_formats(instruction):
+    csv, computation = DATASET
+    if not computation.search(instruction) and not EXPORT_REQUEST.search(instruction):
+        return ()
+    formats = []
+    if csv.search(instruction):
+        formats.append("csv")
+    if WORKBOOK_REQUEST.search(instruction):
+        formats.append("xlsx")
+    if formats and re.search(r"\bmarkdown\b|\.md\b", instruction, re.I):
+        formats.append("md")
+    return tuple(formats)
+
+
 def wants_dataset(instruction):
-    return all(pattern.search(instruction) for pattern in DATASET)
+    return bool(dataset_formats(instruction))
 
 
 def dataset(db_path, instruction):
     """The complete CSV a durable task commits, computed here from the indexed tables."""
     with closing(sqlite3.connect(Path(db_path).resolve(strict=True).as_uri() + "?mode=ro", uri=True)) as db:
         plan, result, usage = analyze(db, instruction)
-    content = to_csv(result)
     if not result["rows"]:
         raise Refused("The analysis returned no rows, so there is no file to publish.")
-    if len(content.encode()) > DATASET_MAX_BYTES:
-        raise Refused(f"The complete CSV is over {DATASET_MAX_BYTES // 1000} KB. Narrow the request; Swift will not "
-                      "publish a partial file.")
-    return {"csv": content, "rows": len(result["rows"]), "columns": result["columns"], "notes": result["notes"],
+    from .github import TOKEN_SHAPES
+
+    if any(TOKEN_SHAPES.search(str(value)) for row in [result["columns"], *result["rows"]] for value in row):
+        raise Refused("The computed data contains a credential.")
+    formats = dataset_formats(instruction)
+    artifacts = {}
+    if "csv" in formats:
+        artifacts["csv"] = to_csv(result)
+    if "xlsx" in formats:
+        workbook = to_workbook(result)
+        if len(workbook) > DATASET_MAX_BYTES:
+            raise Refused("The workbook is too large to publish in full. Narrow the request.")
+        artifacts["xlsx"] = b64encode(workbook).decode("ascii")
+    if "md" in formats:
+        from html import escape
+
+        def markdown_row(values):
+            cells = [escape(str(value if value is not None else "")).replace("|", "&#124;")
+                     .replace("\r", "").replace("\n", " ") for value in values]
+            return "| " + " | ".join(cells) + " |"
+
+        artifacts["md"] = "\n".join([
+            "# Analysis results", "", f"{len(result['rows']):,} computed rows.", "",
+            markdown_row(result["columns"]), markdown_row(["---"] * len(result["columns"])),
+            *(markdown_row(row) for row in result["rows"]), ""
+        ])
+    if any(len(content.encode()) > DATASET_MAX_BYTES for kind, content in artifacts.items() if kind != "xlsx"):
+        raise Refused("A complete dataset export is too large to publish. Narrow the request.")
+    return {**artifacts, "rows": len(result["rows"]), "columns": result["columns"], "notes": result["notes"],
             "plan": plan, "usage": usage}
 
 

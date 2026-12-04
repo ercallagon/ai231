@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from me4_voice import agent, analysis, github_task
@@ -19,3 +21,26 @@ def test_a_listing_csv_for_github_is_computed_not_written_by_the_planner():
 def test_a_binary_artifact_is_refused_instead_of_written_as_text():
     with pytest.raises(ValueError, match="binary"):
         github_task.checked_files([{"path": "out/results.xlsx", "content": "a,b"}], "commit a workbook")
+
+
+def test_typed_website_uses_the_users_full_repository_even_when_the_model_drops_it():
+    submitted = []
+    question = ("Build a static website. Keep existing repository files intact. "
+                "Publish it to GitHub Pages in the existing public repository octo/warehouse.")
+    result = agent.start_task({"instruction": question, "goal": "Build an index page",
+                               "publish": True, "edit": False, "repository": "index-site"},
+                              lambda task: submitted.append(task) or
+                              {"id": "st-synthetic", "kind": "site_task", "status": "queued"})
+    assert result["task"]["kind"] == "site_task"
+    assert submitted[0]["repository"] == "octo/warehouse"
+
+
+def test_public_input_does_not_make_a_new_repository_public():
+    args = {"name": "fixture", "private": False}
+    operation = {"op": "create_repository", "repository": "fixture", "arguments": json.dumps(args)}
+    request = github_task.validate_request({"instruction": "Create a repository called fixture with public data."})
+    plan = github_task.checked_plan({"operations": [operation]}, request, "me", {})
+    assert plan["operations"][0]["arguments"]["private"] is True
+    request["instruction"] = "Create a public GitHub repository named fixture."
+    assert github_task.checked_plan({"operations": [operation]}, request, "me", {})["operations"][0]["arguments"][
+        "private"] is False

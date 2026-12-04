@@ -156,7 +156,7 @@ function docCitation(source) {
   const name = String(source.path || "").split("/").pop();
   const kind = { pixels: "visual reading of the original image", ocr: "text read by OCR" }[source.evidence_kind];
   return el("div", { class: "cite" }, el("div", { class: "loc", text: `${name} · ${source.locator}${kind ? ` · ${kind}` : ""}` }),
-    source.quote ? el("blockquote", { text: source.quote }) : null, el("div", { class: "path", text: source.path }));
+    source.quote ? el("blockquote", { text: source.quote }) : null);
 }
 
 function webCitation(source) {

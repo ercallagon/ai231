@@ -49,7 +49,7 @@ class FakeGitHub:
 
     def files_at(self, repo, branch=None):
         refs = self.repos[repo]["refs"]
-        head = refs.get(branch) or refs[self.repos[repo]["default_branch"]]
+        head = refs.get(branch) or (branch if branch in self.commits else refs[self.repos[repo]["default_branch"]])
         return self.trees[self.commits[head]["tree"]]
 
     def handler(self):
@@ -388,7 +388,8 @@ class FakeGitHub:
                 "owner": {"login": full.split("/")[0]}, "private": repo["private"],
                 "default_branch": repo["default_branch"], "html_url": f"https://github.example/{full}",
                 "description": repo.get("description"), "homepage": repo.get("homepage"),
-                "archived": repo.get("archived", False), "fork": repo.get("fork", False)}
+                "archived": repo.get("archived", False), "fork": repo.get("fork", False),
+                "permissions": repo.get("permissions", {})}
 
     def writes(self):
         return [(m, p) for m, p, *_ in self.log if m != "GET"]

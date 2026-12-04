@@ -127,8 +127,6 @@ class GitHubTaskTests(unittest.TestCase):
                 {"path": "config.txt", "content": "token " + TOKEN}]}), "contains a credential"),
             ("Add a file to site", ("write_files", "site", {"branch": "", "message": "m", "files": [
                 {"path": ".github/workflows/x.yml", "content": "on: push"}]}), "outside what the instruction asks"),
-            ("Create a repository called fresh", ("create_repository", "fresh", {"name": "fresh", "private": False}),
-             "public or private"),
             ("Close issue 3 in site", ("close_issue", "site", {"number": 0}), "number from the facts"),
         ]
         for instruction, operation, reason in cases:
@@ -189,6 +187,42 @@ class GitHubTaskTests(unittest.TestCase):
         job = self.run_worker(planner)
         self.assertEqual(job["status"], "completed", job["error"])
         self.assertEqual(len(self.fake.repos["swift-test/site"]["issues"]), 1)
+
+    def test_generated_binary_is_durable_after_an_unknown_ref_update(self):
+        import base64
+        import hashlib
+
+        self.fake.add_repo("swift-test/site")
+        self.fake.faults = {("PATCH", "/repos/swift-test/site/git/refs/heads/main"): 1}
+        data = b"PK\x03\x04\x00\xff"
+        planner = Planner(("write_files", "site", {"files": [
+            {"path": "out/results.xlsx", "content": github_task.DATASET_SLOTS["xlsx"]},
+            {"path": "out/results.csv", "content": github_task.DATASET_SLOTS["csv"]}]}))
+        with patch.object(github_task, "computed_dataset", return_value={
+                "csv": "Value\n3\n", "xlsx": base64.b64encode(data).decode(), "rows": 1,
+                "columns": ["Value"], "notes": []}) as compute:
+            job = self.start("Export the dataset as CSV and XLSX and commit to the site repository", planner)
+            self.assertEqual(job["status"], "failed", job)
+            jobs.retry(self.db, self.job_id)
+            job = self.run_worker(planner)
+            self.assertEqual(compute.call_count, 1)
+        self.assertEqual(job["status"], "completed", job.get("error"))
+        self.assertEqual(len(planner.seen), 1)
+        receipt = job["result"]["receipts"][0]
+        self.assertEqual(receipt["changed"], [])
+        self.assertEqual(receipt["files"][0]["sha256"], hashlib.sha256(data).hexdigest())
+        self.assertEqual(self.fake.blobs[self.fake.files_at("swift-test/site")["out/results.xlsx"]], data)
+
+    def test_organization_content_write_requires_explicit_scope_and_push_permission(self):
+        repo = self.fake.add_repo("octo/lib")
+        operation = ("write_files", "octo/lib", {"files": [{"path": "docs/notes.md", "content": "Synthetic."}]})
+        denied = self.start("Commit docs/notes.md to octo/lib", Planner(operation))
+        self.assertEqual(denied["error"]["code"], "plan_refused")
+        repo["permissions"] = {"push": True}
+        read_intent = self.start("Show the contents of docs/notes.md in octo/lib", Planner(operation))
+        self.assertEqual(read_intent["error"]["code"], "plan_refused")
+        permitted = self.start("Commit docs/notes.md to octo/lib", Planner(operation))
+        self.assertEqual(permitted["status"], "completed", permitted.get("error"))
 
     def test_deleting_always_waits_for_approval_and_must_name_the_exact_repository(self):
         self.fake.add_repo("swift-test/scratch-demo")

@@ -25,7 +25,7 @@ import json
 import re
 from time import perf_counter
 
-from . import agent, openrouter, research, report
+from . import agent, analysis, openrouter, research, report
 
 MAX_ROUNDS, MAX_TOOL_CALLS, MAX_SECONDS, MAX_TOKENS = 8, 12, 90, 80_000
 PARALLEL_SEARCHES = 4
@@ -418,7 +418,8 @@ class Loop:
                 return {"error": "Refused: this turn already queued its task."}
             task = {"kind": "github_task", "instruction": question}
             evidence = [s for s in self.sources if s.get("quote") and s.get("path")]
-            if report.ASKED.search(question) and (evidence or report.OWN_DOCUMENTS.search(question)):
+            if (report.ASKED.search(question) and (evidence or report.OWN_DOCUMENTS.search(question))
+                    and "md" not in analysis.dataset_formats(question)):
                 # The report is written by the worker from this turn's verified excerpts only.
                 if not evidence:
                     return {"error": "Refused: search the documents first, so the report has verified excerpts."}

@@ -431,26 +431,30 @@ def stated_expression(calculation):
     return left.strip()
 
 
-def figures_supported(answer, verdict):
-    """Every figure in the answer is supported, the calculation's result (at the answer's precision), or a pixel
-    reading from a named image (chart values are not in the text)."""
+def unsupported_figures(answer, verdict):
+    """Find figures missing quoted, calculated or original-pixel support."""
     if verdict["pixels"]:
-        return True
+        return []
     for phrase in sorted(verdict.get("context") or (), key=len, reverse=True):  # whole cited locators and dates
         answer = re.sub(rf"(?<![\w.,]){re.escape(phrase).replace(r'\ ', r'\s+')}(?![\w]|[.,]\d)", " ", answer,
                         flags=re.I)
-    for figure in figures(answer) - verdict["allowed"]:
-        if verdict["calculated"] is None:
-            return False
+    unsupported = []
+    for figure in sorted(figures(answer) - verdict["allowed"]):
         try:
             value = Decimal(figure)
-        except InvalidOperation:
-            return False
-        exponent = value.as_tuple().exponent
-        places = -exponent if isinstance(exponent, int) and exponent < 0 else 0
-        if abs(verdict["calculated"].quantize(Decimal(1).scaleb(-places)) - value) > Decimal(1).scaleb(-places) / 2:
-            return False
-    return True
+            places = min(0, value.as_tuple().exponent)
+            precision = Decimal(1).scaleb(places)
+            if verdict["calculated"] is not None and abs(
+                    verdict["calculated"].quantize(precision) - value) <= precision / 2:
+                continue
+        except (InvalidOperation, TypeError):
+            pass
+        unsupported.append(figure)
+    return unsupported
+
+
+def figures_supported(answer, verdict):
+    return not unsupported_figures(answer, verdict)
 
 
 BOUND = re.compile(r"(?:(?<!\w)(?:up to|at least|at most|about|around|approximately|roughly|nearly|almost|more than|"
@@ -631,7 +635,7 @@ def without_document_names(text, paths):
 
 
 def answer(question, evidence, *, context="", premise=False, max_tokens=1200, style="short", compare_sources=False,
-           guidance="", max_attempts=2, quote_match=None, effort=None, asked=None):
+           guidance="", max_attempts=2, quote_match=None, effort=None, asked=None, retry_reasons=None):
     """Verified short answer: {"status", "answer", "sources", "reason", "usage", "model_requests", "replies"}, where
     replies are the parsed model replies (None when unparseable), for offline re-verification.
     max_tokens counts reasoning: 7 of 50 held-out e2e calls reasoned for 488-672 tokens, and 3 were cut off at the
@@ -678,8 +682,8 @@ def answer(question, evidence, *, context="", premise=False, max_tokens=1200, st
         claims = without_document_names(text, {evidence.passages[source["id"]]["document"]
                                                for source in verdict["sources"] if source["evidence_kind"] == "text"}
                                         ) if verdict and compare_sources else text
-        if verdict and not figures_supported(claims, verdict):
-            verdict, reason, detail = None, "unsupported_figure", {"answer": text[:160]}
+        if verdict and (figures_missing := unsupported_figures(claims, verdict)):
+            verdict, reason, detail = None, "unsupported_figure", {"answer": text[:160], "figures": figures_missing[:4]}
         if verdict and (dropped := dropped_bounds(text, [source["quote"] for source in verdict["sources"]
                                                          if "quote" in source])):
             verdict, reason, detail = None, "dropped_qualifier", {"figures": dropped[:4]}
@@ -693,9 +697,11 @@ def answer(question, evidence, *, context="", premise=False, max_tokens=1200, st
             return {"status": "answered", "answer": text, "sources": verdict["sources"], "reason": None,
                     "usage": usages, "model_requests": attempt + 1, "replies": replies}
         rejections.append({"reason": reason, **(detail or {})})
-        if reason == "insufficient_evidence":
-            break  # an honest abstention is final
+        if reason == "insufficient_evidence" or (retry_reasons is not None and reason not in retry_reasons):
+            break
         named = (f": {detail['quote']!r} is not exact text of {detail['id']}" if (detail or {}).get("quote") else "")
+        if reason == "unsupported_figure":
+            named = ": figures without support were " + ", ".join(detail["figures"])
         feedback = (f"Your previous reply was rejected ({reason}{named}). Copy each quote exactly as written, with "
                     "no corrections; write ... only for words or cells skipped within one sentence or table row. For a "
                     "table value, quote its row label ... the value from that same row. Put every derived figure's "

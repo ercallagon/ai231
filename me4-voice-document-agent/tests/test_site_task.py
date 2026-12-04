@@ -384,6 +384,16 @@ class SiteTaskTests(unittest.TestCase):
         gh.GitHub(TOKEN, api=os.environ["ME4_GITHUB_API"], mcp_command="").push_files(
             "swift-test", name, "main", files, message)
 
+    def test_a_rebuild_can_link_to_an_existing_file_it_leaves_in_place(self):
+        self.seed("existing-notes", [{"path": "notes.md", "content": "# Original notes"}])
+        job_id = self.submit(goal="Build a site with a link to the existing notes",
+                             source_repository="swift-test/existing-notes", publish=False)
+        generator = Generator([{"path": "index.html", "content": '<a href="notes.md">Notes</a>'}])
+        self.run_worker(site_task.Handler(generator=generator, poll_s=0, polls=2))
+        job = jobs.get(self.db, job_id)
+        self.assertEqual(job["status"], "completed", job.get("error"))
+        self.assertIn("notes.md", job["result"]["kept"])
+
     def test_a_rebuild_never_overwrites_a_kept_report_even_when_the_model_returns_one(self):
         kept = REPORT_MARKER + "\n# Verified report\n"
         self.seed("notes-report", [{"path": "report.md", "content": kept}])
