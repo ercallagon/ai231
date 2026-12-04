@@ -2,6 +2,9 @@
 
 ## Swift 1.3.16 demonstration qualification (2026-12-04)
 
+- Published runtime `cb70efccf32f` and installed it with the standard verified updater and Pi installer. The installed API passed the complete cross-workbook overlap smoke against independent originals. Existing uploads, indexes, credentials and TLS identity were retained. The dashboard and worker share the authoritative upload index, boot startup remains off, echo cancellation is enabled, and Swift 1.3.15 is retained for rollback.
+- Pi GPIO on, off and status were verified with GPIO readback, and the original light state was restored. The first short timer stayed active past its due time during the update start. The isolated physical clock test passed, and a manual stop and start recovered normal operation. A fresh authenticated run created, cancelled and completed timers with matching durable receipts. Physical spoken confirmation remains with the owner.
+
 - The authenticated Pi turn path used two complete indexed sheets for natural-language overlap and price-ranking requests. An independently generated synthetic pair returned every shared item, and a forced one-sided plan was rejected. The absolute-price check distinguished directionless gaps from explicitly directional comparisons.
 - A 25-row synthetic derived-data request returned matching CSV and Excel results. Every computed value was checked independently. The Pi also built and served a synthetic document-grounded website from the durable worker. Its single Chromium run passed all three checks.
 - The owner-authorized live corpus was independently checked on the Pi, covering direct QA, a follow-up, spreadsheet counts and aggregation, overlap, directional and absolute price ranking, hierarchy, direct prerequisites and a cross-document prose synthesis. Raw replies and all corpus-derived measurements stay in private ignored evidence.
