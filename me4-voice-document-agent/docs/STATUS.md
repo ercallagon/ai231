@@ -1,10 +1,14 @@
 # Submission checkpoint
 
+## Frozen 1.3.21 WSL benchmark subset (2026-12-05)
+
+The recovered laptop environment ran the exact `2e6b1df226e4` adapter. Offline warm hybrid retrieval matched all 533 prior top-10 lists, with pooled nDCG@10 of 56.31% and Recall@10 of 60.62%. On 24 predeclared matched development IDs per answer mode, 1.3.21 scored 21/24 Gold and 16/24 end to end, against 20/24 and 13/24 in the original baseline. End-to-end p50 and p90 were 3.95 s and 6.05 s. OpenRouter spend was $0.16901 including the CRB judge. The full official class-v1 run and CRAG remain open. [Results and method](EVALUATION.md#frozen-1321-benchmark-subset-on-wsl-2026-12-05)
+
 ## Overnight evaluation and handoff (2026-12-05)
 
 The frozen Swift 1.3.21 release (`2e6b1df226e4`) remains the demonstration build; its protected 1.3.20 rollback and installed configuration are preserved. The 2026-12-04 Pi acceptance and focused candidate results are curated in [EVALUATION.md](EVALUATION.md). These are release acceptance checks, not a scored academic benchmark.
 
-The official class-v1 benchmark was not run. The evaluation host has the `me4-rag-bench` source but no installed `crb` runtime, release dependency environment, BGE-small asset, or configured provider credentials. A full official run is estimated above this task's $0.75 inference ceiling before judge costs. No new provider calls, Tavily searches, Pi contact, bundle build or runtime change was made. Historical scored panels remain tied to their recorded revisions and are not attributed to 1.3.21.
+The official class-v1 benchmark was not run. The overnight evaluation host had the `me4-rag-bench` source but lacked an installed `crb` runtime, release dependency environment, BGE-small asset, or configured provider credentials. A full official run is estimated above this task's $0.75 inference ceiling before judge costs. No new provider calls, Tavily searches, Pi contact, bundle build or runtime change was made. Historical scored panels remain tied to their recorded revisions and are not attributed to 1.3.21.
 
 The report and core documentation now make the release state, evidence labels, exact models, source boundaries, publication verification and remaining physical voice/benchmark gates explicit. Keep 1.3.21 for the demonstration; do not promote an untested runtime change. The formal benchmark, physical voice measures and optional PDF/DOCX/JSON export formats remain follow-up work.
 

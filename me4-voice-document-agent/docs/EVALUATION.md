@@ -12,9 +12,9 @@
 
 Swift 1.3.21 is installed on the demonstration Raspberry Pi and passed a compact release acceptance covering real professor-corpus lookups, filtered export, current web research and contextual follow-up, stock retrieval, a mixed document/web answer, research publication with verified remote artifacts, a timer, and a GPIO action. Those results establish that the tested workflows operate on the release path; they are not a formal accuracy benchmark. The injected-text checks do not qualify physical voice performance.
 
-The official ME4 class RAG benchmark has **not** been run. The repository contains earlier, carefully labeled benchmark rounds on other revisions, but this environment lacks a usable benchmark runtime, the release's BGE-small asset, and provider credentials. The full official protocol also exceeds the overnight inference ceiling before judge costs. This report therefore separates historical benchmark measurements from 1.3.21 acceptance evidence and does not assign the release an academic score.
+The frozen Swift 1.3.21 runtime now has a scored WSL benchmark subset. It reproduced all 533 historical top-10 retrieval rankings and scored 21/24 fully correct with gold evidence and 16/24 end to end. The matched baseline scored 20/24 and 13/24, respectively. The full official class-v1 run remains open.
 
-The recommended demonstration build remains 1.3.21. No runtime changes, dependency changes, Pi updates, or new paid provider calls were made in this evaluation pass.
+The recommended demonstration build remains 1.3.21. The benchmark used cached public evaluation packs and an isolated copy of the release code.
 
 ## System and evaluation method
 
@@ -61,6 +61,50 @@ These compact live checks were run on a release-shaped pre-install candidate on 
 | Weekly research followed by GitHub publication | Completed in 28.14 s; public scope, requested branch, immutable commit, exact report bytes and five citations were verified remotely. | Public research only; artifact is linked above. |
 | Stock quote on release-shaped laptop runtime | Partial: Nasdaq returned HTTP 403 on the pinned laptop path. The later installed Pi acceptance passed NVIDIA and AMD using its actual runtime; the web snapshot fallback remains explicitly freshness-limited. | Edge availability differed by runtime/network; Python version alone was not established as the cause. |
 
+## Frozen 1.3.21 benchmark subset on WSL (2026-12-05)
+
+The frozen release was measured on the complete HR and Computer Science retrieval axis and on a predeclared answer subset of 24 questions. Each answer question ran in both Gold and end-to-end modes. The two answer modes used the same IDs as each other and the matched rows from the earlier `me4-baseline-dev1` panel. This is a development comparison with prior exposure to the question IDs. It supports paired comparisons for this sample.
+
+| Offline retrieval pack | Questions | nDCG@10 | Recall@10 | p50 / p90 / max |
+| --- | ---: | ---: | ---: | ---: |
+| HR | 318 | 53.33% | 58.09% | 37 / 44 / 1,817 ms |
+| Computer Science | 215 | 60.72% | 64.37% | 89 / 122 / 210 ms |
+| Pooled, weighted by question count | 533 | 56.31% | 60.62% | 43 / 106 / 1,817 ms |
+
+All 533 top-10 lists matched the frozen baseline, down to their order. The run reused verified warm FTS5 and BGE indexes. The maximum was the first query in the process. Runtime measurements exclude indexing. Retrieval required zero provider calls.
+
+| Matched development panel | Fully correct | Partial | Incorrect | Abstentions | Answer p50 / p90 / max |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Gold, baseline `f5038c7` | 20/24 | 2 | 2 | 1 | 4.89 / 14.02 / 20.97 s |
+| Gold, candidate `9a4f062` | 20/24 | 2 | 2 | 1 | 5.22 / 9.11 / 28.61 s |
+| Gold, **1.3.21** | **21/24 (87.5%)** | 2 | 1 | 1 | 2.87 / 6.52 / 16.23 s |
+| End to end, baseline `f5038c7` | 13/24 | 6 | 5 | 1 | 3.21 / 6.78 / 8.26 s |
+| End to end, candidate `9a4f062` | 15/24 | 4 | 5 | 3 | 5.74 / 10.72 / 11.37 s |
+| End to end, **1.3.21** | **16/24 (66.7%)** | 4 | 4 | 2 | 3.95 / 6.05 / 9.56 s |
+
+Abstentions are included in Incorrect. In 1.3.21, the Gold abstention was a verification refusal and the two end-to-end abstentions reported insufficient evidence. The other two end-to-end Incorrect grades were released answers. The panel contains answerable document questions, so its abstentions measure withheld answers on answerable questions. CRAG and unanswerable-case calibration remain open.
+
+Relative to the original baseline, Gold gained two full credits and lost one. End to end gained three and lost none. Relative to `9a4f062`, both axes gained one full credit net. Historical timings are recorded observations. The original baseline used the HTTP harness and some `9a4f062` rows reused earlier evidence, so latency differences are descriptive. The correctness differences are also descriptive on this small, previously used panel.
+
+| 1.3.21 citation check | Gold | End to end |
+| --- | ---: | ---: |
+| Cited page IDs present in supplied evidence | 70/70 | 61/61 |
+| Cited pages with positive graded relevance | 70/70 | 44/61 |
+| Answered questions with at least one graded relevant citation | 23/23 | 21/22 |
+| Text quote spans found in original page Markdown | 291/293 | 277/279 |
+
+Quote matching applies Unicode normalization, case folding and whitespace collapse. Four spans did not match under that procedure. Graded relevance helps compare runs: the original baseline had 40/62 relevant end-to-end citations and `9a4f062` had 44/62. A page absent from the relevance set can still support a claim. The evaluation measured source identity, relevance and quote presence. Claim-level entailment was not independently judged.
+
+OpenRouter billed approximately **$0.16901** across **79 system inference requests ($0.02675)** and **48 judge requests ($0.14226)**. The ledger peaked at **$0.22907** including in-flight reserves and recorded zero unsettled requests. All 48 answers were newly generated and graded. The run used zero Tavily searches.
+
+### Method and reproducibility
+
+- **Runtime.** Export the Swift 1.3.21 code revision above into an isolated directory and use the existing release x86_64 Python 3.13.5 environment. The run used WSL2 on an Intel Core i7-8665U, ONNX Runtime 1.32.0, and the cached Qdrant BGE-small-en-v1.5 quantized ONNX model at revision `aa8f8b060edb00e03bfdd08813a2949946c8ba55`. Use the release's `deploy/pi/qualification.env` profile and the frozen `me4_voice.bench_adapter.Adapter` entry points directly. No audio, HTTP transport, cold ingest, or Pi timings are included.
+- **Harness and state.** Pin `me4-rag-bench` to `4babbc2248bd0fd45f2ba0fa09a5a2a666fe5ffc`. Reuse the cached HR and Computer Science ViDoRe V3 packs. Verify the prior retrieval fingerprints and copy the warm hybrid SQLite indexes to a fresh adapter state directory with the corresponding collection metadata. Update only the copied database paths. Run `Adapter.retrieve` for every question in both packs at k=10 with the network blocked. Score with CRB's `score_run` using graded, linear-gain nDCG and positive-relevance recall.
+- **Predeclared answer panel.** Use only the original 25 answer IDs per pack in the saved `me4-baseline-dev1` sample. Per pack, sort by ascending SHA-256 of the UTF-8 string `swift-1.3.21-formal-v1:` followed by the question ID. In that order take the first ID of each of the seven question types, then fill to 12 with the first unused IDs in the same hash order. Alternate Computer Science and HR IDs in the run. Use the same 24 IDs in Gold and end-to-end modes. The pre-run manifest SHA-256 is `403949d0fc3e210a36557c4111db940f09467d70298b8d422c4b9db8e49b6c6b`. Keep the manifest and question-level data local.
+- **Generation and grading.** Call `Adapter.answer` once per mode and question, using CRB's original gold-page context helper for Gold and production adapter retrieval for end-to-end. Preserve the adapter's normal verification and retry behavior. Inference uses the release model policy, including GLM 5.3 Flash on Wafer US for document text. Grade with the pinned CRB ViDoRe rubric and `openai/gpt-5.2` at medium reasoning. Only the judge receives the reference answer. Apply its three labels and give full credit only to Correct. Compare the same IDs against saved baseline and candidate grades.
+- **Accounting.** Record elapsed time around each adapter call, including retrieval, verification and provider time when applicable. Percentiles use inclusive interpolation. Reserve before each model attempt across generation and grading, charge settled provider receipts to one ledger, and stop if another reservation would pass the ceiling. This run used a $0.48 ledger limit inside the authorized $0.50 cap. Keep credential loading, provider payloads and scoring traces local.
+
 ## Historical document benchmark results
 
 These results are retained to show the measured trajectory and known failure modes. They used earlier candidates, samples and configurations; they are not scores for Swift 1.3.21.
@@ -84,13 +128,9 @@ The detailed protocols, revisions, baselines, negative experiments and evidence 
 | Progressive local indexing and bounded spreadsheet calculation | A 1,553-file laptop fixture made the first file searchable in 0.7 s and 95% of native content searchable by 51.6 s, against 547 s with no visible content in the earlier path. A separate synthetic formula suite matched hand-calculated expected values for its listed operations. | Laptop fixture and synthetic formula coverage; no latency extrapolation to the Pi and no Excel-equivalence claim. |
 | Reject broad evidence expansion, structured CRAG and retrieval diversification | Wider evidence added one fully correct answer on 16 historical E2E questions while increasing input cost and latency; structured CRAG degraded truthfulness on an untouched subset; MMR/source refill results were mixed. | These are revision- and sample-specific screens. Details and rollback decisions are linked from [BENCHMARK.md](BENCHMARK.md), [STATUS.md](STATUS.md) and [DECISIONS.md](DECISIONS.md). |
 
-## Official benchmark status and reproducibility
+## Official benchmark status
 
-The class-v1 benchmark defines 533 retrieval questions and 200 Gold, 200 end-to-end and 400 CRAG answers. The official judge and all answer modes were not run for 1.3.21. Accordingly, no official retrieval, answer, abstention, citation, resource, cost-per-question, or aggregate task-success score is claimed for the release.
-
-The `me4-rag-bench` source checkout and project adapter source were present, but there was no `crb` executable/installed benchmark environment, no local release dependency environment, no BGE-small model asset, and no configured provider credentials in the evaluation environment. A no-judge smoke run still requires a working Swift adapter and would not provide official answer grading. The full official run is estimated at $1.1–$1.9 for system inference plus approximately $1.90 for judging, exceeding this task's $0.75 additional inference ceiling even before the judge. No provider request, benchmark download, Pi session, or Tavily search was initiated to work around those constraints.
-
-For a valid future run, freeze and publish the sampling protocol before generation; stratify by document type, difficulty, answerability and evidence mode; keep references and judge data out of the answer prompt; retain the official upstream scorer; and report the exact adapter/runtime revision. Report Recall@K, MRR and nDCG only where upstream outputs support them, answer grades and citation support per case, abstention confusion counts, artifact/read-back verification, latency percentiles at adequate sample size, resource metrics from the target device, and settled plus reserved cost. Keep the full official run distinct from any representative subset.
+The full class-v1 run remains open. Its scope includes 533 retrieval questions and 200 Gold, 200 end-to-end, and 400 CRAG answers. The WSL run covers the complete retrieval axis and a matched development answer panel with the pinned upstream ViDoRe judge. The full official protocol still requires a separate budget and its class judge credential.
 
 ## Error analysis, limitations and validity
 
