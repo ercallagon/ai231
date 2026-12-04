@@ -2,6 +2,7 @@
 
 Steps, each a durable checkpoint (task_graph.GraphSteps):
   read          the connected account and the repositories the instruction names (REST, read-only)
+  analysis      only when asked for a CSV of computed data: Swift computes it from the indexed tables
   plan          one structured model call: a list of operations from a fixed vocabulary, never free tool use
   authorization Swift's own rules decide, from the user's words and not the model's, whether the plan is in scope
   op0..opN      each operation reads first (a retry after an unknown outcome is safe), writes through the official
@@ -19,9 +20,10 @@ force-pushes, rewrites history, changes visibility, collaborators or security se
 
 import json
 import re
+import sqlite3
 from time import sleep, time
 
-from . import jobs, openrouter, report, site_evidence
+from . import analysis, jobs, openrouter, report, site_evidence
 from .github import OWNER_RE, REPO_RE, TOKEN_SHAPES, GitHub, GitHubError, blob_sha, checked_pages_source
 
 KIND = "github_task"
@@ -83,7 +85,10 @@ PLAN_PROMPT = (
     "needs a website or app built, return no operations and say in summary, in one sentence, what is unclear. "
     "Otherwise summary is one sentence describing the plan. When facts.report is present, Swift has already written "
     "and verified that report: commit it with write_files, giving the file the content " + report.PLACEHOLDER +
-    " exactly and nothing else, under the path the instruction names (report.md otherwise). Never write its text."
+    " exactly and nothing else, under the path the instruction names (report.md otherwise). Never write its text. When facts.dataset is "
+    "present, Swift has already computed that CSV: commit it with write_files, giving the file the content " +
+    analysis.PLACEHOLDER + " exactly and nothing else, under the .csv path the instruction names (results.csv "
+    "otherwise). Never write its rows."
 )
 
 
@@ -547,6 +552,16 @@ def summary_of(repo):
     return {k: repo.get(k) for k in keep}
 
 
+def computed_dataset(jobs_path, instruction):
+    if not (index := jobs.document_index(jobs_path)):
+        raise jobs.TaskError("no_document_index", "Nothing was changed: no document index is available to analyze.",
+                             retryable=True)
+    try:
+        return analysis.dataset(index, instruction)
+    except (analysis.Refused, OSError, sqlite3.Error) as error:
+        raise jobs.TaskError("analysis_refused", f"Nothing was changed: {error}", retryable=True) from None
+
+
 class Handler:
     def __init__(self, planner=None, github=None, poll_s=1.0):
         self.planner = planner or plan_with_model
@@ -593,9 +608,16 @@ class Handler:
             facts = steps.run("read", lambda: self.read(github, request), done_event="repositories_read",
                               detail=lambda v: {"repositories": len(v["repositories"])})
             written = None
-            if evidence := request.get("evidence"):
+            wants_data = analysis.wants_dataset(request["instruction"])
+            # Excerpts gathered while routing a data-file request are not a request for a prose report.
+            if (evidence := request.get("evidence")) and not (wants_data and "report" not in request["instruction"].lower()):
                 written = report.build(steps, request["instruction"], evidence, request.get("gaps", ()))
                 facts = facts | {"report": {"verified": True, "excerpts": written["excerpts"]}}
+            data = None
+            if wants_data:
+                data = steps.run("analysis", lambda: computed_dataset(steps.worker.path, request["instruction"]),
+                                 done_event="analysis_computed", detail=lambda v: {"rows": v["rows"]})
+                facts = facts | {"dataset": {"computed": True, "rows": data["rows"], "columns": data["columns"]}}
             proposed = steps.run("plan", lambda: self.planner(request, facts), done_event="planned")
             try:
                 plan = checked_plan(proposed, request, facts["account"], facts)
@@ -608,6 +630,14 @@ class Handler:
                         if TOKEN_SHAPES.search(written["markdown"]):
                             raise ValueError("the report contains a credential")
                         slot["content"] = written["markdown"]
+                if data and plan["operations"]:
+                    slots = [f for o in plan["operations"] if o["op"] == "write_files" for f in o["arguments"]["files"]
+                             if f["content"].strip() == analysis.PLACEHOLDER]
+                    if len(slots) != 1 or not slots[0]["path"].lower().endswith(".csv"):
+                        raise ValueError("the plan did not commit the computed CSV exactly once to a .csv file")
+                    if TOKEN_SHAPES.search(data["csv"]):
+                        raise ValueError("the computed data contains a credential")
+                    slots[0]["content"] = data["csv"]
             except ValueError as error:
                 raise jobs.TaskError("plan_refused", f"Nothing was changed: {error}.", retryable=False) from None
             if not plan["operations"]:
@@ -635,7 +665,10 @@ class Handler:
         done = "; ".join(("GitHub Pages configuration verified" if r.get("publication_status") == "configuration_verified"
                           else r["action"]) + (f" ({r['url']})" if r.get("url") else "") for r in receipts)
         return {**({"report": {k: written[k] for k in ("cited", "excerpts", "revised")}} if written else {}),
-                "status": "answered", "answer": f"Done and verified on GitHub: {done}.", "summary": plan["summary"],
+                **({"dataset": {k: data[k] for k in ("rows", "columns", "notes")}} if data else {}),
+                "status": "answered", "answer": f"Done and verified on GitHub: {done}." + (
+                    f" The CSV holds {data['rows']} computed rows. {' '.join(data['notes'])}".rstrip() if data else ""),
+                "summary": plan["summary"],
                 "receipts": receipts, "links": links,
                 "artifacts": [{"name": url.removeprefix("https://github.com/"), "url": url} for url in links],
                 "calls": [f"{backend}:{op}" for backend, op in github.calls]}

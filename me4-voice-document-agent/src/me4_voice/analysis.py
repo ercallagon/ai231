@@ -24,6 +24,10 @@ from . import ooxml, openrouter, tables
 MAX_TABLES, MAX_CANDIDATES, MAX_RESULT_ROWS, SHOWN_ROWS = 16, 16, 100_000, 8
 JOINED = "joined."
 ARITHMETIC = ("add", "subtract", "multiply", "divide", "days_until")
+PLACEHOLDER, DATASET_MAX_BYTES = "[[SWIFT_DATASET_CSV]]", 500_000
+# A GitHub instruction asks for a computed data file when it names CSV together with analytical work.
+DATASET = (re.compile(r"\bcsv\b", re.I), re.compile(
+    r"\b(?:analy[sz]\w*|join\w*|calculat\w*|comput\w*|export\w*|compar\w*|rank\w*|aggregat\w*|top \d+|bottom \d+)\b", re.I))
 MEASURES = ("sum", "average", "min", "max", "count", "count_distinct")
 CUES = re.compile(r"\b(?:join(?:ed|ing)?|cross[- ]referenc\w+|top \d+|bottom \d+|sorted by|rank(?:ed)? by)\b", re.I)
 
@@ -57,7 +61,8 @@ PLAN_PROMPT = (
     "the date in left. filters all apply to each row. With measures, results are one row per group_by combination "
     "(one row overall if group_by is empty); count with an empty column counts rows. Without measures, columns lists "
     "the output columns (empty means all). sort refers to output columns or measure names; limit keeps the first N "
-    "rows after sorting, 0 keeps all. If the tables cannot answer exactly, set abstain=true.")
+    "rows after sorting, 0 keeps all. If the tables cannot answer exactly, set abstain=true."
+    " Ignore the parts of the request about files, repositories or publishing; plan only the data it asks for.")
 
 
 class Refused(ValueError):
@@ -355,6 +360,24 @@ def analyze(db, question):
         except (KeyError, IndexError, TypeError, ValueError, AttributeError):
             problem = "The reply was not a valid plan."
     raise Refused(problem)
+
+
+def wants_dataset(instruction):
+    return all(pattern.search(instruction) for pattern in DATASET)
+
+
+def dataset(db_path, instruction):
+    """The complete CSV a durable task commits, computed here from the indexed tables."""
+    with closing(sqlite3.connect(Path(db_path).resolve(strict=True).as_uri() + "?mode=ro", uri=True)) as db:
+        plan, result, usage = analyze(db, instruction)
+    content = to_csv(result)
+    if not result["rows"]:
+        raise Refused("The analysis returned no rows, so there is no file to publish.")
+    if len(content.encode()) > DATASET_MAX_BYTES:
+        raise Refused(f"The complete CSV is over {DATASET_MAX_BYTES // 1000} KB. Narrow the request; Swift will not "
+                      "publish a partial file.")
+    return {"csv": content, "rows": len(result["rows"]), "columns": result["columns"], "notes": result["notes"],
+            "plan": plan, "usage": usage}
 
 
 def answer(db, question):

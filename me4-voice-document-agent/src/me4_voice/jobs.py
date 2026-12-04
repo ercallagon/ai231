@@ -130,6 +130,21 @@ def web_research_request(request):
 KINDS = {KIND: ("wr", web_research_request)}
 
 
+def set_document_index(path, document_db):
+    """The server's current document index, for tasks that compute from it. Never taken from a task request."""
+    with connect(path) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS server_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        db.execute("INSERT OR REPLACE INTO server_settings VALUES ('document_index', ?)", (str(document_db),))
+
+
+def document_index(path):
+    with connect(path) as db:
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='server_settings'").fetchone() is None:
+            return None
+        row = db.execute("SELECT value FROM server_settings WHERE key='document_index'").fetchone()
+    return row[0] if row else None
+
+
 def submit_task(path, kind, request):
     if kind not in KINDS:
         raise ValueError(f"Unknown task kind: {kind}")
