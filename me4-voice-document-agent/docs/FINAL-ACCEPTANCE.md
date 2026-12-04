@@ -14,28 +14,11 @@ Run the steps in this order. Each one names its pass criterion; stop at the firs
 
 ## 0. Owner prerequisites
 
-### GitHub Pages: one permission (cause verified 2026-12-02)
+### GitHub Pages authorization
 
-The 2026-11-29 site publish failed at `POST /repos/{owner}/{repo}/pages`. A no-op probe on 2026-12-02 used the same Swift token and the same call ME3 used. Its target was a repository that already had Pages, with its existing source, so nothing changed. GitHub's reply:
+The November 29 publish received HTTP 403 on `POST /repos/{owner}/{repo}/pages`. A December 2 probe on a repository with Pages already configured received a similar response. The `X-Accepted-GitHub-Permissions` header lists the required grants, Pages write and Administration write. The response does not identify which grant, token scope or other condition caused the historical failure.
 
-```
-403 Resource not accessible by personal access token
-x-accepted-github-permissions: pages=write,administration=write
-```
-
-**What the token has and lacks**
-- `GET .../pages` answers 200 with `pages=read`, so Pages is granted read-only.
-- Administration write is already granted: Swift renamed and deleted repositories live.
-- The single missing permission is **Pages: Read and write**.
-- Contents read/write, which the token has, does not cover enabling Pages. ME3's successful publish means its token carried Pages write.
-
-**Steps**
-1. Open GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens. Choose the token Swift uses; it expires 2027-01-30.
-2. Choose **Edit** and set Repository permissions → **Pages** to **Read and write**. Change nothing else and keep the repository access as it is. Choose **Update**.
-3. Do not regenerate the token. Editing permissions keeps its value, so neither `var/config/credentials/github.env` on the Pi nor the laptop file changes.
-4. Publish only public repositories. GitHub Pages on a private repository also needs a paid plan.
-
-**Laptop credential file (done 2026-12-02).** `configs/github.local.env` named its token `ME4_GITHUB_API_KEY`, but Swift reads `ME4_GITHUB_TOKEN`. The name was changed in place and the value was never printed. The file stays `chmod 600` and Git-ignored. Swift's own loader (`github.read_token`) now finds it: fine-grained, valid, expiry 2027-01-30.
+On December 4, the owner confirmed the grants are present. The current WSL, Pi service configuration, official MCP and REST credential fingerprints matched. The read-only Pages health endpoint, which requires both write grants, reached custom-domain validation on `ercallagon/ai231` and returned 422 because it has no CNAME. The historical failed repository was deleted. The next release gate is an expressly authorized live publication on a named public test repository covered by the existing token. Keep the credential and the existing ME3 Pages source.
 
 ### Benchmark judge key and budget
 

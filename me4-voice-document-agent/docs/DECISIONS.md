@@ -454,7 +454,7 @@ A single bounded live run against the real account found three defects. Each was
 **Kept unchanged:**
 - A typed, signed-in instruction ran issue, rename and release without intermediate approvals, and deletion still waited for one.
 - The scope check refused an extra task the model invented, with nothing changed.
-- GitHub Pages needs the fine-grained token's **Pages: read and write** permission, which is already listed in SETUP's credential table. The qualification token lacked it, so live Pages enablement remains unverified.
+- GitHub Pages needs the fine-grained token's **Pages: read and write** permission, which is already listed in SETUP's credential table. The historical Pages request was denied. The current credential passed a read-only gate requiring Pages and Administration write on `ai231`. Live Pages enablement on a new target remains to be verified with explicit authorization.
 
 ## Capability completion (2026-11-29; laptop only, Pi not contacted)
 
