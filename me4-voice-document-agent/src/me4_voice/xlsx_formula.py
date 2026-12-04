@@ -1,0 +1,459 @@
+"""A bounded evaluator for the spreadsheet formulas Swift can reproduce exactly. Nothing is executed as code: a
+formula is tokenised and parsed here, and only the listed functions run on Decimal values. Anything else (another
+function, a name, an external or structured reference, a blank used in arithmetic, a cycle, a budget overrun) makes
+the value unavailable; it is never replaced by zero or a guess."""
+
+from datetime import date, timedelta
+from decimal import Decimal, ROUND_HALF_UP, ROUND_DOWN, ROUND_UP, localcontext
+import re
+
+MAX_STEPS, MAX_RANGE, MAX_DEPTH, MAX_FORMULA = 4_000_000, 60_000, 60, 2_000
+EPOCH = date(1899, 12, 30)
+
+
+class Unavailable(Exception):
+    """Swift cannot reproduce this value."""
+
+
+class SheetError(Unavailable):
+    """A spreadsheet error (#DIV/0!, #N/A): what IFERROR catches."""
+
+
+CELL = r"\$?[A-Z]{1,3}\$?\d{1,7}"
+SHEET = r"(?:'(?:[^']|'')+'|[A-Za-z_][\w.]*)!"
+TOKEN = re.compile(
+    rf"\s*(?:(?P<string>\"(?:[^\"]|\"\")*\")|(?P<ref>(?:{SHEET})?(?:{CELL}(?::{CELL})?|\$?[A-Z]{{1,3}}:\$?[A-Z]{{1,3}}))"
+    r"|(?P<func>[A-Z][A-Z0-9.]*)\(|(?P<bool>TRUE|FALSE)(?![\w(])|(?P<number>\d+(?:\.\d+)?(?:E[+-]?\d{1,3})?)"
+    r"|(?P<op><=|>=|<>|[-+*/^&=<>(),%]))")
+REFERENCE = re.compile(r"(\$?)([A-Z]{1,3})(\$?)(\d{1,7})")
+
+
+def column_number(letters):
+    number = 0
+    for char in letters:
+        number = number * 26 + ord(char) - 64
+    return number - 1
+
+
+def column_letters(index):
+    out = ""
+    index += 1
+    while index:
+        index, rest = divmod(index - 1, 26)
+        out = chr(65 + rest) + out
+    return out
+
+
+def shifted(formula, rows, columns):
+    """A shared formula's text moved to another cell: relative references move, $ references stay."""
+    def move(match):
+        fixed_c, col, fixed_r, row = match.groups()
+        col = col if fixed_c else column_letters(column_number(col) + columns)
+        row = row if fixed_r else str(int(row) + rows)
+        return f"{fixed_c}{col}{fixed_r}{row}"
+    parts = re.split(r"(\"(?:[^\"]|\"\")*\"|'(?:[^']|'')*')", formula)
+    return "".join(p if i % 2 else REFERENCE.sub(move, p) for i, p in enumerate(parts))
+
+
+def tokens(formula):
+    if len(formula) > MAX_FORMULA:
+        raise Unavailable("formula too long")
+    out, at, formula = [], 0, formula.strip().removeprefix("=").replace("_xlfn.", "")
+    while at < len(formula):
+        match = TOKEN.match(formula, at)
+        if not match or match.end() == at:
+            raise Unavailable("unsupported syntax")
+        out.append((match.lastgroup, match[match.lastgroup]))
+        at = match.end()
+    return out
+
+
+def parse(formula):
+    items, at, depth = tokens(formula), 0, 0
+    levels = (("=", "<>", "<", ">", "<=", ">="), ("&",), ("+", "-"), ("*", "/"), ("^",))
+
+    def peek():
+        return items[at] if at < len(items) else (None, None)
+
+    def take(value=None):
+        nonlocal at
+        item = peek()
+        if item[0] is None or value is not None and item[1] != value:
+            raise Unavailable("unsupported syntax")
+        at += 1
+        return item
+
+    def expression(level=0):
+        nonlocal depth
+        if level == len(levels):
+            return unary()
+        depth += 1
+        if depth > MAX_DEPTH * 6:
+            raise Unavailable("formula nested too deeply")
+        node = expression(level + 1)
+        while peek()[0] == "op" and peek()[1] in levels[level]:
+            op = take()[1]
+            node = ("op", op, node, expression(level + 1))
+        depth -= 1
+        return node
+
+    def unary():
+        if peek() in (("op", "-"), ("op", "+")):
+            sign = take()[1]
+            return ("neg", unary()) if sign == "-" else unary()
+        node = primary()
+        while peek() == ("op", "%"):
+            take()
+            node = ("op", "/", node, ("value", Decimal(100)))
+        return node
+
+    def primary():
+        kind, value = take()
+        if kind == "number":
+            return ("value", Decimal(value))
+        if kind == "string":
+            return ("value", value[1:-1].replace('""', '"'))
+        if kind == "bool":
+            return ("value", value == "TRUE")
+        if kind == "ref":
+            return ("ref", value)
+        if kind == "func":
+            args = []
+            while peek() != ("op", ")"):
+                args.append(expression())
+                if peek() != ("op", ")"):
+                    take(",")
+            take(")")
+            return ("call", value, args)
+        if value == "(":
+            node = expression()
+            take(")")
+            return node
+        raise Unavailable("unsupported syntax")
+
+    node = expression()
+    if at != len(items):
+        raise Unavailable("unsupported syntax")
+    return node
+
+
+class Range(list):
+    """Rows of cell values."""
+
+    def flat(self):
+        return [value for row in self for value in row]
+
+
+def number(value):
+    if isinstance(value, bool):
+        return Decimal(int(value))
+    if isinstance(value, Decimal):
+        return value
+    if value is None:
+        raise Unavailable("blank cell used as a number")
+    raise Unavailable("text used as a number")  # a spreadsheet may coerce it, so IFERROR must not take its fallback
+
+
+def same(a, b):
+    if isinstance(a, str) and isinstance(b, str):
+        return a.casefold() == b.casefold()
+    return type(a) is type(b) and a == b
+
+
+def criterion(spec):
+    """SUMIFS-style condition: ">=10", "<>north", or an exact value. Wildcards are not supported."""
+    op, wanted = "=", spec
+    if isinstance(spec, str):
+        match = re.match(r"(<=|>=|<>|=|<|>)?(.*)", spec, re.S)
+        op, wanted = match[1] or "=", match[2]
+        if "*" in wanted or "?" in wanted:
+            raise Unavailable("wildcard criteria")
+        if re.fullmatch(r"-?\d+(?:\.\d+)?", wanted):
+            wanted = Decimal(wanted)
+
+    def test(value):
+        if op in ("=", "<>"):
+            equal = value is not None and same(value, wanted)
+            return equal if op == "=" else not equal
+        if isinstance(wanted, Decimal) and isinstance(value, Decimal):
+            return {"<": value < wanted, ">": value > wanted, "<=": value <= wanted, ">=": value >= wanted}[op]
+        return False
+    return test
+
+
+class Workbook:
+    """cells: {sheet: {(row, column): value}} with Decimal, str, bool or None; formulas: {(sheet, row, column): text}.
+    saved: {key: value} the file's own formula results, used when this evaluator cannot compute."""
+
+    def __init__(self, cells, formulas, saved):
+        self.cells, self.formulas, self.saved = cells, formulas, saved
+        self.sheets = {name.casefold(): name for name in cells}
+        self.extent = {name: max((r for r, _ in found), default=0) for name, found in cells.items()}
+        self.done, self.active, self.steps = {}, set(), 0
+
+    def spend(self, amount=1):
+        self.steps += amount
+        if self.steps > MAX_STEPS:
+            raise Unavailable("calculation budget spent")
+
+    def result(self, key):
+        """(state, value): "cached" the file's result (reproduced, or not reproducible here), "computed" by this
+        evaluator for a formula with no saved result, else "unavailable" (also when the two disagree)."""
+        saved = self.saved.get(key)
+        try:
+            value = self.evaluate(key)
+        except SheetError:
+            return "unavailable", None
+        except (Unavailable, ArithmeticError, RecursionError):
+            return ("cached", saved) if saved is not None else ("unavailable", None)
+        if saved is None:
+            return "computed", value
+        if isinstance(saved, Decimal) and isinstance(value, Decimal):
+            agree = abs(saved - value) <= max(abs(value) * Decimal("1e-9"), Decimal("1e-9"))
+        else:
+            agree = same(saved, value)
+        return ("cached", saved) if agree else ("unavailable", None)
+
+    def evaluate(self, key):
+        if key in self.done:
+            outcome = self.done[key]
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+        if key in self.active or len(self.active) >= MAX_DEPTH:
+            raise Unavailable("circular or too deep")
+        self.active.add(key)
+        try:
+            value = self.value(parse(self.formulas[key]), key[0])
+            if isinstance(value, Range) or value is None:
+                raise Unavailable("no single value")
+            self.done[key] = value
+            return value
+        except (Unavailable, ArithmeticError, ValueError, OverflowError, RecursionError, TypeError, IndexError) as error:
+            self.done[key] = error if isinstance(error, Unavailable) else Unavailable(type(error).__name__)
+            raise self.done[key] from None
+        finally:
+            self.active.discard(key)
+
+    def cell(self, sheet, row, column):
+        self.spend()
+        key = (sheet, row, column)
+        if key in self.formulas:
+            state, value = self.result(key)
+            if state == "unavailable":
+                raise Unavailable("depends on an unavailable value")
+            return value
+        return self.cells[sheet].get((row, column))
+
+    def reference(self, text, current):
+        name, _, span = text.rpartition("!")
+        if name:
+            name = name.strip("'").replace("''", "'")
+            if name.casefold() not in self.sheets:
+                raise Unavailable("unknown or external sheet")
+            current = self.sheets[name.casefold()]
+        first, _, last = span.replace("$", "").partition(":")
+        if first.isalpha():
+            top, bottom = 1, self.extent[current]
+            left, right = column_number(first), column_number(last)
+        else:
+            a, b = REFERENCE.fullmatch(first), REFERENCE.fullmatch(last or first)
+            top, bottom, left, right = int(a[4]), int(b[4]), column_number(a[2]), column_number(b[2])
+        if not last:
+            return self.cell(current, top, left)
+        if (bottom - top + 1) * (right - left + 1) > MAX_RANGE:
+            raise Unavailable("range too large")
+        return Range([self.cell(current, r, c) for c in range(left, right + 1)] for r in range(top, bottom + 1))
+
+    def value(self, node, sheet):
+        self.spend()
+        kind = node[0]
+        if kind == "value":
+            return node[1]
+        if kind == "ref":
+            return self.reference(node[1], sheet)
+        if kind == "neg":
+            return -number(self.value(node[1], sheet))
+        if kind == "call":
+            return self.call(node[1], node[2], sheet)
+        op, a, b = node[1], self.value(node[2], sheet), self.value(node[3], sheet)
+        if isinstance(a, Range) or isinstance(b, Range):
+            raise Unavailable("array arithmetic")
+        if op == "&":
+            if a is None or b is None:
+                raise Unavailable("blank cell joined")
+            return "".join(format(v, "f") if isinstance(v, Decimal) else str(v) for v in (a, b))
+        if op in ("=", "<>"):
+            if a is None or b is None:
+                raise Unavailable("blank cell compared")
+            return same(a, b) == (op == "=")
+        a, b = number(a), number(b)
+        if op in ("<", ">", "<=", ">="):
+            return {"<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b}[op]
+        with localcontext() as context:
+            context.prec = 28
+            if op == "/":
+                if b == 0:
+                    raise SheetError("#DIV/0!")
+                return a / b
+            if op == "^":
+                if abs(b) > 100:
+                    raise Unavailable("exponent too large")
+                return a ** b
+            return a + b if op == "+" else a - b if op == "-" else a * b
+
+    def call(self, name, args, sheet):
+        def get(i):
+            return self.value(args[i], sheet)
+
+        def numbers():
+            out = []
+            for i in range(len(args)):
+                found = get(i)
+                if isinstance(found, Range):  # ranges skip text and blanks, as spreadsheets do
+                    out += [v for v in found.flat() if isinstance(v, Decimal)]
+                else:
+                    out.append(number(found))
+            return out
+
+        def column(i):
+            found = get(i)
+            if not isinstance(found, Range):
+                raise Unavailable("a range is required")
+            return found.flat()
+
+        def matching(pairs, size):
+            keep = [True] * size
+            for cells, spec in pairs:
+                values, test = column(cells), criterion(get(spec))
+                if len(values) != size:
+                    raise Unavailable("ranges differ in size")
+                keep = [k and test(v) for k, v in zip(keep, values)]
+                self.spend(size)
+            return keep
+
+        def total(values, keep):
+            if len(values) != len(keep):
+                raise Unavailable("ranges differ in size")
+            return [v for v, k in zip(values, keep) if k and isinstance(v, Decimal)]
+
+        def mean(values):
+            if not values:
+                raise SheetError("#DIV/0!")
+            return sum(values, Decimal(0)) / len(values)
+
+        count = len(args)
+        if name == "SUM":
+            return sum(numbers(), Decimal(0))
+        if name == "AVERAGE":
+            return mean(numbers())
+        if name in ("MIN", "MAX"):
+            found = numbers()
+            if not found:
+                raise Unavailable("nothing to compare")
+            return (min if name == "MIN" else max)(found)
+        if name == "COUNT":
+            return Decimal(len(numbers()))
+        if name == "COUNTA":
+            return Decimal(sum(v is not None for i in range(count) for v in column(i)))
+        if name == "ABS" and count == 1:
+            return abs(number(get(0)))
+        if name in ("ROUND", "ROUNDUP", "ROUNDDOWN") and count == 2:
+            places = int(number(get(1)))
+            if abs(places) > 10:
+                raise Unavailable("precision")
+            mode = {"ROUND": ROUND_HALF_UP, "ROUNDUP": ROUND_UP, "ROUNDDOWN": ROUND_DOWN}[name]
+            return number(get(0)).quantize(Decimal(1).scaleb(-places), rounding=mode)
+        if name == "IF" and count in (2, 3):
+            condition = get(0)
+            if condition is None:
+                raise Unavailable("blank condition")
+            if number(condition):
+                return get(1)
+            return get(2) if count == 3 else False
+        if name == "IFERROR" and count == 2:
+            try:
+                return get(0)
+            except SheetError:
+                return get(1)
+        if name in ("AND", "OR") and count:
+            found = [bool(number(get(i))) for i in range(count)]
+            return all(found) if name == "AND" else any(found)
+        if name == "NOT" and count == 1:
+            return not number(get(0))
+        if name in ("SUMIF", "AVERAGEIF") and count in (2, 3):
+            keep = matching([(0, 1)], len(column(0)))
+            found = total(column(2 if count == 3 else 0), keep)
+            return sum(found, Decimal(0)) if name == "SUMIF" else mean(found)
+        if name == "COUNTIF" and count == 2:
+            return Decimal(sum(matching([(0, 1)], len(column(0)))))
+        if name in ("SUMIFS", "AVERAGEIFS", "MINIFS", "MAXIFS") and count >= 3 and count % 2:
+            values = column(0)
+            found = total(values, matching([(i, i + 1) for i in range(1, count, 2)], len(values)))
+            if name == "SUMIFS":
+                return sum(found, Decimal(0))
+            if name == "AVERAGEIFS":
+                return mean(found)
+            if not found:
+                raise Unavailable("nothing matched")
+            return (min if name == "MINIFS" else max)(found)
+        if name == "COUNTIFS" and count >= 2 and not count % 2:
+            return Decimal(sum(matching([(i, i + 1) for i in range(0, count, 2)], len(column(0)))))
+        if name == "SUMPRODUCT" and count:
+            columns = [column(i) for i in range(count)]
+            if len({len(c) for c in columns}) != 1:
+                raise Unavailable("ranges differ in size")
+            sum_ = Decimal(0)
+            for row in zip(*columns):
+                product = Decimal(1)
+                for v in row:
+                    product *= number(v)
+                sum_ += product
+            return sum_
+        if name == "VLOOKUP" and count == 4 and not number(get(3)):  # exact match only
+            wanted, table, index = get(0), get(1), int(number(get(2)))
+            if not isinstance(table, Range) or not 1 <= index <= len(table[0]):
+                raise Unavailable("bad lookup table")
+            for row in table:
+                self.spend()
+                if row[0] is not None and same(row[0], wanted):
+                    return row[index - 1]
+            raise SheetError("#N/A")
+        if name == "XLOOKUP" and count in (3, 4):
+            wanted, keys, values = get(0), column(1), column(2)
+            if len(keys) != len(values):
+                raise Unavailable("ranges differ in size")
+            for key, value in zip(keys, values):
+                self.spend()
+                if key is not None and same(key, wanted):
+                    return value
+            if count == 4:
+                return get(3)
+            raise SheetError("#N/A")
+        if name == "MATCH" and count == 3 and not number(get(2)):
+            wanted = get(0)
+            for position, value in enumerate(column(1), 1):
+                self.spend()
+                if value is not None and same(value, wanted):
+                    return Decimal(position)
+            raise SheetError("#N/A")
+        if name == "INDEX" and count in (2, 3):
+            table, row = get(0), int(number(get(1)))
+            col = int(number(get(2))) if count == 3 else 1
+            if not isinstance(table, Range):
+                raise Unavailable("a range is required")
+            if count == 2 and len(table) == 1:
+                row, col = 1, row
+            if not (1 <= row <= len(table) and 1 <= col <= len(table[0])):
+                raise SheetError("#REF!")
+            return table[row - 1][col - 1]
+        if name == "DATE" and count == 3:
+            year, month, day = (int(number(get(i))) for i in range(3))
+            year, month = year + (month - 1) // 12, (month - 1) % 12 + 1
+            return Decimal((date(year, month, 1) + timedelta(days=day - 1) - EPOCH).days)
+        if name in ("YEAR", "MONTH", "DAY") and count == 1:
+            serial = number(get(0))
+            if serial < 61:
+                raise Unavailable("date before March 1900")
+            return Decimal(getattr(EPOCH + timedelta(days=int(serial)), name.lower()))
+        raise Unavailable(f"unsupported function {name}")

@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Never treat an unknown spreadsheet value as blank or zero (2026-12-04)
+
+Formula results are saved, computed by a small allowlisted evaluator, or marked unavailable; a saved result that disagrees with Swift's is unavailable too, and queries that need such a cell abstain. The evaluator was written here, without a new dependency for the Pi; compare it with an established engine before widening its function set. Word tables remain retrieval text.
+
 ## Verify derived figures from structured calculations (2026-12-04)
 
 Arithmetic is requested as source-linked operands and allowlisted steps, executed locally, instead of parsed from prose. Operands must be in their cited unit, results must reproduce, raw parts and wholes must share a unit, and the existing sentence checks and scope review still apply; they were not relaxed. `ME4_STRUCTURED_CALC=0` is the rollback.

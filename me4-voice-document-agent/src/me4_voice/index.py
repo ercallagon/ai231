@@ -38,7 +38,8 @@ def index_root(root):
 def input_files(root):
     for path in sorted(root.rglob("*")):
         if (path.suffix.lower() in SUFFIXES and not path.is_symlink() and path.is_file()
-                and not any(part.startswith(".") for part in path.relative_to(root).parts)):
+                and not any(part.startswith((".", "~$")) or part == "__MACOSX"
+                            for part in path.relative_to(root).parts)):
             yield path
 
 

@@ -1,21 +1,27 @@
 """Bounded DOCX and XLSX readers on the standard library (zipfile + expat), with no new Pi dependency.
 
-Only the parts needed for text and cell values are read. Each part has a size limit, DTDs are refused
-(no entity expansion), and every element is matched by local name, so Transitional and Strict OOXML both
-work. Unsupported content (charts, embedded images, macros, formulas without cached values) is not read.
+Only the parts needed for text, cell values, formulas and native spreadsheet charts are read. Each part has a size
+limit, DTDs are refused (no entity expansion), and every element is matched by local name, so Transitional and Strict
+OOXML both work. Embedded images and macros are not read. A formula's value is its saved result, or one that
+xlsx_formula can reproduce; otherwise it is marked unavailable, never left blank.
 """
 
 from datetime import date, datetime, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Context, Decimal, InvalidOperation
 from io import BytesIO
 import posixpath
 import re
 from xml.etree.ElementTree import XMLParser, iterparse
 from zipfile import ZipFile
 
+from . import xlsx_formula
+
 MIB = 1024 ** 2
 MAX_PART = 64 * MIB
 MAX_SHEETS = 20
+MAX_CHARTS = 40
+PRECISION = Context(prec=15)  # the significant digits a spreadsheet holds and shows: 569.40999999999997 is 569.41
+UNAVAILABLE = "#UNAVAILABLE"  # a formula or error cell with no trustworthy value
 BUILTIN_DATES = {14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 30, 36, 45, 46, 47, 50, 57}
 
 
@@ -135,6 +141,8 @@ def docx_chunks(data, group=12):
                     for row in child if local(row.tag) == "tr"]
             for first in range(0, len(rows), 25):
                 chunk = [r for r in rows[first:first + 25] if r.strip(" |")]
+                if chunk and first:  # later groups would otherwise be values without column names
+                    chunk = [f"{rows[0]}", *chunk]
                 if chunk:
                     locator = f"table {tables}, rows {first + 1}–{first + len(rows[first:first + 25])}"
                     yield (f"{section()} ({locator})" if section() else locator), "\n".join(chunk)
@@ -163,19 +171,89 @@ def column_index(reference):
     return number - 1
 
 
-def xlsx_sheets(data, max_rows, max_columns):
-    """Yield (sheet name, rows, truncated): rows are (sheet row number, [cell text or None])."""
+def number_text(number, style, dates, epoch_1904):
+    if style < len(dates) and dates[style]:
+        return excel_date(number, epoch_1904)
+    return format(number.normalize(), "f") if number == number.to_integral() else format(number, "f")
+
+
+def read_sheet(sheet, shared, max_rows, max_columns):
+    """(rows, truncated): rows are (sheet row number, {column: (typed value, style, formula or None, error)}). A typed
+    value is Decimal, str, bool or None; formula is (kind, text, shared index, reference)."""
+    rows, truncated = [], False
+    count = 0
+    for element in elements(sheet):
+        if local(element.tag) != "row":
+            continue
+        values, position = {}, 0
+        for cell in element:
+            if local(cell.tag) != "c":
+                continue
+            index = column_index(cell.get("r"))
+            index = position if index is None else index
+            position = index + 1
+            if index >= max_columns:
+                truncated = True
+                continue
+            kind, error = cell.get("t", "n"), False
+            raw = next((v.text for v in cell if local(v.tag) == "v"), None)
+            formula = next(((f.get("t", ""), f.text or "", f.get("si"), cell.get("r")) for f in cell
+                            if local(f.tag) == "f"), None)
+            if kind == "inlineStr":
+                value = "".join(t.text or "" for t in cell.iter() if local(t.tag) == "t")
+            elif kind == "e":
+                value, error = None, True  # an error value such as #DIV/0!
+            elif raw is None:
+                value = None
+            elif kind == "s":
+                value = shared[int(raw)] if raw.isdigit() and int(raw) < len(shared) else None
+            elif kind == "b":
+                value = raw == "1"
+            elif kind in {"str", "d"}:
+                value = raw
+            else:
+                try:
+                    value = Decimal(raw)
+                    if value.is_finite() and len(value.as_tuple().digits) > 15 and value != value.to_integral():
+                        value = PRECISION.plus(value)
+                except InvalidOperation:
+                    value = raw
+            if isinstance(value, str) and not value.strip():
+                value = None
+            if value is not None or formula or error:
+                values[index] = (value, int(cell.get("s", "0")), formula, error)
+        count += 1
+        number = int(element.get("r") or count)  # read before clear() drops attributes
+        element.clear()
+        if values:
+            if len(rows) >= max_rows:
+                truncated = True
+                break
+            rows.append((number, values))
+    return rows, truncated
+
+
+def xlsx_sheets(data, max_rows, max_columns, notes=None):
+    """Yield (sheet name, rows, truncated): rows are (sheet row number, [cell text or None]). A formula or error cell
+    without a trustworthy value reads as UNAVAILABLE. notes, when given, receives "states" {sheet: {(row, column):
+    "cached", "computed" or "unavailable"}} for formula cells and "charts" [(sheet, number, text)]."""
+    notes = {} if notes is None else notes
+    notes.setdefault("states", {})
+    notes.setdefault("charts", [])
     with ZipFile(BytesIO(data)) as archive:
         workbook = part(archive, "xl/workbook.xml", 4 * MIB)
         if workbook is None:
             raise ValueError("Not an Excel workbook (xl/workbook.xml is missing).")
-        epoch_1904, sheets = False, []
+        epoch_1904, full_calculation, sheets = False, False, []
         for element in elements(workbook):
             name = local(element.tag)
             if name == "workbookPr":
                 epoch_1904 = attribute(element, "date1904") in {"1", "true"}
-            elif name == "sheet" and attribute(element, "state") not in {"hidden", "veryHidden"}:
-                sheets.append((element.get("name"), attribute(element, "id")))
+            elif name == "calcPr":  # the writer saved formulas without calculating them
+                full_calculation = element.get("fullCalcOnLoad") in {"1", "true"}
+            elif name == "sheet":
+                sheets.append((element.get("name"), attribute(element, "id"),
+                               attribute(element, "state") in {"hidden", "veryHidden"}))
         targets = relationships(archive, "xl/workbook.xml")
         shared = []
         if strings := part(archive, "xl/sharedStrings.xml"):
@@ -198,60 +276,141 @@ def xlsx_sheets(data, max_rows, max_columns):
                 elif event == "end" and name == "xf" and in_xfs:
                     number = int(element.get("numFmtId", "0"))
                     dates.append(number in BUILTIN_DATES or date_format(custom.get(number)))
-        for name, rel in sheets[:MAX_SHEETS]:
+        visible = [name for name, _, hidden in sheets if not hidden][:MAX_SHEETS]
+        read, sources, cut_anywhere = {}, {}, False
+        for name, rel, _ in sheets[:MAX_SHEETS * 2]:  # hidden sheets are read only as formula inputs
             source = targets.get(rel)
             sheet = part(archive, source) if source else None
             if sheet is None:
                 continue
-            rows, truncated = [], False
-            for element in elements(sheet):
-                if local(element.tag) != "row":
-                    continue
-                values = {}
-                for cell in element:
-                    if local(cell.tag) != "c":
+            read[name], cut = read_sheet(sheet, shared, max_rows, max_columns)
+            sources[name] = (source, cut)
+            cut_anywhere |= cut
+        cells, formulas, saved, masters = {}, {}, {}, {}
+        for name, rows in read.items():
+            found = cells[name] = {}
+            for row, values in rows:
+                for column, (value, style, formula, error) in values.items():
+                    if not formula:
+                        found[row, column] = value
+                        if error:
+                            formulas[name, row, column] = "?"
                         continue
-                    index = column_index(cell.get("r"))
-                    index = len(values) if index is None else index
-                    if index >= max_columns:
-                        truncated = True
-                        continue
-                    kind = cell.get("t", "n")
-                    raw = next((v.text for v in cell if local(v.tag) == "v"), None)
-                    if kind == "inlineStr":
-                        value = "".join(t.text or "" for t in cell.iter() if local(t.tag) == "t")
-                    elif raw is None or kind == "e":
-                        value = None  # empty, or an error value such as #DIV/0!
-                    elif kind == "s":
-                        value = shared[int(raw)] if raw.isdigit() and int(raw) < len(shared) else None
-                    elif kind == "b":
-                        value = "TRUE" if raw == "1" else "FALSE"
-                    elif kind in {"str", "d"}:
-                        value = raw
-                    else:
-                        try:
-                            number = Decimal(raw)
-                        except InvalidOperation:
-                            value = raw
-                        else:
-                            style = int(cell.get("s", "0"))
-                            if style < len(dates) and dates[style]:
-                                value = excel_date(number, epoch_1904)
-                            else:
-                                value = format(number.normalize(), "f") if number == number.to_integral() \
-                                    else format(number, "f")
-                    if isinstance(value, str) and not value.strip():
-                        value = None
-                    values[index] = value
-                row_number = int(element.get("r") or len(rows) + 1)  # read before clear() drops attributes
-                element.clear()
-                if any(v is not None for v in values.values()):
-                    if len(rows) >= max_rows:
-                        truncated = True
-                        break
-                    width = max(values) + 1
-                    rows.append((row_number, [values.get(i) for i in range(width)]))
-            yield name, rows, truncated
+                    kind, text, index, reference = formula
+                    if kind == "shared" and index is not None:
+                        if text:
+                            masters[name, index] = (text, row, column)
+                        elif master := masters.get((name, index)):
+                            text = xlsx_formula.shifted(master[0], row - master[1], column - master[2])
+                    formulas[name, row, column] = "?" if kind in {"array", "dataTable"} or not text else text
+                    if error:  # the file's own result is an error: a different value computed here is not trusted
+                        formulas[name, row, column] = "?"
+                    # A zero saved by a writer that asked for recalculation is a placeholder, not a result.
+                    if value is not None and not (full_calculation and value == 0):
+                        saved[name, row, column] = value
+        book = xlsx_formula.Workbook(cells, formulas, saved)
+        results = {}
+        for key in formulas:
+            if cut_anywhere:  # inputs may lie past the limit: only the file's own results can be used
+                results[key] = ("cached", saved[key]) if key in saved else ("unavailable", None)
+            else:
+                results[key] = book.result(key)
+            if results[key][0] != "unavailable":
+                book.done.setdefault(key, results[key][1])
+        shown = {name: dict(found) for name, found in cells.items()}  # charts read formula results, never placeholders
+        for (name, row, column), (state, value) in results.items():
+            shown[name][row, column] = UNAVAILABLE if state == "unavailable" else (
+                PRECISION.plus(value).normalize() if isinstance(value, Decimal) and value != value.to_integral() else value)
+        for name in visible:
+            if name not in read:
+                continue
+            states = notes["states"].setdefault(name, {})
+            out = []
+            for row, values in read[name]:
+                texts = {}
+                for column, (value, style, formula, error) in values.items():
+                    if formula or error:
+                        state, value = results[name, row, column]
+                        states[row, column] = state
+                        if state == "unavailable":
+                            texts[column] = UNAVAILABLE
+                            continue
+                    if isinstance(value, bool):
+                        value = "TRUE" if value else "FALSE"
+                    elif isinstance(value, Decimal):
+                        if formula and value != value.to_integral():
+                            value = PRECISION.plus(value).normalize()
+                        value = number_text(value, style, dates, epoch_1904)
+                    if isinstance(value, str) and value.strip():
+                        texts[column] = value
+                if texts:
+                    width = max(texts) + 1
+                    out.append((row, [texts.get(i) for i in range(width)]))
+            source, cut = sources[name]
+            try:
+                for text in sheet_charts(archive, source, shown, name):
+                    if len(notes["charts"]) < MAX_CHARTS:
+                        notes["charts"].append((name, sum(c[0] == name for c in notes["charts"]) + 1, text))
+            except (ValueError, KeyError, IndexError, TypeError):
+                pass  # an unusual chart part keeps the workbook's cells
+            yield name, out, cut
+
+
+def sheet_charts(archive, source, cells, sheet):
+    """Each native chart on a sheet as text: title, then each series pairing categories with values. Values come from
+    the referenced cells when Swift has them, else from the copy saved in the chart, and each says which."""
+    for drawing in relationships(archive, source).values():
+        if "drawing" not in posixpath.basename(drawing) or not drawing.endswith(".xml"):
+            continue
+        for chart in relationships(archive, drawing).values():
+            if "chart" not in posixpath.basename(chart) or not (data := part(archive, chart, 8 * MIB)):
+                continue
+            root = None
+            for root in elements(data):
+                pass
+            title = next((e for e in root.iter() if local(e.tag) == "title"), None)
+            lines = []
+            if title is not None:
+                words = "".join(t.text or "" for t in title.iter() if local(t.tag) in {"t", "v"}).strip()
+                if words:
+                    lines.append(f"Chart: {words}")
+            for series in (e for e in root.iter() if local(e.tag) == "ser"):
+                fields = {local(c.tag): c for c in series}
+                name = series_points(fields.get("tx"), cells, sheet)[0]
+                categories = series_points(fields.get("cat", fields.get("xVal")), cells, sheet)[0]
+                values, origin = series_points(fields.get("val", fields.get("yVal")), cells, sheet)
+                pairs = [f"{categories[i] if i < len(categories) and categories[i] else i + 1}: "
+                         f"{'unavailable' if v in ('', UNAVAILABLE) else v}"
+                         for i, v in enumerate(values[:200])]
+                if pairs:
+                    lines.append(f"{name[0] if name and name[0] else 'Series'} ({origin}) — " + "; ".join(pairs))
+            if lines:
+                yield "\n".join(lines)
+
+
+def series_points(node, cells, current):
+    """([text or ""], origin) for a chart's name, categories or values."""
+    if node is None:
+        return [], ""
+    reference = next((e.text for e in node.iter() if local(e.tag) == "f"), None)
+    if reference:
+        name, _, span = reference.rpartition("!")
+        found = cells.get(name.strip("'").replace("''", "'") or current)
+        first, _, last = span.replace("$", "").partition(":")
+        a, z = xlsx_formula.REFERENCE.fullmatch(first), xlsx_formula.REFERENCE.fullmatch(last or first)
+        if found is not None and a and z:
+            keys = [(r, c) for r in range(int(a[4]), int(z[4]) + 1)
+                    for c in range(xlsx_formula.column_number(a[2]), xlsx_formula.column_number(z[2]) + 1)][:200]
+            values = [found.get(k) for k in keys]
+            if any(v is not None for v in values):
+                return [format(v, "f") if isinstance(v, Decimal) else str(v) if v is not None else "" for v in values
+                        ], "read from cells"
+    points = {int(p.get("idx", "0")): next((v.text for v in p if local(v.tag) == "v"), "")
+              for p in node.iter() if local(p.tag) == "pt"}
+    if points:
+        return [points.get(i, "") for i in range(min(max(points) + 1, 200))], "saved in the chart"
+    direct = [v.text or "" for v in node if local(v.tag) == "v"]
+    return direct, "saved in the chart" if direct else "no values"
 
 
 def parse_date(text):

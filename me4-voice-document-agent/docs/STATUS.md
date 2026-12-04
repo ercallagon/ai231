@@ -1,5 +1,34 @@
 # Submission checkpoint
 
+## XLSX and DOCX qualification (2026-12-04, WSL)
+
+**Gaps found and fixed.** Formulas without a saved result read as blank or as the writer's placeholder zero, and error cells as blank, so totals could silently omit them. Native XLSX charts were not read. Long Word tables lost their header row after row 25. `~$` lock files and `__MACOSX` copies with document suffixes were queued for ingest. Design and supported formula set: [CONTEXT-ENGINEERING.md](CONTEXT-ENGINEERING.md#15-spreadsheet-and-word-documents).
+
+**Offline, independent synthetic collection** (ZIP with a 4,000-row, 36-column, 3-sheet workbook with 32,016 formulas and a native chart, a long Word report, six system leftovers; truth computed separately in Python): 21/21 checks. all 4,000 values of the stock-value and reorder columns, four regions of cross-sheet SUMIFS, COUNTIFS, SUMIF and AVERAGEIF, VLOOKUP and date arithmetic matched; 10 planted stale results and an unsupported function were refused; queries over them abstained. States: 20,036 computed, 7,970 saved, 4,010 unavailable.
+
+**Performance (WSL).** Workbook parse and evaluation 2.8–3.5 s; whole ZIP ingest to hybrid-ready 6.5–12.6 s, peak 503 MiB; fixed-plan queries 2 ms to 0.5 s. Not measured on the Pi.
+
+**Live** (`agent.turn`, typed, web off, one run each, before the disclosure and coercion fixes below).
+
+| Question | Result | Time, cost |
+| --- | --- | --- |
+| Conditional sum | correct, rows cited | 2.1 s, $0.0012 |
+| Count of a computed IF column | correct, by the agent route after 9 calls | 12.5 s, $0.0069 |
+| Cross-sheet value | correct, computed values disclosed | 1.3 s, $0.0012 |
+| Word table lookup; percentage from it | both correct, section and rows cited | 4.3 s and 3.5 s, $0.0008 each |
+| Workbook total against a Word ceiling | correct difference, both files cited; computed origin not spoken (since fixed offline) | 6.8 s, $0.0042 |
+| Largest region from the chart | refused: the model cited one of the four values | 1.4 s, $0.0001 |
+| Control: filter on an unavailable column | abstained, but as a refused plan after costly agent retries | 21.9 s, $0.0125 |
+| Controls: absent region, absent depot | not run live (spending ceiling); the absent region abstains with a fixed plan | |
+
+Answerable questions: 6/7 correct. One live control, no false answer.
+
+**Limits.** No exact aggregation over Word tables. One table per spreadsheet query. Chart questions can be refused. Agent escalation after a refused table plan is slow and costly. Existing indexes reparse spreadsheets and ZIP uploads on the next ingest; a standalone Word file must be re-added to gain repeated headers. A workbook's error cells now count as unavailable instead of blank.
+
+**Tests.** Full suite on the final code: 710 passed, 60 skipped, 265 subtests, no external connections (the official GitHub MCP binary was not configured).
+
+**Spend** $0.0279 of $0.03, all settled. Generator, harnesses and replies are under ignored `scratch/office-qual-20261204/`.
+
 ## Structured calculations recover refused numerical answers (2026-12-04, WSL)
 
 **Change.** `structured_calc.py` and `cited.calculated_answer`; design in [CONTEXT-ENGINEERING.md](CONTEXT-ENGINEERING.md#14-structured-calculations).

@@ -231,6 +231,7 @@ class Loop:
         self.history = agent.recent_context(history)
         self.request_tools = request_tools or openrouter.request_tools
         self.sources, self.private, self.receipts, self.calls, self.public = [], [], [], [], set()
+        self.disclosures = []  # what a tool said about the origin of its values; the model's wording may drop it
         today = datetime.now(UTC).date()
         self.today = today
         self.grounded = {str(today.year), str(today.month), str(today.day)}
@@ -459,6 +460,8 @@ class Loop:
             return {"error": f"Unknown tool {name}."}
         if name in {"search_documents", "table_calculation"} and result.get("status") == "answered":
             self.private += [result.get("answer") or "", *(s.get("quote") or "" for s in result.get("sources") or [])]
+        if result.get("provenance") and result["provenance"] not in self.disclosures:
+            self.disclosures.append(result["provenance"])
         if result.get("usage"):
             self.tool_usage.append(result["usage"])
         if name in STATE_TOOLS and result.get("answer"):
@@ -511,6 +514,8 @@ class Loop:
             answer = f"{answer} {' '.join(self.receipts)}".strip()
         elif status == "answered" and not self.calls and agent.ACTION_CLAIM.search(answer):
             answer = agent.NO_ACTION  # nothing ran, so nothing may be reported as done
+        if status == "answered" and self.disclosures:
+            answer = " ".join([answer, *(note for note in self.disclosures if note not in answer)])
         result = agent.outcome(status, answer, reason) | {
             "sources": self.sources if status == "answered" else [],  # never partial citations
             "tools": [{"name": c["name"], "ok": c["ok"]} for c in self.calls],

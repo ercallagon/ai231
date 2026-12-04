@@ -293,6 +293,28 @@ Since `bdf396a`, a written document answer whose question needs arithmetic (`str
 
 The reply is requested as text and parsed. With the provider's schema-constrained output, string fields came back corrupted in 5 of 7 replies. There is still one generation call and one review call. [STATUS.md](STATUS.md) has the measurements. Limits: operand choice (entity, period, actual or target) rests on the scope review, which is a model; a part and whole stated in different units are refused even when legitimate; trend words need "from A to B" in the sentence; date arithmetic is not covered.
 
+## 15. Spreadsheet and Word documents
+
+| Format | Read | Exact queries | Not read |
+| --- | --- | --- | --- |
+| XLSX | cell values, shared strings, dates, formulas, native charts (title, series, categories, values); first 20 visible sheets, 200 columns, 50,000 rows | SQLite table engine, one table per query | images, macros, pivot caches, defined names, external links |
+| CSV | rows; scalar aggregates over larger files by streaming | same | |
+| DOCX | headings, paragraphs, tables (header repeated in every 25-row group), image alt text | none: table figures reach answers as retrieved text | native charts, footnotes, headers and footers |
+| ZIP | the supported formats; hidden files, `__MACOSX`, `~$` lock files, `Thumbs.db`, `desktop.ini` skipped | | nested archives |
+
+The table engine is SQLite; there is no DuckDB in this project.
+
+### Formula values
+
+| State | Meaning | Shown as |
+| --- | --- | --- |
+| raw | a typed cell | the value |
+| cached | the file's saved result, reproduced by Swift or from a formula Swift cannot compute | "saved formula result" |
+| computed | no usable saved result; computed by `xlsx_formula` | "computed by Swift" |
+| unavailable | unsupported, circular, over budget, an error, a blank or text used in arithmetic, or a saved result that disagrees with Swift's | "unavailable"; a query that needs it abstains and names the rows |
+
+A zero saved by a writer that set `fullCalcOnLoad` is treated as no result. Supported: `+ - * / ^ & %` and comparisons; SUM, AVERAGE, MIN, MAX, COUNT, COUNTA, ABS, ROUND, ROUNDUP, ROUNDDOWN, IF, IFERROR, AND, OR, NOT, SUMIF(S), COUNTIF(S), AVERAGEIF(S), MINIFS, MAXIFS, SUMPRODUCT, VLOOKUP and MATCH (exact only), XLOOKUP, INDEX, DATE, YEAR, MONTH, DAY; same-workbook sheet references, ranges, whole columns and shared formulas. Not supported: wildcards, array and data-table formulas, names, structured references, TODAY/NOW, text functions. The evaluator is Swift's own bounded parser (no code execution, 4,000,000 steps per workbook). It has not been compared against Excel or LibreOffice. A stale saved result for a formula Swift cannot compute cannot be detected. If a sheet is cut at a limit, nothing is computed for that workbook.
+
 ## Reproducing the figures
 
 Token and latency tables were aggregated from `settle` records in `spend*.jsonl` ledgers and from `routing_usage` and agent `usage` records under the ignored `scratch/` directory, deduplicated by identical values. Raw traces are local and not in Git, so an outside reader can check configured values from source but not the observed distributions. Excerpt shares count `evidence` rows in the named SQLite indexes.

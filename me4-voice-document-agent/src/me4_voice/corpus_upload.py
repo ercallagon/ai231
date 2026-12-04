@@ -76,7 +76,7 @@ def coverage(db_path, *, model_digest=None):
 
 
 # The native extraction recipe. Bump it when extraction changes so an identical ZIP is indexed again, once.
-EXTRACTION = "2026-12-04-pptx-charts"
+EXTRACTION = "2026-12-04-xlsx-formulas-docx-tables"
 
 # Pi 2026-11-27: the import ran as the dashboard's child, so its page cache (929 MiB) counted against the dashboard's
 # MemoryHigh and throttled conversation for the whole import (1,047 high events). With ME4_INGEST_SCOPE=1 each stage

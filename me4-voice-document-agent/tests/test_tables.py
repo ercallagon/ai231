@@ -294,7 +294,7 @@ class IngestTests(Corpus):
         self.assertEqual((name, cut), ("Q3", False))
         self.assertEqual(rows[1:], [(2, ["North", "2024-07-01", "1200.5", "TRUE"]),
                                     (3, ["South", "2024-08-01", "0.1", "FALSE", "late order"]),
-                                    (5, ["North", "2024-09-01", "0.2", "TRUE", None])])
+                                    (5, ["North", "2024-09-01", "0.2", "TRUE", ooxml.UNAVAILABLE])])
         _, rows, _ = next(ooxml.xlsx_sheets(xlsx({"S": [(1, ["d"]), (2, [("date", 0)])]}, date1904=True), 10, 10))
         self.assertEqual(rows[1][1], ["1904-01-01"])
         with self.assertRaises(ValueError):

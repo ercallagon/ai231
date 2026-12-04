@@ -68,6 +68,8 @@ def plan_members(archive):
             status = "knowledge_package"  # precomputed OCR and vectors (progressive.export_package); never indexed
         elif any(part.startswith(".") for part in parts):
             status = "skipped_hidden"
+        elif system_metadata(parts):
+            status = "skipped_system"
         elif suffix in SUFFIXES:
             status = "ready_for_ingest"
         else:
@@ -76,6 +78,12 @@ def plan_members(archive):
             raise ValueError(f"Unsupported ZIP encryption or compression for {name!r}")
         files.append((entry, parts, status))
     return files
+
+
+def system_metadata(parts):
+    """Operating-system and Office leftovers that carry a document suffix but are not documents."""
+    return (any(part.casefold() in {"__macosx", "$recycle.bin", "system volume information"} for part in parts[:-1])
+            or parts[-1].startswith("~$") or parts[-1].casefold() in {"thumbs.db", "desktop.ini"})
 
 
 def extract_zip(source, destination):

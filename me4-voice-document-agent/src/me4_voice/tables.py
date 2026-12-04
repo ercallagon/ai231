@@ -26,7 +26,7 @@ TABLE_SUFFIXES = {".csv", ".xlsx"}
 # The table parse a progressive index records per spreadsheet. A file parsed by an older parser is parsed again on
 # the next ingest (its digest alone would reuse it); nothing else is re-read. 2: title rows, section rows that end at
 # their total, every row label for the planner (round 4).
-PARSER = "2"
+PARSER = "3"  # 3: formula results with provenance, unavailable cells, native XLSX charts
 OPERATIONS = ("sum", "average", "min", "max", "count", "count_distinct", "list", "change", "row_sum", "row_average")
 ROW_OPERATIONS, MAX_ACROSS = {"row_sum", "row_average"}, 24
 FILTER_OPS = ("eq", "ne", "gt", "ge", "lt", "le", "contains")
@@ -109,7 +109,7 @@ def number(text):
 
 
 def column_type(values):
-    present = [v for v in values if v is not None]
+    present = [v for v in values if v is not None and v != ooxml.UNAVAILABLE]
     if not present:
         return "empty"
     numeric = sum(number(v) is not None for v in present)
@@ -173,7 +173,7 @@ def build_table(rows, truncated, sheet=None):
     columns = []
     for index, name in enumerate(names):
         values = [cells[index] for _, cells in body]
-        examples = list(dict.fromkeys(v for v in values if v is not None))
+        examples = list(dict.fromkeys(v for v in values if v is not None and v != ooxml.UNAVAILABLE))
         columns.append({"name": name, "type": column_type(values), "nulls": sum(v is None for v in values),
                         "examples": [e[:40] for e in examples[:8]], "distinct": min(len(examples), 10_000)}
                        | ({"section": True} if index == width else {}))
@@ -219,8 +219,31 @@ def csv_tables(data):
 def file_tables(path, data):
     if path.suffix.lower() == ".csv":
         return csv_tables(data)
-    return [t for name, rows, cut in ooxml.xlsx_sheets(data, MAX_ROWS + 1, MAX_COLUMNS)
-            if (t := build_table(rows[:MAX_ROWS + 1], cut or len(rows) > MAX_ROWS + 1, name))]
+    notes, found = {}, []
+    for name, rows, cut in ooxml.xlsx_sheets(data, MAX_ROWS + 1, MAX_COLUMNS, notes):
+        if table := build_table(rows[:MAX_ROWS + 1], cut or len(rows) > MAX_ROWS + 1, name):
+            states = notes["states"].get(name) or {}
+            for index, column in enumerate(table["columns"]):
+                computed = [row for (row, at), state in states.items() if at == index and state == "computed"]
+                saved = sum(at == index and state == "cached" for (_, at), state in states.items())
+                if computed or saved:
+                    column["formula"] = {"computed": spans(computed), "saved": saved}
+            for origin in ("computed", "cached"):
+                table[origin] = {key for key, state in states.items() if state == origin}
+            found.append(table)
+    return found + [{"sheet": sheet, "chart": number_, "text": text, "rows": [], "columns": []}
+                    for sheet, number_, text in notes["charts"]]
+
+
+def spans(numbers):
+    """Sorted row numbers as [[first, last], ...]."""
+    out = []
+    for n in sorted(numbers):
+        if out and n == out[-1][1] + 1:
+            out[-1][1] = n
+        else:
+            out.append([n, n])
+    return out
 
 
 def where(table):
@@ -230,6 +253,9 @@ def where(table):
 def passages(tables):
     """Retrieval text: one column summary per table, then groups of rows in their original numbering."""
     for table in tables:
+        if "chart" in table:
+            yield f"{where(table)}chart {table['chart']}", table["text"]
+            continue
         if "single_row" in table:
             yield f"{where(table)}row {table['header_row']}", " | ".join(table["single_row"])
             continue
@@ -241,7 +267,12 @@ def passages(tables):
         rows = table["rows"]
         for first in range(0, len(rows), ROW_GROUP):
             group = rows[first:first + ROW_GROUP]
-            lines = [f"row {n}: " + "; ".join(f"{name} {value}" for name, value in zip(names, cells) if value is not None)
+            computed, cached = table.get("computed") or (), table.get("cached") or ()
+            shown_ = lambda n, i, value: ("unavailable (no trustworthy formula result)" if value == ooxml.UNAVAILABLE else
+                                          f"{value} (computed by Swift)" if (n, i) in computed else
+                                          f"{value} (saved formula result)" if (n, i) in cached else value)
+            lines = [f"row {n}: " + "; ".join(f"{name} {shown_(n, i, value)}" for i, (name, value) in
+                                              enumerate(zip(names, cells)) if value is not None)
                      for n, cells in group]
             yield f"{where(table)}rows {group[0][0]}–{group[-1][0]}", "\n".join(lines)
 
@@ -776,6 +807,52 @@ def execute(db, table, plan, question="", rows=None, snapshot_axis=None):
     return picked, results, len(groups)
 
 
+def unavailable(db, table, plan):
+    """(column, row numbers) when a column the plan reads is unavailable in a row that is, or might be, selected."""
+    if Path(table["path"]).suffix.casefold() != ".xlsx":
+        return None
+    columns = [c["name"] for c in table["columns"]]
+    types = {c["name"]: c["type"] for c in table["columns"]}
+    read = [c for c in dict.fromkeys([plan["column"], plan["compare_column"], plan["group_by"], *plan["across"],
+                                      *plan["return_columns"], *(f["column"] for f in plan["filters"])])
+            if c in columns]
+    rows = [(n, json.loads(cells)) for n, cells in db.execute(
+        "SELECT row_number, cells FROM data_rows WHERE table_id=? AND instr(cells, ?) > 0 ORDER BY row_number",
+        (table["id"], ooxml.UNAVAILABLE))]
+    for name in read:
+        at, lost = columns.index(name), []
+        for n, cells in rows:
+            if cells[at] != ooxml.UNAVAILABLE:
+                continue
+            # the row is outside the calculation only if a condition on a value Swift does have excludes it
+            known = [f for f in plan["filters"] if cells[columns.index(f["column"])] != ooxml.UNAVAILABLE]
+            if not known or row_passes(cells, columns, types, known):
+                lost.append(n)
+        if lost:
+            return name, lost
+    return None
+
+
+def provenance(table, plan, rows):
+    """What kind of formula values a calculation's columns hold: computed by Swift here, saved by the file, or both."""
+    used = set(rows)
+    names = {plan["column"], plan["compare_column"], *plan["across"], *plan["return_columns"],
+             *(f["column"] for f in plan["filters"])}
+    notes = []
+    for column in table["columns"]:
+        found = column.get("formula")
+        if column["name"] not in names or not found:
+            continue
+        computed = any(any(first <= n <= last for n in used) for first, last in found["computed"])
+        if computed and found["saved"]:
+            notes.append(f"{column['name']} mixes formula results saved in the workbook with values Swift computed.")
+        elif computed:
+            notes.append(f"Swift computed {column['name']} from the workbook's formulas, which had no saved result.")
+        elif found["saved"]:
+            notes.append(f"{column['name']} comes from formula results saved in the workbook.")
+    return " ".join(notes)
+
+
 class FullCSVLimit(ValueError):
     pass
 
@@ -1034,6 +1111,11 @@ def answer(db, question):
         return outcome("abstained", f"{file_name} doesn't mention {', '.join(sorted(missing))}, so it can't answer that.",
                        "subject_not_in_table", usage=completion.get("usage"), timings=timings,
                        calculation={"plan": plan, "missing": sorted(missing)})
+    if not missing and (lost := unavailable(db, table, plan)):
+        return outcome("abstained", f"{Path(table['path']).name} has no trustworthy value for {lost[0]} in "
+                       f"{len(lost[1])} row(s) this needs (rows {ranges(lost[1][:50])}): a formula without a result Swift "
+                       "can verify. I won't treat those as zero.", "formula_unavailable", usage=completion.get("usage"),
+                       timings=timings, calculation={"plan": plan, "column": lost[0], "rows": lost[1][:500]})
     if snapshot_axis and (not picked or not results):
         return outcome("abstained", f"I need one numeric {plan['column']} observation per {snapshot_axis}. "
                        "Which series and period should I use?", "ambiguous_cumulative", usage=completion.get("usage"),
@@ -1091,6 +1173,8 @@ def answer(db, question):
             picked = [(n, None) for n, _ in holders]
     rows = [n for n, _ in picked]
     file_name = table["path"].rsplit("/", 1)[-1]
+    if note := provenance(table, plan, rows):
+        text += " " + note
     locator = f"{where(table)}{'rows ' + ranges(rows) if rows else 'no matching rows'}" + (
         f", column {plan['column']}" if plan["column"] else f", columns {', '.join(plan['across'])}"
         if plan["operation"] in ROW_OPERATIONS else "")
@@ -1103,6 +1187,7 @@ def answer(db, question):
         trace = "count(*) and " + trace
     timings["answer_ms"] = round((perf_counter() - started) * 1000, 1)
     return outcome("answered", text,  # speech and the dashboard add the file, sheet and rows from sources
+                   **({"provenance": note} if note else {}),
                    sources=[{"path": table["path"], "locator": locator, "quote": trace}],
                    calculation={"plan": plan, "rows": rows[:500], "matched_row_count": len(rows), "results": [
                        {**r, "value": show(r["value"]) if not isinstance(r["value"], list) else r["value"]}
