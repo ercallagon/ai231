@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Fine-tuning candidates before architecture freeze (2026-12-04)
+
+Three candidates are proposed, none implemented: date eligibility for canonical publisher pages, query-relevant text beyond the 3,000-character excerpt, and a whole-turn deadline. Evidence and pass criteria are in [CONTEXT-ENGINEERING.md](CONTEXT-ENGINEERING.md#10-final-fine-tuning-candidates). Live web verification stays open until a bounded live run passes both saved cases.
+
 ## Show the active ZIP inventory and respect explicit embedding model changes (2026-12-04)
 
 The Documents view reads the inventory from the same active index that answers use during a ZIP switch. ZIP files are read-only in the dashboard. Use ZIP intake to replace an archive and keep per-file mutations on the standalone progressive corpus. An identical ZIP can reuse the active index only when the extraction recipe and embedding fingerprint match. After a model change, keep the previous index searchable until a new upload publishes searchable text under the selected model.

@@ -91,4 +91,6 @@ flowchart LR
 | Deployment | `preflight.py`, `deploy/pi/setup.py`, `deploy/pi/build_release.py`, the systemd units |
 | Benchmark | `bench_adapter.py` (class RAG adapter), `acceptance.py` (frozen live sets) |
 
+Model routes, prompts, context limits, observed token use and latency, and known gaps are in [CONTEXT-ENGINEERING.md](CONTEXT-ENGINEERING.md).
+
 Design decisions and the evidence for each are in [DECISIONS.md](DECISIONS.md).

@@ -1,0 +1,240 @@
+# Swift ME4: system, prompt and context engineering
+
+Reviewed against source at `90807d0` (2026-12-04, WSL). [ARCHITECTURE.md](ARCHITECTURE.md) has the component diagram, and [PROMPT-REGISTRY.md](PROMPT-REGISTRY.md) has the full prompt text, tool schemas and content hashes.
+
+Evidence labels used here:
+
+- **Configured**: a value read from source or the deployment profile.
+- **Observed**: taken from saved traces, mostly at earlier revisions.
+- **Absent**: no such control was found in the paths reviewed.
+- **Unmeasured**: the control exists, but no comparison supports its value.
+
+This review made no provider calls and did not contact the Pi. The only network reads were OpenRouter's public, unauthenticated model catalog.
+
+## 1. Execution boundaries and components
+
+| Component | Runs on | Responsibility | Tool stack | What leaves the Pi |
+| --- | --- | --- | --- | --- |
+| Dashboard, auth, uploads | Pi (`me4-pi-lan`) | HTTPS and WebSocket, token, ZIP intake | aiohttp | Nothing |
+| Voice runtime | Pi | Wake word, voice activity, echo cancel, interruption | Pipecat 1.15, sherpa-onnx, Silero, PipeWire | Nothing before a session opens |
+| Speech | Pi MCP servers, cloud models | Streaming recognition and synthesis | MCP 2.3 over stdio; Deepgram `nova-3`, `aura-2-thalia-en` | Session audio; reply text |
+| Index and retrieval | Pi | Parsing, OCR, FTS5, embeddings, ranking | SQLite FTS5, PyMuPDF, python-pptx, Tesseract, FastEmbed with BGE-small on ONNX Runtime 1.32 | Nothing |
+| Exact tables | Pi | Query execution and arithmetic | SQLite; a cloud call writes the query plan | Table names, columns, examples, row labels |
+| Router and answers | Pi code, cloud models | Route choice, quote selection, written answers, verification | OpenRouter | Question, recent turns, matched file names and words, selected passages |
+| Visual answers (opt-in) | Cloud | Read original image pixels | OpenRouter (Gemini) | Up to 2 page images |
+| Web research | Pi code, cloud search | Search, quote verification, dating | Tavily; OpenRouter | Public query clause; retrieved pages go to the selector |
+| Agent | Pi | Multi-step tool loop and guards | LangChain 1.4 `create_agent`, LangGraph 1.2 | Messages, tool schemas, tool results |
+| Durable tasks | Pi (`me4-pi-lan-jobs`) | Research, site and GitHub jobs, approvals | SQLite queue, LangGraph checkpoints, Chromium | Generation payloads; GitHub writes |
+| Devices and services | Pi | Light, timers, music, weather, optional MCP | GPIO, Spotify, Open-Meteo, MCP | Per device or service |
+
+Data flow for one turn: input → deterministic fast paths → structured router call → one single-purpose pipeline or the agent → verification → conversation record → text and speech. Writes outside the Pi go through the jobs queue.
+
+## 2. Models, routes and fallback
+
+| Call | Model and provider policy | Reasoning | Output cap | Total deadline per attempt |
+| --- | --- | --- | --- | --- |
+| Router (`swift_route`) | Gemini 3.1 Flash Lite; AI Studio, then Vertex | minimal | 2,048 | 6 s, then 8 s |
+| Extractive document quotes | Gemini, same policy | low | 1,024 | 20 s, then 25 s |
+| Web quote selection | Gemini | minimal | 1,024 | 20 s, then 25 s |
+| Written in-depth document answers (`cited`) | GLM 5.3 Flash, `wafer/us` only, no fallback | low | 4,000 | **120 s**, no repeat on timeout; one extra try if the reply is empty or cut off |
+| Comparisons and web synthesis (`grounded`) | GLM (Gemini when images are attached) | low; minimal for web | 1,200 | by output cap |
+| Semantic verification | GLM | low | 1,500 | 15 s for the sentence judge |
+| Table query plan | Gemini | low | 1,024 | 20 s, then 25 s |
+| Agent step | Gemini | low | 2,048 | 20 s, then 30 s |
+| Report, report review | Gemini | low | 6,000 / 3,000 | 120 s |
+| Site generation / GitHub plan | Gemini | low | 16,000 / 8,000 | 120 s |
+| Retrieval translation (non-English mismatch) | Gemini | minimal | 300 | 8 s, no repeat |
+| Visual answer / page caption | Gemini | low | 1,024 / 650 | 20+25 s / 20 s |
+
+**Fallback policy**
+
+- Gemini may move between two Google hosts. GLM is pinned to one host. A GLM outage fails written answers, and `ME4_ANSWER_MODEL=gemini` is a manual restart-level switch. There is no automatic cross-model fallback.
+- Only timeouts are retried, once. Refusals, HTTP errors and malformed replies are not. A stream that has delivered text is never repeated.
+- A router that times out twice, or returns an unusable reply, falls back to local rules: strong document matches take the cited document path, otherwise Swift asks or reports that the model is slow.
+- Failed `data` and `documents` routes escalate to the agent for listed reasons (`agent.ESCALATE`).
+
+**Rationale on record** ([DECISIONS.md](DECISIONS.md), source comments)
+
+| Choice | Evidence | Limit of that evidence |
+| --- | --- | --- |
+| GLM for text answers | Fixed evidence: 11/12 vs 4/12 strict, 36/36 vs 29/36 released facts, about 10% of cost | Small panel |
+| Minimal router reasoning | 16 cases × 2: 32/32 vs 31/32; p50 about 1.0 vs 1.3 s | Router only; later prompt growth not re-run |
+| Agent only for composite requests | Composite 3/8 router, 7/8 loop, 8/8 hybrid | Small panel |
+| Low reasoning elsewhere | none; "not re-qualified" in source | **Insufficiently justified** |
+
+**Qualified profile** (`deploy/pi/qualification.env`): `ME4_ANSWER_MODEL=glm`, `ME4_SEMANTIC_VERIFY=1`, `ME4_EVIDENCE_REASONING=1`, `ME4_STRUCTURED_CRAG=0`, `ME4_WEB_RECOVERY=1`. The last two are read only by the benchmark adapter (`bench_adapter.py`). They do not change the Swift assistant's web route. Existing overrides on an installed Pi win during upgrade, so the effective values must be read on the device.
+
+## 3. Prompts
+
+Prompts are constants beside the code that verifies their output. Versioning is by Git; no prompt has a version identifier and traces do not record one. The registry adds content hashes.
+
+| Layer | Prompts | Enforced by code afterwards |
+| --- | --- | --- |
+| System policy | `agent.ROUTE_PROMPT` (7,076 characters), `agent_loop.PROMPT` (agent) | Strict route schema, clause selection, action-claim filter |
+| Task | quotes, grounded, cited, calculation, visual, table plan, web selection, report, site, GitHub plan | Verbatim quote match, figure support, source digest, date window |
+| Verification | `semantic.PROMPT`, `semantic.SCOPE_PROMPT`, `report.REVIEW`, `site_evidence` | A model verdict only releases or blocks; deterministic checks run first |
+| Correction | one retry with the rejection reason (grounded, web selection, agent figures) | Bounded to one |
+
+Untrusted content is declared as data in prompts. The stronger controls are structural: the router chooses among user-derived public clauses, the agent's web queries pass a private-identifier check, figures must come from the question or a tool, and receipts replace model claims about actions.
+
+**Assessment.** `ROUTE_PROMPT` has grown by appending incident-driven rules. It is sent on every routed turn, and no cached prompt tokens appear in the 44 saved router records. No ablation shows which clauses are still needed.
+
+## 4. Context capacity, limits and consumption
+
+| Model | Provider capacity (public catalog, 2026-12-04) | Largest configured output | Configured input limit |
+| --- | --- | --- | --- |
+| Gemini 3.1 Flash Lite (both hosts) | 1,048,576 context; 65,536 output | 16,000 | **Absent**: no token estimate before dispatch |
+| GLM 5.3 Flash on `wafer/us` | 1,048,576 context; 943,718 output | 4,000 | **Absent** |
+
+Input size is bounded only indirectly, by character and count limits:
+
+| Input | Configured bound |
+| --- | --- |
+| User question | 2,000 characters |
+| History sent to router and agent | last 3 turns; user text 2,000 characters, answer **200** characters |
+| Router document probe | 3 files, up to 8 matched words each; no passage text |
+| Retrieved passages | 6, or 8 for in-depth questions; each cut to 3,000 characters |
+| Web selector evidence | 5 results, 12,000 characters each (up to 60,000), per search |
+| Agent tool results | GitHub read 6,000 characters; service MCP 4,000; no overall bound |
+
+### Observed token use
+
+| Sample | n | p50 | p95 | max |
+| --- | ---: | ---: | ---: | ---: |
+| Router input tokens (16 saved result files) | 44 | 1,647 | 1,952 | 2,175 |
+| Router output / reasoning tokens | 44 | 121 / 0 | 161 / 123 | 275 / 233 |
+| Agent model calls per turn | 8 turns | 3 | 4 | 4 |
+| Agent input tokens per call | 21 | 1,539 | 4,281 | 4,425 |
+| Agent input tokens per turn | 8 | 4,689 | 16,680 | 16,680 |
+| Gemini extractive quote input (ledger `grounded_quotes`) | 14 | 553 | 729 | 7,117 |
+| GLM `grounded_answer` input (mostly benchmark runs) | 207 | 3,822 | 4,722 | 139,932 |
+
+Observed product use is far below capacity and below the agent's 80,000-token budget. The samples are small, mix revisions and cannot bound large-document or long-page web turns. The one saved web packet measured here was 52,756 characters.
+
+### Observed latency
+
+Ledger figures cover settled calls only, so failed and abandoned calls are missing.
+
+| Measure | n | p50 | p95 | max | Source |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Router call, saved runs | 318 | 1.1 s | p99 2.1 s | 3.7 s | [STATUS.md](STATUS.md); one further 31.98 s call led to the total deadline |
+| Router stage, result records | 44 | 1.31 s | 2.11 s | 3.46 s | scratch result files |
+| Agent step, 2026-12-04 integrated runs | 43 | 2.04 s | 3.85 s | 4.34 s | ledgers; 1 of 43 ended at the length limit |
+| Agent loop | 7 | 8.4 s | 10.1 s | 10.1 s | result records |
+| GLM written text (mostly benchmark) | 1,188 | 2.6 s | 7.4 s | 46.9 s | ledgers |
+| GLM sentence entailment | 119 | 1.7 s | 4.4 s | 11.0 s | ledgers; includes 1 length stop at 1,500 |
+| Site generation | 7 | 3.2 s | 3.7 s | 3.7 s | ledgers |
+
+Physical Pi first audio, 53 turns on an earlier release ([READINESS.md](READINESS.md)): direct 1.9–2.9 s, documents 3.4–5.3 s, web 7.3–20.7 s; agent loop 2.6–16.9 s. The targets (2.5 s direct, 4.5 s cited) were not met. **The consolidated candidate has no physical latency measurement.**
+
+## 5. Conversation history
+
+| Property | Behavior |
+| --- | --- |
+| Retention | 12 turns per conversation, 24 h, 500 conversations |
+| Sent to models | 3 turns, truncated as above. Dedicated answerers get a resolved question and current evidence instead |
+| Summarization or compaction | **Absent**. Truncation is by character prefix |
+| Persistence | SQLite in the jobs database when configured, otherwise process memory |
+| Interruption | The question is kept, the unheard reply is dropped |
+| Reset | A new conversation ID, or the dashboard's clear request |
+| Evidence | Not carried in history. Follow-ups retrieve again, or re-anchor on a verbatim prior quote |
+
+The 200-character answer cut keeps stale facts from being repeated uncited. It can also drop the entity a follow-up refers to when that entity appears late in an answer. **Unmeasured.**
+
+## 6. Retrieval and evidence selection
+
+| Stage | Configured behavior |
+| --- | --- |
+| Passage unit | PDF page; slide or notes; text or Markdown block; DOCX section; 25-row table group. No overlap, and no length-based split of PDF pages |
+| Embedding input | 512 tokens; the rest of a long passage is not represented in its vector |
+| Lexical search | FTS5 bm25 over the full passage |
+| Hybrid | top 100 from each ranking, min-max normalized, equal weights ("untuned" in source), then heading fusion |
+| Final candidates | 6, or 8 in depth; up to 2 images |
+| Excerpt to the model | **first 3,000 characters** (`index.excerpt`), whitespace collapsed |
+| While vectors are incomplete | half the slots reserved for lexical hits |
+| Verification | verbatim quote in the excerpt, figures supported, source digest still current |
+| Web | 5 results per search; at most 4 searches, 5 selections, 5 credits; 25 s checked between attempts |
+| Evidence budget in tokens | **Absent** |
+
+## 7. Agent execution
+
+| Control | Value | Note |
+| --- | --- | --- |
+| Model calls / tool calls | 8 / 12 | LangChain limit middleware |
+| Wall clock | 90 s | Checked before a model or tool step; a running step finishes |
+| Tokens | 80,000 | Counts agent-model calls only, not calls made inside tools |
+| Parallelism | tools serial; document searches in one step prefetched, 4 at most | Visual questions stay serial |
+| Repeats | answered search reused within a turn; the same refusal twice ends the turn | Repeated *web* queries are not deduplicated |
+| One task per turn | second site or GitHub task refused or returned | |
+| Tool exposure | 8 built-in tools, withheld when the backend is absent; GitHub reads chosen by request; matching MCP services | [Schemas](PROMPT-REGISTRY.md#agent-tool-schemas-agent_looptools) |
+| Tool-result retention | full results stay in the message list until the turn ends; next turn sees only the 200-character answer | No in-turn compaction |
+| Final check | unsupported figures get one correction, then abstention | |
+
+## 8. Durable tasks, deadlines and interruption
+
+| Property | Behavior |
+| --- | --- |
+| Task memory | `jobs` and `job_steps` rows; LangGraph checkpoints; step output stored with cleared intent |
+| Crash during a provider call | `interrupted`; repeated only on explicit retry; finished steps reused |
+| External writes | in-flight marker first; a retry reads GitHub before writing |
+| Approvals | bound to a plan digest |
+| Site tests | one bounded repair, judged by the original checks |
+| Cancellation | at step boundaries; an in-flight call is not cut off |
+| Worker health | heartbeat 5 s, stale after 90 s |
+| Whole-job deadline | **Absent**; bounded per call |
+| Whole-turn deadline | **Absent**. Router, answer, verification, research and escalation budgets add up |
+| Barge-in | stops speech and fences stale audio; stops further agent steps; does not abort an in-flight request, which may be billed |
+| Tavily timeout | 20 s socket timeout, which restarts on received bytes; no total deadline of the kind added for OpenRouter |
+| Spend | per-turn and daily totals recorded (60 days); no runtime spending cap found in the assistant turn path |
+
+## 9. Unresolved: live web verification
+
+State from the consolidated review: discovery found publisher pages for both test questions, and neither produced a verified live answer on this candidate. An offline replay of the saved packets (`scratch/final-integration-20261204/checks/packets.jsonl`, no provider calls) shows:
+
+| Case | Finding |
+| --- | --- |
+| Cygnus XL capture, past week | The canonical capture story (W5, 1,569 characters) has no provider publication date and no date in its text. Its URL contains `/2026/12/01/`, which `research.dated` does not read. With a 7-day window, W5 fails `in_window` and **never reaches the selector**. `citation_dates` also returns nothing for its correct capture quote. Other pages in the packet remain eligible but are not the capture story |
+| Latest stable Python | All five sources are undated. The packet is 52,756 characters, including three pages cut at 12,000. One source excerpt names 3.15.1 and another 3.15.2. The selection never ran: the request exceeded the remaining test reservation |
+
+So freshness behavior is verified on fixed short excerpts (4/4, [STATUS.md](STATUS.md)) and with provider doubles, not on live discovery. The packet size problem was a limit of that test run, not of the product, which has no input limit. Cutting pages naively is unsafe: query windows and prefix clipping each lost late-page answer spans in the [earlier screen](PROMPT-CONTEXT-COMPARISON.md).
+
+## 10. Final fine-tuning candidates
+
+None is implemented. Each needs its own focused comparison.
+
+### A. Date eligibility for canonical publisher pages (web freshness)
+
+- **Evidence:** section 9; reproducible offline.
+- **Change to test:** accept an unambiguous `/YYYY/MM/DD/` publisher URL date as a lower-priority page date, labeled with its basis. A publication date must still not become an event date.
+- **Pass:** W5 becomes eligible; old-event recaps and superseded-release controls still abstain; then one bounded live run of both cases returns the publisher-checked answers.
+- **Risk:** URL dates can be archive or update paths. Event-window verification of "2:54 a.m." still needs a date tied to the quote, so eligibility alone may not be enough.
+
+### B. Query-relevant text beyond the 3,000-character excerpt (document answers)
+
+- **Evidence:** share of passages in saved indexes longer than the excerpt, whitespace collapsed:
+
+| Index (scratch) | PDF pages over 3,000 | PDF characters beyond |
+| --- | ---: | ---: |
+| Astronomy (`embed-waste/astro-base.sqlite`) | 512 / 1,149 (45%) | 8.6% |
+| Corvane (`corvane/replay138/corvane138.sqlite`) | 169 / 778 (22%) | 7.4% |
+| Medium demo (`overnight-20261204/laptop-idx/medium.sqlite`) | 22 / 576 (4%) | 1.7% |
+
+  FTS5 can rank a page on words the model never receives. CSV groups are cut far more (68–84% of characters), but exact table questions use the stored rows instead.
+- **Change to test:** for an over-long passage, send the head plus the best query window within a fixed per-passage budget, as contiguous original text with the same locator.
+- **Pass:** held-out questions whose answers lie past character 3,000 become answerable, with no regression on the saved panel and a measured token and latency change.
+- **Not established:** how many real questions fail because of this. Screen that first and drop the item if none do.
+
+### C. A whole-turn deadline
+
+- **Evidence:** physical web first audio of 7.3–20.7 s and agent loops to 16.9 s; written answers allow 120 s; agent and research budgets are checked only between steps; Tavily has no total deadline.
+- **Change to test:** pass one remaining-time value to each provider call (including Tavily), cap voice-turn written answers well below 120 s, and say plainly when time ran out. Background jobs keep their long limits.
+- **Pass:** with a local slow-drip mock, every voice turn ends within the chosen bound; saved successful turns are unaffected.
+- **Not established:** the right bound. Observed GLM p95 is 7.4 s with a 46.9 s maximum on a mostly benchmark workload.
+
+### Before architecture freeze
+
+The architecture can be frozen with these as known limits. A is the open acceptance gate for live web claims. Also unmeasured and worth recording in traces: prompt hash, input tokens per call by route, truncation events and the effective profile.
+
+## Reproducing the figures
+
+Token and latency tables were aggregated from `settle` records in `spend*.jsonl` ledgers and from `routing_usage` and agent `usage` records under the ignored `scratch/` directory, deduplicated by identical values. Raw traces are local and not in Git, so an outside reader can check configured values from source but not the observed distributions. Excerpt shares count `evidence` rows in the named SQLite indexes.

@@ -1,5 +1,15 @@
 # Submission checkpoint
 
+## Architecture and context engineering review (2026-12-04, WSL, $0 provider spend)
+
+[CONTEXT-ENGINEERING.md](CONTEXT-ENGINEERING.md) records execution boundaries, model routes and fallback, configured limits against observed tokens and latency, history, retrieval, agent and task budgets, and absent or unjustified settings. [PROMPT-REGISTRY.md](PROMPT-REGISTRY.md) holds the prompt text with content hashes, generated from `90807d0`. No source, configuration or test changed; no regression run, Pi contact or publication.
+
+New findings, not yet fixed:
+- Offline replay of the saved web packet: the canonical NASA capture story is undated in Tavily's result and text, so the 7-day window excludes it before selection, although its URL carries the date.
+- The answer model receives only the first 3,000 characters of a passage; 45%, 22% and 4% of PDF pages in three saved indexes are longer. The effect on answers is unmeasured.
+- No whole-turn deadline, no input token estimate, and Tavily has no total deadline.
+- `ME4_STRUCTURED_CRAG` and `ME4_WEB_RECOVERY` are read only by the benchmark adapter.
+
 ## Consolidated release review (2026-12-04, WSL)
 
 Compared the overnight branch with published 1.3.13 (`afa30d5203f5`). Keep this candidate local until physical Pi acceptance, fresh end-to-end web answers and the final publication rehearsal pass. The [consolidated release plan](CONSOLIDATED-RELEASE-PLAN.md) specifies the GitHub artifacts, Pi-native ingest and rollback.
