@@ -794,6 +794,26 @@ def data_context(question, history):
     return []
 
 
+def directory_turn(db_path, question):
+    if not any(cue.search(question) for cue, _ in relations.DIRECTORY_FIELDS.values()):
+        return None
+    try:
+        with open_index(db_path) as db:
+            return relations.directory_lookup(db, question)
+    except (OSError, sqlite3.Error):
+        return None
+
+
+def prior_row_count(db_path, question, prior):
+    if not analysis.ROW_COUNTS.search(question) or not analysis.ROW_COUNTS.search(prior or ""):
+        return None
+    try:
+        with open_index(db_path) as db:
+            return analysis.row_count_comparison(db, question, prior)
+    except (OSError, sqlite3.Error):
+        return None
+
+
 def planned_analysis(db_path, question):
     if analysis.REMOTE_WRITE.search(question):
         return None
@@ -813,12 +833,17 @@ def planned_analysis(db_path, question):
         except (OSError, sqlite3.Error):
             return None
     export, local = analysis.wants_workbook(question), analysis.wants_local_csv(question)
-    if PUBLIC_REQUEST.search(question) or not (analysis.CROSS_SOURCE.search(question) or export or local):
+    structured = analysis.structured_request(question)
+    if PUBLIC_REQUEST.search(question) or not (analysis.CROSS_SOURCE.search(question) or export or local or structured
+                                               or analysis.UNIT_COMPARISON.search(question)):
         return None
     try:
         with open_index(db_path) as db:
             catalog = tables.catalog(db)
-            if (export or local and analysis.named_paths(catalog, question)
+            named = analysis.named_paths(catalog, question)
+            if (comparison := analysis.product_comparison(db, question)) is not None:
+                return comparison
+            if (export or (local or structured and not analysis.streamed_count_request(catalog, question)) and named
                     or len(analysis.cross_sources(catalog, question)) >= 2):
                 return analysis.answer(db, question)
     except (OSError, sqlite3.Error):
@@ -1039,9 +1064,13 @@ def turn(*args, **kwargs):
     clock = openrouter.start_turn()
     try:
         result = routed_turn(*args, **kwargs)
-    except RuntimeError as error:  # the router itself failed: the caller reports it, with the causes
-        error.model_errors = failures
-        raise
+    except RuntimeError as error:
+        if getattr(error, "cause", None) and getattr(error, "cause", None) in failures:
+            result = outcome("abstained", "The model provider is temporarily unavailable. Please try again.",
+                             "model_unavailable")
+        else:
+            error.model_errors = failures
+            raise
     finally:
         openrouter.FAILURES.reset(token)
         openrouter.CALLS.reset(metered)
@@ -1066,6 +1095,8 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
     web = web_available() if web is None else web
     route, routing_ms, routing_usage, probe, routed_by = None, None, None, [], None
     fast, fast_match = None, None
+    from . import report
+
     scoped_web = research.requires_authority(question)
     prior_web = ""
     for item in reversed(history[-CONTEXT_TURNS:]):
@@ -1118,6 +1149,29 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
     elif desk is not None and (command := task_status.command(question)) and (
             answer := desk.run(*command, fast=True, question=question)) is not None:  # unknown references fall through
         route, result = "task_status", answer
+    elif re.match(r"\s*which (?:branch|store|location)\b[^?.!]{0,40}\b(?:better|best|worse|worst) "
+                  r"(?:(?:overall|operational|inventory) )?performance\s*\?", question, re.I):
+        route = "clarify"
+        result = outcome("abstained", "Which performance measure should I compare, and which locations should I include?",
+                         "metric_unclear")
+    elif report.local_requested(question) and not BUILD_SITE.search(question) and report.comparison_sections(question):
+        route = "task"
+        if tasks is None:
+            result = outcome("abstained", TASKS_UNAVAILABLE, "tasks_unavailable")
+        else:
+            try:
+                job = tasks({"kind": report.LOCAL_KIND, "instruction": question})
+                result = outcome("answered", "The private Markdown report is queued.") | {
+                    "task": {key: job[key] for key in ("id", "kind", "status")}}
+            except ValueError as error:
+                result = outcome("abstained", str(error), "task_refused")
+    elif report.local_requested(question) and not BUILD_SITE.search(question):
+        route, probe = "agent", document_probe(db_path, question)
+        announce(route)
+        result = (outcome("abstained", "Stopped. No task was started.", "interrupted")
+                  if cancelled is not None and cancelled.is_set() else
+                  compose(db_path, bge_model, question, history, False, tasks, devices, desk,
+                          operation_id, cancelled, None, probe, None))
     elif research_publication.candidate(question) and not BUILD_SITE.search(question):
         route = "task"
         result = (start_github_task({"kind": "github_task", "instruction": question}, tasks) if web else
@@ -1154,6 +1208,12 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
                   if cancelled is not None and cancelled.is_set() else
                   compose(db_path, bge_model, question, history, web and not local_only, tasks, devices, desk,
                           operation_id, cancelled, reads, probe, services))
+    elif not scoped_web and not PUBLIC_REQUEST.search(question) and (
+            directory := directory_turn(db_path, question)) is not None:
+        route, result = "documents", directory
+    elif history and history[-1].get("route") == "data" and history[-1].get("status") == "answered" and (
+            count_comparison := prior_row_count(db_path, question, history[-1].get("user", ""))) is not None:
+        route, result = "data", count_comparison
     elif (table_plan := planned_analysis(db_path, question)) is not None:
         route, result = "data", table_plan
     elif ((fast_match := fast_documents(db_path, question, history)) is not None
@@ -1326,6 +1386,9 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
             if local_followup and not scope:
                 scope = anchored_followup(db_path, question, last)
             scoped_question = doc if fallback_followup else question
+            if local_followup and re.search(r"\b(?:that|the same|that same) "
+                                           r"(?:branch|store|site|location|item|product|record)\b", question, re.I):
+                scoped_question = f"Prior question: {prior_question}\nCurrent question: {question}"
             result = (ask_sync(db_path, scoped_question, bge_model, scoped_evidence=scope)
                       | {"followup_scope": "prior_source"}
                       if scope else ask_sync(db_path, doc if history else question, bge_model))

@@ -427,10 +427,11 @@ class Worker:
         self.path = path
         self.gather = gather or research.gather
         self.select = select or research.select
-        from . import github_task, site_task  # registers their kinds
+        from . import github_task, report, site_task  # registers their kinds
 
         self.handlers = {KIND: self.web_research, site_task.KIND: site_task.Handler(),
-                         github_task.KIND: github_task.Handler(), **(handlers or {})}
+                         github_task.KIND: github_task.Handler(), report.LOCAL_KIND: report.local_file,
+                         **(handlers or {})}
         self.started_at, self.last_beat = time(), 0.0
 
     def beat(self):

@@ -65,7 +65,9 @@ PROMPT = (
     "that includes the facts, exact status and qualifiers. Swift attaches the exact citations from the verified "
     "tool results. Do not rewrite their locators or URLs into the goal. Never pass just a date when the evidence says "
     "what happened or was only planned. For any other change on GitHub (repositories, files, branches, pull requests, merges, issues, "
-    "comments, releases, forks, Pages, workflows), call start_github_task once for the current request. For a "
+    "comments, releases, forks, Pages, workflows), call start_github_task once for the current request. "
+    "For a local Markdown report, first read the required documents, then call start_github_task to queue "
+    "the private report. Swift recognizes local requests and keeps the download on this device. For a "
     "report from the user's documents to commit to GitHub, first search every topic it needs; Swift writes it "
     "from those verified excerpts. Earlier "
     "turns can identify its repository; never carry unfinished actions forward. Resume a task only on an "
@@ -402,6 +404,24 @@ class Loop:
             result = agent.start_task(task, self.submit)
             self.task = result.get("task") or self.task
         elif name == "start_github_task":
+            if report.local_requested(question):
+                if self.task:
+                    return {"status": "answered", "answer": "The local report is already queued.",
+                            "task_id": self.task["id"]}
+                evidence = [s for s in self.sources if s.get("quote") and s.get("path")][:12]
+                if not evidence:
+                    return {"error": "Read the indexed documents first so the local report has verified excerpts."}
+                if self.submit is None:
+                    return {"error": agent.TASKS_UNAVAILABLE}
+                try:
+                    job = self.submit({"kind": report.LOCAL_KIND, "instruction": question, "evidence": evidence,
+                                       "gaps": report.unread_visuals(self.db_path, evidence)})
+                except ValueError as error:
+                    return {"error": str(error)}
+                self.task = {k: job[k] for k in ("id", "kind", "status")}
+                self.receipts.append("The private Markdown report is queued.")
+                return {"status": "answered", "answer": self.receipts[-1],
+                        "task_id": job["id"]}
             if self.github_task_id:
                 return {"status": "answered", "answer": "The GitHub task for this turn is already queued.",
                         "task_id": self.github_task_id}
@@ -491,7 +511,7 @@ class Loop:
                            "interrupted", started, usage, model_ms, rounds)
 
     def messages(self, question):
-        self.required_evidence = agent.site_dependencies(question)
+        self.required_evidence = {"documents"} if report.local_requested(question) else agent.site_dependencies(question)
         # Live round 5 q05: with no hint that the user's files held the answer, the agent's first step was three web
         # searches for figures two indexed decks state. File names only, as the router sees them.
         found = (f" The user's indexed files {', '.join(self.documents)} contain words from this request: search "

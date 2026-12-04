@@ -1074,7 +1074,12 @@ def row_labels(db, table, index):
 def answer(db, question):
     from . import analysis  # imports this module
 
-    if analysis.wants_workbook(question) or len(analysis.cross_sources(catalog(db), question)) >= 2:
+    if (comparison := analysis.product_comparison(db, question)) is not None:
+        return comparison
+    offered = catalog(db)
+    if (analysis.wants_workbook(question)
+            or analysis.structured_request(question) and not analysis.streamed_count_request(offered, question)
+            or len(analysis.cross_sources(offered, question)) >= 2):
         return analysis.answer(db, question)
     if (blank := blank_columns(db, question)) is not None:
         return blank
@@ -1083,12 +1088,12 @@ def answer(db, question):
     cued = bool(analysis.CUES.search(question) or analysis.COMPUTED.search(question))
     if cued:  # joins, ranking and top-N are beyond a single-table plan
         found = analysis.answer(db, question)
-        if found["status"] == "answered" or analysis.CONDITION.search(question):
+        if found["status"] == "answered" or found.get("reason") == "model_unavailable" or analysis.CONDITION.search(question):
             return found  # a single-table plan cannot keep a condition between columns
     result = single_table_answer(db, question)
     if not cued and result.get("reason") == "plan_refused" and len(catalog(db)) > 1:
         found = analysis.answer(db, question)
-        if found["status"] == "answered":
+        if found["status"] == "answered" or found.get("reason") == "model_unavailable":
             return found
     return result
 
@@ -1112,6 +1117,27 @@ def blank_columns(db, question):
     offered = [t for t in offered if t.get("sheet") and f" {t['sheet'].casefold()} " in asked] or offered
     if not offered:
         return outcome("abstained", "I couldn't find that table.", "no_matching_table")
+    from .analysis import Refused, check_sources
+
+    try:
+        check_sources(offered)
+    except Refused as error:
+        return outcome("abstained", str(error), "source_changed_reingest")
+    target = re.search(r"\b(?:is|check|whether)\s+(?:the\s+)?(.{1,60}?)\s+column\b", question, re.I)
+    columns = [(t, c) for t in offered for c in t["columns"]
+               if target and c["name"].casefold() == target[1].strip().casefold()]
+    if target:
+        if len(columns) != 1:
+            return outcome("abstained", "Name the sheet and exact column whose blanks I should count.", "no_matching_table")
+        t, c = columns[0]
+        if t["truncated"] or any(json.loads(raw)[t["columns"].index(c)] == ooxml.UNAVAILABLE for raw, in db.execute(
+                "SELECT cells FROM data_rows WHERE table_id=?", (t["id"],))):
+            return outcome("abstained", "The column contains unverified values or incomplete rows.", "analysis_refused")
+        blank = c["nulls"]
+        return outcome("answered", f"{c['name']} {'is' if blank == t['row_count'] else 'is not'} completely blank. "
+                       f"Blank: {blank:,}. Nonblank: {t['row_count'] - blank:,}.",
+                       sources=[{"path": t["path"], "locator": f"sheet {t['sheet']}" if t.get("sheet") else "table",
+                                 "quote": f"{t['row_count']} rows"}])
     lines = []
     for t in offered:
         empty = [c["name"] for c in t["columns"] if c["nulls"] == t["row_count"]]

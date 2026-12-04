@@ -918,6 +918,11 @@ def submit_task(jobs_db, conversation, task, origin="voice", *, request_id=None,
         request = {"question": task["question"], "domains": task["domains"], "first_party": task["first_party"],
                    "conversation_id": conversation, "turn_request_id": request_id}
         return jobs.get(jobs_db, jobs.submit_task(jobs_db, jobs.KIND, request))
+    from . import report
+
+    if task.get("kind") == report.LOCAL_KIND:
+        request = {**task, "conversation_id": conversation}
+        return jobs.get(jobs_db, jobs.submit_task(jobs_db, report.LOCAL_KIND, request, document_db=document_db))
     if task.get("kind") == github_task.KIND:
         request = {"instruction": task["instruction"], "origin": origin,
                    "context_repositories": jobs.conversation_repositories(jobs_db, conversation) if conversation
@@ -1048,6 +1053,11 @@ class JobRoutes:
         match = next((f for f in (stored or {}).get("files") or () if f["path"] == path), None)
         if match is None:
             return web.json_response({"error": "No such file."}, status=404)
+        if stored["kind"] == "local_report":
+            if stored["status"] != "completed" or path != "report.md":
+                return web.json_response({"error": "No such file."}, status=404)
+            return web.Response(text=match["content"], content_type="text/markdown",
+                                headers={"Content-Disposition": 'attachment; filename="report.md"'})
         return web.Response(text=match["content"], content_type=PREVIEW_TYPES[Path(path).suffix], headers={
             "Content-Security-Policy": "sandbox allow-scripts; default-src 'self' 'unsafe-inline' data:; "
                                        "connect-src 'none'; form-action 'none'"})

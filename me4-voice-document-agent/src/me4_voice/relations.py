@@ -84,3 +84,68 @@ def prerequisite_chain(db, question):
     head = (f"Before {target} you need {len(required)} {unit}: {', '.join(required)}." if required
             else f"{target} has no course prerequisites.")
     return tables.outcome("answered", "\n".join([head, *lines])) | {"sources": sources}
+
+
+DIRECTORY_FIELDS = {
+    "code": (re.compile(r"\b(?:store|branch|location|site) code\b", re.I),
+             {"store code", "branch code", "location code", "site code"}),
+    "manager": (re.compile(r"\b(?:who manages|(?:store|branch|location|site) manager)\b", re.I),
+                {"branch manager", "store manager", "location manager", "site manager"}),
+}
+DIRECTORY_COUNT = re.compile(r"\bhow many (?:named )?(?:branch|store|location|site) rows\b", re.I)
+DIRECTORY_KEY = {"branch name", "store name", "location name", "site name"}
+
+
+def directory_lookup(db, question):
+    """Read an exact named row from an original Word directory, with no inferred relationships."""
+    from hashlib import sha256
+    from pathlib import Path
+    from xml.etree.ElementTree import ParseError
+    from zipfile import BadZipFile
+
+    from . import ooxml
+
+    fields = [key for key, (cue, _) in DIRECTORY_FIELDS.items() if cue.search(question)]
+    if not fields:
+        return None
+    normalize = lambda text: " ".join(re.findall(r"[^\W_]+", text.casefold()))
+    asked = f" {normalize(question)} "
+    matches = []
+    for path, digest in db.execute("SELECT DISTINCT path, digest FROM evidence WHERE lower(path) LIKE '%.docx' "
+                                   "AND locator LIKE '%table %'"):
+        try:
+            original = Path(path)
+            data = original.read_bytes()
+            if original.resolve(strict=True) != original or sha256(data).hexdigest() != digest:
+                continue
+            documents = list(ooxml.docx_chunks(data))
+        except (OSError, BadZipFile, ParseError, ValueError):
+            continue
+        groups = {}
+        for locator, text in documents:
+            table = re.search(r"\btable (\d+), rows", locator)
+            if not table or "|" not in text:
+                continue
+            header, *rows = text.splitlines()
+            columns = [normalize(value) for value in header.split("|")]
+            key_index = [i for i, column in enumerate(columns) if column in DIRECTORY_KEY]
+            output = [[i for i, column in enumerate(columns) if column in DIRECTORY_FIELDS[field][1]]
+                      for field in fields]
+            if len(key_index) != 1 or any(len(slot) != 1 for slot in output):
+                continue
+            group = groups.setdefault(table[1], [])
+            for line in rows:
+                values = [cell.strip() for cell in line.split("|")]
+                if len(values) == len(columns) and values[key_index[0]]:
+                    group.append((locator, line, values[key_index[0]], [values[i[0]] for i in output]))
+        for group in groups.values():
+            for locator, line, name, values in group:
+                if f" {normalize(name)} " in asked and all(values):
+                    matches.append((path, locator, line, name, values, len(group)))
+    if len(matches) != 1:
+        return None
+    path, locator, quote, name, values, count = matches[0]
+    breakdown = "; ".join(f"{field}: {value}" for field, value in zip(fields, values))
+    count_text = f" The directory table lists {count:,} named rows." if DIRECTORY_COUNT.search(question) else ""
+    return tables.outcome("answered", f"{name} — {breakdown}.{count_text}",
+                          sources=[{"path": path, "locator": locator, "quote": quote}])

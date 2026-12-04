@@ -54,7 +54,7 @@ COMPUTED = re.compile(r"\b(?:plus|minus|multiplied by|divided by|(?:below|above|
 CONDITION = re.compile(r"\b(?:below|above|under|exceeds?|less than|more than|greater than|fewer than)\s+"
                        r"(?:their|its|the)\s+(?!\d)", re.I)
 # "Both stores" names two files without naming them; it resolves only when exactly two workbooks are indexed.
-BOTH_SOURCES = re.compile(r"\b(?:both|the two)\s+(?:stores?|shops?|workbooks?|spreadsheets?|inventor(?:y|ies)|files?)\b|\bwhich (?:store|shop) is (?:cheaper|more expensive)\b", re.I)
+BOTH_SOURCES = re.compile(r"\b(?:both|the two)\s+(?:inventory\s+)?(?:stores?|shops?|workbooks?|spreadsheets?|inventor(?:y|ies)|files?)\b|\bwhich (?:store|shop) is (?:cheaper|more expensive)\b", re.I)
 
 
 def source_tokens(value):
@@ -153,6 +153,10 @@ PLAN_PROMPT = (
 
 class Refused(ValueError):
     usage = None
+
+
+class ProviderUnavailable(RuntimeError):
+    pass
 
 
 def load(db, table):
@@ -283,13 +287,15 @@ def derive(item, row, known, today):
     return tables.show(value)
 
 
-def measure(item, rows, notes):
+def measure(item, rows, notes, derived=()):
     if not item["column"]:
         if item["op"] != "count":
             raise Refused(f"{item['op']} needs a column.")
         return str(len(rows))
     values = [operand(item["column"], r, r) for _, r in rows]
     present = [v for v in values if v is not None]
+    if item["op"] not in {"count", "count_distinct"} and item["column"] in derived and len(present) != len(values):
+        raise Refused(f"{item['name']} would be incomplete because a calculation lacks an operand.")
     if len(present) < len(values):
         notes[f"{item['name']}: empty cells skipped"] += len(values) - len(present)
     if item["op"] == "count":
@@ -300,7 +306,7 @@ def measure(item, rows, notes):
     if len(numbers) < len(present):
         notes[f"{item['name']}: non-numeric values excluded"] += len(present) - len(numbers)
     if not numbers:
-        return None
+        raise Refused(f"{item['name']} has no verified numerical values.")
     with localcontext() as context:
         context.prec = 28
         total = sum(numbers, Decimal(0))
@@ -403,6 +409,7 @@ def run(db, catalog, plan, today=None):
             if missing := [v for v in values if not any(tables.matches(r[column], types[column], "eq", v)
                                                          for _, r in rows)]:
                 raise Refused(f"No matching row for {', '.join(missing)}, so a total would be incomplete.")
+    derived_names = {item["name"] for item in plan["derived"]}
     if plan["measures"]:
         keys = [known(k) for k in plan["group_by"]]
         names = keys + [m["name"] for m in plan["measures"]]
@@ -417,11 +424,13 @@ def run(db, catalog, plan, today=None):
             groups.setdefault(tuple(key_of(v) for v in values), (values, []))[1].append((n, r))
         if not keys:
             groups = {(): ([], rows)}
-        result = [dict(zip(keys, values)) | {m["name"]: measure(m, members, counted) for m in plan["measures"]}
+        result = [dict(zip(keys, values)) | {m["name"]: measure(m, members, counted, derived_names) for m in plan["measures"]}
                   for values, members in groups.values()]
     else:
         names = [known(c) for c in plan["columns"]] or list(types)
         result = [{name: operand(name, r, types) for name in names} for _, r in rows]
+        if result and any(all(r[name] is None for r in result) for name in derived_names.intersection(names)):
+            raise Refused("A requested calculated column has no complete operands in the matched rows.")
     if any(s["column"] not in names for s in plan["sort"]):
         raise Refused("Sorting must use an output column.")
     result = ordered(result, plan["sort"])
@@ -604,6 +613,225 @@ def basket(db, question):
         "sources": sources, "spoken_answer": summary, "analysis_csv": data}
 
 
+SET_BREAKDOWN = re.compile(r"\b(?:shared|in common)\b.*\b(?:exclusive|unique|only)\b", re.I | re.S)
+UNIT_COMPARISON = re.compile(r"\b(?:higher or lower|lower unit price|cheaper per unit|higher unit price|compare (?:the )?unit prices?)\b", re.I)
+
+
+ROW_COUNTS = re.compile(r"\brow counts?\b|\bhow many (?:[\w-]+ ){0,4}rows\b", re.I)
+DIFFERENCE = re.compile(r"\b(?:difference|gap)\w*\b", re.I)
+
+
+def row_count_comparison(db, question, prior=""):
+    if not ROW_COUNTS.search(question) or not DIFFERENCE.search(question):
+        return None
+    if prior and not ROW_COUNTS.search(prior):
+        return None
+    scope = f"{prior} {question}".strip()
+    catalog = tables.catalog(db)
+    paths = named_paths(catalog, scope)
+    if len(paths) < 2 and BOTH_SOURCES.search(scope):
+        files = {t["path"] for t in catalog if Path(t["path"]).suffix.lower() in {".xlsx", ".csv"}}
+        if len(files) == 2 and paths <= files:
+            paths = files
+    if len(paths) != 2:
+        return None
+    tokens = " " + " ".join(source_tokens(scope)) + " "
+    chosen = []
+    for path in sorted(paths):
+        choices = [t for t in catalog if t["path"] == path]
+        sheets = [t for t in choices if t.get("sheet") and " " + " ".join(source_tokens(t["sheet"])) + " " in tokens]
+        choices = sheets or choices
+        if len(choices) != 1 or choices[0]["truncated"]:
+            return None
+        chosen.append(choices[0])
+    try:
+        check_sources(chosen)
+    except Refused as error:
+        return tables.outcome("abstained", str(error), "source_changed_reingest")
+    left, right = chosen
+    x, y = left["row_count"], right["row_count"]
+    return tables.outcome("answered", f"{label(left)}: {x:,} data rows. {label(right)}: {y:,} data rows. "
+                          f"Difference: {abs(x - y):,} rows.",
+                          sources=[{"path": t["path"], "locator": f"sheet {t['sheet']}" if t["sheet"] else "table",
+                                    "quote": f"{t['row_count']} rows"} for t in chosen])
+
+
+def product_comparison(db, question):
+    """Compare exact product keys without selecting an arbitrary matching row."""
+    breakdown = SET_BREAKDOWN.search(question) and re.search(r"\b(?:count|how many)\b", question, re.I)
+    if not breakdown and not UNIT_COMPARISON.search(question):
+        return None
+    catalog = tables.catalog(db)
+    named = named_paths(catalog, question)
+    pairs = {}
+    for table in catalog:
+        if (len(named) < 2 or table["path"] in named) and (price := priced(db, table)):
+            pairs.setdefault(table["path"], []).append((table, price))
+    if len(pairs) != 2 or not named <= pairs.keys():
+        return None
+    sides = [max(options, key=lambda pair: len(pair[1][1])) for options in pairs.values()]
+    originals = [table for table, _ in sides]
+    if any(t["truncated"] for t in originals):
+        return tables.outcome("abstained", "The index is incomplete for a source table.", "analysis_refused")
+    left, right = [records for _, (_, records) in sides]
+    a, b = [label(table) for table in originals]
+    if breakdown:
+        requested = re.search(r"\b(?:product|item)\s+names?\b", question, re.I)
+        if not requested:
+            return None
+        answer = (f"Shared product names: {len(left.keys() & right.keys()):,}. "
+                  f"Exclusive to {a}: {len(left.keys() - right.keys()):,}. "
+                  f"Exclusive to {b}: {len(right.keys() - left.keys()):,}.")
+    else:
+        text = " ".join(question.casefold().split())
+        matches = [key for key in left.keys() | right.keys() if len(key) >= 4
+                   and re.search(rf"(?<![\w.-]){re.escape(key)}(?![\w-])", text)]
+        matches = [key for key in matches if not any(key != other and key in other for other in matches)]
+        if len(matches) != 1:
+            return None
+        key, = matches
+        x, y = ({tables.number(value) for value in records.get(key, ("", ()))[1]} for records in (left, right))
+        units = [re.search(r"\(([^)]+)\)", price) for _, (price, _) in sides]
+        currency = [unit[1] if unit else "" for unit in units]
+        if len(x) != 1 or len(y) != 1 or None in (x | y) or currency[0] != currency[1]:
+            return tables.outcome("abstained", "Both stores need one verified price in the same units.",
+                                  "analysis_refused")
+        px, py = x.pop(), y.pop()
+        gap = tables.show(abs(px - py).quantize(Decimal("0.0001")))
+        unit = (" " + currency[0]) if currency[0] else ""
+        show = lambda value: tables.show(value.quantize(Decimal("0.0001"))) + unit
+        comparison = "The prices are equal." if px == py else (
+            f"The price at {a if px < py else b} is lower than at {b if px < py else a} by {gap}{unit}.")
+        answer = f"{left[key][0]}: {show(px)} at {a}; {show(py)} at {b}. {comparison}"
+    try:
+        check_sources(originals)
+    except Refused as error:
+        return tables.outcome("abstained", str(error), "source_changed_reingest")
+    sources = [{"path": t["path"], "locator": f"sheet {t['sheet']}" if t.get("sheet") else "table",
+                "quote": f"{t['row_count']} rows"} for t in originals]
+    return tables.outcome("answered", answer, sources=sources)
+
+
+OPERATION_WORDS = {
+    "sum": r"sum|total",
+    "average": r"average|mean",
+    "count": r"count|number of",
+    "min": r"minimum|lowest",
+    "max": r"maximum|highest",
+}
+MULTIPLICATION = re.compile(r"\b(?:multiply|multiplied|multiplying|product of)\b", re.I)
+DATED_DURATION = re.compile(r"\b(?:days? (?:until|since|between)|days? (?:remain|left)\b)", re.I)
+
+
+def aggregate_ops(question):
+    clauses = re.split(r"\band\b|,", question, flags=re.I)
+    groups = [{op for op, words in OPERATION_WORDS.items() if re.search(rf"\b(?:{words})\b", clause, re.I)}
+              for clause in clauses]
+    return set().union(*groups) if sum(bool(group) for group in groups) >= 2 else set()
+
+
+def structured_request(question):
+    return bool(len(aggregate_ops(question)) >= 2 or DATED_DURATION.search(question) or (
+        MULTIPLICATION.search(question) and re.search(r"\b(?:calculat|comput|work out|find)\w*\b", question, re.I)))
+
+
+def streamed_count_request(catalog, question):
+    """The existing CSV scanner can count rows and sum one field beyond the indexed prefix."""
+    if aggregate_ops(question) != {"count", "sum"}:
+        return False
+    named = named_paths(catalog, question)
+    return len(named) == 1 and any(t["path"] in named and t["truncated"]
+                                   and Path(t["path"]).suffix.lower() == ".csv" for t in catalog)
+
+
+def field_words(value):
+    return " ".join("quantity" if word == "qty" else word for word in source_tokens(value.split(" (", 1)[0]))
+
+
+def check_computation(plan, offered, question):
+    if not isinstance(plan, dict) or plan.get("abstain"):
+        return
+    from . import research
+
+    columns = {c["name"] for t in offered if t["id"] == plan["table"] for c in t["columns"]}
+    columns |= {JOINED + c["name"] for t in offered if t["id"] == plan["join"]["table"] for c in t["columns"]}
+    derived = {}
+    explicit_numbers = {tables.number(m) for m in re.findall(r"(?<![\w.])[+-]?\d+(?:,\d{3})*(?:\.\d+)?(?![\w.])", question)}
+    dates = set()
+    for pattern, parts in research.DATE_PATTERNS:
+        for match in pattern.finditer(question):
+            try:
+                dates.add(date(*parts(match)).isoformat())
+            except ValueError:
+                continue
+    for item in plan["derived"]:
+        for side in ("left", "right"):
+            value = item[side]
+            if value in columns or value in derived:
+                continue
+            if item["op"] == "days_until":
+                allowed = value in dates or value == "today" and not dates
+            else:
+                allowed = (parsed := tables.number(value)) is not None and parsed in explicit_numbers
+            if not allowed:
+                raise Refused("Use a source column, prior result, or a literal supplied in the request for every operand.")
+        derived[item["name"]] = item
+
+    if len(needed := aggregate_ops(question)) >= 2:
+        present = {"count" if measure["op"] == "count_distinct" else measure["op"] for measure in plan["measures"]}
+        if not needed <= present:
+            raise Refused("Return every requested measure together, including " + ", ".join(sorted(needed - present)) + ".")
+        for clause in re.split(r"\band\b|,", question, flags=re.I):
+            clause_words = field_words(clause)
+            for op, words in OPERATION_WORDS.items():
+                if op not in needed:
+                    continue
+                named = {column for column in columns if (field := field_words(column.removeprefix(JOINED)))
+                         and (re.search(rf"\b(?:{words}) (?:of )?(?:the )?{re.escape(field)}\b", clause_words)
+                              or op == "count" and re.search(rf"\b{re.escape(field)} count\b", clause_words))}
+                equivalent_count = op == "count" and any(
+                    c["name"] in named and c["nulls"] == 0 and not t["truncated"]
+                    for t in offered if t["id"] == plan["table"] for c in t["columns"])
+                if named and not any((m["column"] in named and (m["op"] == op or (
+                        op == "count" and m["op"] == "count_distinct"))) or (
+                            equivalent_count and m["op"] == "count" and not m["column"]) for m in plan["measures"]):
+                    raise Refused(f"Use the explicitly requested column for {op}: {', '.join(sorted(named))}.")
+        if re.search(r"\b(?:for each|group(?:ed)? by)\b", question, re.I) and not plan["group_by"]:
+            raise Refused("Group the measures by the requested category.")
+
+    required_op = "days_until" if DATED_DURATION.search(question) else "multiply" if structured_request(
+        question) and MULTIPLICATION.search(question) else None
+    if required_op:
+        outputs = [m["column"] for m in plan["measures"]] if plan["measures"] else plan["columns"] or list(derived)
+        pending = list(outputs)
+        visited = set()
+        while pending:
+            name = pending.pop()
+            if name in visited or name not in derived:
+                continue
+            visited.add(name)
+            item = derived[name]
+            pending.extend((item["left"], item["right"]))
+        if not any(derived[name]["op"] == required_op for name in visited):
+            raise Refused(f"The requested {required_op} computation must feed a returned result.")
+        if required_op == "days_until" and dates and not any(
+                derived[name]["op"] == required_op and derived[name]["right"] in dates for name in visited):
+            raise Refused("Use the explicit date in the request as the reference date.")
+        if required_op == "multiply":
+            requested = re.split(r"[.!?]", question[MULTIPLICATION.search(question).end():], maxsplit=1)[0]
+            expression = field_words(requested)
+            fields = {field_words(c.removeprefix(JOINED)) for c in columns}
+            mentioned = {column for column in fields if column and re.search(
+                rf"\b{re.escape(column)}\b", expression)}
+            operands = {field_words(derived[name][side].removeprefix(JOINED))
+                        for name in visited for side in ("left", "right") if derived[name][side] in columns}
+            if not mentioned <= operands:
+                raise Refused("The result must use the requested operands: " + ", ".join(sorted(mentioned - operands)) + ".")
+            target = re.search(r"\b(?:by|and)\s+(?:the\s+)?([a-z][a-z ]{1,55})$", requested.strip(), re.I)
+            if target and len(target[1].split()) <= 4 and field_words(target[1]) not in operands:
+                raise Refused("The requested multiplier is not a verified column in the returned calculation.")
+
+
 def check_sources(used):
     for table in used:
         try:
@@ -697,7 +925,10 @@ def check_net_expenses(plan, offered, question):
     if not match or not isinstance(plan, dict) or plan.get("abstain"):
         return
     expenses = [source_tokens(x) for x in re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+", match[1], flags=re.I)]
-    if len(expenses) < 2 or any(not terms for terms in expenses):
+    if any(not terms for terms in expenses):
+        return
+    if len(expenses) == 1 and (any(x.isdigit() for x in expenses[0]) or
+                               set(expenses[0]) & {"year", "month", "quarter", "date", "today", "yesterday"}):
         return
     join = plan["join"]["table"]
     schema = {
@@ -746,7 +977,9 @@ def analyze(db, question):
             [table for table in catalog if table["path"] == path], question, limit=4)]
     else:
         required = set()
-        offered = tables.relevant(catalog, question, limit=MAX_TABLES)
+        named = named_paths(catalog, question) if structured_request(question) else set()
+        scoped = [t for t in catalog if t["path"] in named] if len(named) == 1 else catalog
+        offered = tables.relevant(scoped, question, limit=MAX_TABLES)
     if not offered:
         raise Refused("No indexed table matches that request.")
     intersection = bool(INTERSECTION.search(question))
@@ -764,8 +997,11 @@ def analyze(db, question):
     usage, problem = None, None
     for _ in range(2):
         payload = request | ({"feedback": problem} if problem else {})
-        completion, _ms = openrouter.request_completion(
-            PLAN_PROMPT, json.dumps(payload, ensure_ascii=False), "table_analysis", PLAN_SCHEMA)
+        try:
+            completion, _ms = openrouter.request_completion(
+                PLAN_PROMPT, json.dumps(payload, ensure_ascii=False), "table_analysis", PLAN_SCHEMA)
+        except (OSError, RuntimeError) as error:
+            raise ProviderUnavailable from error
         usage = tables.merged_usage(usage, completion.get("usage")) if usage else completion.get("usage")
         try:
             choice = completion["choices"][0]
@@ -774,6 +1010,7 @@ def analyze(db, question):
             check_condition(plan, question)
             check_fills(plan, question)
             check_net_expenses(plan, offered, question)
+            check_computation(plan, offered, question)
             result = run(db, offered, plan)
             used = {s["path"] for s in result["sources"]}
             check_sources(t for t in offered if t["path"] in used)
@@ -848,6 +1085,8 @@ def answer(db, question):
         plan, result, usage = analyze(db, question)
     except Refused as error:
         return tables.outcome("abstained", str(error), "analysis_refused", usage=error.usage)
+    except ProviderUnavailable:
+        return tables.outcome("abstained", "The analysis planner is temporarily unavailable.", "model_unavailable")
     count = len(result["rows"])
     shown = [", ".join(f"{name}: {'(empty)' if v is None else v}" for name, v in zip(result["columns"], row))
              for row in result["rows"][:SHOWN_ROWS]]

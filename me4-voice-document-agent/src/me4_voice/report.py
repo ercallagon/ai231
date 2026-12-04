@@ -13,6 +13,20 @@ from zipfile import BadZipFile, ZipFile
 
 from . import jobs, openrouter, site_evidence
 
+LOCAL_KIND = "local_report"
+LOCAL_SCOPE = re.compile(r"\b(?:local(?:ly)?|on this device|private download|do not publish|without publishing)\b", re.I)
+CREATE_REPORT = re.compile(r"\b(?:create|make|write|draft|build|generate|produce|prepare|download|export|save)\b", re.I)
+MARKDOWN = re.compile(r"\bmarkdown\b|\.md\b", re.I)
+OTHER_FILES = re.compile(r"\b(?:as|also|plus|and|include)\s+(?:an?\s+)?"
+                         r"(?:csv|xlsx|pdf|docx|slides?|html)\b", re.I)
+REMOTE = re.compile(r"\b(?:github|repo|repositor(?:y|ies)|commit|push|publish|deploy|upload)\b", re.I)
+
+
+def local_requested(instruction):
+    return bool((ASKED.search(instruction) or MARKDOWN.search(instruction)) and CREATE_REPORT.search(instruction)
+                and (LOCAL_SCOPE.search(instruction) or MARKDOWN.search(instruction) and not REMOTE.search(instruction)))
+
+
 PLACEHOLDER = "{{swift_report}}"
 MARKER = "<!-- swift-verified-report -->"
 ASKED = re.compile(r"\breport\b", re.I)
@@ -207,9 +221,15 @@ def draft(request, evidence, previous="", issues=(), gaps=()):
     return {"markdown": body, "cited": sorted(used), "usage": usage}
 
 
-def review(body, evidence, request="", gaps=()):
-    value, usage = _reply(REVIEW + SECTIONS, {"excerpts": numbered(evidence), "unread_visuals": list(gaps),
-                                              "report": body}, "swift_report_review", REVIEW_SCHEMA, 3000)
+def review(body, evidence, request="", gaps=(), *, complete=False):
+    prompt = REVIEW + SECTIONS
+    payload = {"excerpts": numbered(evidence), "unread_visuals": list(gaps), "report": body}
+    if complete:
+        prompt += (" Check every factual deliverable in the required_request. A missing requested fact, "
+                   "calculation, source or comparison is a finding with unsupported=true. "
+                   "Do not silently accept a report that merely acknowledges an omission.")
+        payload["required_request"] = request
+    value, usage = _reply(prompt, payload, "swift_report_review", REVIEW_SCHEMA, 3000)
     found = value.get("findings")
     if not isinstance(found, list) or any(not isinstance(f, dict) or type(f.get("unsupported")) is not bool
                                           for f in found):
@@ -232,9 +252,11 @@ def with_sources(body, evidence, gaps=()):
     return "\n".join(lines)
 
 
-def build(steps, request, evidence, gaps=()):
+def build(steps, request, evidence, gaps=(), *, complete=False):
+    def audit(markdown):
+        return review(markdown, evidence, request, gaps, **({"complete": True} if complete else {}))
     made = steps.run("report", lambda: draft(request, evidence, gaps=gaps), done_event="report_drafted")
-    found = steps.run("report_review", lambda: review(made["markdown"], evidence, request, gaps),
+    found = steps.run("report_review", lambda: audit(made["markdown"]),
                       done_event="report_reviewed")
     revised = 0
     # At most three revisions. Step names are stable, so retrying a task resumes at the first revision not yet tried.
@@ -243,9 +265,95 @@ def build(steps, request, evidence, gaps=()):
             break
         issues, previous = found["issues"], made["markdown"]
         made = steps.run(f"report_revise{suffix}", lambda: draft(request, evidence, previous, issues, gaps))
-        found = steps.run(f"report_rereview{suffix}", lambda: review(made["markdown"], evidence, request, gaps))
+        found = steps.run(f"report_rereview{suffix}", lambda: audit(made["markdown"]))
         revised += 1
     if found["issues"]:
         raise jobs.TaskError("report_unsupported", " ".join(found["issues"][:4])[:600])
     return {"markdown": with_sources(made["markdown"], evidence, gaps), "cited": made["cited"],
             "excerpts": len(evidence), "revised": revised}
+
+
+def comparison_sections(instruction):
+    """Recognize a local report whose only substantive sections are supported comparisons."""
+    from . import analysis
+
+    clauses = re.split(r"(?<=[.!?])\s+|,\s*(?=(?:and\s+)?(?:compare|cite|show|report|include|keep)\b)",
+                       instruction, flags=re.I)
+    sections = set()
+    for raw in clauses:
+        clause = re.sub(r"^and\s+", "", raw.strip().rstrip("."), flags=re.I)
+        if re.fullmatch(r"(?:create|write|prepare|generate|make|build)\s+(?:[\w-]+\s+){0,8}report"
+                        r"(?:\s+(?:using|from|on)\s+[^.!?]+)?", clause, re.I):
+            continue
+        if re.fullmatch(r"(?:keep (?:it|everything|the report) (?:private and )?local|cite (?:both|the original) "
+                        r"(?:workbooks|files|sources|spreadsheets)|do not publish)", clause, re.I):
+            continue
+        if re.fullmatch(r"(?:report|show|include|give|list) (?:their |the )?(?:[\w-]+ )?row counts? and "
+                        r"(?:the |their )?(?:difference|gap)s?", clause, re.I):
+            sections.add("counts")
+        elif (analysis.UNIT_COMPARISON.search(clause)
+              and re.fullmatch(r"compare (?:the )?unit prices? (?:for|of) .+", clause, re.I)
+              and not re.search(r"\b(?:and|then) (?:calculate|compute|estimate|add|include|publish|export)\b",
+                                clause, re.I)):
+            sections.add("prices")
+        else:
+            return False
+    return sections == {"counts", "prices"}
+
+
+def frozen_table_report(request):
+    from . import analysis
+
+    instruction = request["instruction"]
+    with closing(sqlite3.connect(Path(request["document_index"]).resolve(strict=True).as_uri() + "?mode=ro",
+                                 uri=True)) as db:
+        counts = analysis.row_count_comparison(db, instruction)
+        prices = analysis.product_comparison(db, instruction)
+    if any(not result or result["status"] != "answered" for result in (counts, prices)):
+        raise jobs.TaskError("report_incomplete", "Both verified row counts and both verified unit prices are required.")
+    if {s["path"] for s in counts["sources"]} != {s["path"] for s in prices["sources"]}:
+        raise jobs.TaskError("report_incomplete", "The counts and prices must come from the same two workbooks.")
+    evidence = list(dict.fromkeys((s["path"], s["locator"]) for r in (counts, prices) for s in r["sources"]))
+    from html import escape
+
+    body = [MARKER, "# Workbook comparison", "", "## Row counts", "", escape(counts["answer"]),
+            "", "## Unit prices", "", escape(prices["answer"]), "", "## Sources", "",
+            *(f"- {escape(Path(path).name)} · {escape(locator)}" for path, locator in evidence)]
+    return {"markdown": "\n".join(body) + "\n", "cited": list(range(1, len(evidence) + 1))}
+
+
+def local_request(request):
+    instruction = str(request.get("instruction", "")).strip()
+    if not local_requested(instruction) or OTHER_FILES.search(instruction):
+        raise ValueError("A local report task currently delivers one Markdown file. Specify that file alone.")
+    evidence = site_evidence.snapshot(request.get("evidence", ()))
+    if not (comparison_sections(instruction) or evidence) or any(not item.get("path") for item in evidence):
+        raise ValueError("A local report needs verified excerpts from the indexed documents.")
+    return {"instruction": instruction, "evidence": evidence,
+            "gaps": site_evidence.disclosures(request.get("gaps", ())),
+            "conversation_id": request.get("conversation_id")}
+
+
+def local_file(steps, request):
+    evidence = request["evidence"]
+    if comparison_sections(request["instruction"]):
+        built = steps.run("report_comparison", lambda: frozen_table_report(request))
+    else:
+        from . import analysis
+        if analysis.ROW_COUNTS.search(request["instruction"]) and analysis.UNIT_COMPARISON.search(request["instruction"]):
+            raise jobs.TaskError("report_incomplete", "Ask for the row-count and price comparison as its own Markdown report.")
+        built = build(steps, request["instruction"], evidence, request["gaps"], complete=True)
+    from hashlib import sha256
+
+    content = built["markdown"]
+    body = content.encode("utf-8")
+    if not content.startswith(MARKER) or not built["cited"] or not body or len(body) > 200_000:
+        raise jobs.TaskError("report_artifact_invalid", "The reviewed Markdown could not be saved in full.")
+    name = "report.md"
+    return {"status": "answered", "answer": "The verified Markdown report is ready to download.",
+            "files": [{"path": name, "content": content}],
+            "manifest": [{"path": name, "bytes": len(body), "sha256": sha256(body).hexdigest()}],
+            "artifacts": [{"name": name, "url": f"/api/jobs/{steps.job_id}/files/{name}"}]}
+
+
+jobs.KINDS[LOCAL_KIND] = ("lr", local_request)
