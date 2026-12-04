@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, build_opener
 
 from . import openrouter
-from .index import SUFFIXES
+from .index import STOP_WORDS, SUFFIXES
 from .openrouter import NoRedirect
 
 complete = partial(openrouter.complete, effort="minimal")
@@ -83,6 +83,33 @@ def authority_domains(question, domains=()):
     if len(parts) != suffix + 1 or slug(parts[0]) != slug(issuer) or len(slug(issuer)) < 2:
         return (), usage
     return (domain,), usage
+
+
+def release_product(question):
+    """The product named by a "latest release/version of X" question, else None."""
+    if CURRENT_RELEASE.search(question) and (subject := RELEASE_SUBJECT.search(question)):
+        return subject["topic"].strip()
+    return None
+
+
+def publisher_domain(product):
+    """(the product's own domain or None, usage). The model only proposes; a domain is used when its base name is
+    the product name itself, so a distributor, blog or guessed alias is never searched as the publisher."""
+    slug = lambda value: re.sub(r"[^a-z0-9]", "", value.lower())
+    usage = None
+    try:
+        data, _ = openrouter.request_completion(
+            "Give the canonical website base domain run by the maintainers of the named product. Do not guess; "
+            "return empty strings if unsure. Set issuer to the product name as given.",
+            product, "source_authority", AUTHORITY_SCHEMA, max_tokens=200, effort="minimal")
+        usage = data.get("usage")
+        choice = data["choices"][0]
+        domain = json.loads(choice["message"]["content"])["domain"].strip().lower() if choice["finish_reason"] == "stop" else ""
+    except (OSError, RuntimeError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return None, usage
+    parts = domain.split(".")
+    named = re.fullmatch(HOST, domain) and len(parts) == 2 and slug(parts[0]) == slug(product) and len(slug(product)) > 1
+    return (domain if named else None), usage
 
 
 def authority_abstention(domains=()):
@@ -183,6 +210,15 @@ RELEASE_FOLLOWUP = re.compile(
     r"(?:and )?when (?:was (?:it|that|this version) released|did (?:it|that) come out)\s*\??", re.I)
 RELEASE_DATE_QUESTION = re.compile(r"\b(?:when\b.{0,100}\b(?:released|come out)|release date)\b", re.I)
 RELEASE_DATE_LINE = re.compile(r"\brelease(?:d| date)\s*(?::|on\b)?\s*", re.I)
+# A publisher's own dated article route: /2026/12/01/slug. A bare date path is an archive listing and dates nothing.
+URL_DATE = re.compile(r"/(20\d\d)/(0[1-9]|1[0-2])/(0[1-9]|[12]\d|3[01])/[^/]")
+# Release tables extract with the version run into its date ("3.15.2Oct. 25, 2026").
+FUSED_VERSION_DATE = re.compile(rf"(\d\.\d+)(?={MONTH}\.? \d{{1,2}},? 20\d\d)", re.I)
+FUSED_DATE_WORD = re.compile(rf"(\b{MONTH}\.? \d{{1,2}},? 20\d\d)(?=[A-Za-z])", re.I)
+# Long selector packets are first reduced to each page's opening and its most relevant original passages.
+SELECTOR_BUDGET, PASSAGE_CHARS, OMITTED = 20_000, 600, " [...] "
+PAGE_DATE = {"published": "the source page was published", "updated": "the source page was updated",
+             "url": "the source's web address dates the page"}
 HEADER_CHARS = 500  # publication and update lines sit at the top of the extracted page, never in footers
 DATE_CUE = re.compile(r"\b(published|posted|updated|last updated|last modified|modified)\b\s*(?:on\b|:)?\s*", re.I)
 
@@ -248,10 +284,23 @@ def header_dates(text, today):
     return found
 
 
+def url_date(url, today):
+    """The date in an article's own address, or None. It is evidence of when the page appeared, never of an event."""
+    if not (match := URL_DATE.search(urlsplit(url or "").path)):
+        return None
+    try:
+        value = date(*map(int, match.groups()))
+    except ValueError:
+        return None
+    return value if value <= today + timedelta(days=1) else None
+
+
 def dated(evidence, today):
     """Each source's own date: the publisher date Tavily reports, else a cued header date. An update counts as the
-    page's freshness date; event dates inside the page are only considered for the quoted words."""
+    page's freshness date; event dates inside the page are only considered for the quoted words. A page with neither
+    takes the date in its article address, labelled "url" and never reported as a publication date."""
     for row in evidence:
+        row["text"] = FUSED_DATE_WORD.sub(r"\1 ", FUSED_VERSION_DATE.sub(r"\1 ", row["text"]))
         header = header_dates(row["text"], today)
         published = parse_date(row.get("published_date") or "", today) or header.get("published")
         updated = header.get("updated")
@@ -260,6 +309,8 @@ def dated(evidence, today):
             row["date"], row["date_basis"] = updated.isoformat(), "updated"
         elif published:
             row["date"], row["date_basis"] = published.isoformat(), "published"
+        elif addressed := url_date(row.get("url"), today):
+            row["date"], row["date_basis"] = addressed.isoformat(), "url"
         else:
             row["date"], row["date_basis"] = None, None
     return evidence
@@ -462,6 +513,89 @@ def subject_assertion(quote, subject):
     return bool(re.search(r"\w", tail)) and not SCOPE_EXTENSION.match(tail)
 
 
+def reduced(question, rows, budget=SELECTOR_BUDGET):
+    """The packet within about `budget` characters: short pages whole; each long page keeps its opening and the
+    passages sharing most words with the question, as original text in page order. Quotes are verified against what
+    was sent, and an abstention is repeated on the full pages."""
+    if sum(len(row["text"]) for row in rows) <= budget:
+        return rows
+    share, left = {}, budget
+    for count, row in enumerate(sorted(rows, key=lambda row: len(row["text"]))):
+        share[row["id"]] = min(len(row["text"]), left // (len(rows) - count))
+        left -= share[row["id"]]
+    asked = {word for word in re.findall(r"[^\W_]{3,}", question.casefold())} - STOP_WORDS
+    out = []
+    for row in rows:
+        text, limit = row["text"], share[row["id"]]
+        if len(text) <= limit:
+            out.append(row)
+            continue
+        passages, start = [], 0
+        while start < len(text):
+            end = start + PASSAGE_CHARS
+            if end < len(text) and (space := text.rfind(" ", start + PASSAGE_CHARS // 2, end)) > 0:
+                end = space
+            passages.append((start, text[start:end].strip()))
+            start = end
+
+        def score(item):
+            words = set(re.findall(r"[^\W_]{3,}", item[1].casefold()))
+            return (item[0] == 0, len(asked & words), first_date(item[1], date.max - timedelta(days=1)) is not None,
+                    -item[0])
+
+        kept, used = [], 0
+        for item in sorted(passages, key=score, reverse=True):
+            if used + len(item[1]) <= limit:
+                kept.append(item)
+                used += len(item[1])
+        joined, previous = "", None
+        for item in sorted(kept):
+            adjacent = previous is not None and passages.index(item) == passages.index(previous) + 1
+            joined += ("" if previous is None else " " if adjacent else OMITTED) + item[1]
+            previous = item
+        out.append(row | {"text": joined})
+    return out
+
+
+def release_key(version):
+    return tuple(int(part) for part in version.lower().lstrip("v").split("."))
+
+
+def listed_release(question, rows, today, subject_word, cited_hosts=()):
+    """(version key, row id, original span) of the highest dated release that the publisher's pages list for the
+    product, else None. Publisher pages are those on a domain named for the product, or already cited. A version
+    counts only beside a past date or a "latest release" label, so prereleases, schedules and page titles do not."""
+    if re.search(r"\d|\blts\b|\bseries\b|\bbranch\b", question, re.I):
+        return None  # the user narrowed the release line; the highest version may not answer it
+    word = re.escape(subject_word)
+    dated_entry = re.compile(rf"(?<!\w){word}\s+v?(\d+(?:\.\d+)+)\s*[-\u2013\u2014,(:|]?\s*(?={MONTH}\.? \d{{1,2}},? 20\d\d)", re.I)
+    labelled = re.compile(CURRENT_RELEASE_LINE.pattern + rf"\s*(?:{word}\s+)?v?(\d+(?:\.\d+)+)(?![\w]|\.\d)", re.I)
+    best = None
+    for row in rows:
+        host = (urlsplit(row["url"]).hostname or "").lower()
+        labels = host.split(".")
+        if not (host in cited_hosts or (len(labels) > 1 and labels[-2] == subject_word.casefold())):
+            continue
+        for pattern in (dated_entry, labelled):
+            for match in pattern.finditer(row["text"]):
+                if pattern is dated_entry:
+                    hit = first_date(row["text"][match.end():match.end() + 20], today)
+                    if not hit or hit[0]:
+                        continue
+                key = release_key(match[1])
+                if best is None or key > best[0]:
+                    span = row["text"][match.start():match.end() + (18 if pattern is dated_entry else 0)].strip()
+                    best = (key, row["id"], span)
+    return best
+
+
+def quoted_release(result):
+    """(highest version quoted, the product word written before it), else None."""
+    found = [(release_key(m[2]), m[1]) for source in result.get("sources", [])
+             for m in re.finditer(r"([A-Za-z][A-Za-z.+#-]*[A-Za-z+#])\s+v?(\d+(?:\.\d+)+)(?!\.?\d)", source["quote"])]
+    return max(found) if found else None
+
+
 def select(question, evidence, today=None, *, subject=None):
     """One OpenRouter quote selection, verified against the page text, then checked against the question's period."""
     today = today or datetime.now(UTC).date()
@@ -488,12 +622,20 @@ def select(question, evidence, today=None, *, subject=None):
                 if hit and hit[0] <= 2 and versions == asked_versions:
                     release_headers.append(row | {"text": row["text"][max(0, cue.start() - 100):cue.end() + 40]})
                     break
-    packet = release_headers or usable
+    packet = release_headers or reduced(question, usable)
+    shortened = not release_headers and packet is not usable
     compact = {"max_tokens": 384} if release_headers else {}
-    result, model_ms, usage = select_once(question, packet, need, today, **scope, **compact)
+    hint, product = "", RELEASE_SUBJECT.search(question)
+    current = CURRENT_RELEASE.search(question)
+    if current and product and (listed := listed_release(question, usable, today, product["topic"].split()[-1])):
+        hint = f"The publisher's newest dated release listed in this evidence is in {listed[1]}: {listed[2]!r}."
+    result, model_ms, usage = select_once(question, packet, need, today, hint, **scope, **compact)
     requests = 1
     if release_headers and result["status"] != "answered":
         result, more_ms, more_usage = select_once(question, usable, need, today, **scope)
+        model_ms, usage, requests = model_ms + more_ms, merged(usage, more_usage), requests + 1
+    if shortened and requests == 1 and result.get("reason") == "insufficient_evidence":
+        result, more_ms, more_usage = select_once(question, usable, need, today, hint, **scope)
         model_ms, usage, requests = model_ms + more_ms, merged(usage, more_usage), requests + 1
     if requests == 1 and result.get("reason") in MODEL_FAILURES:  # the model's error, not missing evidence: one retry, no new search
         feedback = (f"Your previous selection was rejected ({result['reason']}"
@@ -518,6 +660,22 @@ def select(question, evidence, today=None, *, subject=None):
         model_ms, usage, requests = model_ms + more_ms, merged(usage, more_usage), requests + 1
         if again["status"] == "answered" and (again["as_of"] or "") > (result["as_of"] or ""):
             result = again | {"superseded": result["as_of"]}
+    if current and result["status"] == "answered" and (quoted := quoted_release(result)):
+        hosts = {(urlsplit(source["url"]).hostname or "").lower() for source in result["sources"]}
+        listed = listed_release(question, usable, today, quoted[1], hosts)
+        if listed and listed[0] > quoted[0]:  # the publisher's own pages disagree with the quote: ask once, else decline
+            again, more_ms, more_usage = select_once(
+                question, reduced(question, usable), need, today,
+                f"Your selection names an older release. {listed[1]} lists a newer dated release: {listed[2]!r}.", **scope)
+            model_ms, usage, requests = model_ms + more_ms, merged(usage, more_usage), requests + 1
+            newer_quote = quoted_release(again) if again["status"] == "answered" else None
+            if newer_quote and newer_quote[0] >= listed[0]:
+                result = again
+            else:
+                older, latest = (".".join(map(str, key)) for key in (quoted[0], listed[0]))
+                result = abstain("conflicting_release_claims") | {"answer": (
+                    f"The publisher's pages disagree about the latest release: one names {older} and another lists "
+                    f"{latest}. I couldn't verify a single answer.")}
     if requests > 1:
         usage = dict(usage or {}, model_requests=requests)
     return {k: v for k, v in result.items() if k not in ("rejected_quote", "rejected_id")}, model_ms, usage
@@ -578,6 +736,11 @@ def select_once(question, usable, need, today, feedback="", *, subject=None, max
                 return period_failure([row], need), model_ms, completion.get("usage")
             source.update(stamps)
         result["as_of"] = max((s["date"] for s in result["sources"] if s["date"]), default=None)
+        paged = [s for s in result["sources"] if s["date_basis"] in PAGE_DATE]
+        if need["window_days"] and paged and not any(s["event_date"] for s in result["sources"]):
+            # The quote says when only relatively or not at all ("2:54 a.m. today"): say whose date places it.
+            result["answer"] += (f"\nThe quoted words do not state the day; {PAGE_DATE[paged[0]['date_basis']]} "
+                                 f"{spoken_date(paged[0]['date'])}.")
     return result, model_ms, completion.get("usage")
 
 
@@ -728,10 +891,17 @@ def research(question, domains=(), today=None, *, authority_question=None, requi
         if resolution_usage is not None:
             usage["openrouter"].append(resolution_usage)
     query, plan = initial_search(question, today, domains)
+    product, publisher, opened = None if scoped else release_product(question), None, None
+    if product:  # a latest-release claim is looked for on the product's own domain before the open web
+        publisher, publisher_usage = publisher_domain(product)
+        if publisher_usage is not None:
+            usage["publisher"] = publisher_usage
+        if publisher:
+            opened, plan = plan, {"only": (publisher,)}
     seen, hosts, result, held, plans, retried, repeats = set(), set(), None, None, None, False, 0
     while (not scoped or domains) and len(attempts) < MAX_SEARCHES and len(usage["openrouter"]) < MAX_SELECTIONS:
         try:
-            gathered = gather(query, domains, **plan)
+            gathered = gather(query, plan.get("only", domains), **{k: v for k, v in plan.items() if k != "only"})
         except SearchError as error:
             attempts.append({"plan": plan or {"topic": "general"}, "outcome": "search_failed", "error": str(error)})
             result = abstain("search_failed") | {"answer": error.spoken}
@@ -771,7 +941,8 @@ def research(question, domains=(), today=None, *, authority_question=None, requi
                     break
         if perf_counter() - started > SEARCH_BUDGET_S:
             break
-        plans = plans or search_plans(need, hosts, domains)
+        if plans is None:
+            plans = iter(([opened] if publisher else []) + list(search_plans(need, hosts, domains)))
         if (plan := next(plans, None)) is None:
             break
         spent = sum(int((u or {}).get("credits") or 1) for u in usage["tavily"])
@@ -784,6 +955,13 @@ def research(question, domains=(), today=None, *, authority_question=None, requi
         result = authority_abstention(domains)
     if needs_newer(result, need, today):
         result = settle_recent(result, today)
+    if product and result["status"] == "answered":
+        cited = {(urlsplit(source["url"]).hostname or "").lower() for source in result["sources"]}
+        name = re.sub(r"[^a-z0-9]", "", product.lower())
+        if not any(host.split(".")[-2:-1] == [name] for host in cited):
+            result = result | {"publisher_confirmed": False, "answer": (
+                f"{result['answer']}\nThis comes from {sorted(cited)[0]}; I couldn't confirm it on "
+                f"{product}'s own pages.")}
     return {**result, "period": need, "attempts": attempts,
             "provider_requests": {"tavily": len(attempts), "openrouter": sum(
                 (u or {}).get("model_requests", 1) for u in usage["openrouter"])},

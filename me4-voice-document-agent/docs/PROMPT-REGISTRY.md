@@ -197,6 +197,7 @@ Every parameter listed is required and additional properties are refused.
 | Location | Purpose |
 | --- | --- |
 | `research.authority_domains` | Resolve a named first-party publisher to a domain (max 200 output tokens, minimal reasoning) |
+| `research.publisher_domain` | Added after `ea50de3`: propose a named product's own domain (max 200 output tokens, minimal reasoning); accepted only when the domain name equals the product name |
 | `research.select_once` | Web quote selection rules appended to the question: dates, release status, scope, retry feedback |
 | `research.synthesize` | Guidance for multi-source web or web-plus-document synthesis |
 | `openrouter.complete_visual` | Chart, series and navigation additions to `VISUAL_PROMPT` |

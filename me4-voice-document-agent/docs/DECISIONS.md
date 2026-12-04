@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Verify web freshness from publisher evidence with explicit date provenance (2026-12-04)
+
+An article-address date may place a page in a time window but is labelled `url` and never presented as a publication or event date. Latest-release claims prefer a search of the product's own domain, accepted only on an exact name match, so no publisher list is maintained. Conflicting versions are settled by dated publisher entries or declined. Long selector packets are reduced to original passages, and abstention falls back to the full pages because clipping previously lost late-page spans.
+
 ## Fine-tuning candidates before architecture freeze (2026-12-04)
 
 Three candidates are proposed, none implemented: date eligibility for canonical publisher pages, query-relevant text beyond the 3,000-character excerpt, and a whole-turn deadline. Evidence and pass criteria are in [CONTEXT-ENGINEERING.md](CONTEXT-ENGINEERING.md#10-final-fine-tuning-candidates). Live web verification stays open until a bounded live run passes both saved cases.

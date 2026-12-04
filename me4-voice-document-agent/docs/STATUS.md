@@ -1,5 +1,31 @@
 # Submission checkpoint
 
+## Web research freshness and verification (2026-12-04, WSL)
+
+**Changes (`research.py`).** Article-address dates with their own provenance; selector packets reduced above 20,000 characters, with a full-page repeat on abstention; run-together release tables read; a publisher-domain search first for "latest release/version of X"; a check against newer dated publisher releases; disclosure when a release answer comes from elsewhere; a note naming the page date when a windowed quote does not state the day.
+
+**Offline replay of the saved packets.** Python: 52,756 → 18,228 characters with the 3.15.1 and 3.15.2 evidence retained, and the dated 3.15.2 entry detected as newest. NASA: the canonical capture story, previously excluded, is eligible with a `url` date and no event or publication date.
+
+**Live end-to-end turns** (`agent.turn`, typed, empty index; the harness capped output at 600 tokens):
+
+| Turn | Result | Citation | Searches, model calls | Selector input | Latency | Cost |
+| --- | --- | --- | --- | --- | --- | --- |
+| Latest Python release, before the publisher search | 3.15.2, Oct. 25: correct | third-party blog | 2, 2 | 4,613 and 5,112 tokens | 7.88 s | $0.0186 |
+| Past-week Cygnus XL capture | 2:54 a.m., page dated Dec. 1: correct | third-party copy of NASA's sentence | 1, 1 | 4,010 tokens | 4.35 s | $0.0091 |
+| Latest Python release, final publisher search (repeated in the same conversation, so routed by model) | 3.15.2, Oct. 25: correct | python.org/downloads, two quotes | 1, 3 | 5,788 tokens | 7.25 s (router 2.6 s) | $0.0102 |
+
+Total $0.037927 of $0.04: four basic Tavily searches ($0.032) and six model calls ($0.0059). Python's release record and download page were read directly and agree. The direct fetch of NASA's capture page failed; the time agrees with NASA's page saved earlier and NASA's installation page returned in this run. The week answer ran before the page-date note was generalized; replaying its saved search and selection on the final code adds the note.
+
+**Limits.**
+- No live follow-up (budget). Its query resolves offline to "When was Python 3.15.2 released?".
+- The `url` date path and the newer-release re-ask were not triggered live: Tavily supplied publication dates and the canonical capture story was not returned. Both are covered offline.
+- Event questions have no publisher preference, so a third-party copy can be cited.
+- The publisher search needs "release/version of X" wording and a domain named exactly for X; otherwise the open search is used.
+- Combined document-and-web answers use their own path; they gain page-address dating only.
+- Background research jobs have their own coordinator. They gain dating, packet reduction and the newer-release check, but not the publisher-domain search or the third-party disclosure.
+
+**Tests.** Research, agent, jobs, dashboard, site and GitHub-related files: 340 passed, 47 skipped, 200 subtests passed, no external connections. Full suite not run. Raw searches, calls and the ledger are under ignored `scratch/web-verify-20261204/`. Nothing pushed; the Pi untouched.
+
 ## Architecture and context engineering review (2026-12-04, WSL, $0 provider spend)
 
 [CONTEXT-ENGINEERING.md](CONTEXT-ENGINEERING.md) records execution boundaries, model routes and fallback, configured limits against observed tokens and latency, history, retrieval, agent and task budgets, and absent or unjustified settings. [PROMPT-REGISTRY.md](PROMPT-REGISTRY.md) holds the prompt text with content hashes, generated from `90807d0`. No source, configuration or test changed; no regression run, Pi contact or publication.

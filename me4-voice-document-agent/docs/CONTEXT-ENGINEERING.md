@@ -198,9 +198,15 @@ State from the consolidated review: discovery found publisher pages for both tes
 
 So freshness behavior is verified on fixed short excerpts (4/4, [STATUS.md](STATUS.md)) and with provider doubles, not on live discovery. The packet size problem was a limit of that test run, not of the product, which has no input limit. Cutting pages naively is unsafe: query windows and prefix clipping each lost late-page answer spans in the [earlier screen](PROMPT-CONTEXT-COMPARISON.md).
 
+**Update after `ea50de3`.** The findings above were addressed in `research.py`; [STATUS.md](STATUS.md) has the offline and live results and their limits. Current behavior:
+
+- A page with no publisher or header date takes the date in its article address (`date_basis: url`). It is never reported as a publication or event date, and a windowed answer without an event date says which page date places it.
+- Selector packets over 20,000 characters keep short pages whole and, for long pages, the opening and best-matching original passages. An abstention is repeated on the full pages.
+- A "latest release/version of X" question searches X's own domain first when a model proposal's base name equals X. A quoted release older than a dated entry on the publisher's pages is re-asked once, then declined. A third-party answer says it was not confirmed on the publisher's pages. Background research jobs do not perform the domain search or add that note.
+
 ## 10. Final fine-tuning candidates
 
-None is implemented. Each needs its own focused comparison.
+Candidate A has since been implemented (section 9). B and C are not.
 
 ### A. Date eligibility for canonical publisher pages (web freshness)
 
