@@ -13,6 +13,8 @@ from . import jobs, openrouter, site_evidence
 PLACEHOLDER = "{{swift_report}}"
 MARKER = "<!-- swift-verified-report -->"
 ASKED = re.compile(r"\breport\b", re.I)
+# "my Harbourline documents", "our indexed files": words may sit between the owner and the noun.
+OWN_DOCUMENTS = re.compile(r"\b(?:my|our|the indexed|indexed|uploaded)\b[^.!?]{0,40}?\b(?:documents?|files?)\b", re.I)
 MARK = re.compile(r"\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\]")
 SCHEMA = {"type": "object", "additionalProperties": False, "required": ["markdown"],
           "properties": {"markdown": {"type": "string"}}}

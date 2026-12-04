@@ -54,3 +54,8 @@ class ReportTaskTests(GitHubTaskTests):
 
 
 del GitHubTaskTests
+
+
+def test_a_report_from_named_documents_is_recognized():
+    assert report.OWN_DOCUMENTS.search("From my Harbourline documents, write a report")
+    assert not report.OWN_DOCUMENTS.search("Open an issue asking for my report")

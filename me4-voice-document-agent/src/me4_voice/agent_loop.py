@@ -334,9 +334,10 @@ class Loop:
                                  "Gather them with a tool first, or leave them out."}
             # Only the current user instruction crosses the worker's authorization boundary.
             task = {"kind": "github_task", "instruction": question}
-            if report.ASKED.search(question) and agent.SITE_DOC_READ.search(question):
+            evidence = [s for s in self.sources if s.get("quote") and s.get("path")]
+            if report.ASKED.search(question) and (evidence or report.OWN_DOCUMENTS.search(question)):
                 # The report is written by the worker from this turn's verified excerpts only.
-                if not (evidence := [s for s in self.sources if s.get("quote")]):
+                if not evidence:
                     return {"error": "Refused: search the documents first, so the report has verified excerpts."}
                 task["evidence"] = evidence[:12]
             result = agent.start_github_task(task, self.submit)
