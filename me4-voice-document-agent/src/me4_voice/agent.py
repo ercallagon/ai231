@@ -92,7 +92,8 @@ ROUTE_PROMPT = (
     "rows matching conditions. Use data for a row count plus an aggregate with the same filters. Write the "
     "standalone question in document_query, preserving every requested measure and filter. Use data for records "
     "found in both tables, for comparing values on matching spreadsheet rows, and to compute and export "
-    "a workbook or CSV for download from the dashboard. Use agent when independent "
+    "a workbook or CSV for download from the dashboard. A report or recommendation that needs counts or totals "
+    "from indexed_tables uses agent, never documents. Use agent when independent "
     "aggregates must be compared and cannot be computed by matching rows. "
     "When a table's matched_measures name the requested statistic and a document match corroborates the "
     "scope, use data for the historical lookup or comparison unless the user asks for public sources. "
@@ -779,11 +780,21 @@ def data_context(question, history):
 
 
 def planned_analysis(db_path, question):
-    if PUBLIC_REQUEST.search(question) or not (analysis.CROSS_SOURCE.search(question) or analysis.wants_workbook(question)):
+    if not PUBLIC_REQUEST.search(question) and tables.BLANK_COLUMNS.search(question):
+        try:
+            with open_index(db_path) as db:
+                found = tables.blank_columns(db, question)
+            return found if found["status"] == "answered" else None
+        except (OSError, sqlite3.Error):
+            return None
+    export, local = analysis.wants_workbook(question), analysis.wants_local_csv(question)
+    if PUBLIC_REQUEST.search(question) or not (analysis.CROSS_SOURCE.search(question) or export or local):
         return None
     try:
         with open_index(db_path) as db:
-            if analysis.wants_workbook(question) or len(analysis.cross_sources(tables.catalog(db), question)) >= 2:
+            catalog = tables.catalog(db)
+            if (export or local and analysis.named_paths(catalog, question)
+                    or len(analysis.cross_sources(catalog, question)) >= 2):
                 return analysis.answer(db, question)
     except (OSError, sqlite3.Error):
         return None

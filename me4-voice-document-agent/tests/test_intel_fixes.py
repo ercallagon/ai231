@@ -56,3 +56,47 @@ def test_a_filter_cannot_compare_a_number_with_a_column_name(tmp_path):
             "columns": ["Item"], "sort": [], "limit": 0}
     with pytest.raises(analysis.Refused):
         analysis.run(db, catalog, plan)
+
+
+def stock(tmp_path):
+    db = sqlite3.connect(":memory:")
+    tables.ensure_schema(db)
+    source = tmp_path / "stock.csv"
+    source.write_text("Item,Price,Spare\nA,2,\nB,3,\n")
+    tables.store(db, str(source), "d", tables.file_tables(source, source.read_bytes()), lambda *_: "t1")
+    return db, tables.catalog(db)
+
+
+@pytest.mark.parametrize("items", [("Z",), ("A", "Z")])
+def test_a_total_over_missing_items_is_refused(tmp_path, items):
+    db, catalog = stock(tmp_path)
+    plan = {"abstain": False, "table": catalog[0]["id"],
+            "join": {"table": "", "column": "", "other_column": "", "type": "inner"}, "derived": [],
+            "filters": [{"column": "Item", "op": "eq", "value": v} for v in items], "group_by": [],
+            "measures": [{"op": "sum", "column": "Price", "name": "Total"}], "columns": [], "sort": [], "limit": 0}
+    with pytest.raises(analysis.Refused):
+        analysis.run(db, catalog, plan)
+
+
+def test_completely_blank_columns_come_from_the_index(tmp_path):
+    db, _ = stock(tmp_path)
+    found = tables.blank_columns(db, "Which columns are completely blank?")
+    assert found["status"] == "answered" and "completely blank: Spare." in found["answer"]
+    assert tables.blank_columns(db, "How many rows are there?") is None
+
+
+def test_only_a_local_csv_export_skips_the_router():
+    assert analysis.wants_local_csv("Create a CSV of the low stock items")
+    assert not analysis.wants_local_csv("Create a CSV of the low stock items and commit it to my GitHub repository")
+    assert not analysis.wants_local_csv("What does the CSV say?")
+
+
+def test_an_unused_self_join_is_ignored_and_the_export_is_exact(tmp_path):
+    db, catalog = stock(tmp_path)
+    table = catalog[0]["id"]
+    plan = {"abstain": False, "table": table,
+            "join": {"table": table, "column": "Item", "other_column": "Item", "type": "inner"},
+            "derived": [{"name": "gap", "left": "Price", "op": "subtract", "right": "3"}],
+            "filters": [{"column": "gap", "op": "lt", "value": "0"}], "group_by": [], "measures": [],
+            "columns": ["Item", "Price"], "sort": [], "limit": 0}
+    assert analysis.run(db, catalog, plan)["rows"] == [["A", "2"]]

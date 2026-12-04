@@ -1075,17 +1075,52 @@ def answer(db, question):
 
     if analysis.wants_workbook(question) or len(analysis.cross_sources(catalog(db), question)) >= 2:
         return analysis.answer(db, question)
+    if (blank := blank_columns(db, question)) is not None:
+        return blank
     cued = bool(analysis.CUES.search(question) or analysis.COMPUTED.search(question))
     if cued:  # joins, ranking and top-N are beyond a single-table plan
         found = analysis.answer(db, question)
-        if found["status"] == "answered":
-            return found
+        if found["status"] == "answered" or analysis.CONDITION.search(question):
+            return found  # a single-table plan cannot keep a condition between columns
     result = single_table_answer(db, question)
     if not cued and result.get("reason") == "plan_refused" and len(catalog(db)) > 1:
         found = analysis.answer(db, question)
         if found["status"] == "answered":
             return found
     return result
+
+
+BLANK_COLUMNS = re.compile(r"\bcolumns?\b[^.?!]{0,80}\b(?:completely|entirely|totally|fully)\s+(?:blank|empty)\b|"
+                           r"\b(?:completely|entirely|totally|fully)\s+(?:blank|empty)\s+columns?\b", re.I)
+
+
+def blank_columns(db, question):
+    """Columns with no value in any row, read from the index's own counts. None for any other question."""
+    from .analysis import named_paths
+
+    if not BLANK_COLUMNS.search(question):
+        return None
+    everything = catalog(db)
+    named = named_paths(everything, question)
+    if not named and len({t["path"] for t in everything}) != 1:
+        return outcome("abstained", "Name the workbook or CSV whose columns I should check.", "no_matching_table")
+    offered = [t for t in everything if not named or t["path"] in named]
+    asked = f" {' '.join(re.findall(r'[a-z0-9]+', question.casefold()))} "
+    offered = [t for t in offered if t.get("sheet") and f" {t['sheet'].casefold()} " in asked] or offered
+    if not offered:
+        return outcome("abstained", "I couldn't find that table.", "no_matching_table")
+    lines = []
+    for t in offered:
+        empty = [c["name"] for c in t["columns"] if c["nulls"] == t["row_count"]]
+        where_ = t["path"].rsplit("/", 1)[-1] + (f" / {t['sheet']}" if t.get("sheet") else "")
+        formulas = sum(bool(c.get("formula")) for c in t["columns"])
+        lines.append(f"{where_} ({t['row_count']:,} rows, {len(t['columns'])} columns): "
+                     + (f"completely blank: {', '.join(empty)}." if empty else "no column is completely blank.")
+                     + (f" {formulas} formula column(s) count by their values." if formulas else "")
+                     + (" Only the indexed rows were checked." if t["truncated"] else ""))
+    sources = [{"path": t["path"], "locator": f"sheet {t['sheet']}" if t.get("sheet") else "table",
+                "quote": f"{t['row_count']} rows"} for t in offered]
+    return outcome("answered", "\n".join(lines), usage=None) | {"sources": sources}
 
 
 def single_table_answer(db, question):

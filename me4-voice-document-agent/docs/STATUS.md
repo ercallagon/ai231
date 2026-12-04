@@ -1,11 +1,24 @@
 # Submission checkpoint
 
-## Swift 1.3.17 and 1.3.18 intelligence qualification (2026-12-04)
+## Swift 1.3.18 intelligence qualification (2026-12-04)
 
-- Injected questions through the authenticated Pi turn API exposed wrong or missing answers for a cross-workbook overlap asked as "both stores", derived-column and blank-cell conditions, a two-item price basket, a filtered CSV export that wrote every row, and organization-chart reporting lines. The fixes passed on a loopback candidate on the Pi, checked against values computed independently from the originals. Corpus-derived evidence stays private and ignored.
-- Still open: provider timeouts that add 20 to 60 s to some turns, combined document and web answers, full prerequisite chains that cross curriculum pages, multi-measure comparison reports routed to document text, and some basket wordings that abstain. Physical voice acceptance was not tested. No live GitHub publication was run.
-- 1.3.18: the installed 1.3.17 once exported every row for a below-threshold CSV that had passed on the candidate. The cause was a filter comparing a number with a column name as text. Such filters, and plans that drop a stated threshold, are now refused and retried. **1.3.18 is committed locally and not published or installed**; 1.3.17 remains the published and installed release.
-- Tests: focused table, analysis, agent and visual tests plus new synthetic regression tests passed. No full regression.
+This replaces the 1.3.17 note, which overstated the CSV and basket fixes. Questions were injected as text; expected values were computed independently from the originals. Corpus evidence stays private and ignored. Physical voice was not tested.
+
+| Capability | Evidence level |
+|---|---|
+| "Both stores" overlap, blank-cell count, cheaper-at-one-store count, organization reporting line, column-to-column count | Passed on installed 1.3.17 |
+| Filtered CSV: exact rows and values (two requests), overlap CSV exact set | Passed on the 1.3.18 loopback candidate |
+| Completely blank columns (from index counts, no model call) | Passed on candidate |
+| Multi-measure two-workbook report (agent route, about 32 s, $0.019) | Passed once on candidate |
+| Two-item basket | Partial: one wording gave correct totals without the saving; another abstains |
+| Chairs under one dean | Partial: two box titles merged |
+| Full prerequisite chain | Partial: the first-year link is not retrieved |
+| Branch directory count plus lookup; combined document and web answer | Failing (abstains) |
+| XLSX, website from documents, bulk transforms, one-instruction GitHub publication | Not tested in this pass |
+
+- **1.3.18 changes:** filters that compare with a column name or compare numbers with text are refused and retried; a plan that drops a stated threshold is refused; totals with no matching row, or missing one of the named items, are refused; an unused self-join is ignored; local CSV requests naming a workbook go straight to the analysis planner (GitHub requests stay with the router); reports needing spreadsheet figures use the agent route; blank-column questions are answered from index counts.
+- **Open:** model provider timeouts added 20 to 60 s to some turns during the qualification and failed several.
+- **Tests:** focused tests only; no full regression.
 
 ## Swift 1.3.16 demonstration qualification (2026-12-04)
 

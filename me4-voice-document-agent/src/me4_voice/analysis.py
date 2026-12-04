@@ -133,7 +133,10 @@ PLAN_PROMPT = (
     "difference = first subtract second and filter difference lt 0 (first is smaller) or gt 0 (first is larger). "
     "Check the direction: 'cheaper at B than at A' means B price minus A price is lt 0. "
     "For a total over several named items, filter the name with one eq per item and use sum measures. "
+    "For a basket priced in two workbooks, inner join on the item name, filter only the main table's name column, "
+    "derive each row's price difference, and sum both prices and that difference so the saving is stated. "
     "To test for a blank cell, filter eq with an empty value."
+    " Examples are only a sample: filter on a name the request states even when no example shows it."
     " Ignore the parts of the request about files, repositories or publishing; plan only the data it asks for.")
 
 
@@ -315,6 +318,8 @@ def run(db, catalog, plan, today=None):
     base, join = by_id.get(plan["table"]), plan["join"]
     if base is None:
         raise Refused("Unknown table.")
+    if join["table"] == base["id"] and not any(JOINED in str(value) for key, value in plan.items() if key != "join"):
+        join = {"table": "", "column": "", "other_column": "", "type": "inner"}  # a "join" that reads nothing
     used_tables, notes, counted = [base], [], Counter()
     types = {c["name"]: c["type"] for c in base["columns"]}
     if join["table"]:
@@ -358,8 +363,8 @@ def run(db, catalog, plan, today=None):
         name = known(f["column"])
         if any(r[name] == ooxml.UNAVAILABLE for _, r in rows):
             raise Refused(f"{name} has rows without a trustworthy value.")
-        if f["op"] in {"gt", "ge", "lt", "le"} and (f["value"] in types or (
-                types[name] in {"number", "mixed"} and tables.number(f["value"]) is None)):
+        if f["value"] in types or f["op"] in {"gt", "ge", "lt", "le"} and (
+                types[name] in {"number", "mixed"} and tables.number(f["value"]) is None):
             # Compared as text, "12" lt "Reorder Point" is true for every row (live 2026-12-04).
             raise Refused("A condition cannot compare with another column or text. Derive the difference and filter it against 0.")
     either = tables.alternatives(plan["filters"])  # two eq values on one column mean either, as in single tables
@@ -368,6 +373,14 @@ def run(db, catalog, plan, today=None):
         for f in plan["filters"] if f["op"] != "eq" or f["column"] not in either) and all(
         any(tables.matches(r[column], types[column], "eq", value) for value in values)
         for column, values in either.items())]
+    if any(m["op"] != "count" for m in plan["measures"]) and not plan["group_by"]:
+        if not rows:
+            raise Refused("No row matches every condition, so there is nothing to calculate. For several named "
+                          "items, filter only the main table's name column, one eq per item.")
+        for column, values in either.items():  # a total over named items is wrong if one of them is missing
+            if missing := [v for v in values if not any(tables.matches(r[column], types[column], "eq", v)
+                                                         for _, r in rows)]:
+                raise Refused(f"No matching row for {', '.join(missing)}, so a total would be incomplete.")
     if plan["measures"]:
         keys = [known(k) for k in plan["group_by"]]
         names = keys + [m["name"] for m in plan["measures"]]
@@ -461,6 +474,12 @@ def to_workbook(result):
                     else:
                         sheet.write_string(number, column, value)
     return out.getvalue()
+
+
+def wants_local_csv(question):
+    """A CSV to download here. Anything that also writes to GitHub stays with the router and its approvals."""
+    return bool(re.search(r"\bcsv\b", question, re.I) and EXPORT_REQUEST.search(question)
+                and not re.search(r"\b(?:github|repo\w*|commit\w*|push\w*|publish\w*|pull request)\b", question, re.I))
 
 
 def check_sources(used):
