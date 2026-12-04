@@ -1,5 +1,11 @@
 # Submission checkpoint
 
+## Swift 1.3.22 critical closure (2026-12-05)
+
+Formula proof requests are answered from the digest-verified workbook's own cells. Stale or unverifiable formulas, unknown rows and unsupported formula shapes refuse without a model call. A question that wants both a diagram placement and a written prerequisite resolves each source separately and abstains unless both verify.
+
+Laptop checks on synthetic fixtures: H06 and H07 reruns passed (H07 reads pixels through the live provider), as did a product-formula variation, a stale-formula refusal and a second diagram/curriculum pair; the CSV export, report and missing-item report controls passed on the original fixture. Full suite: 815 passed, 67 skipped and 10 failures that reproduce identically on the unchanged candidate base d6b46f5. Settled OpenRouter spend was under $0.01. The twelve holdouts and the 50-case panel were not repeated. JSON, PDF, DOCX and PNG chart exports remain deferred.
+
 ## Final demonstration qualification (2026-12-05)
 
 The protected Swift 1.3.21 runtime ran a predeclared 50-case panel on the six-document Pi corpus. It scored 26 PASS, 12 PARTIAL, 7 FAIL and 5 UNTESTED. Exact CSV, XLSX and local HTML artifacts were verified. Two materially unsupported calculations and incomplete advanced answers limit the demonstration to rehearsed cases. An isolated local correction passed four exact corpus rechecks. The live Pi reported the authenticated dashboard and IP fallback ready, boot start off and protected configuration fingerprints matching the previous snapshot. Full benchmark and room voice checks remain open. [Final corpus and web results](EVALUATION.md#six-document-corpus-acceptance-on-raspberry-pi-2026-12-05)
