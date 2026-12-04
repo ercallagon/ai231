@@ -212,9 +212,16 @@ def guard(token, pi_voice=False):
     return middleware
 
 
+# Source labels and numbered reference markers as people write them: never read out.
+CITATION_MARKER = re.compile(r"\s*\[[SIEW]?\d{1,3}(?:\s*[,;–-]\s*[SIEW]?\d{1,3})*\]")
+FILE_EXTENSION = r"\.(?:pdf|pptx|docx|xlsx|xlsm|csv|tsv|md|txt|html?|png|jpe?g|tiff?)"
+FILE_MENTION = re.compile(rf"(?<![\w/\\.-])\w[\w.-]*{FILE_EXTENSION}(?![\w/-]|\.\w)", re.I)
+
+
 def spoken_name(path):
     """'01_operations_review.pdf' -> 'operations review' for speech only (Batch 2 G21: TTS read raw file names)."""
-    stem = re.sub(r"^\d{1,3}[_\-. ]+(?=[A-Za-z])", "", Path(path).stem)
+    stem = re.sub(rf"(?:{FILE_EXTENSION})+$", "", Path(path).stem, flags=re.I)  # "notes.docx.pdf"
+    stem = re.sub(r"^\d{1,3}[_\-. ]+(?=[A-Za-z])", "", CITATION_MARKER.sub("", stem))
     return re.sub(r"\s{2,}", " ", re.sub(r"[_-]+", " ", stem)).strip() or Path(path).name
 
 
@@ -225,6 +232,7 @@ def spoken_locator(locator):
     """'Commissioning / Restart (lines 9–9)' -> 'Commissioning, Restart, line 9' for speech only."""
     locator = ROW_LIST.sub(lambda m: m.group(0) if m.group(1).count(",") < 2 and "…" not in m.group(1)
                            else "several matching rows", locator)  # a long row list is unlistenable (G21)
+    locator = re.sub(r"_{2,}", " ", CITATION_MARKER.sub("", locator)).strip()  # sheet names such as Q3__Actuals
     locator = re.sub(r"lines (\d+)–\1\b", r"line \1", locator)
     locator = re.sub(r"lines (\d+)–(\d+)", r"lines \1 to \2", locator)
     return re.sub(r"\s*\((line[^)]*)\)", r", \1", locator).replace(" / ", ", ")
@@ -234,12 +242,13 @@ def spoken_locator(locator):
 # bracketed group holding IPA (the IPA Extensions block or stress and length marks), audio-link marks, and
 # numbered reference markers. Speech only: the cited quote in sources stays verbatim.
 IPA = "\u0250-\u02af\u02c8\u02cc\u02d0\u02d1"
-PRONUNCIATION = re.compile(rf"\s*\((?=[^()]*[{IPA}])[^()]*\)|\s*/[^/\s]*[{IPA}][^/\s]*/|ⓘ|\[\d+\]")
+PRONUNCIATION = re.compile(rf"\s*\((?=[^()]*[{IPA}])[^()]*\)|\s*/[^/\s]*[{IPA}][^/\s]*/|ⓘ")
 
 
 def speakable_quote(text):
     """A verbatim quote as it should sound: no pronunciation markup, and a line break becomes a sentence end."""
-    text = PRONUNCIATION.sub("", text)
+    text = CITATION_MARKER.sub("", PRONUNCIATION.sub("", text))
+    text = FILE_MENTION.sub(lambda match: spoken_name(match[0]), text)
     text = re.sub(r"(?<![.!?:;,])\s*\n+\s*", ". ", text)
     text = re.sub(r"\s*\n+\s*", " ", text)
     return re.sub(r"\s{2,}", " ", text).strip()
