@@ -1,5 +1,26 @@
 # Submission checkpoint
 
+## Web research freshness and background delivery (2026-12-04, WSL)
+
+Python.org lists Python **3.15.2** as the latest stable release and gives **25 October 2026** as its release date. The earlier WSL answer of 3.14.7 named a maintenance release that Python.org marks superseded within 3.14. The earlier status entry's October 27 date disagrees with the publisher's release record. The original conflicting source packets were unavailable. [Stable source downloads](https://www.python.org/downloads/source/), [3.15.2 release record](https://www.python.org/downloads/release/python-3152/), [version history](https://www.python.org/doc/versions/), [3.14.7 release record](https://www.python.org/downloads/release/python-3147/).
+
+**Matched live selectors, fixed public evidence.** One draw each against 834c0b9. The expected answers were checked against original publisher records. Both selectors used the same short primary-source excerpts. [NASA ISS log](https://www.nasa.gov/blogs/spacestation/2026/12/), [FIFA final report](https://inside.fifa.com/en/tournaments/mens/worldcup/2018russia/news/formidable-france-secure-second-title).
+
+| Case | Expected fact | Base → candidate selector latency |
+| --- | --- | --- |
+| Current stable release | Python 3.15.2 | 2.211 → 0.955 s |
+| Past-week research | Cygnus XL capture at 2:54 a.m. EST on December 1 | 1.242 → 0.944 s |
+| “And when was it released?” | October 25, 2026 | 0.981 → 0.825 s |
+| Ordinary fact | France won the 2018 World Cup final | 0.886 → 0.801 s |
+
+Both arms scored **4/4**. Selector median went from 1.111 s to 0.885 s and calls from five to four. The candidate cited the stable index and release record together and labeled the latter date as the event. The past-week candidate cited the time of the capture and the post date separately. The ordinary control completed with a matched 96-token cap. In the application, the shorter output cap applies to the compact release-date packet. Verified offline that a recently published recap cannot validate an explicitly old event, an explicitly superseded release cannot answer a latest-release question and a natural date follow-up retains the version and domain without routing again.
+
+**Uninterrupted live background delivery.** The dashboard submitted a Python 3.14.0 release-date lookup in 44 ms. Swift answered a separate arithmetic turn in 19 ms and a status turn in 16 ms while Tavily was in flight. The job completed in 4.84 s from submission in one run, with one Tavily search (2.33 s) and one OpenRouter quote selection (1.44 s). The dashboard's Tasks API returned the original Python.org citation for October 7, 2025. The first live current-version attempt abstained after Tavily returned forum threads and unrelated pages. Its subsequent unspecific follow-up consumed a search with no usable result. The revised current-version discovery query, past-week acquisition, and ordinary factual acquisition still need live Tavily validation. The matched run measures selection given evidence. Replaying the selections on the final coordinator returned all four answers with one search and one selection each.
+
+**Spend.** 12 OpenRouter calls billed $0.00480525. Three Tavily basic credits valued at $0.008 each bring the combined maximum to $0.02880525. The cumulative ledger rounded each call up to a microdollar, accounting $0.028810 with $0.029934 peak reserved plus settled and zero unsettled requests. Raw public packets, results and billing receipts are under ignored `scratch/web-freshness/`. Work stayed in WSL.
+
+**Offline regression on the final candidate.** 677 passed, 60 skipped and 265 subtests passed in 273 s. The test egress guard recorded zero external connection attempts.
+
 ## Conversational responsiveness: bounded provider calls and less waiting (2026-12-04, WSL)
 
 **Slow routing.** The 31.98 s `swift_route` call passed a 30 s socket timeout because that timeout restarts on every byte. Across 318 saved routing calls p50 was 1.1 s, p99 2.1 s, max 3.7 s. Every provider attempt now has a total deadline that shuts its socket: routing 6 s, then one fresh attempt of 8 s; other completions up to 2,048 tokens 20 s then 25 s; agent steps 20 s then 30 s; long writing 120 s, never repeated. Only a timeout is repeated; a stream that has delivered text is not. If routing stays slow, local evidence rules decide, else Swift says the model is slow. A fully silent provider can now take 45–50 s to fail on non-routing calls (30–45 s before). An abandoned attempt may still be billed. User interruption does not abort an in-flight call. Verified with a local mock server only; no live call was slow enough to trigger it.

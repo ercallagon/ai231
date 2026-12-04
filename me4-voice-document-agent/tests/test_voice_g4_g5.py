@@ -77,11 +77,7 @@ class LatencyReplayTests(TestCase):
                         patch.object(research, "complete", selector), patch.object(openrouter, "request_completion", respond):
                     result = research.research(case["question"], today=date(2026, 11, 29))
                     if case["wanted"]:
-                        # 8f4ffc7 (1.3.11): a time-sensitive question's first fallback search starts alongside the
-                        # first one and is spent even when the first page already answers (C06-fresh-first).
-                        need = research.period(case["question"], date(2026, 11, 29))
-                        overlapped = 2 if need["recent"] or need["window_days"] else 1
-                        self.assertEqual(len(tavily.plans), max(case["searches"], overlapped))
+                        self.assertEqual(len(tavily.plans), case["searches"])
                         source = result["sources"][0]
                         self.assertEqual((source["url"], source["quote"], source["date"]),
                                          tuple(pages[case["wanted"]][k] for k in ("url", "raw_content", "published_date")))

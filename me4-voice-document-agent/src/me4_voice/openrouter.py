@@ -237,13 +237,13 @@ def api_key():
     raise ValueError("Configure ME4_OPENROUTER_API_KEY or configs/openrouter.local.env.")
 
 
-def complete(question, evidence, *, effort="low"):
+def complete(question, evidence, *, effort="low", max_tokens=1024):
     return request_completion(PROMPT, json.dumps({
         "question": question,
         "evidence": [{"id": row["id"], "text": row["text"]} |
                      ({"file": Path(row["path"]).name, "locator": row["locator"]} if "path" in row else {})
                      for row in evidence],
-    }, ensure_ascii=False), "grounded_quotes", SCHEMA, effort=effort)
+    }, ensure_ascii=False), "grounded_quotes", SCHEMA, effort=effort, max_tokens=max_tokens)
 
 
 def complete_visual(question, images, *, years=(), chart=False):

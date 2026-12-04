@@ -18,6 +18,7 @@ before its next step (a provider call already in flight is never cut off mid-req
 import argparse
 import hashlib
 from contextlib import closing, contextmanager
+from datetime import UTC, datetime
 import fcntl
 import json
 import os
@@ -493,7 +494,8 @@ class Worker:
             steps.save("search", json.loads(legacy))
         def search():
             require_search_key()
-            return self.gather(question, domains)
+            query, plan = research.initial_search(question, datetime.now(UTC).date(), domains)
+            return self.gather(query, domains, **plan)
 
         gathered = steps.run("search", search, done_event="search_stored",
                              detail=lambda value: {"sources": len(value["evidence"])})

@@ -1,5 +1,11 @@
 # Architecture decisions
 
+## Verify current claims against publisher evidence and keep event dates separate (2026-12-04)
+
+Start past-week research with a filtered search. Try another search only when the first pass cannot establish an answer. Use the general index for named domains so publisher logs can surface. Aim latest-version searches at official download and release records. Prefer the publisher's current listing and reject a version that its cited page explicitly says was superseded. Keep publication and event dates separately in citation data. A fresh page cannot verify an out-of-window event explicitly dated in its quote.
+
+Use short original-source excerpts for a version-specific release date when the heading binds the version to that date. Keep the full packet as a fallback. Resolve an unambiguous release-date follow-up from the preceding verified web answer, with its original domain restriction. The durable worker uses the same initial search plan and keeps its existing checkpointed search and selection. Conditional searches save an unused credit at the cost of serial fallback when a second search is needed. The matched selector evidence and live background delivery are recorded in STATUS.
+
 ## Bind GitHub Pages publication to the approved source and served artifacts (2026-12-04)
 
 Keep the durable site generator, Chromium checks, existing approval model, official MCP repository operations and narrow REST Pages configuration. Use the same user-named creation check in both site-task routes. Standalone Pages configuration needs an explicit instruction and produces a configuration receipt. The site publisher supports the default branch root and refuses an incompatible branch, folder or Actions configuration before pushing. Recheck configuration during verification and require a successful build for the pushed commit and matching anonymous bytes for every generated site artifact. A read-only inspection of an existing ME3 deployment does not authorize changes to its `gh-pages` source.

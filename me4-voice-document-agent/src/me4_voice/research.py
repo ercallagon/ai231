@@ -1,7 +1,6 @@
 """Standalone web research with source-backed quotes."""
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from functools import partial
@@ -166,12 +165,41 @@ DATE_PATTERNS = (
 # Hard windows: the user named the period. "Latest"-style questions have no fixed cutoff: they need dated evidence,
 # get one search for newer sources when theirs is old, and an old answer says how old it is.
 WINDOWS = ((re.compile(r"\b(today|tonight|yesterday|right now|this (?:morning|afternoon|evening)|breaking)\b", re.I), 3),
+           (re.compile(r"\b(?:past|last|previous) (?:seven|7) days\b|\b(?:past|last) week\b", re.I), 7),
            (re.compile(r"\bthis week\b", re.I), 8), (re.compile(r"\bthis month\b", re.I), 31))
 RECENT = re.compile(r"\b(latest|newest|most recent|recent(?:ly)?|current(?:ly)?|right now|now|so far|"
                     r"just (?:announced|released)|new (?:release|version)|latest updates?)\b", re.I)
 OLD_FOR_LATEST_DAYS = 45
+CURRENT_RELEASE = re.compile(
+    r"\b(?:latest|newest|most recent|current)\b[^?.!]{0,45}\b(?:release|version)\b"
+    r"|\b(?:release|version)\b[^?.!]{0,30}\b(?:latest|newest|current)\b", re.I)
+VERSION = re.compile(r"(?<![\w.])v?\d+(?:\.\d+){1,3}(?!\w|\.\d)", re.I)
+CURRENT_RELEASE_LINE = re.compile(r"\blatest(?: [\w.-]+){0,5} (?:release|version)\s*[-:–—]", re.I)
+SUPERSEDED = re.compile(f"({VERSION.pattern})" + r"\s+(?:has been|is|was) superseded by\b", re.I)
+RELEASE_SUBJECT = re.compile(
+    r"\b(?:release|version) (?:of|for) (?P<topic>[^?;!]+?)"
+    r"(?=[?;!]|\.(?:\s|$)|\s+\b(?:according to|from|on)\b|$)", re.I)
+RELEASE_FOLLOWUP = re.compile(
+    r"(?:and )?when (?:was (?:it|that|this version) released|did (?:it|that) come out)\s*\??", re.I)
+RELEASE_DATE_QUESTION = re.compile(r"\b(?:when\b.{0,100}\b(?:released|come out)|release date)\b", re.I)
+RELEASE_DATE_LINE = re.compile(r"\brelease(?:d| date)\s*(?::|on\b)?\s*", re.I)
 HEADER_CHARS = 500  # publication and update lines sit at the top of the extracted page, never in footers
-DATE_CUE = re.compile(r"\b(published|posted|updated|last updated|last modified|modified|date)\b\s*(?:on\b|:)?\s*", re.I)
+DATE_CUE = re.compile(r"\b(published|posted|updated|last updated|last modified|modified)\b\s*(?:on\b|:)?\s*", re.I)
+
+
+def release_followup(question, last):
+    """Resolve a short release-date follow-up from a verified web answer."""
+    if (last.get("route") != "web" or last.get("status") != "answered"
+            or not RELEASE_FOLLOWUP.fullmatch(question)):
+        return None
+    earlier = last.get("user") or ""
+    if not CURRENT_RELEASE.search(earlier) or not (subject := RELEASE_SUBJECT.search(earlier)):
+        return None
+    versions = set(VERSION.findall(last.get("swift") or ""))
+    if len(versions) != 1 or len(subject["topic"]) > 100:
+        return None
+    version, = versions
+    return f"When was {subject['topic'].strip()} {version} released?", earlier if requires_authority(earlier) else None
 
 
 def period(question, today):
@@ -215,7 +243,7 @@ def header_dates(text, today):
         if hit and hit[0] <= 4:
             kind = "updated" if re.search(r"updat|modif", cue[1], re.I) else "published"
             found.setdefault(kind, hit[1])
-    if not found and (hit := first_date(text[:60], today)):
+    if not found and (hit := first_date(text[:60], today)) and hit[0] == 0:
         found["published"] = hit[1]
     return found
 
@@ -227,6 +255,7 @@ def dated(evidence, today):
         header = header_dates(row["text"], today)
         published = parse_date(row.get("published_date") or "", today) or header.get("published")
         updated = header.get("updated")
+        row["published_date"] = published.isoformat() if published else None
         if updated and (not published or updated >= published):
             row["date"], row["date_basis"] = updated.isoformat(), "updated"
         elif published:
@@ -253,9 +282,31 @@ def in_window(row, need, today):
     """Before quoting: a hard window keeps pages dated inside it, and undated pages that mention a date inside it."""
     if not need["window_days"]:
         return True
-    if row["date"]:
-        return age(row["date"], today) <= need["window_days"]
-    return any(age(value.isoformat(), today) <= need["window_days"] for value in mentioned_dates(row["text"], today))
+    if row["date"] and 0 <= age(row["date"], today) <= need["window_days"]:
+        return True
+    return any(0 <= (today - value).days <= need["window_days"]
+               for value in mentioned_dates(row["text"], today))
+
+
+def citation_dates(row, quote, need, today):
+    """Use the quoted event for period checks when it is explicit, and retain the page's own dates."""
+    events = sorted(set(mentioned_dates(quote, today)))
+    event = events[0].isoformat() if len(events) == 1 else None
+    release_date = bool(RELEASE_DATE_LINE.search(quote))
+    if event and not release_date and (at := row["text"].find(quote)) > 0:
+        lead = row["text"][max(0, at - 30):at]
+        release_date = any(cue.end() == len(lead) for cue in RELEASE_DATE_LINE.finditer(lead))
+    if event and event == row["date"] and not release_date:
+        first = first_date(quote, today)
+        if first and first[0] == 0:
+            event = None  # The quote opens with the page's dateline.
+    stamp, basis = evidence_date(row, quote, today)
+    if event and (need["recent"] or basis is None or release_date):
+        stamp, basis = event, "event"
+    if need["window_days"] and (not stamp or not 0 <= age(stamp, today) <= need["window_days"]
+                                or any(not 0 <= (today - value).days <= need["window_days"] for value in events)):
+        return None
+    return {"date": stamp, "date_basis": basis, "published_date": row["published_date"], "event_date": event}
 
 
 def mentioned_dates(text, today):
@@ -424,17 +475,40 @@ def select(question, evidence, today=None, *, subject=None):
     if SYNTHESIS.search(question) and subject is None:
         return synthesize(question, usable, need, today)
     scope = {"subject": subject} if subject else {}
-    result, model_ms, usage = select_once(question, usable, need, today, **scope)
+    asked_versions = {token.lower().lstrip("v") for token in VERSION.findall(question)}
+    release_headers = []
+    if len(asked_versions) == 1 and RELEASE_DATE_QUESTION.search(question):
+        for row in usable:
+            for cue in RELEASE_DATE_LINE.finditer(row["text"][:2_500]):
+                hit = first_date(row["text"][cue.end():cue.end() + 35], today)
+                prefix = row["text"][max(0, cue.start() - 100):cue.start()]
+                # A nearby replacement version in a supersession notice does not own this release date.
+                heading = re.split(r"\b(?:note|notice):", prefix, maxsplit=1, flags=re.I)[0]
+                versions = {token.lower().lstrip("v") for token in VERSION.findall(heading)}
+                if hit and hit[0] <= 2 and versions == asked_versions:
+                    release_headers.append(row | {"text": row["text"][max(0, cue.start() - 100):cue.end() + 40]})
+                    break
+    packet = release_headers or usable
+    compact = {"max_tokens": 384} if release_headers else {}
+    result, model_ms, usage = select_once(question, packet, need, today, **scope, **compact)
     requests = 1
-    if result.get("reason") in MODEL_FAILURES:  # the model's error, not missing evidence: one retry, no new search
+    if release_headers and result["status"] != "answered":
+        result, more_ms, more_usage = select_once(question, usable, need, today, **scope)
+        model_ms, usage, requests = model_ms + more_ms, merged(usage, more_usage), requests + 1
+    if requests == 1 and result.get("reason") in MODEL_FAILURES:  # the model's error, not missing evidence: one retry, no new search
         feedback = (f"Your previous selection was rejected ({result['reason']}"
                     + (f": {result['rejected_quote']!r} is not exact text of {result['rejected_id']}"
                        if result.get("rejected_quote") else "") + "). Copy one contiguous passage exactly.")
         if result["reason"] == "subject_scope_unverified":
             feedback += f" Select a single assertion specifically about {subject!r}, or abstain."
+        if result["reason"] == "superseded_release":
+            feedback += " Select current release evidence and omit superseded versions."
         result, more_ms, more_usage = select_once(question, usable, need, today, feedback, **scope)
         model_ms, usage, requests = model_ms + more_ms, merged(usage, more_usage), requests + 1
-    newer = [row for row in usable if need["recent"] and result["status"] == "answered" and row["date"]
+    current_index = CURRENT_RELEASE.search(question) and any(
+        CURRENT_RELEASE_LINE.search(source["quote"]) and VERSION.search(source["quote"])
+        for source in result["sources"])
+    newer = [row for row in usable if need["recent"] and not current_index and result["status"] == "answered" and row["date"]
              and row["date"] > (result["as_of"] or "") and row["id"] not in {s["id"] for s in result["sources"]}]
     if newer:
         # Live 2026-11-24: a 'latest' answer quoted an April page although an ESA page dated 1 November was in the
@@ -459,7 +533,7 @@ def merged(*usages):
     return total
 
 
-def select_once(question, usable, need, today, feedback="", *, subject=None):
+def select_once(question, usable, need, today, feedback="", *, subject=None, max_tokens=None):
     urls = json.dumps({row["id"]: row["url"] for row in usable})
     dates = json.dumps({row["id"]: (f"{row['date_basis']} {row['date']}" if row["date"] else "undated")
                         for row in usable})
@@ -468,15 +542,25 @@ def select_once(question, usable, need, today, feedback="", *, subject=None):
         "require evidence that establishes the requested date or current status. A historical "
         "claim alone does not establish current status. For 'latest' questions, quote the newest event the "
         "sources establish for this subject. When sources disagree about current status, quote "
-        "the most recent dated source only if it clearly supersedes the others; otherwise abstain. "
+        "the source that establishes the newer event or current status; otherwise abstain. Prefer the "
+        "responsible organization or publisher's own current listing, announcement or records. Treat "
+        "publication and update dates as page metadata, never as the date of the event itself. For a "
+        "time window, select a passage that includes the event date when the page states it. "
+        + ("For latest stable versions, prefer the publisher's current download or release index. "
+           "Distinguish the overall stable release from prereleases, older supported branches, and "
+           "historical releases marked superseded. Include the exact version and its own release date "
+           "if the source provides both, using a second quote if necessary. "
+           if CURRENT_RELEASE.search(question) else "") +
         "The quote itself must name or unambiguously refer to the exact entity and measurement asked about. "
         "A parent region, similarly named entity, or headline that omits the requested facts is insufficient. "
-        "Respect any requested publisher or page. "
+        "Respect any requested publisher or page. If asked when a release occurred, quote its explicitly "
+        "stated release date for that exact version. A page date or an unrelated release date is insufficient. "
         "Choose a short contiguous quote and preserve any punctuation inside it. "
         f"Abstain if the evidence is insufficient. Source URLs by evidence ID: {urls}. "
         f"Source dates by evidence ID: {dates}" + (f"\n{feedback}" if feedback else "") +
         (f"\nUse exactly one short assertion beginning with {subject!r} (optionally preceded by 'the'). "
-         "Stop before clauses about other entities. An incidental mention is insufficient." if subject else ""), usable)
+         "Stop before clauses about other entities. An incidental mention is insufficient." if subject else ""), usable,
+        **({"max_tokens": max_tokens} if max_tokens else {}))
     result = verify(completion, usable)
     if result["status"] == "answered":
         if subject and (len(result["sources"]) != 1 or not subject_assertion(result["sources"][0]["quote"], subject)):
@@ -484,11 +568,15 @@ def select_once(question, usable, need, today, feedback="", *, subject=None):
         rows = {row["id"]: row for row in usable}
         for source in result["sources"]:
             row = rows[source["id"]]
+            if CURRENT_RELEASE.search(question) and (
+                    set(VERSION.findall(source["quote"])) & set(SUPERSEDED.findall(row["text"][:2_500]))):
+                return abstain("superseded_release"), model_ms, completion.get("usage")
             if not names_year(row, need, source["quote"]):
                 return abstain("wrong_period_evidence"), model_ms, completion.get("usage")
-            source["date"], source["date_basis"] = evidence_date(row, source["quote"], today)
-            if need["window_days"] and (source["date"] is None or age(source["date"], today) > need["window_days"]):
+            stamps = citation_dates(row, source["quote"], need, today)
+            if stamps is None:
                 return period_failure([row], need), model_ms, completion.get("usage")
+            source.update(stamps)
         result["as_of"] = max((s["date"] for s in result["sources"] if s["date"]), default=None)
     return result, model_ms, completion.get("usage")
 
@@ -509,7 +597,9 @@ def synthesize(question, web, need, today, *, documents=()):
         "Write concise natural sentences for speech and keep raw table rows in the quotes. "
         "Use the exact subject, geography, metric, and period asked for. A broader area's figure or merely "
         "a headline, episode title or row label does not establish the requested facts. "
-        "For current claims prefer the newest evidence that actually establishes the requested fact. "
+        "For current claims prefer the responsible organization's own current records. Distinguish "
+        "when an event occurred from when its source was published or updated. For a requested time window, "
+        "include the event date in the quote when the source gives it. "
         "If a needed part has no support, abstain."
     )
     if documents:
@@ -533,10 +623,10 @@ def synthesize(question, web, need, today, *, documents=()):
         if "url" in row:
             if not names_year(row, need, quote):
                 return abstain("wrong_period_evidence"), elapsed, usage
-            stamp, basis = evidence_date(row, quote, today)
-            if need["window_days"] and (stamp is None or age(stamp, today) > need["window_days"]):
+            stamps = citation_dates(row, quote, need, today)
+            if stamps is None:
                 return period_failure([row], need), elapsed, usage
-            sources.append({"id": row["id"], "url": row["url"], "quote": quote, "date": stamp, "date_basis": basis})
+            sources.append({"id": row["id"], "url": row["url"], "quote": quote, **stamps})
         else:
             if not source_current(row):
                 return abstain("source_changed_reingest"), elapsed, usage
@@ -577,15 +667,32 @@ def needs_newer(result, need, today):
 # answer is verified, when a search adds no new pages, or when the failure can't be fixed by searching again.
 MAX_SEARCHES, MAX_SELECTIONS, MAX_CREDITS, SEARCH_BUDGET_S = 4, 5, 5, 25.0  # advanced depth costs 2 credits
 MODEL_FAILURES = {"invalid_model_response", "incomplete_model_response", "unsupported_quote", "unknown_evidence_id",
-                  "subject_scope_unverified"}
+                  "subject_scope_unverified", "superseded_release"}
 
 
-def search_plans(need, seen_hosts):
+def initial_search(question, today, domains=()):
+    need = period(question, today)
+    if days := need["window_days"]:
+        window = "day" if days <= 3 else "week" if days <= 8 else "month"
+        return question, {"topic": "general" if domains else "news", "time_range": window}
+    if CURRENT_RELEASE.search(question):
+        # Keep the full topic, including subjects mentioned before “latest”.
+        topic = re.sub(r"^(?:(?:could|can|would) you (?:please )?)?"
+                       r"(?:look up|find|search(?: the web)?(?: for)?)[ :]+", "", question, flags=re.I)
+        topic = re.split(r"[?!.]\s+(?:use|check)\s+", topic, maxsplit=1, flags=re.I)[0].strip(" ?")
+        return f"{topic} official downloads release notes", {}
+    return question, {}
+
+
+def search_plans(need, seen_hosts, domains=()):
     """Alternatives in order, each aimed at what the earlier searches lacked (never the same plan twice)."""
     if need["window_days"]:
         window = "day" if need["window_days"] <= 3 else "week" if need["window_days"] <= 8 else "month"
-        yield {"topic": "news", "time_range": window}
-        yield {"topic": "news", "time_range": window, "depth": "advanced"}
+        # Publisher pages and release logs are also indexed outside the news corpus.
+        if not domains:
+            yield {"time_range": window}
+        # An older or undated index may report a current event. The quote still has to pass the date check.
+        yield {"depth": "advanced"}
     elif need["recent"]:
         yield {"topic": "news", "time_range": "year"}
         yield {"depth": "advanced", "time_range": "month"}
@@ -600,7 +707,10 @@ def settle_recent(result, today):
     if result["as_of"] is None:
         return abstain("undated_evidence") | {
             "answer": "I found sources, but none is dated, so I can't tell whether this is the latest."}
-    return result | {"answer": f"The newest source I found is from {spoken_date(result['as_of'])}, so there may be "
+    label = ("The newest event I verified is from" if any(
+        source.get("date") == result["as_of"] and source.get("date_basis") == "event"
+        for source in result["sources"]) else "The newest source I found is from")
+    return result | {"answer": f"{label} {spoken_date(result['as_of'])}, so there may be "
                                f"newer information. {result['answer']}", "possibly_outdated": True}
 
 
@@ -617,20 +727,11 @@ def research(question, domains=(), today=None, *, authority_question=None, requi
         domains, resolution_usage = authority_domains(authority_question or question, domains)
         if resolution_usage is not None:
             usage["openrouter"].append(resolution_usage)
-    seen, hosts, result, held, plan, plans, retried, repeats = set(), set(), None, None, {}, None, False, 0
-    # Time-sensitive questions usually need their first fallback search (live WSL 2026-12-02: "latest news about
-    # the Raspberry Pi 5" searched 3.2 s, selected, then searched news 3.8 s). Tavily takes 2.6-5.6 s per call, so
-    # that first fallback starts alongside the first search; the loop still decides whether to use it. At most one
-    # extra credit, counted below even when unused.
-    first_fallback = next(search_plans(need, set()), None) if (need["recent"] or need["window_days"]) and not scoped else None
-    pool = ThreadPoolExecutor(max_workers=1) if first_fallback else None
-    prefetched = pool.submit(gather, question, domains, **first_fallback) if pool else None
+    query, plan = initial_search(question, today, domains)
+    seen, hosts, result, held, plans, retried, repeats = set(), set(), None, None, None, False, 0
     while (not scoped or domains) and len(attempts) < MAX_SEARCHES and len(usage["openrouter"]) < MAX_SELECTIONS:
         try:
-            if prefetched is not None and plan == first_fallback and not retried:
-                gathered, prefetched = prefetched.result(), None
-            else:
-                gathered = gather(question, domains, **plan)
+            gathered = gather(query, domains, **plan)
         except SearchError as error:
             attempts.append({"plan": plan or {"topic": "general"}, "outcome": "search_failed", "error": str(error)})
             result = abstain("search_failed") | {"answer": error.spoken}
@@ -670,18 +771,12 @@ def research(question, domains=(), today=None, *, authority_question=None, requi
                     break
         if perf_counter() - started > SEARCH_BUDGET_S:
             break
-        plans = plans or search_plans(need, hosts)
+        plans = plans or search_plans(need, hosts, domains)
         if (plan := next(plans, None)) is None:
             break
         spent = sum(int((u or {}).get("credits") or 1) for u in usage["tavily"])
         if spent + (2 if plan.get("depth") == "advanced" else 1) > MAX_CREDITS:
             break
-    if prefetched is not None:  # not needed after all: its credit is still spent; never wait for it
-        finished = prefetched.done() and prefetched.exception() is None
-        usage["tavily"].append(prefetched.result()["usage"] if finished else {"credits": 1, "estimated": True})
-        attempts.append({"plan": first_fallback, "outcome": "prefetched_unused"})
-    if pool:
-        pool.shutdown(wait=False)
     if held is not None and (result["status"] != "answered" or (result["as_of"] or "") <= (held["as_of"] or "")):
         result = held
     if result is None or (scoped and result["status"] != "answered" and result.get("reason") in {

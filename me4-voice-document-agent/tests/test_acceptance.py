@@ -77,9 +77,8 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(failures, {})
         self.assertEqual(len(records), len(acceptance.CASES))
         requests = {k: (r["model_requests"], r["searches"]) for k, r in records.items()}
-        # 8f4ffc7 (1.3.11): a time-sensitive web question starts its first fallback search alongside the first
-        # search, so "latest" questions spend exactly one more search; mixed is not time-sensitive.
-        self.assertEqual(requests, {"direct": (1, 0), "document": (1, 0), "fresh_web": (2, 2), "follow_up": (2, 2),
+        # Both time-sensitive cases have enough evidence from their first search.
+        self.assertEqual(requests, {"direct": (1, 0), "document": (1, 0), "fresh_web": (2, 1), "follow_up": (2, 1),
                                     "mixed": (2, 1), "calculation": (2, 0), "task_status": (1, 0),
                                     "repo_edit": (1, 0), "never_mind": (1, 0)},
                          "the bounded request budget the live run should also show")

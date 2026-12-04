@@ -596,7 +596,7 @@ FAST_FUNCTION_WORDS = STOP_WORDS | set(
 FAST_COVERAGE, TABULAR = 0.6, {".csv", ".tsv", ".xlsx", ".xlsm"}
 SUFFIX = re.compile(r"(?:ations?|ions?|ings?|ies|ied|ed|es|s|al|ly|ment)$")
 FAST_PUBLIC_CURRENT = re.compile(r"\b(?:latest|newest|most recent|current(?:ly)?|breaking|today|right now|this week|"
-                                r"this month)\b", re.I)
+                                r"this month|(?:past|last) (?:week|(?:seven|7) days))\b", re.I)
 FAST_PUBLIC_EXCLUDE = re.compile(r"\b(?:github|repositories?|repos?|commits?|pull requests?|issues?|tasks?|jobs?|"
                                  r"compare|comparison|versus|vs|against|difference|total|sum|percent(?:age)?|and|also|"
                                  r"then|while|build|make|create|publish|deploy|write|explain|describe|list|"
@@ -1039,6 +1039,10 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
           and (fast := fast_answer(db_path, bge_model, question, fast_match["kind"])) is not None
           and fast["status"] == "answered"):
         route, result = fast_match["kind"], fast | {"fast_route": fast_match}
+    elif web and history and (followup := research.release_followup(question, history[-1])) is not None:
+        route = "web"
+        announce(route)
+        result = public_research(*followup)
     elif ((public_query := explicit_web_fact(db_path, question, history, services)) is not None
           or (FAST_PUBLIC_CURRENT.search(question) and not history and not FAST_PUBLIC_EXCLUDE.search(question)
           and not COMPUTED.search(question) and not AGREEMENT.search(question) and not LOCAL_VISUAL.search(question)

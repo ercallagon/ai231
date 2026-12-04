@@ -7,8 +7,6 @@ answer from old pages, failed retrievals, unsupported claims and unbounded fallb
 from datetime import date
 import json
 import re
-import threading
-import time
 import unittest
 from unittest.mock import patch
 
@@ -31,22 +29,11 @@ BLOCKED = {"url": "https://paywalled.example/story", "raw_content": None, "conte
 
 class FakeTavily:
     def __init__(self, *responses):
-        self.responses, self.plans, self.first, self.served = list(responses), [], None, False
-        self.lock = threading.Lock()
+        self.responses, self.plans = list(responses), []
 
     def __call__(self, question, domains=(), **plan):
-        # Replies follow the plan order, not the call order: the first fallback of a time-sensitive question is
-        # searched alongside the first search, as the real API answers each query on its own.
-        with self.lock:
-            if self.first is None:
-                self.first = self.responses.pop(0) if self.responses else []
-            if not plan and not self.served:
-                self.served = True
-                self.plans.insert(0, plan)
-                reply = self.first
-            else:
-                self.plans.append(plan)
-                reply = self.responses.pop(0) if self.responses else []  # an exhausted double returns no results
+        self.plans.append(plan)
+        reply = self.responses.pop(0) if self.responses else []
         if isinstance(reply, Exception):
             raise reply
         return {"results": reply, "usage": {"credits": 2 if plan.get("depth") == "advanced" else 1}}, 12.0
@@ -190,9 +177,8 @@ class TimeAwareResearchTests(unittest.TestCase):
                                                                                      "2026-04-22"))
         self.assertIn("European Service Module", result["answer"])
         self.assertEqual(prefers_april.calls, [["W3", "W2", "W1"], ["W3", "W2"]], "newest first, then newer only")
-        self.assertEqual(result["provider_requests"], {"tavily": 2, "openrouter": 2},
-                         "the overlapped first fallback search was sent, so it is counted even though unused")
-        self.assertEqual(result["attempts"][-1]["outcome"], "prefetched_unused")
+        self.assertEqual(result["provider_requests"], {"tavily": 1, "openrouter": 2},
+                         "the verified answer makes a fallback search unnecessary")
         self.assertEqual(result["usage"]["openrouter"][0]["cost"], 0.002, "both selections are metered")
 
         tavily = FakeTavily([april, unrelated], [])
@@ -200,22 +186,44 @@ class TimeAwareResearchTests(unittest.TestCase):
         self.assertEqual(result["as_of"], "2026-04-22", "a newer page that doesn't answer leaves the older answer")
         self.assertTrue(result["answer"].startswith("The newest source I found is from 22 April 2026"))
 
-    def test_the_first_fallback_search_of_a_latest_question_overlaps_the_first_search(self):
-        """Live WSL 2026-12-02: Tavily took 2.6-5.6 s per search and 'latest' questions searched twice in sequence."""
-        tavily = FakeTavily([ARTEMIS_OLD], [ARTEMIS_NEW])
+    def test_a_past_week_search_starts_filtered_and_does_not_prefetch(self):
+        tavily = FakeTavily([ARTEMIS_NEW])
+        result = self.run_research("What happened with Artemis in the past week?", tavily, model_quoting("completed"))
+        self.assertEqual(result["status"], "answered")
+        self.assertEqual(tavily.plans, [{"topic": "news", "time_range": "week"}])
 
-        def slow(question, domains=(), **plan):
-            time.sleep(0.4)
-            return tavily(question, domains, **plan)
-        started = time.perf_counter()
-        result = self.run_research("What's the latest NASA Artemis update?", slow, model_quoting(r"Artemis"))
-        elapsed = time.perf_counter() - started
-        self.assertEqual((result["status"], result["as_of"]), ("answered", "2026-11-18"))
-        self.assertEqual(tavily.plans, [{}, {"topic": "news", "time_range": "year"}])
-        self.assertLess(elapsed, 0.7, "two 0.4 s searches ran together, not one after the other")
-        plain = FakeTavily([ELECTION_2026])
-        self.run_research("Who won the 2026 Senate election in Michigan?", plain, model_quoting(r"won the"))
-        self.assertEqual(plain.plans, [{}], "a question without a recency need never pays for an extra search")
+    def test_recent_publication_cannot_date_an_old_event(self):
+        recap = {"url": "https://flight.example/recap", "published_date": "2026-11-24",
+                 "raw_content": "The crew landed on November 12, 2026."}
+        result = self.run_research("When did the crew land in the past seven days?", FakeTavily([recap]),
+                                   model_quoting("landed"))
+        self.assertEqual(result["reason"], "stale_evidence")
+
+        recap["raw_content"] = "The crew landed on November 20, 2026."
+        result = self.run_research("When did the crew land in the past seven days?", FakeTavily([recap]),
+                                   model_quoting("landed"))
+        source, = result["sources"]
+        self.assertEqual(source["published_date"], "2026-11-24")
+        self.assertEqual((source["date_basis"], source["event_date"]), ("event", "2026-11-20"))
+
+    def test_release_date_excerpt_does_not_inherit_the_page_publication_date(self):
+        release = {"url": "https://editor.example/release/232", "published_date": "2026-11-23",
+                   "raw_content": "Editor 2.3.2 Release date: November 20, 2026"}
+        model = model_quoting("November 20")
+        def date_only(question, packet, *, max_tokens):
+            self.assertEqual(max_tokens, 384)
+            return model(question, [row | {"text": "November 20, 2026"} for row in packet])
+        result = self.run_research("When was Editor 2.3.2 released?", FakeTavily([release]), date_only)
+        citation, = result["sources"]
+        self.assertEqual((citation["date"], citation["date_basis"], citation["published_date"]),
+                         ("2026-11-20", "event", "2026-11-23"))
+
+    def test_a_superseded_version_cannot_answer_a_current_release_question(self):
+        archive = {"url": "https://editor.example/release/231",
+                   "raw_content": "Editor 2.3.1 has been superseded by 2.3.2. Editor 2.3.1 released today."}
+        result = self.run_research("What is the latest stable release of Editor?", FakeTavily([archive]),
+                                   model_quoting("2.3.1 released"))
+        self.assertEqual(result["reason"], "superseded_release")
 
     def test_searching_continues_while_it_can_help_and_stops_at_the_global_bounds(self):
         stale = [{"url": f"https://old{n}.example/a", "published_date": "2025-01-0%d" % (n + 1),
@@ -353,6 +361,21 @@ class SpokenDateTests(unittest.TestCase):
 
 
 class FollowUpTests(unittest.TestCase):
+    def test_release_date_follow_up_keeps_the_verified_version_and_publisher(self):
+        from me4_voice import agent
+
+        prior = {"user": "What is the latest stable release of Editor? Use editor.example.",
+                 "swift": "Latest Editor Release - Editor 2.3.2", "route": "web", "status": "answered"}
+        reply = {"status": "answered", "answer": "Release date: November 18, 2026", "sources": []}
+        with patch.object(agent, "public_research", return_value=reply) as lookup, \
+                patch.object(agent.openrouter, "request_completion") as router:
+            result = agent.turn(":memory:", "And when was it released?", history=[prior], web=True)
+        self.assertEqual(result["route"], "web")
+        lookup.assert_called_once_with("When was Editor 2.3.2 released?", prior["user"])
+        router.assert_not_called()
+        self.assertIsNone(research.release_followup("And when was it released?",
+                                                    prior | {"swift": "2.3.2 and 2.2.9"}))
+
     def test_research_follow_up_offers_the_earlier_public_question_as_a_clause(self):
         import sqlite3
         import tempfile
