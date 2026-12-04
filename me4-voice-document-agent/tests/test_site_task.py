@@ -1,5 +1,6 @@
 """Site tasks end to end against offline doubles: no real GitHub, provider or network is touched."""
 
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -183,6 +184,7 @@ class SiteTaskTests(unittest.TestCase):
         handler = site_task.Handler(generator=Generator(), chromium=str(CHROME) if CHROME.exists() else None,
                                     poll_s=0, polls=4)
         self.fake.pending_builds = 2
+        self.fake.pages_create_status = 204  # ME3's empty acknowledgement still needs a GET confirmation
         job_id = self.submit()
         self.run_worker(handler)
         job = jobs.get(self.db, job_id)
@@ -207,10 +209,13 @@ class SiteTaskTests(unittest.TestCase):
         self.assertEqual(sorted(self.fake.files_at("swift-test/tide-clock")), ["README.md", "index.html", "style.css"])
         self.assertEqual(result["tests"]["browser"], CHROME.exists())
         self.assertNotIn("files", result, "contents stay out of job views")
+        self.assertEqual(result["receipts"]["verify"]["artifact_sha256"], {
+            f["path"]: sha256(f["content"].encode()).hexdigest() for f in FILES})
         self.assertEqual([s["step"] for s in job["steps"]],
                          ["generate", "test", "plan", "approval", "repository", "push", "pages", "verify"])
         public = [entry for entry in self.fake.log if entry[1].startswith("/site/")]
         self.assertTrue(public and not any(entry[3] for entry in public), "the live page is fetched anonymously")
+        self.assertIn("/site/swift-test/tide-clock/style.css", {entry[1] for entry in public})
         self.assertIn("approval_used", [e["event"] for e in job["events"]])
         self.assert_secret_free()
 
@@ -234,6 +239,62 @@ class SiteTaskTests(unittest.TestCase):
         self.assertTrue(gh.permanent_failure(422, {}, "Validation Failed"))
         self.assertFalse(gh.permanent_failure(502, {}, "bad gateway"))
         self.assert_secret_free()
+
+        writes_after_refusal = self.fake.writes()
+        self.fake.refusals.clear()  # simulate the owner granting only Pages write
+        jobs.retry(self.db, job_id)
+        self.run_worker(handler)
+        done = jobs.get(self.db, job_id)
+        self.assertEqual(done["status"], "completed", done["error"])
+        self.assertEqual(self.fake.writes()[len(writes_after_refusal):], [("POST", "/repos/swift-test/tide-clock/pages")])
+
+    def test_a_built_commit_with_a_stale_public_stylesheet_is_not_reported_as_published(self):
+        self.fake.served_overrides["/site/swift-test/tide-clock/style.css"] = b"body{color:red}"
+        handler = site_task.Handler(generator=Generator(), poll_s=0, polls=2)
+        job_id = self.submit(authorized=True)
+        self.run_worker(handler)
+        failed = jobs.get(self.db, job_id)
+        self.assertEqual((failed["status"], failed["error"]["code"], failed["error"]["step"]),
+                         ("failed", "pages_content_mismatch", "verify"))
+        self.assertIn("style.css", failed["error"]["message"])
+        self.assertIsNone(failed["result"])
+        writes = self.fake.writes()
+        self.fake.served_overrides.clear()
+        jobs.retry(self.db, job_id)
+        self.run_worker(handler)
+        done = jobs.get(self.db, job_id)
+        self.assertEqual(done["status"], "completed", done["error"])
+        self.assertEqual(self.fake.writes(), writes, "verification retries perform no further writes")
+
+    def test_incompatible_pages_sources_are_rejected_before_approval_or_writes(self):
+        full = "swift-test/tide-clock"
+        self.fake.add_repo(full)
+        handler = site_task.Handler(generator=Generator(), poll_s=0, polls=2)
+        for branch, path, build in (("gh-pages", "/", "legacy"), ("main", "/docs", "legacy"), ("main", "/", "workflow")):
+            with self.subTest(branch=branch, path=path, build=build):
+                self.fake.pages[full] = {"source": {"branch": branch, "path": path}, "build_type": build}
+                job_id = self.submit()
+                self.run_worker(handler)
+                job = jobs.get(self.db, job_id)
+                self.assertEqual(job["status"], "failed")
+                self.assertEqual((job["error"]["code"], job["error"]["step"]), ("pages_source_conflict", "plan"))
+                self.assertIsNone(job["approval"])
+                self.assertEqual(self.fake.writes(), [])
+
+    def test_removing_pages_while_an_edit_waits_does_not_authorize_reenabling_it(self):
+        full = "swift-test/tide-clock"
+        self.fake.add_repo(full)
+        self.fake.pages[full] = {"source": {"branch": "main", "path": "/"}, "build_type": "legacy"}
+        handler = site_task.Handler(generator=Generator(), poll_s=0, polls=2)
+        job_id = self.submit()
+        self.run_worker(handler)
+        del self.fake.pages[full]
+        self.approve(job_id)
+        self.run_worker(handler)
+        job = jobs.get(self.db, job_id)
+        self.assertEqual((job["status"], job["error"]["code"], job["error"]["step"]),
+                         ("failed", "pages_configuration_changed", "push"))
+        self.assertEqual(self.fake.writes(), [])
 
     def test_rest_fallback_retries_read_back_instead_of_repeating_writes(self):
         handler = site_task.Handler(generator=Generator(), poll_s=0, polls=2)
@@ -692,6 +753,14 @@ class SiteTaskAgentTests(unittest.IsolatedAsyncioTestCase):
         for text in (tools, status, jobs_list):
             self.assertNotIn(TOKEN, text)
         self.assertTrue(json.loads(tools)["github"]["configured"])
+
+    async def test_new_public_site_routes_to_creation_instead_of_reading_a_missing_repository(self):
+        self.replies = [{"task_goal": "A tide clock website", "task_publish": True, "task_edit": False,
+                         "task_repository": "launch-tide"}]
+        turn = await self.turn("Create a public repository named launch-tide and publish a tide clock website on GitHub Pages.")
+        request = jobs.get(self.jobs_db, turn["task"]["id"])["request"]
+        self.assertEqual((request["repository"], request["visibility"], request["publish"]), ("launch-tide", "public", True))
+        self.assertNotIn("source_repository", request)
 
     async def test_steering_mid_build_waits_and_named_repositories_are_edited_in_place(self):
         self.replies = [{"task_goal": "A one-page tide clock", "task_publish": False, "task_edit": False}]

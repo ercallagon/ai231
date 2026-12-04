@@ -92,6 +92,24 @@ class GitHubTaskTests(unittest.TestCase):
         self.assertTrue(self.fake.repos["swift-test/voice-demo"]["private"])
         self.assertEqual(len(planner.seen), 1, "the approved plan is reused, not re-planned")
 
+    def test_pages_configuration_needs_explicit_intent_and_verifies_only_settings(self):
+        self.fake.add_repo("swift-test/site")
+        planner = Planner(("enable_pages", "site", {"branch": "main"}))
+        refused = self.start("Show me the GitHub Pages settings for swift-test/site", planner)
+        self.assertEqual((refused["status"], refused["error"]["code"]), ("failed", "plan_refused"))
+        self.assertEqual(self.fake.writes(), [])
+
+        pending = self.start("Turn on GitHub Pages for swift-test/site from main", planner, origin="voice")
+        self.assertEqual(pending["status"], "awaiting_approval")
+        self.assertEqual(pending["approval"]["plan"]["actions"],
+                         ["Turn on GitHub Pages for swift-test/site from the root of main"])
+        self.assertEqual(self.fake.writes(), [])
+        jobs.decide(self.db, self.job_id, pending["approval"]["id"], True)
+        done = self.run_worker(planner)
+        self.assertEqual(done["status"], "completed", done["error"])
+        self.assertEqual(done["result"]["receipts"][0]["publication_status"], "configuration_verified")
+        self.assertFalse(any(entry[1].startswith("/site/") for entry in self.fake.log))
+
     def test_operations_outside_the_named_scope_or_without_their_verb_change_nothing(self):
         self.fake.add_repo("swift-test/site")
         self.fake.add_repo("swift-test/private-notes")

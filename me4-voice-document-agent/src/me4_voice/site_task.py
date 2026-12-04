@@ -21,9 +21,10 @@ import shutil
 import signal
 import tempfile
 from time import sleep, time
+from urllib.parse import quote
 
 from . import github_task, jobs, openrouter, site_evidence
-from .github import OWNER_RE, GitHub, GitHubError, REPO_RE, blob_sha
+from .github import OWNER_RE, GitHub, GitHubError, REPO_RE, blob_sha, checked_pages_source
 
 KIND = "site_task"
 MAX_FILES, MAX_BYTES, MAX_GOAL = 12, 400_000, 2_000
@@ -510,6 +511,8 @@ class Handler:
             owner = github.me()
             repo = github.repository(owner, name)
             pages = github.pages(owner, name) if repo else None
+            if pages is not None:
+                checked_pages_source(pages, repo["default_branch"])
             changed = [f["path"] for f in files if not repo or github.file_sha(
                 owner, name, f["path"], repo["default_branch"]) != blob_sha(f["content"])]
             commit = (f"Commit {len(files)} file(s) to the default branch" if not repo else
@@ -519,6 +522,7 @@ class Handler:
                     "repository_exists": repo is not None, "pages_configured": pages is not None,
                     "files": [m["path"] for m in manifest(files)], "files_digest": digest, "changed": changed,
                     "base_commit": request.get("base_commit"),
+                    "branch": repo["default_branch"] if repo else None,
                     "actions": [a for a in (
                         None if repo else f"Create {request['visibility']} repository {owner}/{name}",
                         commit,
@@ -555,7 +559,21 @@ class Handler:
         repo = steps.run("repository", repository, done_event="repository_ready")
         branch = repo["default_branch"]
 
+        def current_site():
+            site = github.pages(owner, name)
+            if site is not None:
+                checked_pages_source(site, branch)
+            elif planned.get("pages_configured"):
+                raise GitHubError("pages_configuration_changed", "Pages was disabled after this publication was "
+                                  "planned. Request a new publication so enabling it can be approved.", permanent=True)
+            return site
+
         def push():
+            current = github.repository(owner, name)
+            if not current or current.get("default_branch") != branch or planned.get("branch") not in {None, branch}:
+                raise GitHubError("repository_changed", "The default branch changed after publication was planned. "
+                                  "Request a new publication.")
+            current_site()
             stale = [f for f in files if github.file_sha(owner, name, f["path"], branch) != blob_sha(f["content"])]
             if stale and request.get("base_commit") and github.head(owner, name, branch) != request["base_commit"]:
                 # Someone else committed after Swift read the files: pushing would overwrite their work.
@@ -574,38 +592,54 @@ class Handler:
         pushed = steps.run("push", push, done_event="pushed", detail=lambda v: {"changed": len(v["changed"])})
 
         def pages():
-            site = github.pages(owner, name)
+            site = current_site()
             if site is None:
                 github.enable_pages(owner, name, branch)
-                site = github.pages(owner, name)
-                if site is None:
+                for attempt in range(5):
+                    if (site := current_site()) is not None:
+                        break
+                    if attempt < 4:
+                        sleep(min(self.poll_s, 1))
+                else:
                     raise GitHubError("pages_unverified", "GitHub Pages could not be read back after enabling it.")
-            source = site.get("source") or {}
-            if source.get("branch") != branch or source.get("path", "/") != "/":
-                raise GitHubError("pages_source_conflict", "Pages already publishes from another source; "
-                                  "Swift will not change it.")
-            return {"url": site["html_url"], "source": source, "backend": "rest"}
+            return {"url": site["html_url"], "source": site["source"], "backend": "rest"}
 
         site = steps.run("pages", pages, done_event="pages_ready")
 
         def verify():
-            index = next(f["content"] for f in files if f["path"] == "index.html")
             build = None
             for attempt in range(max(1, self.polls)):
                 build = github.latest_build(owner, name) or {}
                 if build.get("status") == "built" and build.get("commit") == pushed["commit"]:
                     break
-                if build.get("status") == "errored":
+                if build.get("status") == "errored" and build.get("commit") == pushed["commit"]:
                     raise GitHubError("pages_build_failed", "GitHub Pages reported a failed build.")
                 if attempt + 1 < self.polls:
                     sleep(self.poll_s)
             else:
                 raise GitHubError("pages_build_pending", "GitHub Pages has not finished building this commit yet; "
                                   "retry to check again.")
-            live = github.public_fetch(site["url"].rstrip("/") + "/")
-            if hashlib.sha256(live).hexdigest() != hashlib.sha256(index.encode()).hexdigest():
-                raise GitHubError("pages_content_mismatch", "The live page does not match the pushed index.html yet.")
-            return {"url": site["url"], "build_commit": build["commit"], "index_sha256": hashlib.sha256(live).hexdigest(),
+            current = current_site()
+            if not current or current.get("html_url") != site["url"]:
+                raise GitHubError("pages_configuration_changed", "The Pages URL or configuration changed before "
+                                  "verification. Request a new publication.", permanent=True)
+            base = site["url"].rstrip("/") + "/"
+            verified = {}
+            for file in files:
+                path = file["path"]
+                if path == "README.md":  # repository documentation is not a served site artifact
+                    continue
+                try:
+                    live = github.public_fetch(base if path == "index.html" else base + quote(path))
+                except GitHubError as error:
+                    raise GitHubError(error.code, f"Could not verify {path}: {error}", status=error.status,
+                                      permanent=error.permanent) from None
+                expected = file["content"].encode()
+                if live != expected:
+                    raise GitHubError("pages_content_mismatch", f"The served {path} does not match the pushed file yet.")
+                verified[path] = hashlib.sha256(live).hexdigest()
+            return {"url": site["url"], "build_commit": build["commit"], "index_sha256": verified["index.html"],
+                    "artifact_sha256": verified,
                     "verified_at": time()}
 
         verified = steps.run("verify", verify, done_event="verified")

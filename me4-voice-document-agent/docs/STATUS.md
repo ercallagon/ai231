@@ -1,5 +1,16 @@
 # Submission checkpoint
 
+## GitHub Pages publication qualification (2026-12-04, WSL)
+
+The recorded Pages failure was GitHub REST `POST /repos/{owner}/{repo}/pages` returning HTTP 403, with `pages=write,administration=write` in the accepted-permissions header. The account had already exercised Administration write and Pages read. Repository creation, artifact generation, browser tests and the commit succeeded before the denial. The official MCP server handles supported repository operations, while this Pages setting is handled by REST.
+
+The shared site-task handoff now distinguishes a named repository to create from a named repository to edit on both routing paths. Publication checks the planned branch-root source before a push and rechecks the source and commit before reporting success. Anonymous HTTPS verification compares each generated site file byte for byte, with repository README documentation handled by the checkout and push verification. The offline fixture demonstrated recovery after granting the missing Pages permission without regenerating or repeating the push, and refused a stale stylesheet even though the build commit and index matched.
+
+Read-only live WSL checks used official MCP v2.1.0 for the existing ME3 site's files, REST to verify its current `gh-pages:/` build, and anonymous HTTPS to verify both deployed files. The HTML and CSS matched the approved ME3 bytes. A new local-only Swift task generated a functional toggle site from natural language. Chromium passed its two generated checks and three independent checks. The actual generated artifact then passed an approved publication to the loopback fixture. A follow-up read that repository via the official MCP binary, regenerated the site with the requested change, passed three independent browser checks, and published only the changed index after approval. Both simulated builds matched served bytes. A separate configuration-only request verified the settings without claiming a public deployment. The focused suite passed 21 tests and six subtests, with one redundant fixture skipped. Targeted authorization and routing reruns passed. Three OpenRouter calls billed $0.00210775, with no unsettled charges.
+
+The minimum live-publish prerequisite is **Pages: Read and write** on the existing fine-grained Swift token, with its existing Administration and Contents permissions retained. A fresh remote write qualification needs explicit approval for a named public test repository. This run left remote repositories, Pages settings and credentials untouched. Evidence is in ignored `scratch/pages-qualification/`.
+
+
 ## Conversational background research (2026-12-04, WSL)
 
 Overnight C13 answered inline in 4.56 s and C14 found no task. Explicitly deferred public research now returns the existing durable task receipt before any provider call. The same LangGraph worker stores search and selector checkpoints. The conversation dashboard watches the receipt and automatically displays the verified result and citations, including after reload.

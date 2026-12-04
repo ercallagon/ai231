@@ -881,6 +881,8 @@ def start_task(task, submit):
                                   rf"(?![\w./-])", instruction, re.I))
             ):
                 task.pop(field)
+        if (repo := task.get("repository")) and creates_repository(instruction, repo):
+            task["new_repository"] = task.pop("repository").rpartition("/")[2]
     try:
         job = submit(task)
     except ValueError as error:

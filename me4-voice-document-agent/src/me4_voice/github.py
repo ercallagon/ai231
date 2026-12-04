@@ -94,6 +94,16 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def checked_pages_source(site, branch):
+    """Confirm Swift is working with the intended branch-published root without changing its settings."""
+    source = site.get("source")
+    if (not isinstance(source, dict) or site.get("build_type") not in (None, "legacy")
+            or source.get("branch") != branch or source.get("path") != "/"):
+        raise GitHubError("pages_source_conflict", "GitHub Pages uses a different branch, folder or build workflow. "
+                          "Swift needs the approved branch and its root for this publication.", permanent=True)
+    return source
+
+
 class GitHub:
     def __init__(self, token, *, api=None, mcp_command=None, timeout=20):
         if not token or len(token) > 4096:
@@ -411,22 +421,31 @@ class GitHub:
         return self.rest("GET", f"/repos/{quote(owner)}/{quote(repo)}/pages", missing_ok=True)[1]
 
     def enable_pages(self, owner, repo, branch):
-        self.rest("POST", f"/repos/{quote(owner)}/{quote(repo)}/pages", {"source": {"branch": branch, "path": "/"}},
-                  ok=(201,))
+        # ME3 observed a successful configuration with an empty acknowledgement; the caller verifies by GET.
+        self.rest("POST", f"/repos/{quote(owner)}/{quote(repo)}/pages",
+                  {"build_type": "legacy", "source": {"branch": branch, "path": "/"}}, ok=(201, 204, 409))
 
     def latest_build(self, owner, repo):
         return self.rest("GET", f"/repos/{quote(owner)}/{quote(repo)}/pages/builds/latest", missing_ok=True)[1]
 
     def public_fetch(self, url):
         """Fetch the published page anonymously (no credential) and return its bytes."""
-        parts = urlsplit(url)
-        loopback_test = self.api != API and parts.hostname in {"127.0.0.1", "localhost"}
-        if parts.scheme != "https" and not loopback_test:
-            raise GitHubError("pages_url_untrusted", "The Pages URL is not HTTPS.")
+        try:
+            parts = urlsplit(url)
+            loopback_test = self.api != API and parts.hostname in {"127.0.0.1", "localhost"}
+            trusted = bool(parts.hostname and (parts.scheme == "https" or (parts.scheme == "http" and loopback_test))
+                           and not (parts.username or parts.password or parts.query or parts.fragment))
+        except (TypeError, ValueError):
+            trusted = False
+        if not trusted:
+            raise GitHubError("pages_url_untrusted", "GitHub did not return a valid public Pages URL.", permanent=True)
         self.calls.append(("public", "GET pages"))
         try:
             with build_opener(NoRedirect()).open(Request(url, headers={"User-Agent": "swift-me4"}),
                                                  timeout=self.timeout) as response:
+                if response.status != 200:
+                    raise GitHubError("pages_not_live", f"The published page returned HTTP {response.status}.",
+                                      status=response.status)
                 return response.read(2 * 1024 * 1024)
         except HTTPError as error:
             raise GitHubError("pages_not_live", f"The published page returned HTTP {error.code}.",

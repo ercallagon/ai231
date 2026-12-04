@@ -319,10 +319,7 @@ class Loop:
             if repository := str(args.get("repository") or "").strip().removesuffix(".git"):
                 if not agent.REPOSITORY_RE.fullmatch(repository):
                     return {"error": "Refused: that is not a repository name."}
-                if agent.creates_repository(question, repository):  # the new site's name, on the user's account
-                    task["new_repository"] = repository.rpartition("/")[2]
-                else:
-                    task["repository"] = repository
+                task["repository"] = repository  # start_task binds a user-named creation to the new-repository path
             result = agent.start_task(task, self.submit)
             self.task = result.get("task") or self.task
         elif name == "start_github_task":

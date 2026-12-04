@@ -1,5 +1,10 @@
 # Architecture decisions
 
+## Bind GitHub Pages publication to the approved source and served artifacts (2026-12-04)
+
+Keep the durable site generator, Chromium checks, existing approval model, official MCP repository operations and narrow REST Pages configuration. Use the same user-named creation check in both site-task routes. Standalone Pages configuration needs an explicit instruction and produces a configuration receipt. The site publisher supports the default branch root and refuses an incompatible branch, folder or Actions configuration before pushing. Recheck configuration during verification and require a successful build for the pushed commit and matching anonymous bytes for every generated site artifact. A read-only inspection of an existing ME3 deployment does not authorize changes to its `gh-pages` source.
+
+
 ## Queue explicit conversational research with the existing worker (2026-12-04)
 
 Recognize clear deferral on public research before the ordinary foreground routes. Return a task receipt once SQLite commits and use the existing LangGraph research search and verified selector steps. Preserve first-party restrictions, resolving a named publisher as a checkpointed step only when a host was not supplied. Reuse the task desk for status and cancellation, and correlate conversation turns to research receipts using existing request IDs so the dashboard can display completed citations after reconnect. Ordinary foreground research keeps its original path.

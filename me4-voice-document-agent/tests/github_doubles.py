@@ -24,6 +24,8 @@ class FakeGitHub:
         self.faults = {}         # (method, path regex) -> remaining count: apply, then answer 502
         self.refusals = {}       # (method, path regex) -> (status, message, x-accepted-github-permissions or None)
         self.pending_builds = 0  # builds reported as "building" before "built"
+        self.pages_create_status = 201
+        self.served_overrides = {}
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self.handler())
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -84,11 +86,17 @@ class FakeGitHub:
                             if f"{owner}/{name}" in fake.repos else None
                         return self.reply(200, raw=fake.blobs[sha]) if sha else self.reply(404, {"message": "Not Found"})
                     if path.startswith("/site/"):
-                        _, _, owner, name = path.rstrip("/").split("/")[:4]
-                        repo = fake.repos.get(f"{owner}/{name}")
-                        if not repo or f"{owner}/{name}" not in fake.pages:
+                        _, _, owner, name, *rest_path = path.rstrip("/").split("/")
+                        full = f"{owner}/{name}"
+                        if full not in fake.repos or full not in fake.pages:
                             return self.reply(404)
-                        return self.reply(200, raw=fake.blobs[fake.files_at(f"{owner}/{name}")["index.html"]])
+                        if path in fake.served_overrides:
+                            return self.reply(200, raw=fake.served_overrides[path])
+                        site = fake.pages[full]["source"]
+                        asset = "/".join([*([site["path"].strip("/")] if site["path"] != "/" else []),
+                                          *(rest_path or ["index.html"])])
+                        sha = fake.files_at(full, site["branch"]).get(asset)
+                        return self.reply(200, raw=fake.blobs[sha]) if sha else self.reply(404)
                     if not authorized:
                         return self.reply(401, {"message": "Bad credentials"})
                     body = self.body() if method in {"POST", "PATCH", "PUT"} else None
@@ -203,8 +211,9 @@ class FakeGitHub:
             if full in self.pages:
                 return 409, {"message": "Pages already enabled"}
             owner, name = full.split("/")
-            self.pages[full] = {"html_url": f"{self.url}/site/{owner}/{name}/", "source": body["source"]}
-            return 201, self.pages[full]
+            self.pages[full] = {"html_url": f"{self.url}/site/{owner}/{name}/", "source": body["source"],
+                                "build_type": body.get("build_type", "legacy")}
+            return self.pages_create_status, self.pages[full] if self.pages_create_status != 204 else None
         if rest == "/pages/builds/latest" and method == "GET":
             if full not in self.pages:
                 return 404, {"message": "Not Found"}

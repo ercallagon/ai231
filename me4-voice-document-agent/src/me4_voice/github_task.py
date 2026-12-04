@@ -22,7 +22,7 @@ import re
 from time import sleep, time
 
 from . import jobs, openrouter
-from .github import OWNER_RE, REPO_RE, TOKEN_SHAPES, GitHub, GitHubError, blob_sha
+from .github import OWNER_RE, REPO_RE, TOKEN_SHAPES, GitHub, GitHubError, blob_sha, checked_pages_source
 
 KIND = "github_task"
 MAX_TEXT, MAX_FILES, MAX_BYTES, MAX_OPERATIONS = 2_000, 12, 200_000, 10
@@ -49,6 +49,8 @@ ALWAYS_APPROVE = {"delete_repository"}
 EXPLICIT_CREATION = {
     "create_issue": r"(?:open|create|file|submit|raise|add|log|report)\s+(?:(?:a|an|the|new|github)\s+)*issues?\b",
     "create_release": r"(?:publish|create|cut|make|add)\s+(?:(?:a|an|the|new|github)\s+)*releases?\b",
+    "enable_pages": (r"(?:(?:enable|activate|configure|turn on|set up)\s+(?:the\s+)?(?:GitHub\s+)?Pages\b|"
+                     r"(?:publish|deploy)\b[^.!?]{0,65}\b(?:on|to|with)\s+GitHub Pages\b)"),
 }
 QUOTED = re.compile(r"\"[^\"\n]*\"|“[^”\n]*”|`[^`\n]*`|(?<!\w)'[^'\n]*'(?!\w)|‘[^’\n]*’")
 PLAN_SCHEMA = {
@@ -267,6 +269,14 @@ def checked_plan(value, request, me, facts):
         if op == "update_repository" and "name" in args:
             created.add(f"{owner}/{args['name']}".lower())
         known = (facts.get("repositories") or {}).get(full) or {}
+        if op == "enable_pages":
+            if re.search(r"\b(?:do not|don't|never|without)\s+(?:enable|activate|configure|turn on|set up|"
+                         r"publish|deploy)\b", action_words, re.I):
+                raise ValueError("the instruction does not authorize turning on Pages")
+            if args["branch"] and not named_in(action_words, args["branch"]):
+                if args["branch"] != known.get("default_branch"):
+                    raise ValueError("the requested Pages source branch is not named in the instruction")
+                args["branch"] = ""
         operations.append({"op": op, "repository": full, "arguments": args,
                            **({"expect_id": known["id"]} if op == "update_repository" and known.get("id") else {})})
     if len(operations) > MAX_OPERATIONS:
@@ -302,7 +312,8 @@ def describe(operation):
         "archive_repository": lambda: f"Archive {full} (read-only afterwards)",
         "delete_repository": lambda: f"Permanently delete {full}",
         "fork_repository": lambda: f"Fork {full} to the connected account",
-        "enable_pages": lambda: f"Turn on GitHub Pages for {full}",
+        "enable_pages": lambda: f"Turn on GitHub Pages for {full} from the root of "
+                               f"{args['branch'] or 'the default branch'}",
         "run_workflow": lambda: f"Run workflow {args['workflow']} in {full}",
     }[op]()
 
@@ -491,12 +502,15 @@ class Executor:
         owner, name, repo = self.repo(full)
         branch = args["branch"] or repo["default_branch"]
         site = self.github.pages(owner, name)
+        enabling = site is None
         if site is None:
             self.github.enable_pages(owner, name, branch)
             if (site := self.wait(lambda: self.github.pages(owner, name))) is None:
                 raise GitHubError("pages_unverified", "GitHub Pages could not be read back after enabling it.",
                                   unknown=True)
-        return {"url": site["html_url"], "source": site.get("source")}
+        if enabling or args["branch"]:
+            checked_pages_source(site, branch)
+        return {"url": site["html_url"], "source": site.get("source"), "publication_status": "configuration_verified"}
 
     def run_workflow(self, full, args):
         owner, name, repo = self.repo(full)
@@ -599,7 +613,8 @@ class Handler:
                 "repository_visibility_mismatch", "name_taken", "pull_closed", "pull_missing", "issue_missing",
                 "repository_missing"}) from None
         links = [r["url"] for r in receipts if r.get("url")]
-        done = "; ".join(f"{r['action']}" + (f" ({r['url']})" if r.get("url") else "") for r in receipts)
+        done = "; ".join(("GitHub Pages configuration verified" if r.get("publication_status") == "configuration_verified"
+                          else r["action"]) + (f" ({r['url']})" if r.get("url") else "") for r in receipts)
         return {"status": "answered", "answer": f"Done and verified on GitHub: {done}.", "summary": plan["summary"],
                 "receipts": receipts, "links": links,
                 "artifacts": [{"name": url.removeprefix("https://github.com/"), "url": url} for url in links],
