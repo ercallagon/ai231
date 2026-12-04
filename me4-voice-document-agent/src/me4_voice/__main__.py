@@ -263,7 +263,8 @@ VISUAL_QUESTION = re.compile(
     r"\b(charts?|flow[- ]?charts?|graphs?|plots?|diagrams?|figures?|photos?|pictures?|images?|drawings?|maps?|screenshots?|"
     r"illustrations?|engravings?|engraved|frontispieces?|(?:satellite|survey|illustrated)\s+plates?|"
     r"colou?rs?|look(?:s)? like|shown|depict\w*|visible|arrows?|bars?|trend|lines? on|pie|axis|legend|"
-    r"shapes?|circles?|squares?(?![ \t-]+brackets?\b)|diamonds?|triangles?|hexagons?|slide\s+[1-9][0-9]*)\b", re.I)
+    # A capitalized "Square" or "Circle" after a word is part of a name ("Ozamiz Square"), not a drawn shape.
+    r"shapes?|(?-i:circles?|squares?(?![ \t-]+brackets?\b))|(?<![\w'] )(?-i:Circles?|Squares?(?![ \t-]+brackets?\b))|diamonds?|triangles?|hexagons?|slide\s+[1-9][0-9]*)\b", re.I)
 DECK_REFERENCE = re.compile(r"\b(?:decks?|presentations?|pptx)\b", re.I)
 PHOTO_ONLY_TEXT = ("I can only read the text in {name} (OCR). Answering about what the image shows needs visual "
                    "answers, which are off on this Swift.")

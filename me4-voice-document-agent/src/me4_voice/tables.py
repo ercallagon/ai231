@@ -1077,6 +1077,8 @@ def answer(db, question):
         return analysis.answer(db, question)
     if (blank := blank_columns(db, question)) is not None:
         return blank
+    if (priced := analysis.basket(db, question)) is not None:
+        return priced
     cued = bool(analysis.CUES.search(question) or analysis.COMPUTED.search(question))
     if cued:  # joins, ranking and top-N are beyond a single-table plan
         found = analysis.answer(db, question)

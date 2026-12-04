@@ -481,6 +481,7 @@ class AgentTurnTests(unittest.TestCase):
             with self.subTest(reason=reason), patch.object(agent.openrouter, "request_completion", side_effect=[
                 (route("combined", doc=DOCUMENT_QUESTION, web=3), 1.0),
                 (synthesis(quotes, WAIT), 1.0),
+                (synthesis(quotes, WAIT), 1.0),  # a mis-copied quote earns exactly one more attempt
             ]):
                 result = agent.turn(self.db, COMBINED_QUESTION)
                 self.assertEqual((result["status"], result["reason"], result["sources"]),

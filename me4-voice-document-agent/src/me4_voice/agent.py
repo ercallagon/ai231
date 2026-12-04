@@ -12,7 +12,7 @@ import sqlite3
 from time import perf_counter
 from uuid import uuid4
 
-from . import analysis, devices, jobs, openrouter, profile, progressive, research, tables, task_status, visual
+from . import analysis, devices, jobs, openrouter, profile, progressive, relations, research, tables, task_status, visual
 from .__main__ import AGREEMENT, VISUAL_QUESTION, ask, chart_years, followup_evidence, in_depth, retrieve_evidence
 from .devices import fast_command
 from .index import STOP_WORDS, retrieve, source_current, table_exists
@@ -780,6 +780,14 @@ def data_context(question, history):
 
 
 def planned_analysis(db_path, question):
+    if not PUBLIC_REQUEST.search(question) and (analysis.BASKET.search(question) or relations.CHAIN.search(question)):
+        try:
+            with open_index(db_path) as db:
+                found = relations.prerequisite_chain(db, question) or analysis.basket(db, question)
+            if found is not None:
+                return found
+        except (OSError, sqlite3.Error, analysis.Refused):
+            pass
     if not PUBLIC_REQUEST.search(question) and tables.BLANK_COLUMNS.search(question):
         try:
             with open_index(db_path) as db:

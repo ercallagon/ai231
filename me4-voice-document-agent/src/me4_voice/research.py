@@ -779,10 +779,19 @@ def synthesize(question, web, need, today, *, documents=()):
         return page_span(quote, row["text"]) if 1 <= len(quote) <= 350 else None
 
     started = perf_counter()
-    result = grounded.answer(question, grounded.Evidence(passages), style="complete", guidance=instructions,
-                             max_attempts=1, quote_match=original_quote, effort="minimal", asked=today)
+    def ask(guidance):
+        return grounded.answer(question, grounded.Evidence(passages), style="complete", guidance=guidance,
+                               max_attempts=1, quote_match=original_quote, effort="minimal", asked=today)
+
+    result = ask(instructions)
+    usages = list(result["usage"])
+    if documents and result["reason"] in ("unsupported_quote", "unsupported_figure"):  # one slip sinks both halves
+        result = ask(instructions + " The previous reply failed verification: a quote was not in its source, or a "
+                                    "figure was not in the cited quotes. Copy shorter quotes character for character "
+                                    "and state only figures those quotes contain.")
+        usages += result["usage"]
     elapsed = (perf_counter() - started) * 1000
-    usage = merged(*result["usage"])
+    usage = merged(*usages)
     if result["status"] != "answered":
         return abstain(result["reason"] or "insufficient_evidence"), elapsed, usage
     sources = []

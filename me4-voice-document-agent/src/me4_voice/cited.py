@@ -415,7 +415,7 @@ def calculated_answer(question, evidence, *, context="", max_tokens=4000):
     content = [{"type": "text", "text": f"Question: {question}\n" + (f"Context: {context}\n" if context else "")
                 + "\nEvidence:\n" + shown}]
     data, _ = openrouter.request_text(structured_calc.PROMPT, content, max_tokens=max_tokens, answer=True)
-    usage, raw = [data.get("usage")], None
+    usage, raw, reply = [data.get("usage")], None, None
     try:
         choice = data["choices"][0]
         raw = choice["message"]["content"]
@@ -428,6 +428,11 @@ def calculated_answer(question, evidence, *, context="", max_tokens=4000):
     except (KeyError, IndexError, TypeError, AttributeError, json.JSONDecodeError):
         return abstained("invalid_model_response", usage, raw)
     except (ValueError, ArithmeticError):
+        if isinstance(reply, dict) and reply.get("steps") == []:
+            # Nothing was to be computed: a lookup forced into operands (a name, a mis-cited cell) gets the
+            # ordinary verified quoting path instead.
+            plain = answer(question, evidence, context=context)
+            return plain | {"usage": usage + plain["usage"]}
         return abstained("unsupported_calculation", usage, raw)
     released, sources, checked, gaps, scoped = [], [], [], [], {}
     for text, ids in drafted:

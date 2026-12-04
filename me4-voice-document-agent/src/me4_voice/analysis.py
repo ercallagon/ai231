@@ -482,6 +482,92 @@ def wants_local_csv(question):
                 and not re.search(r"\b(?:github|repo\w*|commit\w*|push\w*|publish\w*|pull request)\b", question, re.I))
 
 
+BASKET = re.compile(r"\bcheap(?:er|est)\b|\bsaving\w*\b|\bbasket\b", re.I)
+QUANTITY = {"a": 1, "an": 1} | {word: int(n) for word, n in NUMBER_WORDS.items() if n != "0"}
+GAP = re.compile(r"(?:\s|,|&|\b(?:and|plus|also|with|x|of|the|\d+|" + "|".join(QUANTITY) + r")\b)*")
+ANOTHER = re.compile(r"\s*,?\s*(?:and|plus|&)\s+(?!(?:what|how|which|by|the|tell|give|show|is|does|do)\b)\w")
+
+
+def priced(db, table):
+    """{name key: (name, prices)} for a table with one price column and a product or item name column."""
+    columns = [c["name"] for c in table["columns"]]
+    names = [c for c in columns if re.search(r"\b(?:product|item)\s*name\b|^(?:product|item|name)$", c, re.I)]
+    prices = [c for c in columns if re.search(r"\bprice\b", c, re.I)]
+    if len(names) != 1 or len(prices) != 1:
+        return None
+    found = {}
+    for _, row in load(db, table):
+        if (key := key_of(row[names[0]])) is not None:
+            found.setdefault(key, (row[names[0]], set()))[1].add(row[prices[0]])
+    return prices[0], found
+
+
+def basket(db, question):
+    """Price named items in two workbooks and state the saving. None unless the question names indexed items."""
+    if not BASKET.search(question):
+        return None
+    catalog = tables.catalog(db)
+    books = named_paths(catalog, question)
+    if len(books) != 2:
+        books = {t["path"] for t in catalog}
+    if len(books) != 2:
+        return None
+    sides = []
+    for path in sorted(books):
+        options = [(t, p) for t in catalog if t["path"] == path and (p := priced(db, t))]
+        if not options:
+            return None
+        sides.append(max(options, key=lambda pair: len(pair[1][1])))
+    text, spans = " ".join(question.split()).casefold(), []
+    for name in sorted(set(sides[0][1][1]) | set(sides[1][1][1]), key=len, reverse=True):
+        if len(name) < 4 or name not in text:
+            continue
+        for m in re.finditer(rf"(?<![\w.-]){re.escape(name)}(?![\w-])", text):
+            if not any(m.start() < end and start < m.end() for start, end, _ in spans):
+                spans.append((m.start(), m.end(), name))
+    if not spans:
+        return None
+    spans.sort()
+    before, after = text[:spans[0][0]], text[spans[-1][1]:]
+    quantity = r"(?:\b(\d{1,4}|" + "|".join(QUANTITY) + r")\s+(?:x\s+|of\s+(?:the\s+)?)?)?$"
+    if (any(not GAP.fullmatch(text[a[1]:b[0]]) for a, b in zip(spans, spans[1:])) or ANOTHER.match(after)
+            or re.search(r"\b(?:for|buy)\b[^.?!]*\w\s*(?:,|\band\b|\bplus\b)\s*" + quantity, before)):
+        return tables.outcome("abstained", "I couldn't match every item you named to the workbooks, so I won't "
+                              "total a partial basket. Use the exact product names.", "basket_item_unmatched")
+    def money(value):  # workbook cells carry float tails such as 72.65000000000001
+        text = tables.show(value.quantize(Decimal("0.0001")))
+        return text.rstrip("0").rstrip(".") if "." in text else text
+
+    totals, lines, rows, previous = [Decimal(0), Decimal(0)], [], [], 0
+    files = [Path(t["path"]).name for t, _ in sides]
+    for start, end, key in spans:
+        word = re.search(quantity, text[previous:start]).group(1)
+        count, previous = (int(word) if word and word.isdigit() else QUANTITY.get(word, 1)), end
+        prices = []
+        for (table, (_, found)), file in zip(sides, files):
+            values = {tables.number(v) for v in found.get(key, ("", set()))[1]}
+            if len(values) != 1 or None in values:
+                return tables.outcome("abstained", f"{file} does not give exactly one price for {key}, so the "
+                                      "basket cannot be compared.", "basket_price_unavailable")
+            prices.append(values.pop())
+        name = (sides[0][1][1].get(key) or sides[1][1][1][key])[0]
+        totals = [total + count * price for total, price in zip(totals, prices)]
+        lines.append(f"{count} x {name}: {money(prices[0])} at {files[0]}, {money(prices[1])} at {files[1]}.")
+        rows.append([name, str(count), money(prices[0]), money(prices[1])])
+    saving = abs(totals[0] - totals[1])
+    verdict = ("Both cost the same." if not saving else
+               f"{files[totals[1] < totals[0]]} is cheaper, saving {money(saving)}.")
+    unit = re.search(r"\(([^)]+)\)", sides[0][1][0])
+    summary = (f"Totals{' in ' + unit.group(1) if unit else ''}: {money(totals[0])} at {files[0]}, "
+               f"{money(totals[1])} at {files[1]}. {verdict}")
+    sources = [{"path": t["path"], "locator": f"sheet {t['sheet']}" if t.get("sheet") else "table",
+                "quote": f"{t['row_count']} rows"} for t, _ in sides]
+    check_sources(t for t, _ in sides)
+    data = to_csv({"columns": ["Item", "Quantity", *(f"Price ({f})" for f in files)], "rows": rows})
+    return tables.outcome("answered", "\n".join([summary, *lines])) | {
+        "sources": sources, "spoken_answer": summary, "analysis_csv": data}
+
+
 def check_sources(used):
     for table in used:
         try:
