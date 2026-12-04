@@ -62,7 +62,8 @@ GENERATE_PROMPT = (
     "to run commands. When existing files are given, return the complete edited set. When test_failures "
     "are given, fix exactly those problems. summary is one sentence describing what you built or changed. "
     "checks are 1 to 5 browser tests proving the goal works, run in order on the loaded index.html: click is a "
-    "CSS selector to click first (or empty), then the element matching expect must contain the text contains."
+    "CSS selector to click first (or empty), then the element matching expect must contain the text contains. Only "
+    "the first element a selector matches is read: expect an id you set, or body."
 )
 
 

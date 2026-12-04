@@ -48,6 +48,7 @@ ORDERED_LIST_MARK = re.compile(r"(?m)(^|(?<=[.!?:;])\s+)[1-9][.)]\s+(?=[^\W\d_])
 # Exact unit factors a calculation may use without a source (counts, hours, minutes, percent, kilo, days).
 UNIT_CONSTANTS = {str(n) for n in range(13)} | {"24", "60", "100", "1000", "365", "366"}
 ISO_DATETIME = re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?")
+SITE_NOUN = re.compile(r"\b(?:site|website|web ?page|page|pages|app|game|dashboard)\b", re.I)
 PROMPT = (
     "You are Swift, a voice assistant. Today's UTC date is {today}. Use the tools for every fact about the user's "
     "documents, tables, the public web, devices or tasks, and state only what the tools returned. Compute every "
@@ -337,6 +338,9 @@ class Loop:
                                  "Gather them with a tool first, or leave them out."}
             if missing := agent.site_dependencies(question) - self.evidence_kinds:
                 return {"error": f"Refused: verified evidence is still needed from {', '.join(sorted(missing))}."}
+            if report.ASKED.search(question) and not SITE_NOUN.search(question):
+                # Live 2026-12-04: "commit a corrected report.md" also queued and authorized an unasked site publish.
+                return {"error": "Refused: this request asks for a report, not a website. Use start_github_task."}
             task = {"goal": goal, "publish": bool(args.get("publish")), "edit": bool(args.get("edit")),
                     "instruction": question,
                     "evidence": [source for source in self.sources if source.get("quote")]}

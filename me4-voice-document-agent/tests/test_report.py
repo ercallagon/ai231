@@ -23,6 +23,11 @@ def replies(*values):
     return patch.object(openrouter, "request_completion", request)
 
 
+def found(*wrong, cleared=None):
+    return {"findings": [*({"statement": w, "analysis": w, "unsupported": True} for w in wrong),
+                         *([{"statement": cleared, "analysis": cleared, "unsupported": False}] if cleared else [])]}
+
+
 class ReportTaskTests(GitHubTaskTests):
     def go(self, planner, *values):
         self.job_id = jobs.submit_task(self.db, github_task.KIND, {"instruction": ASK, "origin": "typed",
@@ -36,8 +41,8 @@ class ReportTaskTests(GitHubTaskTests):
 
     def test_the_reviewed_report_is_committed_with_swifts_own_sources(self):
         job = self.go(self.planner(), {"markdown": "# R\n\nTarget EUR 12 million [1]."},
-                      {"issues": ["12 should be 11.0"]}, {"markdown": "# R\n\nTarget EUR 11.0 million [1]."},
-                      {"issues": []})
+                      found("12 should be 11.0"), {"markdown": "# R\n\nTarget EUR 11.0 million [1]."},
+                      found(cleared="15.29 rounds to 15.3"))
         self.assertEqual(job["status"], "completed", job["error"])
         text = self.fake.files_at("swift-test/notes-report")["report.md"]
         text = self.fake.blobs[text].decode()
@@ -49,10 +54,10 @@ class ReportTaskTests(GitHubTaskTests):
     def test_unsupported_claims_unknown_citations_and_model_written_files_publish_nothing(self):
         bad = {"markdown": "Target EUR 12 million [1]."}
         for values, code, planner in (
-                ((bad, {"issues": ["wrong"]}, bad, {"issues": ["still wrong"]}, bad, {"issues": ["still"]}),
+                ((bad, found("wrong"), bad, found("still wrong"), bad, found("still"), bad, found("still")),
                  "report_unsupported", self.planner()),
                 (({"markdown": "Claim [7]."},), "report_uncited", self.planner()),
-                ((bad, {"issues": []}), "plan_refused", self.planner("my own text"))):
+                ((bad, found()), "plan_refused", self.planner("my own text"))):
             job = self.go(planner, *values)
             self.assertEqual((job["status"], job["error"]["code"]), ("failed", code))
         self.assertNotIn("swift-test/notes-report", self.fake.repos)
