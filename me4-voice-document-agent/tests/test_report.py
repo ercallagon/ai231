@@ -45,7 +45,8 @@ class ReportTaskTests(GitHubTaskTests):
     def test_unsupported_claims_unknown_citations_and_model_written_files_publish_nothing(self):
         bad = {"markdown": "Target EUR 12 million [1]."}
         for values, code, planner in (
-                ((bad, {"issues": ["wrong"]}, bad, {"issues": ["still wrong"]}), "report_unsupported", self.planner()),
+                ((bad, {"issues": ["wrong"]}, bad, {"issues": ["still wrong"]}, bad, {"issues": ["still"]}),
+                 "report_unsupported", self.planner()),
                 (({"markdown": "Claim [7]."},), "report_uncited", self.planner()),
                 ((bad, {"issues": []}), "plan_refused", self.planner("my own text"))):
             job = self.go(planner, *values)
