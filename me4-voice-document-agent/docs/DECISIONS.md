@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## Read drawn relationships only from a diagram the question names (2026-12-04)
+
+Vector diagrams are recognised from connector geometry, and a relationship question uses page pixels only when a retrieved page joins a box it names. This avoids vision on every page or on wording alone, adds no parser or framework, and keeps text, table and data-chart paths as they were. Connector extraction into a graph was not built: the existing vision model read direction and multi-step paths correctly on the synthetic checks.
+
 ## Never treat an unknown spreadsheet value as blank or zero (2026-12-04)
 
 Formula results are saved, computed by a small allowlisted evaluator, or marked unavailable; a saved result that disagrees with Swift's is unavailable too, and queries that need such a cell abstain. The evaluator was written here, without a new dependency for the Pi; compare it with an established engine before widening its function set. Word tables remain retrieval text.

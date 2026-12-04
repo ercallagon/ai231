@@ -1,5 +1,30 @@
 # Submission checkpoint
 
+## Relationship questions over vector diagrams (2026-12-04, WSL)
+
+**Gaps found on `252e817`.** A page with 162 words of prose beside an uncaptioned vector diagram (no raster) was not detected as a figure. Relationship questions without a chart or diagram word, and "flowchart", were answered from the page text, which is only a list of box labels. "Organization chart" questions were held to the data-chart series check.
+
+**Change.** `visual.diagram_labels` reads connector geometry locally: at least three separate labelled shapes joined by drawn segments, at any word count. A relationship question reaches pixels only when a retrieved PDF page (first four) joins a box the question names; only then does the vision request carry connector and direction rules. Citations stay page-level.
+
+**Live check** (independent synthetic PDFs: hierarchy, flowchart, dependency graph, mixed prose and diagram, ruled table; local progressive index, `agent.turn`, existing vision model, graded by reading each answer):
+
+| Cases | `252e817` | This change |
+| --- | --- | --- |
+| 15 diagram questions (direct, indirect, reverse direction, unsupported) | 2 correct, 1 hedged non-answer on a reverse path | 15 correct across runs |
+| 3 text and table controls | not run | 3 correct, no pixels |
+
+The first candidate run scored 13/15: one organization-chart question hit the series check, and one indirect "Yes" omitted its chain. Both passed after fixes, so 15/15 combines runs, one attempt each; only eight of the fifteen were repeated after the final prompt wording. The last narrowing of when the rules are sent was checked offline (the same pages selected). Baseline label dumps that happened to contain the expected name were counted wrong.
+
+**Offline.** Detection found all four diagrams and rounded, diamond and elbow variants, and none in boxed callouts, a form, a bar chart or a ruled table. On 3,267 existing local PDF pages it flagged none (no false positives; recall on real-world diagrams is therefore unmeasured). Slowest real page 8 ms; a constructed page at the 400-segment cap took 1.1 s on x86.
+
+**Speech.** Spoken answers and source names drop repeated underscores, stacked extensions, in-answer file extensions and `[1]`, `[S1, S2]` markers. Dashboard sources are unchanged.
+
+**Tests.** Full suite 726 passed, 60 skipped (before the final narrowing and segment cap); then 81 passed, 1 skipped across visual, voice, document and ingest files. Spreadsheet files on `252e817` plus this change, in the Python 3.13 environment: 52 passed.
+
+**Limits.** Synthetic documents, English relationship wording, PDF only (not PPTX connectors). Shapes without a closed outline and connectors stopping more than 8 pt short are missed. Not run on the Pi, not deployed.
+
+**Spend** $0.0267 of $0.03 (41 live questions, all priced). Evidence is in ignored `scratch/overnight-20261204/vector-diagrams/`.
+
 ## XLSX and DOCX qualification (2026-12-04, WSL)
 
 **Gaps found and fixed.** Formulas without a saved result read as blank or as the writer's placeholder zero, and error cells as blank, so totals could silently omit them. Native XLSX charts were not read. Long Word tables lost their header row after row 25. `~$` lock files and `__MACOSX` copies with document suffixes were queued for ingest. Design and supported formula set: [CONTEXT-ENGINEERING.md](CONTEXT-ENGINEERING.md#15-spreadsheet-and-word-documents).
