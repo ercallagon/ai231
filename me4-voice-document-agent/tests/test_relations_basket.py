@@ -32,6 +32,19 @@ def test_a_partial_basket_is_refused(shops, question):
     assert analysis.basket(shops, question)["reason"] == "basket_item_unmatched"
 
 
+def test_an_unrelated_indexed_table_does_not_disable_basket_math(shops, tmp_path):
+    source = tmp_path / "Stock Sheet.csv"
+    source.write_text("Branch,Units\nSilverbay,8\nElm,3\nCedar,9\n")
+    data = source.read_bytes()
+    tables.store(shops, source, analysis.sha256(data).hexdigest(), tables.file_tables(source, data),
+                 lambda *_: "stock-sheet")
+    result = analysis.basket(shops, "Which store is cheaper for two Cedar Soap 90g plus one Oak Tea 25s, "
+                                   "and what is the saving?")
+    assert result["status"] == "answered"
+    assert "24.5 at North Depot.csv, 23 at South Depot.csv" in result["answer"]
+    assert "saving 1.5" in result["answer"]
+
+
 def test_a_question_without_named_items_is_left_to_the_planner(shops):
     assert analysis.basket(shops, "How many products are cheaper at South Depot?") is None
 

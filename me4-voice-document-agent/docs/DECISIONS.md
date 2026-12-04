@@ -8,6 +8,8 @@ Render dataset formats from one computed result. Checkpoint the resulting payloa
 
 Bind named site publications to the user's repository even if the model supplies another name. The first live attempt exposed a fallback to a generated repository when a fully qualified name ended a sentence. It published synthetic HTML in an unintended repository. Later attempts covered the intended target with an independent scope check. Repository settings can be verified on their own. A published site requires a built commit and anonymously fetched bytes matching the artifacts.
 
+Select the two eligible price sources for a basket before doing arithmetic. An unrelated table in a mixed collection had disabled the verified basket path and let a planner omit an item. Keep the eligible-source correction local until it clears installed acceptance.
+
 Use exact cited operands and the existing verifier for mixed-source calculations. Feedback names figures the first attempt could not support and permits the model to supply a verifiable expression. Fill dataset blanks only with a literal replacement present in the current user's instruction.
 
 ## Keep the targeted demonstration fixes (2026-12-04)

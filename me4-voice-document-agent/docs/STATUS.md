@@ -10,6 +10,46 @@ The first Pages attempt uncovered a target binding defect. It created and deploy
 
 The mixed-source verifier now pinpoints rejected numbers and accepts a correction with cited arithmetic. A synthetic replay passed. Historical diagnostics kept the abstention reason without the draft figures, so the original claim is unverified. Explicit literal blank filling passed an offline row-level control. The prior merged diagram labels and intermittent provider timeouts remain open.
 
+### Latest 19-category matrix
+
+| Category | Strongest evidence |
+| --- | --- |
+| Direct document facts | Pass, retained installed acceptance |
+| Document follow-up | Pass, retained Pi evidence |
+| Spreadsheet counts | Pass, retained Pi evidence |
+| Cross-workbook overlap | Pass, retained installed evidence and independently checked CSV |
+| Conditional filtering | Pass, 1.3.19 Pi text smoke checked complete CSV rows |
+| Numeric ranking and direction | Pass, retained Pi evidence |
+| Multi-measure aggregation | Pass, retained loopback candidate evidence |
+| Derived columns | Pass, retained integrated synthetic evidence |
+| Entirely blank columns | Pass, retained installed 1.3.18 evidence |
+| Missing values | Blank counts passed earlier. Literal replacement passes an offline row-level control. |
+| Cross-table joins | Pass, live synthetic export with three independently checked joined rows |
+| Basket and recommendation | Installed 1.3.19 omitted an item with an unrelated indexed table. The local fix passed the identical three-table fixture through the authenticated turn endpoint without a model call. |
+| Prerequisite chains | Pass, 1.3.19 Pi injected text, both prerequisites verified |
+| Organization reporting line | Pass, retained installed evidence |
+| Organization-chart lists | Partial, some titles remain merged |
+| Document-grounded reports | Pass, retained loopback candidate |
+| Branch directory | Pass, 1.3.19 Pi injected text verified both the count and named manager |
+| Artifact creation and publication | Pass, live CSV, XLSX, Markdown, non-default branch and Pages workflows |
+| Combined documents and web | Partial, synthetic verifier replay passed. The original rejected draft was unavailable, and no live rerun established closure. |
+
+The release regression run passed 812 tests and 275 subtests, skipped 23 and found one inherited CSV assertion expecting a header obsolete before this run. The follow-up with the source-labelled header passed all 16 targeted tests. The Pages, GitHub, analysis and mixed-verifier regression group passed 138 tests and 46 subtests, with nine asset skips. The repaired local basket and adjoining controls passed 27 tests. Physical voice remains unqualified by these injected text turns.
+
+The one cached full bundle contained 140 ARM64 wheels and passed the hash-locked dry run and manifest validation. The Pi independently rebuilt and checked the code-only bundle. The rollback restored the running 1.3.18 runtime at `f79fe387d715`. The active corpus pointer, TLS and credential fingerprints, echo-cancellation configuration, and boot-off setting were checked. 37 settled OpenRouter calls cost $0.034451255, with no unsettled reservations.
+
+Live readback evidence for the [synthetic repository](https://github.com/ercallagon/swift-me4-final-qualification-20261204) and [qualification branch](https://github.com/ercallagon/swift-me4-final-qualification-20261204/tree/qualification-notes):
+
+| Artifact | SHA-256 |
+| --- | --- |
+| reports/parcels.csv | `8fa62d4205b9f6cc38fba965247276914b9bcac836c49815f3594cb4366cc8d9` |
+| reports/parcels.xlsx | `495523eb034171b0f93f16aa7e23e0342b04bbdaa89a8afcffa22b3ebfe36df1` |
+| reports/parcels.md | `17512fdb5158cb74419d4a4f61aac611f110fadc7b26b41a9158b5c2aca75adb` |
+| Pages index.html | `39c59b11509a99aacaa8875b0bcb5811939596efdd1298a6bcb3f080e35872dc` |
+
+An independent anonymous GET matched the local generated site. The Pi Chromium check timed out. The initial unintended [index-site repository](https://github.com/ercallagon/index-site) and its synthetic Pages deployment remain. No cleanup operation was performed.
+
+
 ## GitHub workflow assessment (2026-12-04, offline, local only)
 
 - **Fixed locally:** an instruction that writes to GitHub could be answered by a local table shortcut, dropping the write (installed 1.3.18 does this for cross-workbook wording); "CSV of all ..." instructions now compute the file instead of leaving rows to the planner; binary paths are refused instead of written as text.

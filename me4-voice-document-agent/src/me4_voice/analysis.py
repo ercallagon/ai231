@@ -526,17 +526,17 @@ def basket(db, question):
     if not BASKET.search(question):
         return None
     catalog = tables.catalog(db)
-    books = named_paths(catalog, question)
-    if len(books) != 2:
-        books = {t["path"] for t in catalog}
-    if len(books) != 2:
+    named = named_paths(catalog, question)
+    if len(named) > 2:
         return None
-    sides = []
-    for path in sorted(books):
-        options = [(t, p) for t in catalog if t["path"] == path and (p := priced(db, t))]
-        if not options:
-            return None
-        sides.append(max(options, key=lambda pair: len(pair[1][1])))
+    options = {}
+    for table in catalog:
+        path = table["path"]
+        if (len(named) < 2 or path in named) and (prices := priced(db, table)):
+            options.setdefault(path, []).append((table, prices))
+    if len(options) != 2 or not named <= options.keys():
+        return None
+    sides = [max(options[path], key=lambda pair: len(pair[1][1])) for path in sorted(options)]
     text, spans = " ".join(question.split()).casefold(), []
     for name in sorted(set(sides[0][1][1]) | set(sides[1][1][1]), key=len, reverse=True):
         if len(name) < 4 or name not in text:
