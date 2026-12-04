@@ -1,5 +1,11 @@
 # Submission checkpoint
 
+## Swift 1.3.20 released and installed (2026-12-04)
+
+Installed `7ead610b1344` (tag `me4-capability-rc-7ead610b1344`). The Pi rebuilt the code-only bundle from the GitHub tag with the same digest as the laptop; one cached full bundle (140 wheels) passed the hash-locked ARM64 dry run. Rollback: `swift rollback` (backup `20261204-225827-before-7ead610b1344`, previous release `f79fe387d715`).
+
+Installed acceptance, injected text on a private synthetic index through the installed code (not physical voice): basket with two unrelated tables, a four-course prerequisite chain, branch-directory count and lookup, filtered CSV exact rows, and publication to the stated non-default branch `qualification-notes` (only `reports/stock-1320.csv` changed; default `main` head unchanged). The directory question failed twice on model timeouts and passed on the third run. The corpus pointer, echo-cancel configuration, TLS and credential fingerprints and boot-off setting were unchanged. The owner raised the provider ceiling to $0.10 (worst case including unsettled reservations) after timeouts consumed the original $0.04.
+
 ## Pre-release closure after the withdrawn 1.3.19 (2026-12-04, offline)
 
 - Sol's basket fix (`7e500f6`) passes. Added: a third price table no longer hands a named basket to the planner (unrelated tables are ignored; a third store holding the same items asks which two).
