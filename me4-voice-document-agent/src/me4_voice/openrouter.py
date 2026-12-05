@@ -45,12 +45,14 @@ TURN_SECONDS = 60.0
 CALL_TOKEN_BUDGET, TURN_TOKEN_BUDGET = 24_000, 60_000
 
 
-def start_turn():
+def start_turn(max_seconds=None):
     """Start the whole-turn deadline (ME4_TURN_DEADLINE_S, default 60; 0 turns it off); returns the reset token."""
     try:
         seconds = float(os.getenv("ME4_TURN_DEADLINE_S", "").strip() or TURN_SECONDS)
     except ValueError:
         seconds = TURN_SECONDS
+    if max_seconds is not None:
+        seconds = min(seconds, max_seconds) if seconds > 0 else max_seconds
     return TURN_END.set(perf_counter() + seconds if seconds > 0 else None)
 
 

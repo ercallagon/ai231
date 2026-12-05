@@ -476,11 +476,15 @@ class SwiftTurn(FrameProcessor):
         """Say a short cached phrase when slow work is still running (ME3's research_operation_with_ack: the work
         starts first, and the phrase is dropped if it finished). The audio is synthesized at start, so it costs no
         round trip (live TTS made the 2026-11-26 version p50 2.95 s) and never uses the answer's TTS queue."""
-        await reply.slow.wait()
+        try:
+            async with asyncio.timeout(max(ACK_GRACE_S, endpoint + 1.5 - perf_counter())):
+                await reply.slow.wait()
+        except TimeoutError:
+            pass
         await asyncio.sleep(max(ACK_GRACE_S, endpoint + ACK_AFTER_S - perf_counter()))
         if reply.started or reply.ready:
             return
-        if audio := self.s.app.acknowledgements.get(ACKNOWLEDGEMENTS[reply.slow_route]):
+        if audio := self.s.app.acknowledgements.get(ACKNOWLEDGEMENTS.get(reply.slow_route, ACKNOWLEDGEMENTS["agent"])):
             await self.push_frame(Acknowledgement(audio=audio))
         else:
             self.s.app.prepare_acknowledgements()  # not cached yet (offline at start): ready for a later turn

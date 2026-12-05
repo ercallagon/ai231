@@ -282,8 +282,13 @@ def spoken_host(url):
 def spoken(result):
     if result.get("status") != "answered":
         return result.get("answer") or "I could not verify an answer from the indexed evidence."
-    citations = []
-    for source in result["sources"][:2]:
+    citations, seen_documents = [], set()
+    distinct, other = [], []
+    for source in result["sources"]:
+        identity = source.get("path") or spoken_host(source["url"])
+        (other if identity in seen_documents else distinct).append(source)
+        seen_documents.add(identity)
+    for source in distinct if len(distinct) > 1 else distinct + other:
         if "url" in source:
             basis = {"published": "published", "updated": "updated", "event": "event dated"}.get(
                 source.get("date_basis"), "dated")
@@ -295,11 +300,10 @@ def spoken(result):
             citations.append(f"{spoken_name(source['path'])}, text read from the image")
         else:
             citations.append(f"{spoken_name(source['path'])}, {spoken_locator(source['locator'])}")
-    citations = list(dict.fromkeys(citations))  # two quotes from one page are one source when spoken
+    # Choose distinct originals before spending speech on nearby citations from the same original.
+    citations = list(dict.fromkeys(citations))[:max(2, min(4, len(distinct)))]
     # Only cited answers (verbatim quotes, never streamed): a direct answer's text must match what already streamed.
     # A long written answer is shown whole; its verified lead and any disclosed gap are spoken (cited.spoken).
-    if result.get("analysis_csv") or result.get("analysis_workbook"):
-        return speakable_quote(result["spoken_answer"])
     answer = speakable_quote(result.get("spoken_answer") or result["answer"]) if result.get("sources") else result["answer"]
     if citations and answer and answer[-1] not in ".!?":
         answer += "."
@@ -316,6 +320,14 @@ def keyterm_aliases(keyterms):
     tens = "twenty thirty forty fifty sixty seventy eighty ninety".split()
     aliases = {}
     for term in keyterms:
+        if course := re.fullmatch(r"([A-Z]{2,5}) (\d{2,4})", term):
+            prefix, code = course.groups()
+            digit_words = ("zero one two three four five six seven eight nine").split()
+            forms = ["[ -]+".join("(?:" + digit_words[int(d)] + ("|oh" if d == "0" else "") + ")"
+                                  for d in code), code]
+            letters = "[ .-]*".join(prefix)
+            aliases[term] = re.compile(rf"(?<![\w-]){letters}[ -]+(?:{'|'.join(forms)})(?![\w-])", re.I)
+            continue
         if not MODEL_ID.fullmatch(term):
             continue
         name, digits = term.rsplit("-", 1)
@@ -335,16 +347,29 @@ def index_keyterms(db_path, limit=50):
     """Domain vocabulary for Nova-3 keyterm prompting: indexed section headings and capitalised terms."""
     common = {"The", "This", "That", "These", "A", "An", "If", "In", "On", "For", "And", "Of", "To", "Is", "Are",
               "Use", "Keep", "Do", "Not", "With", "At", "By", "From", "Page", "Slide", "Lines", "Line", "Notes"}
-    counts = {}
+    from . import tables
+    from .analysis import field_words
+
+    counts, codes, labels = {}, {}, {}
     with closing(sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        for table in tables.catalog(db):
+            for column in table["columns"]:
+                if field_words(column["name"]) in {"subcategory", "sub category"}:
+                    for value in column["examples"]:
+                        if isinstance(value, str) and re.fullmatch(r"[A-Za-z][A-Za-z &-]{2,48}", value):
+                            labels[value] = labels.get(value, 0) + 1
         for locator, text in db.execute("SELECT locator, text FROM evidence"):
+            for code in re.findall(r"\b[A-Z]{2,5} \d{2,4}\b", text):
+                codes[code] = codes.get(code, 0) + 1
             heading = re.sub(r"\s*\(lines?[^)]*\)", "", locator)
             words = [w for part in heading.split(" / ") for w in re.findall(r"[A-Za-z][A-Za-z-]{2,}(?<!-)(?:-[0-9]+)?", part)]
             words += re.findall(r"\b[A-Z][a-z]{2,}(?:-\d+)?\b", text)
             for word in words:
                 if word not in common and not re.fullmatch(r"(page|slide|lines?|notes)", word, re.I):
                     counts[word] = counts.get(word, 0) + 1
-    return sorted(counts, key=lambda word: (not MODEL_ID.fullmatch(word), -counts[word], word))[:limit]
+    ranked_codes = sorted(codes, key=lambda code: (-codes[code], code))
+    ordinary = sorted(counts, key=lambda word: (not MODEL_ID.fullmatch(word), -counts[word], word))
+    return list(dict.fromkeys([*sorted(labels, key=labels.get, reverse=True)[:limit // 4], *ranked_codes[:limit // 2], *ordinary]))[:limit]
 
 
 def previous_question(body):
@@ -514,17 +539,34 @@ class VoiceApp:
         jobs_db = getattr(self, "jobs_db", None)
         request_id = request_id or uuid4().hex  # also the device action's idempotency key
         document_db = self.document_db()
-        tasks = (lambda task: submit_task(jobs_db, conversation, task, origin, request_id=request_id,
-                                          document_db=document_db)) if jobs_db else None
         cancelled = threading.Event()  # a cancelled await leaves the thread running; this stops the agent loop
+
+        def submit(task):
+            if cancelled.is_set():
+                raise ValueError("This turn already ended. No new task was started.")
+            return submit_task(jobs_db, conversation, task, origin, request_id=request_id, document_db=document_db)
+
+        def stream_text(value, closed):
+            if not cancelled.is_set():
+                on_text(value, closed)
+
+        # Reserve time after the provider budget for reply transport and TTS. Typed and worker limits stay separate.
+        qa_seconds = 12.0 if origin == "voice" else None
         try:
-            result = await asyncio.to_thread(agent.turn, document_db, question, self.bge_model,
-                                             previous_question=previous, history=history, tasks=tasks,
+            async with asyncio.timeout(qa_seconds):
+                result = await asyncio.to_thread(agent.turn, document_db, question, self.bge_model,
+                                             deadline_s=(qa_seconds - 1.0 if qa_seconds else None),
+                                             previous_question=previous, history=history, tasks=submit if jobs_db else None,
                                              devices=getattr(self, "devices", None), operation_id=request_id,
                                              desk=task_status.Desk(jobs_db, conversation) if jobs_db else None,
                                              cancelled=cancelled, reads=getattr(self, "reads", None),
                                              services=getattr(self, "services", None),
-                                             on_text=on_text, **({"on_route": on_route} if on_route else {}))
+                                             on_text=stream_text if on_text else None,
+                                             **({"on_route": on_route} if on_route else {}))
+        except TimeoutError:
+            cancelled.set()
+            result = {"status": "abstained", "route": "clarify", "reason": "voice_deadline", "sources": [],
+                      "answer": "I couldn't verify that in time. Could you ask for one part at a time?"}
         except asyncio.CancelledError:
             cancelled.set()
             raise
@@ -825,6 +867,7 @@ class VoiceApp:
                           **({"model_errors": error.model_errors} if getattr(error, "model_errors", None) else {})}
                 record["errors"].append({"stage": "qa", "error": result["reason"]})
             timings["qa_ms"] = dg.ms(qa_start)
+            timings["result_ready_ms"] = dg.ms(stop)
         else:
             result = {"status": "no_speech", "answer": "I did not catch a question.", "sources": []}
         text = spoken(result)

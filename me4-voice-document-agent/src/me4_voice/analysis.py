@@ -551,7 +551,9 @@ def basket(db, question):
         path = table["path"]
         if (len(named) < 2 or path in named) and (prices := priced(db, table)):
             options.setdefault(path, []).append((table, prices))
-    text = " ".join(question.split()).casefold()
+    from .spoken_analytics import SPEC, product_text
+
+    text = product_text(question)
     if len(options) > 2 and not named:  # keep the price tables that hold an item the question names
         holding = {path: found for path, found in options.items()
                    if any(len(name) >= 4 and re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-])", text)
@@ -564,21 +566,37 @@ def basket(db, question):
         return None
     sides = [max(options[path], key=lambda pair: len(pair[1][1])) for path in sorted(options)]
     spans = []
-    for name in sorted(set(sides[0][1][1]) | set(sides[1][1][1]), key=len, reverse=True):
+    aliases = {}
+    for key in set(sides[0][1][1]) | set(sides[1][1][1]):
+        if isinstance(key, str):
+            aliases.setdefault(product_text(key), set()).add(key)
+    for name in sorted(aliases, key=lambda name: (-len(name), name)):
         if len(name) < 4 or name not in text:
             continue
         for m in re.finditer(rf"(?<![\w.-]){re.escape(name)}(?![\w-])", text):
             if not any(m.start() < end and start < m.end() for start, end, _ in spans):
-                spans.append((m.start(), m.end(), name))
+                keys = aliases[name]
+                if len(keys) != 1:
+                    return tables.outcome("abstained", "More than one indexed item fits that name. Give the exact "
+                                          "specification or SKU.", "basket_item_ambiguous")
+                spans.append((m.start(), m.end(), next(iter(keys))))
     if not spans:
+        if re.search(r"\bbasket\b", question, re.I) and len(named) == 2:
+            return tables.outcome("abstained", "Give the exact indexed product names and quantities to price the basket.",
+                                  "basket_item_unmatched")
         return None
     spans.sort()
     before, after = text[:spans[0][0]], text[spans[-1][1]:]
     quantity = r"(?:\b(\d{1,4}|" + "|".join(QUANTITY) + r")(?:\s*[x×]\s*|\s+of\s+(?:the\s+)?|\s+))?$"
-    if (any(not GAP.fullmatch(text[a[1]:b[0]]) for a, b in zip(spans, spans[1:])) or ANOTHER.match(after)
+    list_start = re.search(r"(?:[.!?:]\s*(?=\d{1,4}\b)|\bbasket of\s+)", before)
+    front = before[list_start.end():] if list_start else ""
+    gaps = [front, *(text[a[1]:b[0]] for a, b in zip(spans, spans[1:]))]
+    if (any(not GAP.fullmatch(gap) for gap in gaps) or ANOTHER.match(after)
             or re.search(r"\b(?:for|buy)\b[^.?!]*\w\s*(?:,|\band\b|\bplus\b)\s*" + quantity, before)):
-        return tables.outcome("abstained", "I couldn't match every item you named to the workbooks, so I won't "
-                              "total a partial basket. Use the exact product names.", "basket_item_unmatched")
+        sizes = list(dict.fromkeys(m[0] for gap in gaps for m in SPEC.finditer(gap)))
+        detail = f" I heard {', '.join(sizes)} in the unmatched part." if sizes else ""
+        return tables.outcome("abstained", "I couldn't match every item to the workbooks." + detail
+                              + " What is the exact product name and size?", "basket_item_unmatched")
     def money(value):  # workbook cells carry float tails such as 72.65000000000001
         text = tables.show(value.quantize(Decimal("0.0001")))
         return text.rstrip("0").rstrip(".") if "." in text else text
@@ -1178,6 +1196,10 @@ def answer(db, question):
         return tables.outcome("abstained", str(error), "analysis_refused", usage=error.usage)
     except ProviderUnavailable:
         return tables.outcome("abstained", "The analysis planner is temporarily unavailable.", "model_unavailable")
+    return render_answer(plan, result, question, usage)
+
+
+def render_answer(plan, result, question, usage=None):
     count = len(result["rows"])
     shown = [", ".join(f"{name}: {'(empty)' if v is None else v}" for name, v in zip(result["columns"], row))
              for row in result["rows"][:SHOWN_ROWS]]

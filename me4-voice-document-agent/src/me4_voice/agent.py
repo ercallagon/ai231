@@ -824,9 +824,37 @@ def prior_row_count(db_path, question, prior):
         return None
 
 
-def planned_analysis(db_path, question):
+def immediate_prerequisite(db_path, question, history):
+    if not re.fullmatch(r"(?:actually[ ,]+)?(?:just |what is |what's )?(?:the )?"
+                        r"(?:immediate|direct) pre-?requisit(?:e|es)(?: for [A-Z]{2,5} ?\d{2,4})?",
+                        question.strip(" .!?"), re.I):
+        return None
+    topic = question.upper() if relations.CODE.search(question.upper()) else ""
+    last = (history[-1].get("user") or "") if history else ""
+    if not topic and re.search(r"pre-?req", last, re.I):
+        topic = last
+    if not topic:
+        return None
+    try:
+        with open_index(db_path) as db:
+            return relations.prerequisite_chain(db, topic, immediate=True)
+    except (OSError, sqlite3.Error):
+        return None
+
+
+def planned_analysis(db_path, question, history=()):
     if analysis.REMOTE_WRITE.search(question):
         return None
+    from . import spoken_analytics
+
+    if history and history[-1].get("route") == "data" and not PUBLIC_REQUEST.search(question):
+        previous = history[-1].get("user") or ""
+        revised = spoken_analytics.revise_basket(previous, question)
+        if revised == "":
+            return outcome("abstained", "Which exact item or specification should I change? The other quantities stay "
+                           "the same.", "basket_correction_unclear")
+        if revised or (revised := spoken_analytics.revise_export(previous, question)):
+            return planned_analysis(db_path, revised)
     if not PUBLIC_REQUEST.search(question) and (analysis.BASKET.search(question) or relations.CHAIN.search(question)):
         try:
             with open_index(db_path) as db:
@@ -854,6 +882,8 @@ def planned_analysis(db_path, question):
             named = analysis.named_paths(catalog, question)
             if provenance and (proof := analysis.formula_provenance(db, question)) is not None:
                 return proof
+            if (clarification := spoken_analytics.classified_export(db, question)) is not None:
+                return clarification
             if (comparison := analysis.product_comparison(db, question)) is not None:
                 return comparison
             if (export or (local or structured and not analysis.streamed_count_request(catalog, question)) and named
@@ -1078,12 +1108,12 @@ def run_action(owner, operation_id, action, value):
     return outcome(status, receipt["summary"], None if status == "answered" else "action_failed") | {"action": receipt}
 
 
-def turn(*args, **kwargs):
+def turn(*args, deadline_s=None, **kwargs):
     """routed_turn, plus model_errors: the sanitized cause code of each OpenRouter failure during the turn."""
     failures, calls = [], []
     token = openrouter.FAILURES.set(failures)
     metered = openrouter.CALLS.set(calls)
-    clock = openrouter.start_turn()
+    clock = openrouter.start_turn(deadline_s)
     try:
         result = routed_turn(*args, **kwargs)
     except RuntimeError as error:
@@ -1249,7 +1279,9 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
     elif history and history[-1].get("route") == "data" and history[-1].get("status") == "answered" and (
             count_comparison := prior_row_count(db_path, question, history[-1].get("user", ""))) is not None:
         route, result = "data", count_comparison
-    elif (table_plan := planned_analysis(db_path, question)) is not None:
+    elif (immediate := immediate_prerequisite(db_path, question, history)) is not None:
+        route, result = "documents", immediate
+    elif (table_plan := planned_analysis(db_path, question, history)) is not None:
         route, result = "data", table_plan
     elif ((fast_match := fast_documents(db_path, question, history)) is not None
           and announce(fast_match["kind"])

@@ -8,6 +8,7 @@ from . import tables
 from .index import source_current
 
 CHAIN = re.compile(r"\b(?:full|whole|complete|entire|all)\b[^.?!]{0,40}\bpre-?requisit\w*|"
+                   r"\bpre-?requisit\w*[^.!?]{0,60}\bone link at a time\b|"
                    r"\bpre-?requisit\w*\s+chain\b|\bchain\s+of\s+(?:\w+\s+){0,2}pre-?requisit\w*", re.I)
 CODE = re.compile(r"\b[A-Z]{2,5} ?\d{2,4}[A-Z]?\b")
 HEADER = re.compile(r"pre-?requisit", re.I)
@@ -39,10 +40,10 @@ def records(text, *, titled=False):
                     break
 
 
-def prerequisite_chain(db, question):
+def prerequisite_chain(db, question, *, immediate=False):
     """The closure of one course's requirements, or None when the question or the index does not fit."""
     targets = set(CODE.findall(question))
-    if not CHAIN.search(question) or len(targets) != 1:
+    if (not immediate and not CHAIN.search(question)) or len(targets) != 1:
         return None
     target, = targets
     cursor = db.execute("SELECT * FROM evidence ORDER BY rowid")
@@ -73,6 +74,10 @@ def prerequisite_chain(db, question):
         (cell, (locator, quote, row)), = graph[code].items()
         if not source_current(row):
             return tables.outcome("abstained", "The original document changed. Reindex first.", "source_changed_reingest")
+        if immediate:
+            return tables.outcome("answered", f"The immediate prerequisite for {target} is {cell}."
+                                  if cell.casefold() != "none" else f"{target} has no prerequisite.",
+                                  sources=[{"path": holding[0], "locator": locator, "quote": quote}])
         needs = CODE.findall(cell)
         queue += needs
         if needs:
@@ -92,7 +97,7 @@ def prerequisite_chain(db, question):
 SCHEDULE = re.compile(r"\b(?:semester|term|year|scheduled?s?|when)\b", re.I)
 DIAGRAM = re.compile(r"flow[- _]?chart|diagram", re.I)
 BOTH_SOURCES = re.compile(r"\b(?:curriculum|both)\b", re.I)
-PLACEMENT = re.compile(r"\b(?:semester|term)\b", re.I)
+PLACEMENT = re.compile(r"\b(?:semester|term)\b|\bY[1-9]\s*S[1-9]\b", re.I)
 VISUAL_FILES = {".pdf", ".pptx", ".png", ".jpg", ".jpeg", ".tif", ".tiff"}
 
 
@@ -100,7 +105,7 @@ def mixed_request(question):
     """The course code of a question that wants its diagram placement and its written prerequisite, else None."""
     codes = set(CODE.findall(question))
     if (len(codes) == 1 and DIAGRAM.search(question) and BOTH_SOURCES.search(question) and SCHEDULE.search(question)
-            and re.search(r"pre-?requisit", question, re.I)):
+            and re.search(r"pre-?req", question, re.I)):
         return codes.pop()
     return None
 
@@ -163,7 +168,7 @@ def placement_and_prerequisite(db, question, read_diagram):
         stated = f"{Path(source['path']).name} lists the prerequisite for {code} as: {value}."
     if placed and written:
         return tables.outcome("answered", f"{Path(drawing).name}: {seen['answer'].rstrip('.')}. {stated}",
-                              sources=[*pixels, written[1]]) | spent
+                              sources=[pixels[0], written[1], *pixels[1:]]) | spent
     missing = " and ".join(name for name, ok in (("the diagram placement", placed),
                                                   ("the written prerequisite", written)) if not ok)
     known = f" Verified so far: {stated}" if written else ""
