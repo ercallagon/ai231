@@ -638,8 +638,19 @@ FAST = [
 ]
 
 
+# "Can you switch it to red?", "Switch the LED to red please". "it" counts only with a colour the light can show.
+COLOR_REQUEST = re.compile(
+    r"^(?:(?:please|okay|ok|now|can you|could you|would you|will you)[\s,]+)*(?:set|make|change|turn|switch)\s+"
+    r"(?:it|(?:the\s+|my\s+)?(?:light|lamp|led)(?:'?s)?(?:\s+colou?r)?)\s+(?:(?:to|into)\s+)?(?:the\s+colou?r\s+)?"
+    rf"({'|'.join(sorted(COLORS, key=len, reverse=True))})(?:\s+(?:colou?r|light))?(?:,?\s+(?:please|now|for me))*$", re.I)
+
+
 def fast_command(text):
     clean = re.sub(r"^(?:hey\s+swift[,!.]?\s*)", "", " ".join(text.split()), flags=re.IGNORECASE).rstrip(" .!?")
+    if match := COLOR_REQUEST.match(clean):
+        return "set_color", match[1]
+    clean = re.sub(r"^(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?=(?:turn|switch)\s+(?:on|off|the\s+(?:light|lamp)))",
+                   "", clean, flags=re.IGNORECASE)
     for pattern, build in FAST:  # values keep the user's own casing (reminder text, place names)
         if match := re.fullmatch(pattern, clean, re.IGNORECASE):
             return build(match)

@@ -84,6 +84,13 @@ def session_control(transcript):
     phrase = re.sub(r"[\s.,!?;:]+", " ", transcript.casefold().replace("’", "'")).strip()
     phrase = re.sub(r"^(?:(?:okay|ok|please|thanks|thank you) )+", "", phrase)
     phrase = re.sub(r" (?:please|thanks|thank you)$", "", phrase)
+    # "Goodbye, Swift", "bye for now Swift": the assistant's name and a farewell variant do not change the control.
+    farewell = re.sub(r"^(?:hey )?swift | swift$", "", phrase)
+    farewell = re.sub(r" (?:please|thanks|thank you|for now)$", "", farewell)
+    if re.fullmatch(r"(?:good ?bye|bye(?: bye)?|see you(?: later)?)", farewell):
+        return "end"
+    if farewell in SESSION_CONTROLS["end"][0]:
+        return "end"
     if phrase.startswith("stop ") and phrase[5:] in SESSION_CONTROLS["end"][0]:
         return "end"
     return next((name for name, (phrases, _) in SESSION_CONTROLS.items() if phrase in phrases), None)
