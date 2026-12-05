@@ -38,7 +38,10 @@ PUBLICATION_REPLY = re.compile(
     r"(?:where|what|which) (?:did (?:it|that|the report) (?:go|publish)|(?:repository|repo|branch|commit|url|link)\b.*)|"
     r"(?:give|show|tell) me (?:its|the|that) (?:repository|repo|branch|commit|artifact|report|url|link)\b.*|"
     r"how(?:'s| is) (?:that|the|my) (?:research|publication|report)(?: going)?|"
-    r"what (?:step|stage) is (?:it|the research) on)", re.I)
+    r"what (?:step|stage) is (?:it|the research) on|"
+    r"(?:is|was) (?:it|that|the (?:research|report|publication)) (?:been )?(?:published|done|finished|complete|completed|ready)(?: yet)?|"
+    r"did (?:it|that|the (?:research|report)) (?:get published|go through|work)|"
+    r"what(?:'s| is) the (?:repository|repo|branch|commit|url|link)\b.*)", re.I)
 APPROVE_PUBLICATION = re.compile(r"(?:yes|yeah|yep|sure|go ahead|(?:i )?approve(?: (?:it|that|the plan))?)", re.I)
 REJECT_PUBLICATION = re.compile(r"(?:no|no thanks|reject (?:it|that|the plan)|do not publish|don't publish)", re.I)
 CORRECT_REPOSITORY = re.compile(
@@ -219,6 +222,12 @@ class Desk:
             except ValueError as error:
                 return self.answer(str(error), "destination_unclear")
         names_publication = bool(re.search(r"\b(?:research|publication|published)\b", first, re.I))
+        github = [j for j in self.jobs() if self.conversation and j["kind"] == "github_task"
+                  and j["request"].get("conversation_id") == self.conversation]
+        latest = max(github, key=lambda j: j["created_at"], default=None)
+        if status and latest is not None and not latest["request"].get("research_date") \
+                and not first.lower().startswith("ask ") and not re.search(r"\bresearch\b", first, re.I):
+            return self.answer(describe(latest), None, [latest])
         if status and (first.lower().startswith("ask ") or related or (mine and names_publication)):
             if newest is None:
                 return self.answer("There is no publication job or approval plan for this request.", "no_task")

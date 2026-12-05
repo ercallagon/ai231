@@ -101,6 +101,15 @@ def text(value, limit=MAX_TEXT):
     return str(value or "").strip()[:limit]
 
 
+# "a branch called synthetic demo": a spoken multiword branch name, ended by punctuation or a following clause.
+SPOKEN_BRANCH = re.compile(r"(\bbranch\s+(?:called|named)\s+)([a-z0-9]+(?:\s+(?!(?:and|in|on|with|from|then|containing|to|of)\b)"
+                           r"[a-z0-9]+){1,3})(?=\s*(?:[,.;!?]|$)|\s+(?:and|with|from|then|containing|in|on)\b)", re.I)
+
+
+INVENTED = re.compile(r"\b(?:synthetic|made[- ]up|fake|dummy|fictional|placeholder|invented)\b", re.I)
+FROM_INDEX = re.compile(r"\b(?:uploaded|indexed|from (?:the|my|our) )", re.I)
+
+
 def validate_request(request):
     instruction = text(request.get("instruction"))
     if not instruction:
@@ -111,6 +120,11 @@ def validate_request(request):
                if FULL_NAME.fullmatch(str(r)) or OWN_NAME.fullmatch(str(r))]
     out = {"instruction": instruction, "goal": instruction, "origin": origin,
            "context_repositories": context}
+    if context:
+        instruction = re.sub(r"\b(?:the |that )?(?:same|that) (?:github )?(?:repo|repository)\b",
+                             lambda _: f"the repository {context[0]}", instruction, flags=re.I)
+    instruction = SPOKEN_BRANCH.sub(lambda m: m[1] + "-".join(m[2].split()), instruction)
+    out["instruction"] = out["goal"] = instruction
     if research_publication.candidate(instruction):
         destination = research_publication.scope(instruction)
         # Only a resolved research workflow can authorize the bounded create-and-write sequence.
@@ -365,9 +379,26 @@ def checked_plan(value, request, me, facts):
     return {"summary": text(value.get("summary"), 300), "operations": operations}
 
 
-def needs_approval(plan, request):
+def additive_side_branch(plan, request, facts):
+    """Only new branches and file writes off the default branch, in a repository this conversation's own tasks
+    produced: the spoken instruction itself authorizes that."""
+    own = {r.lower() for r in request.get("context_repositories", ())}
+    if not own or research_publication.APPROVAL_REQUEST.search(request.get("instruction", "")):
+        return False
+    stated = {b.lower() for b in stated_branches(request.get("instruction", ""))}
+    for op in plan["operations"]:
+        name = op.get("repository", "").lower()
+        known = next((v for k, v in (facts or {}).get("repositories", {}).items() if k.lower() == name), {})
+        branch = str(op.get("arguments", {}).get("branch") or "").lower()
+        if (op["op"] not in {"create_branch", "write_files"} or name not in own or branch not in stated
+                or not known.get("default_branch") or branch == known["default_branch"].lower()):
+            return False
+    return bool(plan["operations"])
+
+
+def needs_approval(plan, request, facts=None):
     reasons = []
-    if request["origin"] != "typed":
+    if request["origin"] != "typed" and not additive_side_branch(plan, request, facts):
         reasons.append("spoken instruction")
     if any(o["op"] in ALWAYS_APPROVE for o in plan["operations"]):
         reasons.append("deletes a repository")
@@ -696,6 +727,8 @@ class Handler:
                               detail=lambda v: {"repositories": len(v["repositories"])})
             written = None
             formats = analysis.dataset_formats(request["instruction"])
+            if INVENTED.search(request["instruction"]) and not FROM_INDEX.search(request["instruction"]):
+                formats = type(formats)()  # invented sample content is written by the planner, not computed from files
             # Computed Markdown uses the same rows as CSV and XLSX. Other reports use verified excerpts.
             if (evidence := request.get("evidence")) and (not formats or (
                     "md" not in formats and "report" in request["instruction"].lower())):
@@ -751,10 +784,10 @@ class Handler:
                         "operations": []}
             view = {"summary": plan["summary"], "actions": [describe(o) for o in plan["operations"]],
                     "operations": plan["operations"], "origin": request["origin"]}
-            if reasons := needs_approval(plan, request):
+            if reasons := needs_approval(plan, request, facts):
                 steps.approve(view | {"why_approval": reasons})
             elif steps.status("authorization") != "done":
-                steps.save("authorization", {"authorized_by": "typed instruction", "at": time()},
+                steps.save("authorization", {"authorized_by": f"{request['origin']} instruction", "at": time()},
                            "authorized_by_instruction", {"operations": len(plan["operations"])})
             run = Executor(github, facts["account"], self.poll_s)
             receipts = []

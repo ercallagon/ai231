@@ -121,7 +121,6 @@ def test_correct_pending_destination_preserves_scope(rig):
 @pytest.mark.parametrize("target", [
     "a new public GitHub repository named Alpha or Beta",
     "GitHub repository team/alpha or repository team/beta",
-    "a new public GitHub repository named alpha on branch nightly reports",
     "a new public GitHub repository named alpha as notes/result.pdf",
     "a new public GitHub repository named alpha/../beta",
     "a new public GitHub repository named alpha on branch refs/package.lock",
@@ -200,3 +199,42 @@ def test_existing_repository_non_default_branch_and_path(rig):
     assert "reports/compiler.md" in case.fake.files_at(name, "briefs")
     assert "reports/compiler.md" not in case.fake.files_at(name)
     assert all(method != "POST" or path != "/user/repos" for method, path in case.fake.writes())
+
+
+@pytest.mark.parametrize("question, expected", [
+    ("I want you to research new audio releases, then put a markdown summary in a new public repository called Audio "
+     "Watch, in a folder called weekly notes, as audio summary.", ("audio-watch", "", "weekly-notes/audio-summary.md")),
+    ("Look up audio releases and publish the findings to the repository alpha on a new branch called nightly reports.",
+     ("alpha", "nightly-reports", "report.md")),
+    ("Research audio codec releases and publish it to a new public repo, pick whatever name and file name you like.",
+     ("swift-audio-codec-releases-brief", "", "report.md")),
+])
+def test_natural_publication_wording(question, expected):
+    found = research_publication.scope(question)
+    assert (found["repository"], found["branch"], found["path"]) == expected
+
+
+def test_only_side_branch_writes_in_conversation_repositories_skip_voice_approval():
+    request = {"origin": "voice", "context_repositories": ["me/demo"],
+               "instruction": "In the repository me/demo, create a new branch called synthetic-demo and add a file."}
+    facts = {"repositories": {"me/demo": {"default_branch": "main"}}}
+    plan = lambda op="write_files", repo="me/demo", branch="synthetic-demo": {
+        "operations": [{"op": op, "repository": repo, "arguments": {"branch": branch}}]}
+    assert not github_task.needs_approval(plan(), request, facts)
+    for held in (plan(branch="main"), plan(branch="other"), plan(repo="me/else"), plan(op="delete_repository")):
+        assert github_task.needs_approval(held, request, facts)
+    assert github_task.needs_approval(plan(), request | {"context_repositories": []}, facts)
+
+
+def test_farewell_and_light_colour_variants():
+    from me4_voice import devices
+    for said in ("Goodbye, Swift.", "Okay bye Swift", "Bye for now, Swift!", "Swift, goodbye", "Goodbye"):
+        assert voice_server.session_control(said) == "end", said
+    for said in ("Say goodbye to Swift in French", "Goodbye is a Swift keyword?"):
+        assert voice_server.session_control(said) is None, said
+    for said in ("Can you switch it to red?", "Switch the light to red.", "Could you make the LED blue please",
+                 "Hey Swift, change the lamp colour to green"):
+        assert devices.fast_command(said)[0] == "set_color", said
+    for said in ("Switch it to Spotify", "Make it shorter", "Change it to a table"):
+        assert (devices.fast_command(said) or ("",))[0] != "set_color", said
+    assert devices.fast_command("Can you turn off the light?") == ("light_off", None)

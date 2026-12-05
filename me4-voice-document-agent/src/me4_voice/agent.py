@@ -1007,6 +1007,16 @@ def explicit_site_publication(question):
     return bool(ASKS_TO_PUBLISH.search(question) and not LOCAL_ONLY.search(question))
 
 
+# An imperative repository change goes straight to the GitHub worker; its planner and validator bound what happens.
+GITHUB_WRITE = re.compile(
+    r"^(?=.*\b(?:repo|repository|github)\b)(?=.*\bbranch\b)"
+    r"(?:(?:hey swift|please|okay|ok|now|can you|could you|would you)\b[\s,]*)*"
+    r"(?:(?:in|on|to)\s+(?:the\s+|that\s+|this\s+|my\s+)?(?:same\s+)?(?:github\s+)?(?:repo|repository)\b[^,.]{0,100},\s*"
+    r"(?:please\s+)?)?"
+    r"(?:create|make|add|push|commit|upload|open)\b(?=.*\b(?:branch|file|issue|pull request|release|repo|repository)\b)",
+    re.I | re.S)
+
+
 def start_task(task, submit):
     """Hand a build or publish request to the durable task worker; the reply says what happens next."""
     if submit is None:
@@ -1080,7 +1090,10 @@ def start_github_task(task, submit):
         return outcome("answered", f"Queued public-source research for {target}, {branch}, "
                        f"at {publication['path']}.{tail}") | {
             "task": {"id": job["id"], "kind": job["kind"], "status": job["status"]}}
-    then = (" It waits for your approval in Tasks." if job.get("origin") == "voice" else
+    then = ((" New side-branch writes in this conversation's repository run now; anything else waits for your approval "
+             "in Tasks. Ask me how it's going." if request.get("context_repositories") and
+             re.search(r"\bbranch\b", request.get("instruction", ""), re.I) else
+             " It waits for your approval in Tasks.") if job.get("origin") == "voice" else
             " I'll check each step on GitHub and tell you what changed; ask me how it's going any time.")
     return outcome("answered", f"I've started that GitHub task in the background.{then}") | {
         "task": {"id": job["id"], "kind": job["kind"], "status": job["status"]}}
@@ -1248,6 +1261,10 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
           and not BUILD_SITE.search(question)):
         # The dataset worker computes the exports from the index. Preserve the full typed or spoken instruction.
         route = "agent"
+        result = start_github_task({"kind": "github_task", "instruction": question}, tasks)
+    elif (tasks is not None and GITHUB_WRITE.search(question) and not BUILD_SITE.search(question)
+          and not SITE_DOC_READ.search(question)):
+        route = "task"
         result = start_github_task({"kind": "github_task", "instruction": question}, tasks)
     elif (tasks is not None and DIRECT_BUILD.search(question) and BUILD_SITE.search(question)
           and site_repository_mentions(question) and not site_dependencies(question)
