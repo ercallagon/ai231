@@ -3,18 +3,33 @@
 | Field | Value |
 | --- | --- |
 | Evaluation record | 2026-12-05 (Asia/Singapore) |
-| Protected release | Swift 1.3.21, code commit `2e6b1df226e41bca76932cb05d09fe23dccaaa96`, tag `me4-capability-rc-2e6b1df226e4` |
-| Release metadata commit | `a26a5bf282381ce1d2e4710f2b5d58c84d4de5c6` |
-| Installed runtime | Raspberry Pi 5, aarch64, Python 3.13.5 |
+| Historical benchmark release | Swift 1.3.21, code commit `2e6b1df226e41bca76932cb05d09fe23dccaaa96`, tag `me4-capability-rc-2e6b1df226e4` |
+| Historical release metadata commit | `a26a5bf282381ce1d2e4710f2b5d58c84d4de5c6` |
+| Installed runtime | Swift 1.3.23, Raspberry Pi 5, aarch64, Python 3.13.5 |
 | Audience | Project review and academic demonstration |
 
 ## Executive summary
 
-Swift 1.3.21 is installed on the demonstration Raspberry Pi and passed a compact release acceptance covering real professor-corpus lookups, filtered export, current web research and contextual follow-up, stock retrieval, a mixed document/web answer, research publication with verified remote artifacts, a timer, and a GPIO action. Those results establish that the tested workflows operate on the release path; they are not a formal accuracy benchmark. The injected-text checks do not qualify physical voice performance.
+Swift 1.3.23 passed representative installed checks for HTTPS, corpus analytics, artifact delivery, and GitHub read-back. Historical 1.3.21 and 1.3.22 checks retain their own evidence. See the separate installation, transcript replay, simulated interruption, and physical rehearsal results below.
 
 The frozen Swift 1.3.21 runtime now has a scored WSL benchmark subset. It reproduced all 533 historical top-10 retrieval rankings and scored 21/24 fully correct with gold evidence and 16/24 end to end. The matched baseline scored 20/24 and 13/24, respectively. The full official class-v1 run remains open.
 
-The recommended demonstration build remains 1.3.21. The benchmark used cached public evaluation packs and an isolated copy of the release code.
+The benchmark used cached public evaluation packs and an isolated copy of the 1.3.21 code. The later installed acceptance did not rerun the benchmark.
+
+## Swift 1.3.23 installed acceptance
+
+The standard updater installed `fb0f15d1e91b` on 2026-12-05. The service preserved active corpus and device settings, credentials, TLS material and manual startup. The signed dashboard returned HTTP 200 and the unsigned dashboard returned 401 on the hotspot IP. The hostname certificate passed against the same IP using explicit address resolution.
+
+| Workflow | Observed evidence |
+| --- | --- |
+| Weekly public research | Live Tavily responses covered the Nov. 30–Dec. 5 local window. Early attempts exposed topical drift and a retrospective. The final qualification reused those captured search responses, verified original publication evidence, and published two dated technical developments. The production worker and independent GitHub read-back agreed on the bytes, branch and commit. |
+| Installed publication and status | A voice-origin replay reused the verified research evidence, reached the real GitHub read-back without a duplicate write, and returned the branch, commit and URL from the durable receipt. The contextual side-branch request was normalized and queued in an isolated check. |
+| Installed analytics and citations | Voice-origin transcripts clarified an ambiguous product size and drink category. The corrections produced the independent basket totals and five-row CSV. The combined visual check read the original local curriculum evidence and used a diagram fixture. The speech rendering contained both source labels. |
+| Installed exports | Authenticated JSON and single-page PDF delivery passed on synthetic data. The extracted PDF cells matched the expected results. CSV and XLSX have verified historical artifact checks. |
+| Installed conversational controls | A simulated barge-in stopped the active phrase and discarded stale audio. Named goodbye passed the session-control parser. The authenticated installed dashboard reported wake readiness. |
+| Installed hardware and providers | A red-light request reached the real GPIO pin and the test restored the prior setting. Timers were routed and scheduled. Expiry did not fire in two checks. A forced primary-provider timeout fell back to Google AI Studio in 2.05 s on public test input. |
+
+The physical rehearsal on 1.3.22 observed wake, plain goodbye and reactivation, audible timer expiry, and green LED on/off. The current acceptance used injected transcripts and simulated speech controls. It adds no new room-acoustic measurements and sent no private diagram pixels. The 50-case corpus score, matched benchmark, selected corrections and independent fresh holdout retain their original samples and revisions. [Public research verification](https://github.com/ercallagon/swift-me4-final-live-qualification-20261205/blob/1fc23b9b143ab4b0a55b5a62ad0064c93faf4265/technical-briefs/report.md)
 
 ## System and evaluation method
 

@@ -876,3 +876,10 @@ ME3 qualified exact date parameters, query-term relevance ranking, first-party l
 Use the existing public web provider for dated stock snapshots when the direct Nasdaq endpoint fails. Associate each price with the publisher's own timestamp and reported session, and mark current market status unverified. The Pi's pinned Python reaches other HTTPS providers but Nasdaq timed out on its network. The laptop release environment received an Akamai 403. This supports a provider-edge availability diagnosis, with the precise rule unconfirmed. Twelve Data and Alpaca require credentials. Twelve Data is a future optional source.
 
 For a new research repository, bind a unique job reference in its initial description to the authorized create operation. Recover its identity after an uncertain create only when repository name, visibility and the job marker all agree. Never infer who created a branch from its presence. Record whether the branch was created during the step or verified as existing. Archive finished jobs through an additive SQLite field so existing job identity, events, contents and stage state remain available.
+
+
+## Close Swift 1.3.23 release qualification (2026-12-05)
+
+Keep one explicit voice instruction for public research to a clearly named public destination. A public repository whose visibility was implicit requires approval. Preserve existing files when a requested destination path already has different content. Honor the configured local week, distinguish the publication date from the event date, and exclude retrospective or tangential coverage from the weekly technical brief. The final GitHub check used captured live Tavily responses with fresh original-date verification and commit-pinned read-back.
+
+Reuse the existing verified table result for JSON and compact one-page PDF. Keep DOCX and PNG exports deferred. Archive terminal tasks through the same reversible job state used by individual archive actions. Keep active and approval-pending jobs visible. Preserve 1.3.22 rollback and keep timer expiry and fresh physical acoustics outside verified 1.3.23 demonstration coverage.

@@ -1,8 +1,10 @@
-# Handover: Swift ME4, installed 1.3.21
+# Handover: Swift ME4, installed 1.3.23
 
 ## Demonstration checkpoint (2026-12-05)
 
-Use the frozen 1.3.21 installation for the rehearsed demonstration and keep the 1.3.20 rollback available. The latest corpus panel verified direct retrieval, a prerequisite chain, distinct chart titles, precise filtered CSV and XLSX output, and an authenticated local site download. Complex calculations and open-ended tasks have recorded failures. Use the approved public research artifact for the publication walkthrough. The official full class result and physical voice checks remain open. [Final evaluation and limitations](EVALUATION.md#six-document-corpus-acceptance-on-raspberry-pi-2026-12-05)
+Swift 1.3.23 runs at `fb0f15d1e91b` on the demonstration Pi with manual startup. Use `swift status`, `swift restart`, or `swift rollback` to protected 1.3.22. The updater verifies tagged code and both bundle digests from the release manifest.
+
+The installed transcript checks cover the corrected analytical workflows and GitHub read-back. Use the verified public report for the publication walkthrough. The signed dashboard, JSON/PDF delivery, simulated interruption and red LED routing passed. Timer scheduling passed, with expiry still open. The official full class results and physical voice checks remain separate. [Installation and verification](STATUS.md#swift-1323-installed-2026-12-05) · [Evaluation](EVALUATION.md#swift-1323-installed-acceptance)
 
 ## Overnight closeout — 2026-12-05
 

@@ -2,9 +2,9 @@
 
 Swift is a full-duplex multimodal document agent designed for a Raspberry Pi 5. It answers document questions with verified citations, performs structured spreadsheet calculations, researches public sources, controls configured devices, and runs durable site and GitHub tasks. Documents and task state remain on the Pi; an authenticated dashboard is available to a laptop or phone on the LAN.
 
-**Demonstration release:** Swift 1.3.21 is published and installed on the demonstration Pi. The release tag is [`me4-capability-rc-2e6b1df226e4`](https://github.com/ercallagon/ai231/tree/me4-capability-rc-2e6b1df226e4); its code commit is `2e6b1df226e41bca76932cb05d09fe23dccaaa96`. Selected document, web, publication, timer and GPIO checks passed on the installed path. Physical voice qualification and the official class benchmark remain separate gates.
+**Demonstration release:** Swift 1.3.23 is installed on the Raspberry Pi 5 at code revision `fb0f15d1e91b`. Installed checks covered authenticated HTTPS, transcript-driven analytics, authenticated JSON and PDF, and live GitHub read-back. The 1.3.22 rollback is available. [Release tag](https://github.com/ercallagon/ai231/tree/me4-capability-rc-fb0f15d1e91b) · [Evaluation](docs/EVALUATION.md#swift-1323-installed-acceptance)
 
-This repository continues the [`ai231`](https://github.com/ercallagon/ai231) project and preserves earlier ME submissions. Swift ME4 is the current ME4 implementation. See [capabilities and evidence](docs/CAPABILITIES.md) and the [evaluation report](docs/EVALUATION.md) for evidence by release and test type.
+This repository continues the [`ai231`](https://github.com/ercallagon/ai231) project and preserves earlier ME submissions. Swift ME4 is the current ME4 implementation. See [capabilities and evidence](docs/CAPABILITIES.md) and the [evaluation report](docs/EVALUATION.md) for evidence by release and test type. [Technical overview (PDF)](docs/presentation/Swift-ME4-Technical-Overview.pdf)
 
 ## What it does
 
@@ -15,7 +15,7 @@ This repository continues the [`ai231`](https://github.com/ercallagon/ai231) pro
 - **Documents.**
   - Upload a ZIP of PDF, PPTX, DOCX, XLSX, CSV, Markdown, TXT or photos.
   - Indexing is progressive (native text first, then OCR and BGE embeddings), and answers cite the original file, page or row, with each quote verified.
-  - Exact table calculations with no model-written SQL.
+  - Exact table calculations with CSV, XLSX, JSON and compact tabular PDF exports. Verified local Markdown reports are also supported.
   - Optional visual answers from the original pixels.
 - **Web research.** Tavily results, with quotes verified against the fetched page, publisher dates and a preference for first-party sources.
 - **Everyday actions.** Time, weather, timers, alarms, reminders, the RGB LED and display, Spotify (a named song or playlist, pause, skip, volume), and any smart home exposed through MCP (Home Assistant's official MCP server).
@@ -23,7 +23,7 @@ This repository continues the [`ai231`](https://github.com/ercallagon/ai231) pro
   - "Build and publish a page that …" generates a site, tests it in sandboxed Chromium, then publishes it to GitHub Pages and verifies it.
   - "Rename it and publish a v1.0 release" or "open a pull request and merge it" runs as one durable GitHub task. Every step is checked against your words and read back from GitHub.
   - Repository research uses the official GitHub MCP server.
-- **Durable tasks.** Background work survives restarts and crashes. You can ask "how is it going?", continue, or stop.
+- **Durable tasks.** Background work survives restarts and crashes. You can ask "how is it going?", continue, or stop. Clear Finished Tasks moves completed and other terminal records to Archived with their artifacts and logs.
 
 The full ME3-to-ME4 comparison, the tool and MCP catalog, and the evidence for each row are in [docs/CAPABILITIES.md](docs/CAPABILITIES.md).
 

@@ -1,5 +1,11 @@
 # Submission checkpoint
 
+## Swift 1.3.23 installed (2026-12-05)
+
+Installed code `fb0f15d1e91b6d1a36de7ab8f0623ff4f6381128` from the tagged standard updater release. Release metadata commit `2c972b449d7098dac7d491fdad7c2f9e93c8aae0`. The code-only bundle reproduced locally and on the Pi. The cached 140-wheel bundle passed the ARM64/cp313 hash-locked offline dry run. Both archive and member checksums verified. Rollback uses `swift rollback` and the protected 1.3.22 backup `20261205-132648-before-fb0f15d1e91b`. Startup remains manual.
+
+Installed transcript replay verified basket and filter corrections and combined curriculum reasoning with a diagram fixture. The authenticated synthetic JSON/PDF check and installed GitHub read-back passed. The real red LED passed GPIO read-back. Timer routing and scheduling passed. Timer expiry did not occur in two checks, including after a controlled restart. Physical acoustic acceptance for 1.3.23 remains open. [Installed acceptance and limits](EVALUATION.md#swift-1323-installed-acceptance)
+
 ## Swift 1.3.22 installed (2026-12-05 about 07:00 +08)
 
 Installed `0c73032eff1a` (tag `me4-capability-rc-0c73032eff1a`). The Pi's code-only build from GitHub matched the laptop digest; one cached full bundle (140 wheels) passed the hash-locked ARM64 dry run. Rollback: `swift rollback` (backup `20261205-065851-before-0c73032eff1a`, previous release 1.3.21 `2e6b1df226e4`). Swift is running, boot start off.
