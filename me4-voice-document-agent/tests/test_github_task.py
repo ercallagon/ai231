@@ -94,7 +94,7 @@ class GitHubTaskTests(unittest.TestCase):
 
     def test_one_approval_binds_public_research_branch_path_and_bytes(self):
         instruction = ("Research cloud computing news this week and publish a Markdown report to a new public "
-                       "GitHub repository named example-weekly on branch briefs- as reports/week.md.")
+                       "GitHub repository named example-weekly on branch briefs- as reports/week.md. Ask me for approval.")
         planner = Planner()
         sources = [{"url": f"https://news.example/{i}", "quote": f"Release {i} shipped.",
                     "published_date": "2026-12-04"} for i in range(3)]

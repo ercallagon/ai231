@@ -112,9 +112,14 @@ def validate_request(request):
     out = {"instruction": instruction, "goal": instruction, "origin": origin,
            "context_repositories": context}
     if research_publication.candidate(instruction):
-        research_publication.scope(instruction)
+        destination = research_publication.scope(instruction)
+        # Only a resolved research workflow can authorize the bounded create-and-write sequence.
+        out["publication_scope"] = destination
+        out["scoped_publication"] = not destination["confirm"]
         out["research_date"] = research.now().date().isoformat()
         out["reconcile_creation"] = True
+    if request.get("turn_request_id"):
+        out["turn_request_id"] = text(request["turn_request_id"], 64)
     if evidence := site_evidence.snapshot(request.get("evidence", ())):
         out["evidence"] = evidence
         if gaps := site_evidence.disclosures(request.get("gaps")):

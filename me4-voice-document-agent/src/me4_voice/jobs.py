@@ -336,6 +336,7 @@ def retry(path, job_id):
 def decide(path, job_id, approval_id, approve):
     """Record a person's decision on the pending plan. Returns the job, or None if nothing matches."""
     with connect(path) as db:
+        db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT status, approval FROM jobs WHERE id=?", (job_id,)).fetchone()
         approval = json.loads(row["approval"]) if row and row["approval"] else None
         if not row or row["status"] != "awaiting_approval" or not approval or approval["id"] != approval_id \

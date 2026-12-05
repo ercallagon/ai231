@@ -10,10 +10,16 @@ from .github import GitHubError
 
 WRITE = re.compile(r"\b(?:publish|push|commit|upload)\b", re.I)
 DESTINATION = re.compile(
-    r"\b(?:(?:new|public|private|github)\s+)*(?:repo|repository)\s+"
-    r"(?:(?:called|named)\s+)?[\"'`“‘]?(?:https://github\.com/)?"
-    r"([\w.-]+(?:/[\w.-]+)?)", re.I)
-RESEARCH = re.compile(r"^(?:(?:please|first|could you|can you)\s+)*(?:research|look up|investigate|find)\s+"
+    r"\b(?P<modifiers>(?:(?:new|public|private|github)\s+)*)"
+    r"(?:repo|repository)\s+(?:(?P<named>called|named)\s+)?"
+    r"(?P<name>.+?)(?=\s+(?:on|in|to|into)\s+(?:(?:the )?branch|the default branch)\b"
+    r"|\s+as\s+|\s+(?:at|to)\s+(?:the )?path\s+|\s+(?:at|under|to)\s+[^\s]+\.[a-z0-9]+(?:\s|[.!?]|$)"
+    r"|\s+and\s+(?:verify|confirm|check|report|tell|ask|wait)\b"
+    r"|[,;!?]|\.(?:\s|$)|$)", re.I)
+APPROVAL_REQUEST = re.compile(r"\b(?:ask (?:me )?(?:for|before)|wait for|subject to) (?:my )?"
+                              r"(?:approval|confirmation|permission|publishing|you publish)\b", re.I)
+
+RESEARCH = re.compile(r"^(?:(?:please|first|could you|can you)\s+)*(?:research|look up|look into|investigate|find)\s+"
                       r"(.+?)\s*(?:[.;]\s+|,?\s+(?:and|then)\s+(?:then\s+)?)"
                       r"(?=(?:publish|push|commit|upload)\b)", re.I | re.S)
 PRIVATE_SCOPE = re.compile(r"\b(?:uploaded|indexed|local|confidential|private|professor|my|our)\b", re.I)
@@ -34,37 +40,73 @@ def scope(instruction):
     target = instruction[topic.end():]
     if re.search(r"\b(?:not|never|don't|without|either|or|instead)\b", target, re.I):
         raise ValueError("Specify one repository, branch and Markdown path to publish to.")
-    matches = list(DESTINATION.finditer(target))
-    targets = {m[1].rstrip(".").removesuffix(".git") for m in matches}
-    if len(targets) != 1 or not matches or len(matches) != 1 or not (
-            gh.OWN_NAME.fullmatch(name := next(iter(targets))) or gh.FULL_NAME.fullmatch(name)):
+    match = DESTINATION.search(target)
+    if not match or len(re.findall(r"\b(?:repo|repository)\b", target, re.I)) != 1:
         raise ValueError("Which exact GitHub repository should receive the report?")
-    if name.lower() in gh.NOT_A_NAME:
-        raise ValueError("Which exact GitHub repository should receive the report?")
-    prefix = matches[0][0][:matches[0].start(1) - matches[0].start()]
-    modifiers = set(prefix.lower().split())
+    modifiers = set(match["modifiers"].casefold().split())
+    name = match["name"].strip(" \"'`“”‘’").removeprefix("https://github.com/").removesuffix(".git")
+    spoken_separators = {"dash": "-", "hyphen": "-", "underscore": "_", "dot": ".", "slash": "/"}
+    name = re.sub(r" (?P<separator>dash|hyphen|underscore|dot|slash) ",
+                  lambda item: spoken_separators[item["separator"].lower()], name, flags=re.I)
+    if "new" in modifiers and match["named"] and re.fullmatch(r"[A-Za-z0-9_.-]+(?: [A-Za-z0-9_.-]+)+", name):
+        if re.search(r"\b(?:and|branch|repository|folder|please|then|for)\b", name, re.I):
+            raise ValueError("What exact repository name should I use? Say the name alone after ‘repository named’.")
+        name = "-".join(name.casefold().split())
+    if not (gh.OWN_NAME.fullmatch(name) or gh.FULL_NAME.fullmatch(name)) or name.lower() in gh.NOT_A_NAME:
+        raise ValueError("What exact GitHub repository name should receive the report?")
     visibility = modifiers & {"public", "private"}
     if len(visibility) > 1:
         raise ValueError("Should the repository be public or private?")
     create = "new" in modifiers
-    branches = {m[1].rstrip(".") for pattern in (gh.STATED_BRANCH, gh.BRANCH_BEFORE)
-                for m in pattern.finditer(target) if m[1].lower() not in gh.NOT_A_NAME}
-    file_spec = re.search(r"\b(?:as|file|path)\s+[\x22\x27\x60]?([\w./-]+\.[A-Za-z0-9]+)", target, re.I)
-    if file_spec and not file_spec[1].lower().endswith(".md"):
-        raise ValueError("Give a Markdown (.md) path for this research report.")
-    paths = MD_FILE.findall(target[:matches[0].start(1)] + " " + target[matches[0].end(1):])
-    if (len(branches) > 1 or len(paths) > 1 or
-            re.search(r"\b(?:branch|repo|repository)\b[^,.;]*\band\b", target, re.I)):
+    suffix = target[match.end("name"):]
+    continuation = suffix.lstrip(" ,.;!?")
+    if continuation and not re.match(
+            r"(?:on|in|to|into|as|at|under|and|then|ask|wait|verify|confirm|check|report|tell)\b",
+            continuation, re.I):
+        raise ValueError("Where does the repository name end? Give one exact name before the branch or path.")
+    before = target[:match.start()].rstrip()
+    # Destination qualifiers may precede the repository clause ("publish as notes.md to a new repo…").
+    qualifiers = re.sub(r"\s+(?:to|in|into)\s*(?:a|an|the)?$", "", before, flags=re.I) + "; " + suffix
+    branch_specs = re.findall(r"\b(?:on|in|to|into) (?:the )?branch\s+(.+?)"
+                              r"(?=\s+(?:as|at|and|then|under|to)\b|[,;!?]|\.(?:\s|$)|$)", qualifiers, re.I)
+    branches = {re.sub(r"^(?:called|named)\s+", "", spec, flags=re.I).strip(" \"'`")
+                for spec in branch_specs}
+    branches.update(m[1] for m in gh.BRANCH_BEFORE.finditer(qualifiers))
+    paths = MD_FILE.findall(qualifiers)
+    path_specs = re.findall(r"\b(?:as|(?:at|to) (?:the )?path)\s+(.+?)"
+                            r"(?=\s+(?:on|in) (?:the )?branch\b|\s+and\b|[,;!?]|\.(?:\s|$)|$)", qualifiers, re.I)
+    allowed_formats = r"(?:an? )?Markdown (?:file|report|summary)"
+    if any(not (MD_FILE.fullmatch(spec.strip(" \"'`")) or re.fullmatch(allowed_formats, spec.strip(), re.I))
+           for spec in path_specs):
+        raise ValueError("Give one exact Markdown (.md) file path for the report.")
+    if len(branches) > 1 or len(paths) > 1:
         raise ValueError("Which branch and Markdown path should receive the report?")
     branch = next(iter(branches), "")
-    if branch and not gh.BRANCH_RE.fullmatch(branch):
+    if branch and (not gh.BRANCH_RE.fullmatch(branch) or branch.endswith(".")
+                   or any(not part or part.startswith(".") or part.endswith(".lock")
+                          for part in branch.split("/"))):
         raise ValueError("Give the exact branch to publish to.")
-    if re.search(r"\bbranch\b", target, re.I) and not branch and not re.search(r"\bdefault branch\b", target, re.I):
+    if re.search(r"\bbranch\b", qualifiers, re.I) and not branch and not re.search(r"\bdefault branch\b", qualifiers, re.I):
         raise ValueError("Give the exact branch to publish to.")
     path = paths[0] if paths else "report.md"
     gh.checked_files([{"path": path, "content": ""}], target)
     return {"question": topic[1].strip(), "repository": name, "branch": branch, "path": path,
-            "new": create, "private": ("private" in visibility if visibility else True if create else None)}
+            "new": create, "confirm": bool(APPROVAL_REQUEST.search(target)), "private": ("private" in visibility if visibility else True if create else None)}
+
+
+def corrected_destination(instruction, name):
+    """Replace only the repository name. A correction cannot change branch, visibility or artifact."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_. /-]{0,99}", name, re.I):
+        raise ValueError("Give one GitHub repository name, without other instructions.")
+    topic = RESEARCH.match(instruction)
+    target = instruction[topic.end():]
+    match = DESTINATION.search(target)
+    if not match:
+        raise ValueError("Restate the research task with one named GitHub repository.")
+    start, end = (topic.end() + i for i in match.span("name"))
+    updated = instruction[:start] + name + instruction[end:]
+    scope(updated)
+    return updated
 
 
 def prepare(github, request):
@@ -111,15 +153,24 @@ def markdown(result, need, today):
 def run(steps, request, github, poll_s):
     from . import github_task as gh
 
-    scope_at_submit = scope(request["instruction"])
-    target = steps.run("destination", lambda: prepare(github, scope_at_submit))
+    try:
+        scope_at_submit = scope(request["instruction"])
+    except ValueError as error:
+        raise jobs.TaskError("destination_unclear", str(error), retryable=False) from error
+    if request.get("publication_scope", scope_at_submit) != scope_at_submit:
+        raise jobs.TaskError("destination_changed", "The publication scope changed. Submit the intended destination again.",
+                             retryable=False)
+
+    def destination():
+        try:
+            return prepare(github, scope_at_submit)
+        except ValueError as error:
+            raise jobs.TaskError("destination_unavailable", str(error), retryable=False) from error
+
+    target = steps.run("destination", destination)
     today = date.fromisoformat(request["research_date"])
     question = target["question"]
     domains = research.explicit_domains(question)
-    if research.requires_authority(question) and not domains:
-        domains, _ = steps.run("authority", lambda: research.authority_domains(question))
-        if not domains:
-            raise ValueError("Name the public source domain to research.")
     query, plan = research.initial_search(question, today, domains)
     gathered = steps.run("public_search", lambda: research.gather(query, domains, **plan),
                          done_event="search_stored", detail=lambda v: {"sources": len(v["evidence"])})
@@ -127,7 +178,10 @@ def run(steps, request, github, poll_s):
     if domains:
         evidence = [row for row in evidence if research.domain_match(row["url"], domains, secure=True)]
     result, _, usage = steps.run("public_select", lambda: list(research.select(question, evidence, today)))
-    content = markdown(result, research.period(question, today), today)
+    try:
+        content = markdown(result, research.period(question, today), today)
+    except ValueError as error:
+        raise jobs.TaskError("research_unverified", str(error), retryable=False) from error
     owner, name = target["repository"].split("/")
     full, branch = target["repository"], target["branch"]
     files = gh.checked_files([{"path": target["path"], "content": content}], "")
@@ -149,15 +203,15 @@ def run(steps, request, github, poll_s):
             "operations": [*actions, {"op": "write_files", "repository": full,
                                        "arguments": {"branch": branch, "files": files}}],
             "origin": request["origin"]}
-    if request["origin"] == "voice":
-        steps.approve(view | {"why_approval": ["spoken instruction"]})
+    if target["confirm"] or request["origin"] == "voice" and not request.get("scoped_publication"):
+        steps.approve(view | {"why_approval": ["confirmation requested" if target["confirm"] else "spoken instruction"]})
     else:
         digest = jobs.plan_digest(view)
         receipt = steps.stored("authorization")
         if receipt and receipt["digest"] != digest:
             raise ValueError("The publication differs from the authorized plan.")
         if not receipt:
-            steps.save("authorization", {"authorized_by": "typed instruction", "digest": digest},
+            steps.save("authorization", {"authorized_by": f"{request['origin']} instruction", "digest": digest},
                        "authorized_by_instruction", view["destination"])
 
     executor = gh.Executor(github, target["account"], poll_s)
@@ -196,7 +250,7 @@ def run(steps, request, github, poll_s):
     receipt = steps.run("publish_report", write, done_event="operation_done",
                         detail=lambda v: {"repository": full, "branch": v["branch"], "commit": v["commit"]})
     verb = "Published and verified" if receipt["changed"] else "Verified the existing report"
-    return {"status": "answered", "answer": f"{verb} {target['path']} on {full}, branch {receipt['branch']}.",
+    return {"status": "answered", "answer": f"{verb} {target['path']} on {full}, branch {receipt['branch']}, commit {receipt['commit']}.",
             "receipts": [receipt | {"op": "write_files", "repository": full}],
             "links": [item["url"] for item in receipt["files"]],
             "artifacts": [{"name": item["path"], "url": item["url"]} for item in receipt["files"]],

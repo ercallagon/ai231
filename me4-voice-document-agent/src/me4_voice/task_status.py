@@ -16,7 +16,10 @@ STEP_WORDS = {"generate": "writing the code", "test": "testing it in a browser",
               "retest": "re-testing the fix", "plan": "preparing the publish plan", "repository": "creating the repository",
               "push": "pushing the commit", "pages": "turning on GitHub Pages", "verify": "checking the live site",
               "read": "reading the repository", "search": "searching", "select": "choosing sources",
-              "authority": "identifying the requested source", "answer": "writing the answer"}
+              "authority": "identifying the requested source", "answer": "writing the answer",
+    "destination": "checking the GitHub destination", "public_search": "searching public sources",
+    "public_select": "verifying research evidence", "create_target": "creating the target repository",
+    "publish_report": "publishing and reading back the report"}
 KIND_WORDS = {"site_task": {"website", "site", "page", "app", "game", "build", "repo", "repository"},
               "web_research": {"research", "search", "question", "lookup"}}
 GENERIC = {"task", "tasks", "job", "jobs", "the", "that", "this", "my", "last", "latest", "current", "one", "it",
@@ -28,6 +31,20 @@ TASK_NOUN = re.compile(r"\b(?:task|job|build|building|website|site|page|app|game
 AFFIRM = re.compile(r"(?:yes|yeah|yep|yup|sure|ok(?:ay)?|please|do it|go ahead|confirm(?:ed)?|stop it|cancel it)"
                     r"(?:[\s,]+(?:yes|please|stop it|cancel it|do it|go ahead|thanks))*", re.I)
 CONFIRM = "Should I stop the "
+PUBLICATION_REPLY = re.compile(
+    r"(?:ask (?:me )?(?:for approval|before (?:publishing|you publish))|"
+    r"(?:and )?(?:verify|check) (?:the published report|that (?:it|the report) was published)\b.*|"
+    r"(?:has|did) (?:that(?: research| report| publication)?|it|the research|the report|the publication) (?:been published|publish|finish)|"
+    r"(?:where|what|which) (?:did (?:it|that|the report) (?:go|publish)|(?:repository|repo|branch|commit|url|link)\b.*)|"
+    r"(?:give|show|tell) me (?:its|the|that) (?:repository|repo|branch|commit|artifact|report|url|link)\b.*|"
+    r"how(?:'s| is) (?:that|the|my) (?:research|publication|report)(?: going)?|"
+    r"what (?:step|stage) is (?:it|the research) on)", re.I)
+APPROVE_PUBLICATION = re.compile(r"(?:yes|yeah|yep|sure|go ahead|(?:i )?approve(?: (?:it|that|the plan))?)", re.I)
+REJECT_PUBLICATION = re.compile(r"(?:no|no thanks|reject (?:it|that|the plan)|do not publish|don't publish)", re.I)
+CORRECT_REPOSITORY = re.compile(
+    r"(?:actually[ ,]+)?(?:(?:use|i meant) (?:the )?repo(?:sitory)?(?: named)?|"
+    r"change (?:the )?repo(?:sitory)? to) (.+?)(?: instead)?", re.I)
+
 FAST = [
     (r"^(?:what'?s|what is|what are you)\s+(?:running|in progress|working on|doing in the background)"
      r"|^(?:any|are there any)\s+(?:tasks?|jobs?)\s+running|^(?:show|list)\s+(?:my\s+)?(?:tasks|jobs)", "status", None),
@@ -82,6 +99,14 @@ def describe(job):
     what, status, result = f"The {noun(job)} “{label(job)}”", job["status"], job.get("result") or {}
     done = job["progress"]["done"]
     if status == "completed":
+        if job["kind"] == "github_task":
+            writes = [r for r in (result.get("receipts") or []) if r.get("op") == "write_files"
+                      and r.get("repository") and r.get("branch") and r.get("commit") and r.get("files")]
+            if writes:
+                return " ".join(
+                    f"Verified {r['repository']}, branch {r['branch']}, commit {r['commit']}. "
+                    + " ".join(file["url"] for file in r["files"] if file.get("url"))
+                    for r in writes)
         tests = result.get("tests") or {}
         checks = (f", {tests['checks_passed']} of {tests['checks_run']} behaviour checks passed"
                   if tests.get("checks_run") else "")
@@ -107,6 +132,9 @@ def describe(job):
             return f"{what} is queued; it builds on the earlier version once that stops running."
         return f"{what} is queued and will start shortly."
     if status == "awaiting_approval":
+        plan = (job.get("approval") or {}).get("plan") or {}
+        if job["request"].get("research_date") and plan.get("actions"):
+            return "Awaiting approval for this publication: " + ". ".join(plan["actions"]) + "."
         return f"{what} is built and waiting for your approval in Tasks before anything is written to GitHub."
     if status == "interrupted":
         step = (job.get("error") or {}).get("step") or job.get("reason", "").removesuffix("_outcome_unknown")
@@ -138,6 +166,84 @@ class Desk:
     def context(self):
         """A small, ID-free summary for the router."""
         return [{"kind": job["kind"], "status": job["status"], "about": label(job)} for job in self.jobs()[:5]]
+
+    def publication_reply(self, question, history, submit=None):
+        """Resolve a follow-up in this conversation using jobs, never a model's assertion of approval."""
+        from . import research_publication as publication
+
+        clean = question.strip(" .!?").replace("’", "'")
+        first = re.split(r"[?.!]\s+", clean, maxsplit=1)[0]
+        approve = bool(APPROVE_PUBLICATION.fullmatch(clean))
+        reject = bool(REJECT_PUBLICATION.fullmatch(clean))
+        status = bool(PUBLICATION_REPLY.fullmatch(first))
+        correction = CORRECT_REPOSITORY.fullmatch(clean)
+        if not (approve or reject or status or correction):
+            return None
+        mine = [j for j in self.jobs() if self.conversation and j["kind"] == "github_task"
+                and j["request"].get("conversation_id") == self.conversation
+                and j["request"].get("research_date")]
+        last = history[-1] if history else {}
+        previous = last.get("user") or ""
+        current_turn = last.get("request_id")
+        bound = next((job for job in mine if current_turn
+                      and job["request"].get("turn_request_id") == current_turn), None)
+        previous_status = PUBLICATION_REPLY.fullmatch(re.split(r"[?.!]\s+", previous.strip(" .!?"), maxsplit=1)[0]
+                                                     .replace("’", "'"))
+        related = bool(bound or publication.candidate(previous) or previous_status)
+        # Approval is resolved only for one pending durable plan in this conversation.
+        waiting = [job for job in mine if job["status"] == "awaiting_approval" and job.get("approval")]
+        newest = max(mine, key=lambda j: j["created_at"], default=None)
+        if correction and related:
+            if len(waiting) > 1 or waiting and newest is not waiting[0]:
+                return self.answer("Which pending publication should use that repository?", "ambiguous_task", waiting)
+            if waiting and bound is not waiting[0] and not previous_status:
+                return self.answer("Which pending publication should use that repository?", "ambiguous_task", waiting)
+            original = waiting[0]["request"]["instruction"] if waiting else previous
+            if not publication.candidate(original):
+                return None
+            if not waiting and (last.get("status") != "abstained" or any(
+                    j["request"].get("instruction") == original for j in mine)):
+                return self.answer("That destination is already bound to its job. Give a new publication request.",
+                                   "destination_already_bound")
+            if submit is None:
+                return self.answer("The task worker is unavailable.", "tasks_unavailable")
+            try:
+                revised = publication.corrected_destination(original, correction[1])
+                if waiting:
+                    job = waiting[0]
+                    if jobs.decide(self.jobs_db, job["id"], job["approval"]["id"], False) is None:
+                        return self.answer("The pending plan changed. Nothing was redirected.", "approval_changed")
+                from .agent import start_github_task
+
+                return start_github_task({"kind": "github_task", "instruction": revised}, submit)
+            except ValueError as error:
+                return self.answer(str(error), "destination_unclear")
+        names_publication = bool(re.search(r"\b(?:research|publication|published)\b", first, re.I))
+        if status and (first.lower().startswith("ask ") or related or (mine and names_publication)):
+            if newest is None:
+                return self.answer("There is no publication job or approval plan for this request.", "no_task")
+            job = bound or newest
+            return self.answer(describe(job), None, [job])
+        if approve or reject:
+            if not related:
+                return (self.answer("There is no pending action tied to that reply.", "no_pending_approval")
+                        if mine else None)
+            if len(waiting) != 1:
+                return self.answer("Which publication plan do you mean?" if waiting else
+                                   "There is no publication plan awaiting approval in this conversation.",
+                                   "ambiguous_task" if waiting else "no_pending_approval", waiting)
+            job = waiting[0]
+            if newest is not job or (bound is not job and not previous_status
+                                     and previous != job["request"]["instruction"]):
+                return self.answer("That reply does not identify the pending publication plan.",
+                                   "no_pending_approval")
+            changed = jobs.decide(self.jobs_db, job["id"], job["approval"]["id"], approve)
+            if changed is None:
+                return self.answer("That plan is no longer awaiting a decision.", "approval_changed")
+            destination = job["approval"]["plan"]["destination"]["repository"]
+            return self.answer(f"Approved the pending plan for {destination}. I’ll report completion after read-back."
+                               if approve else f"Rejected the pending plan for {destination}.", None, [changed])
+        return None
 
     def matching(self, reference, candidates):
         words = tokens(reference)

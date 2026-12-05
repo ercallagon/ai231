@@ -1041,7 +1041,16 @@ def start_github_task(task, submit):
         job = submit(task)
     except ValueError as error:
         return outcome("abstained", str(error), "task_refused")
-    then = (" It waits for your approval in Tasks because it was spoken." if job.get("origin") == "voice" else
+    request = job.get("request", {})
+    publication = request.get("publication_scope")
+    if publication:
+        target = publication["repository"]
+        branch = publication["branch"] or "the default branch"
+        tail = " It will wait for your approval in Tasks." if publication["confirm"] else ""
+        return outcome("answered", f"Queued public-source research for {target}, {branch}, "
+                       f"at {publication['path']}.{tail}") | {
+            "task": {"id": job["id"], "kind": job["kind"], "status": job["status"]}}
+    then = (" It waits for your approval in Tasks." if job.get("origin") == "voice" else
             " I'll check each step on GitHub and tell you what changed; ask me how it's going any time.")
     return outcome("answered", f"I've started that GitHub task in the background.{then}") | {
         "task": {"id": job["id"], "kind": job["kind"], "status": job["status"]}}
@@ -1159,6 +1168,13 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
         result = run_action(devices, operation_id, *command)
     elif desk is not None and (answer := desk.confirmed_cancel(question, history)) is not None:
         route, result = "task_status", answer  # "yes" to Swift's own "Should I stop …?"
+    elif desk is not None and (reply := desk.publication_reply(question, history, tasks)) is not None:
+        route, result = "task_status", reply
+    elif desk is not None and task_status.APPROVE_PUBLICATION.fullmatch(question.strip(" .!?")) and history and (
+            history[-1].get("route") in {"direct", "agent", "task", "task_status"}
+            and re.search(r"\b(?:approve|approval|publish)\b", history[-1].get("swift") or "", re.I)):
+        route, result = "task_status", outcome("abstained", "There is no verified pending plan for that reply.",
+                                                "no_pending_approval")
     elif desk is not None and (command := task_status.command(question)) and (
             answer := desk.run(*command, fast=True, question=question)) is not None:  # unknown references fall through
         route, result = "task_status", answer
@@ -1189,6 +1205,9 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
         route = "task"
         result = (start_github_task({"kind": "github_task", "instruction": question}, tasks) if web else
                   outcome("abstained", WEB_UNAVAILABLE, "web_unavailable"))
+    elif re.match(r"^researched\b", question, re.I) and re.search(r"\b(?:published|committed|uploaded)\b", question, re.I):
+        route, result = "clarify", outcome("abstained", "Is this a new publication request? Say research and publish, "
+                                           "with the intended repository name.", "publication_intent_unclear")
     elif (public_query := deferred_research(question)) is not None:
         route, result = "task", start_background_research(db_path, public_query, tasks, web)
     elif (tasks is not None and analysis.wants_dataset(question)

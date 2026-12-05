@@ -772,6 +772,9 @@ def select_once(question, usable, need, today, feedback="", *, subject=None, max
            "For a results overview, include a quote giving the seat totals or vote counts when available. "
            "Prefer a passage naming both totals over one that only states who won. "
            "Keep projections distinct from certification. " if ELECTION.search(question) else "")
+        + ("Use only original evidence from the researchers, creators, publishers of the underlying work, "
+           "or organizations responsible for the event. Skip third-party summaries and abstain if necessary. "
+           if AUTHORITY_REQUEST.search(question) else "")
         + "For time-sensitive questions, "
         "require evidence that establishes the requested date or current status. A historical "
         "claim alone does not establish current status. For 'latest' questions, quote the newest event the "
