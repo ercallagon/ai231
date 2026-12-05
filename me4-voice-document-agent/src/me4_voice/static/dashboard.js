@@ -210,6 +210,13 @@ function renderAnswer(turn, kind, result) {
       () => new Blob([Uint8Array.from(atob(result.analysis_workbook), c => c.charCodeAt(0))],
         { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" })));
   }
+  for (const [format, content] of Object.entries(result.analysis_exports || {})) {
+    const pdf = format === "pdf";
+    if (!pdf && format !== "json") continue;
+    turn.sources.append(analysisDownload(`Download ${format.toUpperCase()}`, `swift-analysis.${format}`,
+      () => new Blob([pdf ? Uint8Array.from(atob(content), c => c.charCodeAt(0)) : content],
+        { type: pdf ? "application/pdf" : "application/json" })));
+  }
   if (result.task) {
     turn.sources.append(el("div", { class: "cite" }, el("a", { href: "#tasks", text: `Follow task ${result.task.id} in Tasks` })));
     if (result.task.kind === "web_research") watchResearch(turn, result.task);
@@ -491,7 +498,7 @@ function jobCard(job) {
     });
     actions.append(cancel);
   }
-  if (job.status === "completed") {
+  if (job.status === "completed" || ATTENTION.has(job.status)) {
     const action = job.archived_at ? "restore" : "archive";
     const button = el("button", { class: "button", type: "button", text: job.archived_at ? "Restore" : "Archive" });
     button.addEventListener("click", async () => {
@@ -557,6 +564,7 @@ function renderJobs() {
 
 function disableJobs(message) {
   jobsEnabled = false;
+  $("clear-finished-tasks").disabled = true;
   clearTimeout(jobsTimer);
   $("ask-background").disabled = true;
   $("ask-background").title = message;
@@ -587,6 +595,19 @@ async function refreshJobs() {
   const busy = jobs.some((job) => ACTIVE.has(job.status));
   jobsTimer = setTimeout(refreshJobs, busy ? 1000 : 5000);
 }
+
+$("clear-finished-tasks").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    await api("/api/jobs/archive-finished", {});
+    await refreshJobs();
+  } catch (error) {
+    $("jobs-err").textContent = error.message;
+  } finally {
+    button.disabled = !jobsEnabled;
+  }
+});
 
 for (const chip of document.querySelectorAll(".chip[data-filter]")) {
   chip.addEventListener("click", () => {

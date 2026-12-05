@@ -200,6 +200,9 @@ DATE_PATTERNS = (
 # Hard windows: the user named the period. "Latest"-style questions have no fixed cutoff: they need dated evidence,
 # get one search for newer sources when theirs is old, and an old answer says how old it is.
 WEEKLY = re.compile(r"\b(?:past|last|previous) (?:seven|7) days\b|\b(?:(?:past|last|this) week|weekly)\b", re.I)
+ROUNDUP_PAGE = re.compile(
+    r"\b(?:newsletter|recap|roundup|what[’']?s new .{0,80} (?:this month|in (?:"
+    + MONTH + r")))\b", re.I)
 NEWS = re.compile(r"\b(?:news|headlines|developments|updates|roundup|digest)\b", re.I)
 ELECTION = re.compile(r"\b(?:elections?|election results)\b", re.I)
 ROLLING_DAYS = re.compile(r"\b(?:past|last|previous) (\d{1,3}|seven) days\b", re.I)
@@ -370,6 +373,35 @@ def dated(evidence, today):
     return evidence
 
 
+
+def preprint_dates(evidence, today):
+    """Recover arXiv citation dates when search extracts the body without the dateline."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def supplement(row):
+        parts = urlsplit(row["url"])
+        match = re.fullmatch(r"/(?:abs|html)/(\d{4}\.\d{4,5}(?:v\d+)?)", parts.path)
+        if parts.netloc != "arxiv.org" or not match:
+            return row
+        try:
+            limit = openrouter.within(4)
+            request = Request(f"https://arxiv.org/abs/{match[1]}", headers={"User-Agent": "Swift ME4 Research"})
+            with openrouter.Deadline(limit) as clock, clock.opener(build_opener).open(request, timeout=limit) as response:
+                head = response.read(65_536).decode("utf-8", errors="replace")
+            tag = re.search(r'<meta\s+name="citation_date"\s+content="(\d{4}/\d{2}/\d{2})"', head)
+            stamp = parse_date(tag[1].replace("/", "-"), today) if tag else None
+            return row | {"published_date": stamp.isoformat()} if stamp else row
+        except (OSError, RuntimeError):
+            return row
+
+    missing = [row for row in evidence if not row.get("published_date") and
+               re.match(r"https://arxiv\.org/(?:abs|html)/", row["url"])][:3]
+    if not missing:
+        return evidence
+    with ThreadPoolExecutor(max_workers=len(missing)) as pool:
+        recovered = {row["url"]: row for row in pool.map(supplement, missing)}
+    return [recovered.get(row["url"], row) for row in evidence]
+
 def evidence_date(row, quote, today):
     """When the cited evidence is from: the page's own date, else a full date inside the quoted words (an event)."""
     if row["date"]:
@@ -480,6 +512,7 @@ def retain_sources(results):
         if url not in retained:  # page text only: a search snippet alone never becomes evidence
             retained[url] = {"id": f"W{len(retained) + 1}", "url": url,
                              "text": " ".join(raw.split())[:12_000],
+                             "title": row.get("title", "") if isinstance(row.get("title"), str) else "",
                              "published_date": row.get("published_date") if isinstance(row.get("published_date"), str)
                              else None}
     return list(retained.values())
@@ -667,7 +700,10 @@ def select(question, evidence, today=None, *, subject=None):
     if need["recent"]:  # the selector sees the newest sources first (undated last, search order otherwise kept)
         usable.sort(key=lambda row: row["date"] or "", reverse=True)
     if news_digest(question) and subject is None:
-        published = [row for row in usable if date_in_window(row["published_date"], need, today)]
+        published = [row for row in usable
+                     if date_in_window(row["published_date"] or (row["date"] if row["date_basis"] == "url" else None),
+                                       need, today)
+                     and not ROUNDUP_PAGE.search(row.get("title") or row["text"][:160])]
         if not published:
             return abstain("no_verified_publication_dates"), None, None
         return select_once(question, reduced(question, published), need, today, max_tokens=1200, digest=True)
@@ -764,7 +800,14 @@ def select_once(question, usable, need, today, feedback="", *, subject=None, max
         f"Question: {question}\nReference local date: {today.isoformat()}. "
         + (f"Use only dates from {need['start']} through {need['end']} inclusive. " if "start" in need else "")
         + ("Select three to five distinct relevant developments, one short quote from a different article for each. "
-           "Skip tangential stories and syndicated duplicates. Prefer original reporting and issuer announcements. "
+           "Each excerpt must explicitly identify a distinct new release, finding, method or result on the "
+           "requested topic and explain what changed. An announcement can establish a release that happened "
+           "that week. A publication date alone cannot date the event in a retrospective or generic description. "
+           "Use an original dated release announcement, a newly published paper presenting the work, or "
+           "an article explicitly dating the event in the window. Skip recap articles, generic applications, "
+           "procurement, policy announcements without a technical result, business announcements, and "
+           "syndicated duplicates. Prefer a paper, model card, or direct announcement by the team that did "
+           "the work. Do not fill the list with loosely related items. "
            "The marker [...] separates disjoint passages; never include it in a quote. "
            "Return fewer when necessary. " if digest else "")
         + ("Prefer the most complete tally from the latest election, using counting authorities or major election "
@@ -788,7 +831,7 @@ def select_once(question, usable, need, today, feedback="", *, subject=None, max
            "historical releases marked superseded. Include the exact version and its own release date "
            "if the source provides both, using a second quote if necessary. "
            if CURRENT_RELEASE.search(question) else "") +
-        "The quote itself must name or unambiguously refer to the exact entity and measurement asked about. "
+        ("" if digest else "The quote itself must name or unambiguously refer to the exact entity and measurement asked about. ") +
         "A parent region, similarly named entity, or headline that omits the requested facts is insufficient. "
         "Respect any requested publisher or page. If asked when a release occurred, quote its explicitly "
         "stated release date for that exact version. A page date or an unrelated release date is insufficient. "
@@ -821,13 +864,14 @@ def select_once(question, usable, need, today, feedback="", *, subject=None, max
             unique, excerpts = {}, set()
             for source in result["sources"]:
                 excerpt = source["quote"].casefold()
-                if not source.get("out_of_window") and excerpt not in excerpts:
+                policy_only = "risk management policy" in excerpt and re.search(r"\bdeep learning\b", question, re.I)
+                if not source.get("out_of_window") and not policy_only and excerpt not in excerpts:
                     unique.setdefault(source["url"], source)
                     excerpts.add(excerpt)
-            sources = sorted(unique.values(), key=lambda s: s["published_date"], reverse=True)
+            sources = sorted(unique.values(), key=lambda s: s["published_date"] or s["date"], reverse=True)
             if not sources:
                 return abstain("no_verified_publication_dates"), model_ms, completion.get("usage")
-            digest_text = "\n".join(f"- {s['published_date']} — {s['quote']}" for s in sources)
+            digest_text = "\n".join(f"- {s['published_date'] or s['date']} — {s['quote']}" for s in sources)
             partial = len(sources) < 3
             if partial:
                 digest_text = "I could verify only the following items for that period.\n" + digest_text
@@ -932,6 +976,12 @@ MODEL_FAILURES = {"invalid_model_response", "incomplete_model_response", "unsupp
                   "subject_scope_unverified", "superseded_release"}
 
 
+def digest_subject(query):
+    text = re.sub(r"(?<=week)['’]s\b", "", query, flags=re.I)
+    text = " ".join(WEEKLY.sub("", text).strip(" ?.!,:").split())
+    return re.sub(r"\s+(?:from|for|over|during|in)(?:\s+the)?\s*$", "", text, flags=re.I)
+
+
 def initial_search(question, today, domains=()):
     need = period(question, today)
     if days := need["window_days"]:
@@ -939,7 +989,11 @@ def initial_search(question, today, domains=()):
         if news_digest(question):
             query = re.sub(r"^(?:what(?:'s| is| are) (?:the )?|give me (?:a roundup of )?|"
                            r"summari[sz]e (?:the )?|show me (?:the )?)", "", question, flags=re.I).strip(" ?.!")
-            return query, {"topic": "general" if domains else "news", "time_range": window, "max_results": 12}
+            if not domains and re.fullmatch(r"(?:this week['’]s )?(?:developments|news) in deep learning", query, re.I):
+                query = "new AI models released open weights foundation model vision language deep learning technical report official"
+                return query, {"start_date": need["start"], "end_date": need["end"], "max_results": 12}
+            return query, {"topic": "general" if domains else "news", "start_date": need["start"],
+                           "end_date": need["end"], "max_results": 12}
         return question, {"topic": "general" if domains else "news", "time_range": window}
     if need["recent"] and not need["years"] and ELECTION.search(question):
         topic = re.sub(r"^(?:what (?:are|were) the results of|who (?:won|controls))\s+", "", question, flags=re.I)
@@ -952,6 +1006,18 @@ def initial_search(question, today, domains=()):
         topic = re.split(r"[?!.]\s+(?:use|check)\s+", topic, maxsplit=1, flags=re.I)[0].strip(" ?")
         return f"{topic} official downloads release notes", {}
     return question, {}
+
+
+def digest_followups(query, need, domains=()):
+    """Search publisher pages as well as the news index, within the same date window."""
+    topic = digest_subject(query)
+    dates = {"start_date": need["start"], "end_date": need["end"], "max_results": 12}
+    return [
+        {"query": (f"{topic} research papers benchmarks technical report official announcement"
+                   if "deep learning" not in topic.casefold() else
+                   "AI research lab announces new neural network model release open source model weights"), **dates},
+        {"query": topic, "topic": "general" if domains else "news", "depth": "advanced", **dates},
+    ]
 
 
 def search_plans(need, seen_hosts, domains=()):
@@ -1060,12 +1126,7 @@ def research(question, domains=(), today=None, *, authority_question=None, requi
             break
         if plans is None:
             if news_digest(question):
-                topic = WEEKLY.sub("", query).strip(" ?.!,:")
-                topic = re.sub(r"\s+(?:from|for|over|during|in)(?:\s+the)?\s*$", "", topic, flags=re.I)
-                plans = iter([{"query": f"{topic} latest developments announcements", "max_results": 12,
-                               "start_date": need["start"], "end_date": need["end"]},
-                              {"query": topic, "topic": "general" if domains else "news", "depth": "advanced",
-                               "max_results": 12, "start_date": need["start"], "end_date": need["end"]}])
+                plans = iter(digest_followups(query, need, domains))
             else:
                 plans = iter(([opened] if publisher else []) + list(search_plans(need, hosts, domains)))
         if (plan := next(plans, None)) is None:

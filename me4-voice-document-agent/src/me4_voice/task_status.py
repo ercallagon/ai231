@@ -18,7 +18,8 @@ STEP_WORDS = {"generate": "writing the code", "test": "testing it in a browser",
               "read": "reading the repository", "search": "searching", "select": "choosing sources",
               "authority": "identifying the requested source", "answer": "writing the answer",
     "destination": "checking the GitHub destination", "public_search": "searching public sources",
-    "public_select": "verifying research evidence", "create_target": "creating the target repository",
+    "public_select": "verifying research evidence", "public_search_2": "checking more public sources",
+    "public_select_2": "verifying research evidence", "create_target": "creating the target repository",
     "publish_report": "publishing and reading back the report"}
 KIND_WORDS = {"site_task": {"website", "site", "page", "app", "game", "build", "repo", "repository"},
               "web_research": {"research", "search", "question", "lookup"}}

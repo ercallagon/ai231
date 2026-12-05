@@ -60,7 +60,7 @@ SECURITY_HEADERS = {
 ANSWER_FIELDS = ("status", "answer", "reason", "sources", "timings", "model", "usage")
 TURN_FIELDS = ANSWER_FIELDS + ("context", "route", "routing_usage", "fallback", "document_matches", "web_available", "task",
                                "tools", "escalated_from", "cost_usd", "search_credits", "model_errors", "routing_provider",
-                               "analysis_csv", "analysis_workbook", "quote", "partial", "as_of")
+                               "analysis_csv", "analysis_workbook", "analysis_exports", "quote", "partial", "as_of")
 def public_answer(result, fields=TURN_FIELDS):
     """Project display citations at the transport boundary, preserving internal evidence identity."""
     answer = {key: result.get(key) for key in fields}
@@ -879,7 +879,7 @@ class VoiceApp:
             result = {"status": "no_speech", "answer": "I did not catch a question.", "sources": []}
         text = spoken(result)
         answer = public_answer(result)
-        record.update(result={k: v for k, v in answer.items() if k not in {"analysis_csv", "analysis_workbook"}},
+        record.update(result={k: v for k, v in answer.items() if k not in {"analysis_csv", "analysis_workbook", "analysis_exports"}},
                       spoken_text=text)
         await ws.send_json({"type": "answer", "result": answer, "spoken_text": text,
                             "qa_ms": timings.get("qa_ms"), **trace})
@@ -1127,7 +1127,12 @@ class JobRoutes:
         job = await asyncio.to_thread(jobs.archive, self.jobs_db, request.match_info["job_id"],
                                       archived=request.match_info["op"] == "archive")
         return web.json_response(job) if job else web.json_response(
-            {"error": "Only completed jobs can be archived or restored."}, status=409)
+            {"error": "Only finished tasks can be archived or restored."}, status=409)
+
+    async def archive_finished(self, request):
+        if not self.jobs_db:
+            return self.disabled()
+        return web.json_response({"archived": await asyncio.to_thread(jobs.archive_finished, self.jobs_db)})
 
     async def one(self, request):
         if not self.jobs_db:
@@ -1525,6 +1530,7 @@ def build_app(db_path, bge_model=None, log_path=None, keyterms=(), jobs_db=None,
                     web.post("/api/turn", voice.agent_query),
                     web.post("/api/research", research_query),
                     web.post("/api/jobs", job_routes.submit), web.get("/api/jobs", job_routes.recent),
+                    web.post("/api/jobs/archive-finished", job_routes.archive_finished),
                     web.get("/api/jobs/{job_id}", job_routes.one),
                     web.post("/api/jobs/{job_id}/retry", job_routes.retry),
                     web.post("/api/jobs/{job_id}/{op:archive|restore}", job_routes.archive),

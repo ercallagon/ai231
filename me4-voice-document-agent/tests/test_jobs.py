@@ -270,6 +270,32 @@ def request(body, **match):
 
 @unittest.skipIf(voice_server is None, "voice requirements not installed")
 class JobRouteTests(unittest.IsolatedAsyncioTestCase):
+    async def test_clear_finished_control_archives_terminal_tasks_only(self):
+        from aiohttp.test_utils import TestClient, TestServer
+
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "jobs.sqlite"
+            app = voice_server.build_app(Path(tmp) / "index.sqlite", jobs_db=path)
+            active = {state: jobs.submit(path, state) for state in jobs.LIVE}
+            finished = {state: jobs.submit(path, state) for state in jobs.FINISHED}
+            artifact = {"artifacts": [{"name": "report.md", "url": "/report.md"}]}
+            with jobs.connect(path) as db:
+                for state, identity in (active | finished).items():
+                    jobs.update(db, identity, status=state, result=json.dumps(artifact))
+
+            async with TestClient(TestServer(app)) as client:
+                page = await (await client.get("/")).text()
+                self.assertIn('id="clear-finished-tasks"', page)
+                response = await client.post("/api/jobs/archive-finished", json={})
+                self.assertEqual(await response.json(), {"archived": len(finished)})
+                visible = await (await client.get("/api/jobs")).json()
+                self.assertEqual({r["id"] for r in visible["jobs"]}, set(active.values()))
+                for state, identity in finished.items():
+                    result = await (await client.get(f"/api/jobs/{identity}")).json()
+                    self.assertEqual(result["status"], state)
+                    self.assertEqual(result["result"], artifact)
+                    self.assertEqual([event["event"] for event in result["events"]], ["submitted", "archived"])
+
     async def test_conversational_research_runs_durably_without_blocking_another_turn(self):
         from aiohttp.test_utils import TestClient, TestServer
 

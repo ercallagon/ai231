@@ -125,12 +125,24 @@ def scope(instruction):
     folders = {slug(m["after"] or m["before"]) for m in FOLDER.finditer(qualifiers)}
     if len(folders) > 1:
         raise ValueError("Which folder should receive the report?")
+    delegated_path = not paths and not folders
     if folders and "/" not in path:
         path = f"{folders.pop().strip('/')}/{path}"
     gh.checked_files([{"path": path, "content": ""}], target)
     return {"question": topic[1].strip(), "repository": name, "branch": branch, "path": path,
-            "new": create, "confirm": bool(APPROVAL_REQUEST.search(target)), "private": ("private" in visibility if visibility else True if create else None)}
+            "new": create, "delegated_path": delegated_path, "confirm": bool(APPROVAL_REQUEST.search(target)), "private": ("private" in visibility if visibility else True if create else None)}
 
+
+
+def report_path(target, today):
+    if target["new"] or not target["delegated_path"] or not research.news_digest(target["question"]):
+        return target["path"]
+    period = research.period(target["question"], today)
+    topic = research.digest_subject(target["question"])
+    topic = re.sub(r"\b(?:developments|updates|news|headlines) (?:in|on|about)\b", "", topic, flags=re.I)
+    words = re.findall(r"[a-z0-9]+", topic.lower())[:6]
+    filename = "-".join(words or ["weekly-research"])
+    return f"reports/{filename}-{period['start']}.md"
 
 def corrected_destination(instruction, name):
     """Replace only the repository name. A correction cannot change branch, visibility or artifact."""
@@ -169,16 +181,18 @@ def prepare(github, request):
                       "private": repo["private"] if repo else request["private"]}
 
 
-def markdown(result, need, today):
-    if result["status"] != "answered" or not result.get("sources") or result.get("partial"):
+def markdown(result, need, today, *, digest=False):
+    sources = result.get("sources") or []
+    if result["status"] != "answered" or len(sources) < (2 if digest else 1):
         raise ValueError("The research did not verify enough public sources to publish the requested report.")
     dates = (f"Coverage: {need['start']} through {need['end']}." if need.get("start")
              else f"Research date: {today.isoformat()}.")
     lines = ["# Public research report", "", dates, ""]
-    for source in result["sources"]:
+    for source in sources:
         if not source["url"].startswith(("http://", "https://")):
             raise ValueError("A report source has no verified public URL.")
         stamp = (f"Published {source['published_date']}" if source.get("published_date") else
+                 f"Article dated {source['date']}" if source.get("date_basis") == "url" else
                  f"Evidence date {source['date']}" if source.get("date") else "Publication date unavailable")
         url = quote(source["url"], safe=":/?&=%#@+,;~")
         excerpt = re.sub(r"([\\`*_\[\]~])", r"\\\1", escape(source["quote"], quote=False))
@@ -193,7 +207,9 @@ def run(steps, request, github, poll_s):
         scope_at_submit = scope(request["instruction"])
     except ValueError as error:
         raise jobs.TaskError("destination_unclear", str(error), retryable=False) from error
-    if request.get("publication_scope", scope_at_submit) != scope_at_submit:
+    saved = request.get("publication_scope", scope_at_submit)
+    if saved != {key: value for key, value in scope_at_submit.items()
+                 if key != "delegated_path" or key in saved}:
         raise jobs.TaskError("destination_changed", "The publication scope changed. Submit the intended destination again.",
                              retryable=False)
 
@@ -208,16 +224,42 @@ def run(steps, request, github, poll_s):
     question = target["question"]
     domains = research.explicit_domains(question)
     query, plan = research.initial_search(question, today, domains)
-    gathered = steps.run("public_search", lambda: research.gather(query, domains, **plan),
-                         done_event="search_stored", detail=lambda v: {"sources": len(v["evidence"])})
-    evidence = gathered["evidence"]
-    if domains:
-        evidence = [row for row in evidence if research.domain_match(row["url"], domains, secure=True)]
-    result, _, usage = steps.run("public_select", lambda: list(research.select(question, evidence, today)))
+    need = research.period(question, today)
+    digest = research.news_digest(question)
+    plans = [plan, research.digest_followups(query, need, domains)[0]] if digest else [plan]
+    pool, search_usage, selection_usage = {}, [], []
+    for index, search_plan in enumerate(plans):
+        suffix = f"_{index + 1}" if index else ""
+        search_query = search_plan.get("query", query)
+        options = {k: v for k, v in search_plan.items() if k != "query"}
+        gathered = steps.run(f"public_search{suffix}", lambda: research.gather(search_query, domains, **options),
+                             done_event="search_stored", detail=lambda v: {"sources": len(v["evidence"])})
+        search_usage.append(gathered["usage"])
+        evidence = [row for row in gathered["evidence"]
+                    if not domains or research.domain_match(row["url"], domains, secure=True)]
+        new = {row["url"]: row for row in evidence if row["url"] not in pool}
+        if index and not new:
+            continue
+        pool.update(new)
+        evidence = [row | {"id": f"W{i}"} for i, row in enumerate(pool.values(), 1)]
+        def select():
+            dated = research.preprint_dates(evidence, today) if digest else evidence
+            return list(research.select(question, dated, today))
+
+        result, _, usage = steps.run(f"public_select{suffix}", select)
+        if usage is not None:
+            selection_usage.append(usage)
+        if result["status"] == "answered" and not result.get("partial"):
+            break
+        if result.get("reason") in research.MODEL_FAILURES:
+            break
     try:
-        content = markdown(result, research.period(question, today), today)
+        if research.needs_newer(result | {"as_of": result.get("as_of")}, need, today):
+            raise ValueError("The research did not establish a recent dated update.")
+        content = markdown(result, need, today, digest=digest)
     except ValueError as error:
         raise jobs.TaskError("research_unverified", str(error), retryable=False) from error
+    target = target | {"path": report_path(target, today) if "delegated_path" in saved else target["path"]}
     owner, name = target["repository"].split("/")
     full, branch = target["repository"], target["branch"]
     files = gh.checked_files([{"path": target["path"], "content": content}], "")
@@ -239,8 +281,13 @@ def run(steps, request, github, poll_s):
             "operations": [*actions, {"op": "write_files", "repository": full,
                                        "arguments": {"branch": branch, "files": files}}],
             "origin": request["origin"]}
-    if target["confirm"] or request["origin"] == "voice" and not request.get("scoped_publication"):
-        steps.approve(view | {"why_approval": ["confirmation requested" if target["confirm"] else "spoken instruction"]})
+    spoken = request["origin"] == "voice"
+    public_existing = not target["new"] and not target["private"]
+    explicit_public = scope_at_submit["private"] is False
+    if target["confirm"] or spoken and (not request.get("scoped_publication")
+                                        or public_existing and not explicit_public):
+        reason = "confirmation requested" if target["confirm"] else "confirm the public destination"
+        steps.approve(view | {"why_approval": [reason]})
     else:
         digest = jobs.plan_digest(view)
         receipt = steps.stored("authorization")
@@ -281,7 +328,11 @@ def run(steps, request, github, poll_s):
         ref = branch or repo["default_branch"]
         if ref != repo["default_branch"]:
             executor.create_branch(full, {"branch": ref, "from_branch": repo["default_branch"]})
-        return executor.write_files(full, {"branch": ref, "files": files, "message": "Publish cited research"})
+        existing = github.file_sha(owner, name, target["path"], ref)
+        if existing is not None and existing != gh.blob_sha(content):
+            raise GitHubError("report_path_in_use", "The report path already contains a different file. "
+                              "Choose a different path or branch.", permanent=True)
+        return executor.write_files(full, {"branch": ref, "files": files, "message": "docs: publish cited research"})
 
     receipt = steps.run("publish_report", write, done_event="operation_done",
                         detail=lambda v: {"repository": full, "branch": v["branch"], "commit": v["commit"]})
@@ -290,4 +341,4 @@ def run(steps, request, github, poll_s):
             "receipts": [receipt | {"op": "write_files", "repository": full}],
             "links": [item["url"] for item in receipt["files"]],
             "artifacts": [{"name": item["path"], "url": item["url"]} for item in receipt["files"]],
-            "sources": result["sources"], "usage": {"tavily": gathered["usage"], "openrouter": usage}}
+            "sources": result["sources"], "usage": {"tavily": research.merged(*search_usage), "openrouter": research.merged(*selection_usage)}}

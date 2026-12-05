@@ -20,6 +20,7 @@ force-pushes, rewrites history, changes visibility, collaborators or security se
 
 import hashlib
 import json
+from pathlib import Path
 import re
 import sqlite3
 from time import sleep, time
@@ -29,7 +30,9 @@ from . import analysis, jobs, openrouter, report, research, research_publication
 from .github import OWNER_RE, REPO_RE, TOKEN_SHAPES, GitHub, GitHubError, blob_sha, checked_pages_source, file_bytes
 
 KIND = "github_task"
-DATASET_SLOTS = {"csv": analysis.PLACEHOLDER, "xlsx": "[[SWIFT_DATASET_XLSX]]", "md": "[[SWIFT_DATASET_MARKDOWN]]"}
+DATASET_SLOTS = {"csv": analysis.PLACEHOLDER, "xlsx": "[[SWIFT_DATASET_XLSX]]", "md": "[[SWIFT_DATASET_MARKDOWN]]",
+                 "json": "[[SWIFT_DATASET_JSON]]", "pdf": "[[SWIFT_DATASET_PDF]]"}
+BINARY_DATASETS = {"xlsx", "pdf"}
 EXTERNAL_CONTENT_WRITES = {"write_files", "create_branch"}
 MAX_TEXT, MAX_FILES, MAX_BYTES, MAX_OPERATIONS = 2_000, 12, 200_000, 10
 PATH_SEGMENT = re.compile(r"^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,99}$")
@@ -107,7 +110,7 @@ SPOKEN_BRANCH = re.compile(r"(\bbranch\s+(?:called|named)\s+)([a-z0-9]+(?:\s+(?!
 
 
 INVENTED = re.compile(r"\b(?:synthetic|made[- ]up|fake|dummy|fictional|placeholder|invented)\b", re.I)
-FROM_INDEX = re.compile(r"\b(?:uploaded|indexed|from (?:the|my|our) )", re.I)
+COMPUTED_INPUT = re.compile(r"\b(?:calculate|compute|aggregate|uploaded|indexed|from (?:the|my|our) )", re.I)
 
 
 def validate_request(request):
@@ -120,9 +123,11 @@ def validate_request(request):
                if FULL_NAME.fullmatch(str(r)) or OWN_NAME.fullmatch(str(r))]
     out = {"instruction": instruction, "goal": instruction, "origin": origin,
            "context_repositories": context}
-    if context:
-        instruction = re.sub(r"\b(?:the |that )?(?:same|that) (?:github )?(?:repo|repository)\b",
-                             lambda _: f"the repository {context[0]}", instruction, flags=re.I)
+    reference = r"\b(?:the |that )?(?:same|that) (?:github )?(?:repo|repository)\b"
+    if re.search(reference, instruction, re.I):
+        if len(context) != 1:
+            raise ValueError("Which repository should I use? More than one destination is possible.")
+        instruction = re.sub(reference, lambda _: f"the repository {context[0]}", instruction, flags=re.I)
     instruction = SPOKEN_BRANCH.sub(lambda m: m[1] + "-".join(m[2].split()), instruction)
     out["instruction"] = out["goal"] = instruction
     if research_publication.candidate(instruction):
@@ -130,7 +135,9 @@ def validate_request(request):
         # Only a resolved research workflow can authorize the bounded create-and-write sequence.
         out["publication_scope"] = destination
         out["scoped_publication"] = not destination["confirm"]
-        out["research_date"] = research.now().date().isoformat()
+        today = research.now().date()
+        out["research_date"] = today.isoformat()
+        out["publication_path"] = research_publication.report_path(destination, today)
         out["reconcile_creation"] = True
     if request.get("turn_request_id"):
         out["turn_request_id"] = text(request["turn_request_id"], 64)
@@ -214,7 +221,8 @@ def checked_files(files, words):
         if parts[0] == ".git" or (path.startswith(".github/workflows/") and not says(words, ("workflow", "action"))):
             raise ValueError(f"{path} is outside what the instruction asks to change")
         if re.search(r"\.(?:xlsx|xlsm|docx|pptx|pdf|zip|png|jpe?g|gif)$", path, re.I):
-            if not (path.lower().endswith(".xlsx") and content == DATASET_SLOTS["xlsx"]):
+            kind = Path(path).suffix.lower().lstrip(".")
+            if kind not in BINARY_DATASETS or content != DATASET_SLOTS[kind]:
                 raise ValueError(f"{path} requires a supported generated binary artifact")
         if TOKEN_SHAPES.search(content):
             raise ValueError(f"{path} contains a credential")
@@ -727,11 +735,11 @@ class Handler:
                               detail=lambda v: {"repositories": len(v["repositories"])})
             written = None
             formats = analysis.dataset_formats(request["instruction"])
-            if INVENTED.search(request["instruction"]) and not FROM_INDEX.search(request["instruction"]):
+            if INVENTED.search(request["instruction"]) and not COMPUTED_INPUT.search(request["instruction"]):
                 formats = type(formats)()  # invented sample content is written by the planner, not computed from files
             # Computed Markdown uses the same rows as CSV and XLSX. Other reports use verified excerpts.
             if (evidence := request.get("evidence")) and (not formats or (
-                    "md" not in formats and "report" in request["instruction"].lower())):
+                    not {"md", "json", "pdf"}.intersection(formats) and "report" in request["instruction"].lower())):
                 written = report.build(steps, request["instruction"], evidence, request.get("gaps", ()))
                 facts = facts | {"report": {"verified": True, "excerpts": written["excerpts"]}}
             data = None
@@ -772,7 +780,7 @@ class Handler:
                     if TOKEN_SHAPES.search(content):
                         raise ValueError("the computed data contains a credential")
                     slots[0]["content"] = content
-                    if kind == "xlsx":
+                    if kind in BINARY_DATASETS:
                         slots[0]["encoding"] = "base64"
             except ValueError as error:
                 raise jobs.TaskError("plan_refused", f"Nothing was changed: {error}.", retryable=False) from None

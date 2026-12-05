@@ -16,12 +16,14 @@ def rig(tmp_path):
     voice.jobs_db = case.db
     voice.conversations.close()
     voice.conversations = voice_server.Conversations(case.db)
-    sources = [{"url": "https://lab.example/releases/project", "quote": "The lab released Project V today."}]
+    stamp = research.now().date().isoformat()
+    sources = [{"url": f"https://lab.example/releases/project{suffix}", "quote": f"The lab released Project V{suffix} today.",
+                "published_date": stamp, "date": stamp} for suffix in ("", "-audio", "-vision")]
     with (
         patch("me4_voice.agent.web_available", return_value=True),
         patch.object(openrouter, "request_completion", side_effect=AssertionError("Unexpected model routing")),
         patch.object(research, "gather", return_value={"evidence": [], "usage": {}}) as gather,
-        patch.object(research, "select", return_value=({"status": "answered", "sources": sources}, 1, None)),
+        patch.object(research, "select", return_value=({"status": "answered", "sources": sources, "as_of": stamp}, 1, None)),
     ):
         def turn(question, conversation="a" * 32):
             return asyncio.run(voice.agent_turn(question, conversation=conversation))
@@ -188,10 +190,10 @@ def test_read_back_failure_has_no_publication_receipt(rig):
 def test_existing_repository_non_default_branch_and_path(rig):
     case, turn, work, _ = rig
     name = "swift-test/engineering"
-    repo = case.fake.add_repo(name)
+    repo = case.fake.add_repo(name, private=False)
     initial = repo["refs"]["main"]
     repo["refs"]["briefs"] = initial
-    reply = turn("Research recent public compiler releases and publish the report as reports/compiler.md to GitHub repository "
+    reply = turn("Research recent public compiler releases and publish the report as reports/compiler.md to public GitHub repository "
                  "swift-test slash engineering on branch briefs.")
     done = work(reply)
     assert done["status"] == "completed", done["error"]

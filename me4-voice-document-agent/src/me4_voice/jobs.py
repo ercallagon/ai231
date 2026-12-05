@@ -34,6 +34,7 @@ from . import research
 KIND = "web_research"
 ACTIVE = ("queued", "running")
 RETRYABLE = ("interrupted", "failed", "cancelled")
+FINISHED = ("completed", *RETRYABLE)
 LIVE = ("queued", "running", "awaiting_approval")
 WEB_NOT_CONFIGURED = "Web research isn't configured on this Swift, so nothing was searched. Add a Tavily key, then retry."
 CANCELLABLE = ("queued", "interrupted", "failed", "awaiting_approval")
@@ -292,16 +293,30 @@ def recent(path, limit=10, *, archived=False):
     return [view(row, steps=steps.get(row["id"], ())) for row in rows]
 
 
+def set_archived(db, *, job_id=None, archived=True):
+    now = time()
+    state = "NULL" if archived else "NOT NULL"
+    target = " AND id=?" if job_id is not None else ""
+    statuses = ",".join("?" for _ in FINISHED)
+    params = (now if archived else None, now, *FINISHED, *((job_id,) if target else ()))
+    rows = db.execute(f"UPDATE jobs SET archived_at=?, updated_at=? WHERE archived_at IS {state} "
+                      f"AND status IN ({statuses}){target} RETURNING id", params).fetchall()
+    for row in rows:
+        event(db, row["id"], "archived" if archived else "restored")
+    return len(rows)
+
+
 def archive(path, job_id, *, archived=True):
-    """Hide a completed job from the work list without changing its status, evidence or event history."""
+    """Hide a finished job without changing its status, evidence or history."""
     with connect(path) as db:
-        row = db.execute("SELECT status, archived_at FROM jobs WHERE id=?", (job_id,)).fetchone()
-        if not row or row["status"] != "completed":
-            return None
-        if bool(row["archived_at"]) != archived:
-            update(db, job_id, archived_at=time() if archived else None)
-            event(db, job_id, "archived" if archived else "restored")
-    return get(path, job_id)
+        set_archived(db, job_id=job_id, archived=archived)
+    row = get(path, job_id)
+    return row if row and row["status"] in FINISHED else None
+
+
+def archive_finished(path):
+    with connect(path) as db:
+        return set_archived(db)
 
 
 def counts(path):
@@ -326,7 +341,7 @@ def retry(path, job_id):
         if not row or row["status"] not in RETRYABLE:
             return None
         update(db, job_id, status="queued", inflight=None, reason=None, error=None, finished_at=None,
-               cancel_requested=0)
+               cancel_requested=0, archived_at=None)
         # A step whose outcome was unknown is attempted again; completed steps are reused.
         db.execute("DELETE FROM job_steps WHERE job_id=? AND status!='done'", (job_id,))
         event(db, job_id, "retry_requested", {"after": row["status"], "unknown_step": row["inflight"]})

@@ -439,7 +439,7 @@ class Loop:
             task = {"kind": "github_task", "instruction": question}
             evidence = [s for s in self.sources if s.get("quote") and s.get("path")]
             if (report.ASKED.search(question) and (evidence or report.OWN_DOCUMENTS.search(question))
-                    and "md" not in analysis.dataset_formats(question)):
+                    and not {"md", "json", "pdf"}.intersection(analysis.dataset_formats(question))):
                 # The report is written by the worker from this turn's verified excerpts only.
                 if not evidence:
                     return {"error": "Refused: search the documents first, so the report has verified excerpts."}

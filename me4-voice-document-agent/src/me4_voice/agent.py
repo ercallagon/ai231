@@ -1088,7 +1088,7 @@ def start_github_task(task, submit):
         branch = publication["branch"] or "the default branch"
         tail = " It will wait for your approval in Tasks." if publication["confirm"] else ""
         return outcome("answered", f"Queued public-source research for {target}, {branch}, "
-                       f"at {publication['path']}.{tail}") | {
+                       f"at {request.get('publication_path', publication['path'])}.{tail}") | {
             "task": {"id": job["id"], "kind": job["kind"], "status": job["status"]}}
     then = ((" New side-branch writes in this conversation's repository run now; anything else waits for your approval "
              "in Tasks. Ask me how it's going." if request.get("context_repositories") and
@@ -1226,6 +1226,12 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
         route = "clarify"
         result = outcome("abstained", "Which performance measure should I compare, and which locations should I include?",
                          "metric_unclear")
+    elif (analysis.structured_formats(question) and analysis.EXPORT_REQUEST.search(question)
+          and not analysis.REMOTE_WRITE.search(question) and not PUBLIC_REQUEST.search(question)):
+        route = "data"
+        announce(route)
+        with open_index(db_path) as db:
+            result = analysis.answer(db, question)
     elif report.local_requested(question) and not BUILD_SITE.search(question) and report.comparison_sections(question):
         route = "task"
         if tasks is None:
@@ -1257,7 +1263,7 @@ def routed_turn(db_path, question, bge_model=None, *, previous_question="", hist
           and re.search(r"\b(?:github|repositor(?:y|ies)|repo)\b", question, re.I)
           and re.search(r"\b(?:publish|push|commit|upload)\b", question, re.I)
           and not re.search(r"\b(?:not|never|don't|without|instead)\b", question, re.I)
-          and ("md" in analysis.dataset_formats(question) or not re.search(r"\breport\b", question, re.I))
+          and (analysis.structured_formats(question) or "md" in analysis.dataset_formats(question) or not re.search(r"\breport\b", question, re.I))
           and not BUILD_SITE.search(question)):
         # The dataset worker computes the exports from the index. Preserve the full typed or spoken instruction.
         route = "agent"

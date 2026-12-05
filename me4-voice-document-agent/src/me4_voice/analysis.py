@@ -1133,6 +1133,78 @@ def analyze(db, question):
     raise error
 
 
+STRUCTURED_EXPORT = re.compile(
+    r"\b(?:as|to|into|in)\s+(?:an?\s+)?(json|pdf)\b|"
+    r"\b(json|pdf)\s+(?:file|report|export|download)\b|"
+    r"\b(?:export|publish|download|generate|create)\s+(?:an?\s+)?(json|pdf)\b|"
+    r"\b(?:as|to)\s+[\w./-]+\.(json|pdf)\b", re.I)
+
+
+def structured_formats(question):
+    formats = []
+    for match in STRUCTURED_EXPORT.finditer(question):
+        formats.append(next(value for value in match.groups() if value).lower())
+        if extra := re.match(r"\s+(?:and|or)\s+(json|pdf)\b", question[match.end():], re.I):
+            formats.append(extra[1].lower())
+    return tuple(dict.fromkeys(formats))
+
+
+def structured_export(result, kind):
+    sources = [{"file": Path(source["path"]).name, "locator": source["locator"]}
+               for source in result["sources"]]
+    values = {key: result[key] for key in ("columns", "numeric_columns", "rows", "notes")}
+    values["sources"] = sources
+    try:
+        if kind == "json":
+            payload = json.dumps(values, ensure_ascii=False, allow_nan=False) + "\n"
+            if json.loads(payload) != values:
+                raise Refused("The JSON did not preserve the computed values.")
+            size = len(payload.encode("utf-8"))
+        else:
+            binary = tabular_pdf(values)
+            size = len(binary)
+            payload = b64encode(binary).decode("ascii")
+        if size > DATASET_MAX_BYTES:
+            raise Refused(f"The complete {kind.upper()} exceeds the export size limit.")
+        return payload
+    except Refused:
+        raise
+    except (ImportError, OSError, ValueError, RuntimeError) as error:
+        raise Refused(f"The {kind.upper()} could not be generated and verified.") from error
+
+
+def tabular_pdf(values):
+    from html import escape
+
+    import pymupdf
+
+    if len(values["rows"]) > 40 or len(values["columns"]) > 8:
+        raise Refused("PDF supports up to 40 rows and eight columns. Narrow the request or export JSON.")
+    expected = []
+
+    def cell(value, tag):
+        value = "" if value is None else str(value)
+        expected.append(value)
+        return f"<{tag}>{escape(value)}</{tag}>"
+
+    headings = "".join(cell(value, "th") for value in values["columns"])
+    rows = ["<tr>" + "".join(cell(value, "td") for value in row) + "</tr>" for row in values["rows"]]
+    footnotes = [*values["notes"], *(f"{s['file']} ({s['locator']})" for s in values["sources"])]
+    footer = "".join(cell(note, "p") for note in footnotes)
+    markup = "<h1>Analysis results</h1><table><tr>" + headings + "</tr>" + "".join(rows) + "</table>" + footer
+    css = "body {font-family: sans-serif; font-size: 10pt} th, td {border: 1px solid #777; padding: 4px}"
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=842, height=595)
+        spare, _ = page.insert_htmlbox((32, 32, 810, 563), markup, css=css, scale_low=0.75)
+        if spare < 0:
+            raise Refused("The complete table does not fit on a legible PDF page. Narrow it or export JSON.")
+        payload = doc.tobytes(garbage=4, deflate=True)
+    with pymupdf.open(stream=payload, filetype="pdf") as reopened:
+        if "".join(reopened[0].get_text().split()) != "".join(("Analysis results" + "".join(expected)).split()):
+            raise Refused("The PDF did not preserve all computed cells and source text. Export JSON instead.")
+    return payload
+
+
 def dataset_formats(instruction):
     csv, computation = DATASET
     if not computation.search(instruction) and not EXPORT_REQUEST.search(instruction):
@@ -1142,6 +1214,7 @@ def dataset_formats(instruction):
         formats.append("csv")
     if WORKBOOK_REQUEST.search(instruction):
         formats.append("xlsx")
+    formats.extend(structured_formats(instruction))
     if formats and re.search(r"\bmarkdown\b|\.md\b", instruction, re.I):
         formats.append("md")
     return tuple(formats)
@@ -1183,7 +1256,9 @@ def dataset(db_path, instruction):
             markdown_row(result["columns"]), markdown_row(["---"] * len(result["columns"])),
             *(markdown_row(row) for row in result["rows"]), ""
         ])
-    if any(len(content.encode()) > DATASET_MAX_BYTES for kind, content in artifacts.items() if kind != "xlsx"):
+    for kind in structured_formats(instruction):
+        artifacts[kind] = structured_export(result, kind)
+    if any(len(content.encode()) > DATASET_MAX_BYTES for kind, content in artifacts.items() if kind in {"csv", "md"}):
         raise Refused("A complete dataset export is too large to publish. Narrow the request.")
     return {**artifacts, "rows": len(result["rows"]), "columns": result["columns"], "notes": result["notes"],
             "plan": plan, "usage": usage}
@@ -1219,15 +1294,22 @@ def render_answer(plan, result, question, usage=None):
                 workbook = b64encode(rendered).decode("ascii")
         except ImportError:
             pass
+    formats = structured_formats(question)
+    try:
+        exports = {kind: structured_export(result, kind) for kind in formats}
+    except Refused as error:
+        return tables.outcome("abstained", str(error), "export_failed", sources=result["sources"], usage=usage)
     dashboard = heading
     speech = heading
     if shown:
         dashboard += "\n" + "\n".join(shown)
     if count == 1:
         speech = shown[0] + "."
+    if exports:
+        speech += " The " + " and ".join(kind.upper() for kind in exports) + " download is on the dashboard."
     if workbook:
         speech += " The complete workbook is on the dashboard."
-    elif download and count > 1:
+    elif download and count > 1 and not exports:
         speech += " The complete result is available as a CSV on the dashboard."
     if workbook_requested and not workbook:
         dashboard += "\nI could not create a complete workbook within the export limits."
@@ -1240,7 +1322,8 @@ def render_answer(plan, result, question, usage=None):
     return tables.outcome("answered", dashboard, sources=result["sources"], usage=usage, model=openrouter.MODEL,
                           calculation={"plan": plan, "matched_row_count": count}) | {
         "spoken_answer": speech, **({"analysis_csv": download} if download else {}),
-        **({"analysis_workbook": workbook} if workbook else {})}
+        **({"analysis_workbook": workbook} if workbook else {}),
+        **({"analysis_exports": exports} if exports else {})}
 
 
 def main():
