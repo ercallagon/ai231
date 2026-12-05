@@ -57,6 +57,8 @@ Documents, indexes and task state stay on the Pi. SQLite FTS5 supports lexical r
 
 Model identifiers reflect the Swift 1.3.23 release profile. Provider availability, latency and data handling depend on operator configuration. See [context engineering](docs/CONTEXT-ENGINEERING.md) and the [prompt registry](docs/PROMPT-REGISTRY.md).
 
+For replication, check out the release tag and use the pinned Python dependencies. The release manifest records the exact code revision and both bundle checksums. [Reproduction guide](docs/REPRODUCIBILITY.md) · [Release manifest](deploy/pi/release.json)
+
 ## Hardware and platforms
 
 - **Reference device:** Raspberry Pi 5 (4 GB+) with 64-bit Raspberry Pi OS or Debian 13 and Python 3.13. Swift 1.3.23 is installed. Release acceptance used injected transcripts and simulated speech controls. [Installed checks](docs/STATUS.md#swift-1323-installed-2026-12-05)
