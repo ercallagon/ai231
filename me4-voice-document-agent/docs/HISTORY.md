@@ -208,3 +208,9 @@ Each row of [DECISIONS.md](DECISIONS.md) names its evidence. The current choices
 - **Live:** GitHub Pages enablement (token permission), merged pull requests, collaborator repositories, voice-originated GitHub tasks, Home Assistant, Spotify and the GPIO LED and display.
 
 Raw run files (JSONL replies, logs, ledgers, recordings) stay local, because they quote test documents and provider records. The local manifest `scratch/EVIDENCE-MANIFEST.md` (ignored) lists each folder, its purpose and its size.
+
+## Swift ME4 v1.3.23 academic milestone
+
+Swift v1.3.23 brings together Raspberry Pi 5 voice and dashboard interaction, cited document retrieval, verified spreadsheet calculations, and durable public research and GitHub workflows. The installed acceptance covered authenticated HTTPS, contextual analytics, JSON and compact tabular PDF delivery, and commit-pinned GitHub read-back. It used transcript injection and simulated interruption for voice-path checks. Timer requests were recorded, but expiry did not fire in two installed checks. [Evaluation and evidence](EVALUATION.md#swift-1323-installed-acceptance)
+
+The installed code is `fb0f15d1e91b6d1a36de7ab8f0623ff4f6381128`. The tag and bundle checksums are recorded in the release manifest. Swift 1.3.22 is the protected rollback. The academic overview summarizes the architecture and separates historical benchmark measurements from installed acceptance. [Release manifest](../deploy/pi/release.json) · [Reproduction guide](REPRODUCIBILITY.md) · [Technical overview (PDF)](presentation/Swift-ME4-Technical-Overview.pdf)
