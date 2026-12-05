@@ -40,7 +40,7 @@ Documents, indexes and task state stay on the Pi. SQLite FTS5 supports lexical r
 | Direction | Formats | Notes |
 | --- | --- | --- |
 | Document intake | PDF, PPTX, DOCX, XLSX, CSV, Markdown, TXT, images | PDFs and office documents use native extraction first, then bounded OCR or visual analysis where selected. Tables preserve source locators. |
-| Generated outputs | CSV, XLSX, Markdown, HTML and text-based site assets | PDF, DOCX and standalone JSON report exports are not part of the qualified artifact pipeline. |
+| Generated outputs | CSV, XLSX, JSON, compact single-page tabular PDF, Markdown, HTML and text-based site assets | JSON and PDF export verified tabular results. DOCX and PNG generation remain deferred. |
 
 ## Models and tools
 
@@ -55,11 +55,11 @@ Documents, indexes and task state stay on the Pi. SQLite FTS5 supports lexical r
 | Local wake and voice activity | Sherpa-ONNX keyword spotting, Silero VAD, Pipecat and PipeWire echo cancellation |
 | GitHub | Official GitHub MCP for reads; scoped REST/data operations for writes with remote read-back verification |
 
-Model identifiers and behavior are taken from the 1.3.21 source. Provider availability, latency and data handling depend on operator configuration. See [context engineering](docs/CONTEXT-ENGINEERING.md) and the [prompt registry](docs/PROMPT-REGISTRY.md).
+Model identifiers reflect the Swift 1.3.23 release profile. Provider availability, latency and data handling depend on operator configuration. See [context engineering](docs/CONTEXT-ENGINEERING.md) and the [prompt registry](docs/PROMPT-REGISTRY.md).
 
 ## Hardware and platforms
 
-- **Reference device:** Raspberry Pi 5 (4 GB+) with 64-bit Raspberry Pi OS or Debian 13 and Python 3.13. Swift 1.3.21 is installed and passed the selected checks in [STATUS.md](docs/STATUS.md). The latest acceptance used injected text for software paths and did not qualify physical speech.
+- **Reference device:** Raspberry Pi 5 (4 GB+) with 64-bit Raspberry Pi OS or Debian 13 and Python 3.13. Swift 1.3.23 is installed. Release acceptance used injected transcripts and simulated speech controls. [Installed checks](docs/STATUS.md#swift-1323-installed-2026-12-05)
 - **Optional hardware:** an RGB LED and a TM1637 display on ME2/ME3's pins.
 - **Raspberry Pi 4 (4 GB or more):** untested; do not treat the Pi 5 results as Pi 4 support.
 - **Development:** WSL2 is tested. Native Linux has a pinned x86_64 lock but no separate hardware qualification. macOS is expected for pure Python parts but untested; native Windows is not a development target.
@@ -111,7 +111,7 @@ A missing optional service never stops Swift. The System view and `swift doctor`
 - "What does the travel policy say about receipts?" … "And for international trips?"
 - "What is the total spend for March in the budget?"
 - "Compare our onboarding guide with the official Python packaging guidance."
-- "Set a timer for 10 minutes." "Play Clair de Lune by Debussy." "Turn on the kitchen light."
+- "Turn on the light." "Switch the light to red."
 - "Create a public repository called tide-clock with a page that shows the next tide, and publish it." … "Rename it to tide-times and publish a v1.0 release."
 
 More, with what each shows, plus a guide for testing an unfamiliar document set: [docs/SETUP.md](docs/SETUP.md#demonstration-commands).
@@ -163,12 +163,13 @@ The suite uses synthetic fixtures, local sockets and doubles. Its egress guard r
 
 ## Known limitations
 
-- **Physical voice:** the current release's latest acceptance did not measure wake accuracy, WER, speech latency, audible timer output, or acoustic barge-in. The listener configuration and readiness are verified; physical checks require the owner and the demonstration hardware. Text injected through the API is not voice qualification.
+- **Physical voice:** 1.3.23 verified listener readiness, transcript-driven behavior and simulated interruption. Room measurements of wake accuracy, word error rate, speech latency and acoustic barge-in remain open.
+- **Timer expiry:** 1.3.23 accepted and stored timer requests, but two Pi checks left the timers pending past their due times. Use other workflows in the demonstration. [Installed acceptance](docs/EVALUATION.md#swift-1323-installed-acceptance)
 - **Evaluation:** Swift 1.3.21 has a scored WSL benchmark subset and a separate 50-case Pi corpus acceptance panel. The full class-v1 score and unseen generalization remain open. See [docs/EVALUATION.md](docs/EVALUATION.md).
 - **Market data:** a live Nasdaq quote passed on the demonstration Pi, but external feed availability can vary. The web snapshot fallback labels its timestamp and freshness limits and does not claim a live quote when freshness is unverified.
-- **Latency:** historical physical first-audio measurements missed the 2.5 s direct and 4.5 s cited targets. No new physical latency measurement was made for 1.3.21.
+- **Latency:** historical physical first-audio measurements missed the 2.5 s direct and 4.5 s cited targets. No new physical latency measurement was made for 1.3.23.
 - **Hardware and optional services:** Raspberry Pi 4 is untested. Spotify and Home Assistant remain unqualified with live credentials. GPIO acceptance is limited to the recorded Pi action; the current-cycle LED/display visual and acoustic observations were not made.
-- **Artifacts:** current qualified generation includes CSV, XLSX, Markdown, HTML and text-based site assets. PDF, DOCX and standalone JSON exports remain deferred.
+- **Artifacts:** PDF export is limited to legible single-page tables. JSON supports structured tabular results. DOCX and PNG generation remain deferred.
 - **Lifecycle:** startup remains manual and boot start stays off by owner choice.
 - **Scope and licensing:** calls and SMS are declined; no project license has been granted yet. See [docs/LICENSING.md](docs/LICENSING.md).
 

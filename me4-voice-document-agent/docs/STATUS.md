@@ -6,6 +6,8 @@ Installed code `fb0f15d1e91b6d1a36de7ab8f0623ff4f6381128` from the tagged standa
 
 Installed transcript replay verified basket and filter corrections and combined curriculum reasoning with a diagram fixture. The authenticated synthetic JSON/PDF check and installed GitHub read-back passed. The real red LED passed GPIO read-back. Timer routing and scheduling passed. Timer expiry did not occur in two checks, including after a controlled restart. Physical acoustic acceptance for 1.3.23 remains open. [Installed acceptance and limits](EVALUATION.md#swift-1323-installed-acceptance)
 
+The final timer comparison found identical scheduling, clock, and cue functions in 1.3.22 and 1.3.23. The installed timer records confirm that the two tests passed their due times without expiry. The first was marked missed after restart; the second was cleared after testing. The live failure remains unresolved. Retain 1.3.23 and omit timer expiry from the demonstration.
+
 ## Swift 1.3.22 installed (2026-12-05 about 07:00 +08)
 
 Installed `0c73032eff1a` (tag `me4-capability-rc-0c73032eff1a`). The Pi's code-only build from GitHub matched the laptop digest; one cached full bundle (140 wheels) passed the hash-locked ARM64 dry run. Rollback: `swift rollback` (backup `20261205-065851-before-0c73032eff1a`, previous release 1.3.21 `2e6b1df226e4`). Swift is running, boot start off.
